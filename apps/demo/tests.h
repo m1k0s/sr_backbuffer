@@ -181,6 +181,10 @@ void test_3d_blending_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // with a band_count, through a triangle list of that many on run's threads, once a frame.
 void test_scene_graph(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
+// Another world: a car whose windows show a tree and bushes from both sides, a fading crate and two
+// other layers, from a camera that goes round as sina goes from -1 to 1.
+void test_scene_order(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy);
+void test_scene_order_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 // What test_motion shows: a ball, where it is, and the motion sensors' readings
 // (platform_motion_t's, along the backbuffer's axes).
 typedef struct

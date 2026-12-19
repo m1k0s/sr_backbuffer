@@ -1014,6 +1014,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     test_3d_skinning(backbuffer, sina, cosa, ox, oy); // a hand-built skinned mesh
     // test_3d_assets(backbuffer, sina, cosa, ox, oy, true); // meshes and sprites from an asset pack
     // test_scene_graph(backbuffer, sina, cosa, ox, oy); // a world of sr_3d_scene.h's: prefabs, a camera on a boom, swords on bones
+    // test_scene_order(backbuffer, sina, ox, oy); // what a world draws in order: trees through a car's windows, layers and a fading crate
 #endif
 #endif
 

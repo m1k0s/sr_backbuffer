@@ -20,8 +20,17 @@
  * - Then a second world over the first, with no clear of its own, drawn through the first's
  *   camera: a red box beside the first character.
  *
- * test_scene_graph_by_hand draws the same with sr_3d's own calls, each transform multiplied out
- * from the same placements and each fade worked out on paper, so the two must draw the same
+ * test_scene_order: a world whose order shows, seen from a camera that goes all the way round it.
+ * The car is one node, its body opaque and its windows glass. Each thing's index is out of order:
+ *
+ * - A fir (opaque) and a bush either side of the car (alpha sprites, one before the car by index
+ *   and one after) show through its windows, and the bush on the camera's side is over them.
+ * - A crate that fades, between the car and a bush, is blended in its place among them.
+ * - A halo of layer -1 is behind everything though it adds and has no depth, and a marker of layer 1,
+ *   with no depth either, is over the glass though it is opaque.
+ *
+ * The _by_hand functions draw the same with sr_3d's own calls, each transform multiplied out from
+ * the same placements and each fade, layer and kind written down, so the two must draw the same
  * pixels: with sr_3d_draw_mesh() and sr_3d_draw_sprites(), or with bands, through a triangle list
  * of that many.
  *
@@ -251,42 +260,106 @@ static void graph_mesh(sr_3d_mesh_instance_t* instance, const sr_3d_mesh_t* mesh
     if (parent != NULL) { sr_3d_transform_multiply(&instance->model, parent, &instance->model); }
 }
 
-static void graph_draw_meshes(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_t* list, const sr_3d_camera_t* camera, const sr_3d_light_t* light,
-    const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
+// What is drawn by hand: a mesh, or some of its submeshes, or a sprite, with what orders it.
+typedef struct
 {
-    if (list != NULL)
-    {
-        sr_3d_prepare_meshes(list, backbuffer, graph_z_buffer, camera, light, instances, count, .run = run);
-        return;
-    }
+    const sr_3d_mesh_instance_t* mesh;      // Or NULL for a sprite.
+    const sr_3d_light_t* light;             // A mesh's.
+    uint32_t submeshes;                     // A mesh's, or 0 for all.
+    const sr_3d_sprite_instance_t* sprite;
+    int32_t layer;
+    bool blends;
+} graph_item_t;
+
+#define GRAPH_MAX_ITEMS 24
+
+// Draws items by layer, what blends after what doesn't and from back to front, and what is left
+// equal as it is given.
+static void graph_draw_items(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_t* list, const sr_3d_camera_t* camera, const sr_3d_fog_t* fog,
+    const graph_item_t* items, uint32_t count, sr_run_parallel_t run)
+{
+    bool drawn[GRAPH_MAX_ITEMS] = { false };
+    sr_fixed_t distances[GRAPH_MAX_ITEMS] = { 0 };  // Ahead of the camera.
+    assert(count <= GRAPH_MAX_ITEMS);
     for (uint32_t i = 0; i < count; ++i)
     {
-        sr_3d_draw_mesh(backbuffer, graph_z_buffer, camera, light, instances[i].mesh, &instances[i].pose, &instances[i].model, .fog = instances[i].fog, .fade = instances[i].fade);
+        const sr_fixed_t* at = items[i].mesh != NULL ? items[i].mesh->model.t : items[i].sprite->position;
+        for (uint32_t k = 0; k < 3 && items[i].blends; ++k) { distances[i] += SR_FIXED_MUL(camera->transform.t[k] - at[k], camera->transform.m[k][2]); }
     }
+    for (uint32_t n = 0; n < count; ++n)
+    {
+        uint32_t next = count;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (drawn[i]) { continue; }
+            if (next == count || items[i].layer < items[next].layer || (items[i].layer == items[next].layer
+                && (items[i].blends < items[next].blends || (items[i].blends == items[next].blends && distances[i] > distances[next])))) { next = i; }
+        }
+        drawn[next] = true;
+        const graph_item_t* item = &items[next];
+        if (item->mesh != NULL && list != NULL)
+        {
+            sr_3d_mesh_instance_t instance = *item->mesh;
+            instance.submeshes = item->submeshes;
+            sr_3d_prepare_meshes(list, backbuffer, graph_z_buffer, camera, item->light, &instance, 1, .run = run);
+        }
+        else if (item->mesh != NULL)
+        {
+            sr_3d_draw_mesh(backbuffer, graph_z_buffer, camera, item->light, item->mesh->mesh, &item->mesh->pose, &item->mesh->model,
+                .fog = item->mesh->fog, .fade = item->mesh->fade, .submeshes = item->submeshes);
+        }
+        else if (list != NULL) { sr_3d_prepare_sprites(list, backbuffer, graph_z_buffer, camera, item->sprite, 1, .fog = fog); }
+        else { sr_3d_draw_sprites(backbuffer, graph_z_buffer, camera, item->sprite, 1, .fog = fog); }
+    }
+}
+
+// Sets a camera to graph_camera at a placement on a boom, less the boom's scale.
+static void graph_camera_by_hand(sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, const sr_3d_placement_t* on, const sr_3d_placement_t* placement)
+{
+    sr_3d_transform_t boom, placed;
+    sr_3d_transform_from_placement(&boom, on);
+    sr_3d_transform_from_placement(&placed, placement);
+    sr_3d_transform_multiply(&placed, &boom, &placed);
+    const sr_fixed_t target[3] = { placed.t[0] - placed.m[0][2], placed.t[1] - placed.m[1][2], placed.t[2] - placed.m[2][2] };
+    const sr_fixed_t up[3] = { placed.m[0][1], placed.m[1][1], placed.m[2][1] };
+    sr_3d_transform_look_at(&camera->transform, placed.t, target, up);
+    sr_3d_perspective_init(&camera->projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(backbuffer->width, backbuffer->height), GRAPH_F(0.5f), SR_INT32_TO_FIXED(100));
+    camera->half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
+    camera->half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
+}
+
+// Clears to a background. Returns the triangle list to draw through, or NULL for no bands.
+static sr_3d_triangle_list_t* graph_begin_by_hand(sr_backbuffer_t* backbuffer, uint16_t band_count, sr_pixel_t background)
+{
+    static sr_3d_triangle_list_t* kept;
+    static uint16_t kept_bands;
+    if (band_count == 0)
+    {
+        sr_3d_clear(backbuffer, graph_z_buffer, background);
+        return NULL;
+    }
+    if (kept == NULL || kept_bands != band_count)
+    {
+        sr_3d_triangle_list_destroy(kept);
+        kept = sr_3d_triangle_list_create(backbuffer->display->allocator, band_count);
+        assert(kept != NULL);
+        kept_bands = band_count;
+    }
+    sr_3d_triangle_list_clear(kept);
+    sr_3d_z_buffer_clear(graph_z_buffer);
+    sr_clear(backbuffer, background);
+    return kept;
 }
 
 void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
 {
     assert(backbuffer != NULL);
-    static sr_3d_triangle_list_t* kept;
-    static uint16_t kept_bands;
     graph_prepare(backbuffer);
     graph_frame_t frame;
     graph_move(&frame, backbuffer, sina, cosa, ox, oy);
 
-    // The camera on its boom, less the boom's scale.
-    sr_3d_transform_t boom, placed;
-    sr_3d_transform_from_placement(&boom, &frame.boom);
-    sr_3d_transform_from_placement(&placed, &frame.camera);
-    sr_3d_transform_multiply(&placed, &boom, &placed);
-    const sr_fixed_t target[3] = { placed.t[0] - placed.m[0][2], placed.t[1] - placed.m[1][2], placed.t[2] - placed.m[2][2] };
-    const sr_fixed_t up[3] = { placed.m[0][1], placed.m[1][1], placed.m[2][1] };
     sr_3d_camera_t camera;
-    sr_3d_transform_look_at(&camera.transform, placed.t, target, up);
-    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(backbuffer->width, backbuffer->height), GRAPH_F(0.5f), SR_INT32_TO_FIXED(100));
-    camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
-    camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
-
+    graph_camera_by_hand(&camera, backbuffer, &frame.boom, &frame.camera);
     sr_3d_light_t sun, unlit;
     memset(&unlit, 0, sizeof(unlit));
     sr_3d_transform_identity(&unlit.transform);
@@ -324,31 +397,169 @@ void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
     graph_mesh(&red_box, &graph_red_box, NULL, &frame.red_box, 255);
     red_box.fog = NULL;
 
-    const sr_pixel_t background = sr_pack_pixel(90, 110, 150);
-    sr_3d_triangle_list_t* list = NULL;
-    if (band_count != 0)
+    // What is faded blends: a star, and the second walker with its sword.
+    graph_item_t items[3 + GRAPH_STARS + 4];
+    uint32_t count = 0;
+    for (int32_t i = 0; i < 3; ++i) { items[count++] = (graph_item_t) { .mesh = &level[i], .light = &sun }; }
+    for (int32_t i = 0; i < GRAPH_STARS; ++i) { items[count++] = (graph_item_t) { .sprite = &stars[i], .blends = i == 0 }; }
+    for (int32_t i = 0; i < 4; ++i) { items[count++] = (graph_item_t) { .mesh = &walkers[i / 2][i % 2], .light = i < 2 ? &sun : &unlit, .blends = i >= 2 }; }
+    const graph_item_t over = { .mesh = &red_box, .light = &unlit };
+
+    sr_3d_triangle_list_t* list = graph_begin_by_hand(backbuffer, band_count, sr_pack_pixel(90, 110, 150));
+    graph_draw_items(backbuffer, list, &camera, &graph_fog, items, count, run);
+    graph_draw_items(backbuffer, list, &camera, NULL, &over, 1, run);
+    if (list != NULL) { sr_3d_draw_triangle_list(list, backbuffer, .run = run); }
+}
+
+// test_scene_order. The car's corners: a box, and a cabin on it that narrows upwards. A corner's
+// index is 1 for its right, 2 for its top and 4 for its front, and the cabin's 8 more.
+#define ORDER_AT(x, y, z) SR_3D_FLOAT_TO_POSITION(x, 1), SR_3D_FLOAT_TO_POSITION(y, 1), SR_3D_FLOAT_TO_POSITION(z, 1)
+
+static const int16_t order_car_positions[] =
+{
+    ORDER_AT(-1.8f, 0.2f, -0.8f), ORDER_AT(1.8f, 0.2f, -0.8f), ORDER_AT(-1.8f, 0.8f, -0.8f), ORDER_AT(1.8f, 0.8f, -0.8f),
+    ORDER_AT(-1.8f, 0.2f, 0.8f), ORDER_AT(1.8f, 0.2f, 0.8f), ORDER_AT(-1.8f, 0.8f, 0.8f), ORDER_AT(1.8f, 0.8f, 0.8f),
+    ORDER_AT(-1.3f, 0.8f, -0.75f), ORDER_AT(1.2f, 0.8f, -0.75f), ORDER_AT(-1.0f, 1.7f, -0.6f), ORDER_AT(0.8f, 1.7f, -0.6f),
+    ORDER_AT(-1.3f, 0.8f, 0.75f), ORDER_AT(1.2f, 0.8f, 0.75f), ORDER_AT(-1.0f, 1.7f, 0.6f), ORDER_AT(0.8f, 1.7f, 0.6f),
+};
+// Front, back, right, left and top, each a strip. Then the roof.
+static const uint16_t order_body_strips[] = { 6, 4, 7, 5, 3, 1, 2, 0, 7, 5, 3, 1, 2, 0, 6, 4, 2, 6, 3, 7, 10, 14, 11, 15 };
+static const uint16_t order_window_strips[] = { 14, 12, 15, 13, 11, 9, 10, 8, 15, 13, 11, 9, 10, 8, 14, 12 };
+static const uint16_t order_strip_lengths[] = { 4, 4, 4, 4, 4, 4 };
+static const uint8_t order_car_colors[] = { 200, 50, 45, 255, 120, 170, 220, 255 };
+static const uint8_t order_body_colors[12] = { 0 };
+static const uint8_t order_window_colors[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+#define ORDER_LIT .ambient = { GRAPH_F(0.35f), GRAPH_F(0.35f), GRAPH_F(0.35f) }, .diffuse = { GRAPH_F(0.65f), GRAPH_F(0.65f), GRAPH_F(0.65f) }, .shading = SR_3D_SHADE_FLAT
+static const sr_3d_material_t order_paint = { ORDER_LIT };
+static const sr_3d_material_t order_glass = { ORDER_LIT, .transparency = GRAPH_F(0.6f), .compositing = SR_3D_DEPTH_WRITE_OFF };
+static const sr_3d_material_t order_over = { ORDER_LIT, .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF, .layer = 1 };
+// The windows first, so that the submeshes' own order is wrong too.
+static const sr_3d_submesh_t order_car_submeshes[2] =
+{
+    { order_window_strips, 16, order_strip_lengths, 4, order_window_colors, &order_glass },
+    { order_body_strips, 24, order_strip_lengths, 6, order_body_colors, &order_paint },
+};
+static const sr_3d_mesh_t order_car = { .positions = order_car_positions, .vertices_count = 16, .positions_range_log2 = 1,
+    .colors = order_car_colors, .colors_count = 2, .submeshes = order_car_submeshes, .submeshes_count = 2 };
+static sr_3d_mesh_t order_marker;   // graph_red_box with order_over.
+
+static sr_alpha_texel_t order_bush_texels[16 * 16];
+static const sr_backbuffer_t order_bush_image = { .buffer = (uint8_t*)order_bush_texels, .width = 16, .height = 16, .pitch = 16 * sizeof(sr_alpha_texel_t),
+    .scissor_x1 = 15, .scissor_y1 = 15, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
+static const sr_sprite_sheet_t order_bush_sheet = { .image = &order_bush_image };
+static const sr_3d_sprite_t order_bush = { .sheet = &order_bush_sheet, .size = { GRAPH_F(1.4f), GRAPH_F(1.9f) }, .anchor = SR_3D_SPRITE_BOTTOM,
+    .compositing = SR_3D_DEPTH_WRITE_OFF };
+static const sr_3d_sprite_t order_halo = { .sheet = &graph_star_sheet, .size = { GRAPH_F(5.0f), GRAPH_F(5.0f) },
+    .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD, .color = sr_pack_pixel(70, 50, 20), .layer = -1 };
+
+enum
+{
+    ORDER_SUN, ORDER_BOOM, ORDER_CAMERA, ORDER_MARKER, ORDER_CRATE, ORDER_FRONT_BUSH, ORDER_CAR, ORDER_BACK_BUSH, ORDER_FIR, ORDER_FLOOR, ORDER_HALO,
+    ORDER_COUNT
+};
+
+static const sr_3d_node_t order_nodes[ORDER_COUNT] =
+{
+    // Turned 50 degrees down about x.
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_sun, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255,
+        { { 0, 0, 0 }, { GRAPH_Q(-0.422618), 0, 0, GRAPH_Q(0.906308) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, NULL, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
+    // Turned 6 degrees down.
+    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, &graph_camera, ORDER_BOOM, SR_3D_NODE_SCOPE_ALL, 0, 255,
+        { { 0, GRAPH_F(1.7f), GRAPH_F(4.8f) }, { GRAPH_Q(-0.052336), 0, 0, GRAPH_Q(0.998630) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &order_marker, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(0.4f), GRAPH_F(1.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(0.12f), GRAPH_F(0.12f), GRAPH_F(0.12f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_red_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 130, { { GRAPH_F(-0.2f), GRAPH_F(0.6f), GRAPH_F(1.25f) }, GRAPH_UPRIGHT, { GRAPH_F(0.4f), GRAPH_F(0.6f), GRAPH_F(0.2f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &order_bush, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(-1.1f), 0, GRAPH_F(1.7f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &order_car, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &order_bush, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(0.9f), 0, GRAPH_F(-1.7f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(-0.5f), GRAPH_F(1.1f), GRAPH_F(-2.0f) }, GRAPH_UPRIGHT, { GRAPH_F(0.12f), GRAPH_F(1.1f), GRAPH_F(0.12f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_sword, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(-0.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(3.2f), GRAPH_F(0.1f), GRAPH_F(3.2f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &order_halo, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(1.8f), 0 }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+};
+static const sr_3d_prefab_t order_level = { .nodes = order_nodes, .nodes_count = ORDER_COUNT };
+static const sr_3d_scene_t order_scene = { .environment = &order_level, .camera = ORDER_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 40, 60, 110 } };
+
+// What graph_prepare() makes, the bushes' image and the marker, and where the boom and the camera
+// are.
+static void order_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy, sr_3d_placement_t* boom, sr_3d_placement_t* camera)
+{
+    static sr_3d_submesh_t over;
+    graph_prepare(backbuffer);
+    if (order_marker.submeshes == NULL)
     {
-        if (kept == NULL || kept_bands != band_count)
+        // Round, solid in the middle and clear at the edge.
+        for (int32_t i = 0; i < 16 * 16; ++i)
         {
-            sr_3d_triangle_list_destroy(kept);
-            kept = sr_3d_triangle_list_create(backbuffer->display->allocator, band_count);
-            assert(kept != NULL);
-            kept_bands = band_count;
+            const int32_t x = 2 * (i % 16) - 15, y = 2 * (i / 16) - 15;
+            const int32_t alpha = 400 - 2 * (x * x + y * y);
+            order_bush_texels[i] = sr_alpha_texel(60, 150 + 4 * y, 50, alpha < 0 ? 0 : alpha > 255 ? 255 : alpha);
         }
-        list = kept;
-        sr_3d_triangle_list_clear(list);
-        sr_3d_z_buffer_clear(graph_z_buffer);
-        sr_clear(backbuffer, background);
+        over = graph_red_box.submeshes[0];
+        over.material = &order_over;
+        order_marker = graph_red_box;
+        order_marker.submeshes = &over;
     }
-    else
+    // Half a turn either way.
+    *boom = order_nodes[ORDER_BOOM].placement;
+    sr_3d_quaternion_rotation(&boom->rotation, sina * 180, 0, SR_FIXED_1, 0);
+    const sr_fixed_t pixels_per_unit = SR_INT32_TO_FIXED(backbuffer->height) / 7;
+    *camera = order_nodes[ORDER_CAMERA].placement;
+    camera->position[0] -= SR_FIXED_DIV(ox, pixels_per_unit);
+    camera->position[1] += SR_FIXED_DIV(oy, pixels_per_unit);
+}
+
+void test_scene_order(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    static sr_3d_world_t* world;
+    sr_3d_placement_t boom, camera;
+    order_prepare(backbuffer, sina, ox, oy, &boom, &camera);
+    if (world == NULL)
     {
-        sr_3d_clear(backbuffer, graph_z_buffer, background);
+        world = sr_3d_world_create(&order_scene, backbuffer->display->allocator);
+        assert(world != NULL);
     }
-    graph_draw_meshes(backbuffer, list, &camera, &sun, level, 3, run);
-    if (list != NULL) { sr_3d_prepare_sprites(list, backbuffer, graph_z_buffer, &camera, stars, GRAPH_STARS, .fog = &graph_fog); }
-    else { sr_3d_draw_sprites(backbuffer, graph_z_buffer, &camera, stars, GRAPH_STARS, .fog = &graph_fog); }
-    graph_draw_meshes(backbuffer, list, &camera, &sun, walkers[0], 2, run);
-    graph_draw_meshes(backbuffer, list, &camera, &unlit, walkers[1], 2, run);
-    graph_draw_meshes(backbuffer, list, &camera, &unlit, &red_box, 1, run);
+    sr_3d_world_node(world, sr_3d_world_instance_node(world, world->root, ORDER_BOOM))->placement = boom;
+    sr_3d_world_node(world, world->camera)->placement = camera;
+    sr_3d_world_draw(world, backbuffer, graph_z_buffer);
+}
+
+void test_scene_order_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
+{
+    assert(backbuffer != NULL);
+    sr_3d_placement_t boom, placement;
+    order_prepare(backbuffer, sina, ox, oy, &boom, &placement);
+    sr_3d_camera_t camera;
+    graph_camera_by_hand(&camera, backbuffer, &boom, &placement);
+    sr_3d_light_t sun;
+    sr_3d_transform_from_placement(&sun.transform, &order_nodes[ORDER_SUN].placement);
+    sun.color = graph_sun.color;
+
+    sr_3d_mesh_instance_t marker, crate, car, fir, floor;
+    graph_mesh(&marker, &order_marker, NULL, &order_nodes[ORDER_MARKER].placement, 255);
+    graph_mesh(&crate, &graph_red_box, NULL, &order_nodes[ORDER_CRATE].placement, 130);
+    graph_mesh(&car, &order_car, NULL, &order_nodes[ORDER_CAR].placement, 255);
+    graph_mesh(&fir, &graph_box, NULL, &order_nodes[ORDER_FIR].placement, 255);
+    graph_mesh(&floor, &graph_sword, NULL, &order_nodes[ORDER_FLOOR].placement, 255);
+    marker.fog = crate.fog = car.fog = fir.fog = floor.fog = NULL;
+    sr_3d_sprite_instance_t front_bush = { .sprite = &order_bush }, back_bush = { .sprite = &order_bush }, halo = { .sprite = &order_halo };
+    memcpy(front_bush.position, order_nodes[ORDER_FRONT_BUSH].placement.position, sizeof(front_bush.position));
+    memcpy(back_bush.position, order_nodes[ORDER_BACK_BUSH].placement.position, sizeof(back_bush.position));
+    memcpy(halo.position, order_nodes[ORDER_HALO].placement.position, sizeof(halo.position));
+
+    const graph_item_t items[] =
+    {
+        { .sprite = &halo, .layer = -1, .blends = true },
+        { .mesh = &car, .light = &sun, .submeshes = 1u << 1 },
+        { .mesh = &fir, .light = &sun },
+        { .mesh = &floor, .light = &sun },
+        { .mesh = &crate, .light = &sun, .blends = true },
+        { .sprite = &front_bush, .blends = true },
+        { .mesh = &car, .light = &sun, .submeshes = 1u << 0, .blends = true },
+        { .sprite = &back_bush, .blends = true },
+        { .mesh = &marker, .light = &sun, .layer = 1 },
+    };
+    sr_3d_triangle_list_t* list = graph_begin_by_hand(backbuffer, band_count, sr_pack_pixel(40, 60, 110));
+    graph_draw_items(backbuffer, list, &camera, NULL, items, sizeof(items) / sizeof(items[0]), run);
     if (list != NULL) { sr_3d_draw_triangle_list(list, backbuffer, .run = run); }
 }
