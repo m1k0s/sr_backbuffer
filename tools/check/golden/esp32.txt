@@ -54,6 +54,11 @@ frame 3d_sprites_picking 68f566a66b5bb793
 frame 3d_assets 3e2c3166b8345767
 frame 3d_assets_pack 3e2c3166b8345767
 frame text_pack 49f3b273735b92e9
+frame scene_graph f00756fbe9b72378
+frame scene_graph_by_hand f00756fbe9b72378
+frame scene_graph_bands1 f00756fbe9b72378
+frame scene_graph_bands3 f00756fbe9b72378
+frame scene_graph_bands8 f00756fbe9b72378
 scissors shapes f8a769a80517b3fe
 scissors bitmap ee849e1f10a143a4
 scissors pixmap 932f11225f3f6a14
@@ -110,6 +115,11 @@ scissors 3d_sprites_picking 72b0d4b31a3e2441
 scissors 3d_assets f492b299c4850426
 scissors 3d_assets_pack f492b299c4850426
 scissors text_pack 181bfa23b420fb99
+scissors scene_graph c4b199b9202a5ebc
+scissors scene_graph_by_hand c4b199b9202a5ebc
+scissors scene_graph_bands1 c4b199b9202a5ebc
+scissors scene_graph_bands3 c4b199b9202a5ebc
+scissors scene_graph_bands8 c4b199b9202a5ebc
 banded32 shapes f33dceee5c6e7041
 banded32 bitmap 8c7e9b41da0d4728
 banded32 pixmap 3a1943948e4130d6
@@ -153,6 +163,8 @@ banded32 3d_sprites_picking 95261f57d7659203
 banded32 3d_assets 515da7347f3d2e94
 banded32 3d_assets_pack 515da7347f3d2e94
 banded32 text_pack 4c507bb1d883f9fb
+banded32 scene_graph b9ceec6d11b988de
+banded32 scene_graph_by_hand b9ceec6d11b988de
 banded7 shapes 2ef97a98bd36ac1f
 banded7 bitmap 731bff32b562984c
 banded7 pixmap 4bd69bd1d79dbe37
@@ -196,6 +208,8 @@ banded7 3d_sprites_picking 4407c671542958e5
 banded7 3d_assets a85c5c4d5ae939ab
 banded7 3d_assets_pack a85c5c4d5ae939ab
 banded7 text_pack d9813dd13c9d855b
+banded7 scene_graph 0e3f8e41f8b8a4b4
+banded7 scene_graph_by_hand 0e3f8e41f8b8a4b4
 resized shapes 655d02ddec7d9f24
 resized bitmap 6dfc94e36d3fb33d
 resized pixmap 6dfc94e36d3fb33d
@@ -252,6 +266,11 @@ resized 3d_sprites_picking 988aba11ba5c9d0b
 resized 3d_assets f12433d4873a3219
 resized 3d_assets_pack f12433d4873a3219
 resized text_pack e7583cd05e78ee3d
+resized scene_graph dd545a0603fba7ac
+resized scene_graph_by_hand dd545a0603fba7ac
+resized scene_graph_bands1 dd545a0603fba7ac
+resized scene_graph_bands3 dd545a0603fba7ac
+resized scene_graph_bands8 dd545a0603fba7ac
 resized_banded32 shapes f0718366718562c6
 resized_banded32 bitmap 6435b947ae8d257d
 resized_banded32 pixmap 6435b947ae8d257d
@@ -295,4 +314,6 @@ resized_banded32 3d_sprites_picking 4af9312227e8d19d
 resized_banded32 3d_assets e33b32d538727461
 resized_banded32 3d_assets_pack e33b32d538727461
 resized_banded32 text_pack aa8473e1f08e81c2
+resized_banded32 scene_graph 74dff52abaaad89d
+resized_banded32 scene_graph_by_hand 74dff52abaaad89d
 nuklear demo a9d68b4eecf98d96

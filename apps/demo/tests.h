@@ -175,6 +175,12 @@ void test_3d_sprites_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
 void test_3d_blending(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d_blending_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_blending_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
+// A world of sr_3d_scene.h's (tests_scene_graph.c): a turning box and stars on a floor in fog, and
+// two characters with swords on their arms' bones, one faded, seen from a boom that swings with
+// the angle. test_scene_graph_by_hand draws the same pixels with sr_3d's own calls: directly, or
+// with a band_count, through a triangle list of that many on run's threads, once a frame.
+void test_scene_graph(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 // What test_motion shows: a ball, where it is, and the motion sensors' readings
 // (platform_motion_t's, along the backbuffer's axes).
 typedef struct

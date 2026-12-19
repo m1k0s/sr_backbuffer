@@ -1013,6 +1013,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_blending(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // alpha, additive and faded sprites and meshes, some in fog
     test_3d_skinning(backbuffer, sina, cosa, ox, oy); // a hand-built skinned mesh
     // test_3d_assets(backbuffer, sina, cosa, ox, oy, true); // meshes and sprites from an asset pack
+    // test_scene_graph(backbuffer, sina, cosa, ox, oy); // a world of sr_3d_scene.h's: prefabs, a camera on a boom, swords on bones
 #endif
 #endif
 

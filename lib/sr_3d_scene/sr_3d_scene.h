@@ -35,7 +35,10 @@ extern "C" {
  *  - **Places**: each node is placed in its parent's space, or on a bone of its parent's skin, to
  *    follow a hand. sr_3d_world_node_transform() gives where that puts it in the world.
  *
- *  It is being built in steps. Nothing plays a world's animations or draws it yet.
+ *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
+ *    of its cameras sees them, lit, fogged and faded.
+ *
+ *  It is being built in steps. Nothing plays a world's animations yet, or sorts what it draws.
  *
  *  It needs sr_backbuffer.h and sr_3d.h. Define SR_3D_SCENE_IMPLEMENTATION before including it in
  *  exactly one file. A world's life:
@@ -48,7 +51,13 @@ extern "C" {
  *  const sr_3d_world_node_handle_t goblin = sr_3d_world_instantiate(world, &goblin_prefab, spawn);
  *  const sr_3d_world_node_handle_t hand = sr_3d_world_instance_node(world, goblin, hand_slot);
  *  const sr_3d_world_node_handle_t sword = sr_3d_world_instantiate(world, &sword_prefab, hand);
+ *
+ *  // Each frame.
  *  sr_3d_world_node(world, goblin)->placement.position[0] += step;
+ *  sr_3d_world_draw(world, display->backbuffer, z_buffer);
+ *  sr_display_wait(display);
+ *  draw_hud(display->backbuffer);
+ *  sr_display_present(display);
  *
  *  // It drops the sword, then goes.
  *  sr_3d_world_node_reparent(world, sword, world->root, SR_3D_NODE_NO_BONE);
@@ -143,8 +152,8 @@ typedef struct
 #define SR_3D_NODE_LIGHT_SPOT 3
 
 /**
- *  A light that a node holds and places. sr_3d lights with one directional light, so the other
- *  types are held but light nothing.
+ *  A light that a node holds and places. A world is lit with one directional light
+ *  (sr_3d_world_draw()), so any others and the other types are held but light nothing.
  */
 typedef struct
 {
@@ -264,6 +273,7 @@ typedef struct
     bool pickable;                          ///< False leaves it and its subtree out of picks.
     uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
+    uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, its alpha with its ancestors' multiplied in. 0 for a hidden one, and between draws.
     const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
     sr_3d_world_node_handle_t first_child;  ///< To read: its first child, or SR_3D_WORLD_NODE_NONE.
@@ -460,6 +470,59 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
  *  @param transform    its transform from its own space to world space, set.
  */
 void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform);
+
+/**
+ *  sr_3d_world_draw()'s last argument and the optional ones after it, given by name. Those left out
+ *  are zero, which means their defaults.
+ */
+typedef struct
+{
+    sr_3d_z_buffer_t* z_buffer;     ///< The z-buffer, the backbuffer's size, or NULL for none: sr_3d_world_draw()'s last positional argument.
+    const sr_3d_camera_t* camera;   ///< A camera of the caller's own to draw through, which draws nodes of every scope but 0. NULL, the default, for the world's camera node.
+    sr_run_parallel_t run;          ///< The threads to prepare and draw on: 0 for its display's (sr_display_t::run), or sr_run_serial for the calling thread alone.
+} sr_3d_world_draw_args_t;
+
+/**
+ *  Draws a world: works out where its nodes are, clears as sr_3d_world_t::clear says, then draws
+ *  its meshes and sprites as sr_3d_draw_mesh() and sr_3d_draw_sprites() do, in its fog.
+ *  - **What is drawn**: nodes that are visible, with every ancestor visible, whose scope shares a
+ *    bit with the camera's. A node fades out by its alpha with its ancestors' multiplied in. At 0 it
+ *    isn't drawn. A hidden camera can still be drawn through.
+ *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
+ *    ancestors', doesn't change what it sees but for where it puts the camera.
+ *  - **The light**: the first visible directional light whose scope shares a bit with the camera's,
+ *    first as the order below has it. It lights the nodes whose scope shares a bit with its own.
+ *    Other nodes, or all of them without such a light, have their materials' ambient colours alone.
+ *  - **The order**: an instance's nodes are drawn in its prefab's order. Instances and added nodes
+ *    are drawn in no particular order among themselves, as they take the places of removed ones.
+ *    Nothing is sorted yet by layer or distance, so a blended mesh or sprite can be drawn before
+ *    what is behind it.
+ *  - **The clear**: SR_3D_SCENE_CLEAR_NONE and SR_3D_SCENE_CLEAR_COLOR. SR_3D_SCENE_CLEAR_Z_BUFFER
+ *    and a background image aren't drawn yet, and are asserted.
+ *  - **When**: into a display's backbuffer it is deferred as sr_3d_draw_mesh() is, so it can be
+ *    called before sr_display_wait(). Nodes can be changed and removed as soon as it returns. The
+ *    meshes, sprites, materials, textures and fog must stay as they are until the frame is presented.
+ *
+ *  It sets sr_3d_world_node_t::world, sr_3d_world_t::drawn_camera and sr_3d_world_t::drawn_light.
+ *  What the world doesn't hold can be drawn after it with those and sr_3d_world_t::fog. The world
+ *  itself allocates nothing.
+ *  @param world        the world. Its camera is a camera node, unless args has a camera.
+ *  @param backbuffer   the target: a pixmap, or a display's backbuffer.
+ *  @param args         the z-buffer and the optional arguments (sr_3d_world_draw_args_t).
+ */
+void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffer, sr_3d_world_draw_args_t args);
+
+/**
+ *  Draws a world: sr_3d_world_draw_with_args() with the z-buffer last, then any optional arguments
+ *  by name (sr_3d_world_draw_args_t). In C++, which needs C++20, they go in the order they are
+ *  declared.
+ *  @code
+ *  sr_3d_world_draw(world, backbuffer, z_buffer);
+ *  sr_3d_world_draw(world, backbuffer, z_buffer, .camera = &map_camera);
+ *  @endcode
+ */
+#define sr_3d_world_draw(world, backbuffer, ...) \
+    sr_3d_world_draw_with_args(world, backbuffer, SR_ARGS(sr_3d_world_draw_args_t){ .z_buffer = __VA_ARGS__ })
 
 #ifdef  __cplusplus
 }
@@ -899,20 +962,153 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
     }
 }
 
-// Sets every node's world transform, parents first, but for hidden subtrees, which it skips.
-// It is inline as only the checks call it until worlds are drawn, and an unused static function
-// is a warning.
-static inline void sr_3d_world_place_nodes(sr_3d_world_t* world)
+// Sets every node's world transform and drawn_alpha, parents first, but for hidden subtrees, which
+// it skips.
+static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 {
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
     {
         sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
         if (node->visible)
         {
-            const sr_3d_transform_t* parent = n != world->root ? &sr_3d_world_live_node(world, node->parent)->world : NULL;
-            sr_3d_world_place(world, node, parent, &node->world);
+            const sr_3d_world_node_t* parent = n != world->root ? sr_3d_world_live_node(world, node->parent) : NULL;
+            sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
+            node->drawn_alpha = parent != NULL ? (uint8_t)(((uint32_t)node->alpha * parent->drawn_alpha + 127) / 255) : node->alpha;
         }
         n = sr_3d_world_node_next(world, world->root, n, !node->visible);
+    }
+}
+
+// Chooses the light to draw a scope with: of the visible directional lights whose scope meets it,
+// the one with the lowest index, so that the choice doesn't change as nodes are reparented. Or NULL.
+static const sr_3d_world_node_t* sr_3d_world_choose_light(const sr_3d_world_t* world, uint32_t scope)
+{
+    const sr_3d_world_node_t* chosen = NULL;
+    uint32_t chosen_index = 0;
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
+        const uint32_t index = n & 0xffff;
+        if (node->visible && node->kind == SR_3D_NODE_KIND_LIGHT && (chosen == NULL || index < chosen_index))
+        {
+            const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
+            if (light->type == SR_3D_NODE_LIGHT_DIRECTIONAL && (light->scope & scope) != 0)
+            {
+                chosen = node;
+                chosen_index = index;
+            }
+        }
+        n = sr_3d_world_node_next(world, world->root, n, !node->visible);
+    }
+    return chosen;
+}
+
+// Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer. Returns
+// its scope.
+static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_backbuffer_t* backbuffer, sr_3d_camera_t* camera)
+{
+    const sr_3d_world_node_t* node = sr_3d_world_live_node(world, world->camera);
+    assert(node->kind == SR_3D_NODE_KIND_CAMERA);
+    const sr_3d_node_camera_t* held = (const sr_3d_node_camera_t*)node->object;
+    const int32_t width = backbuffer->width;
+    const int32_t height = backbuffer->height;
+
+    // Its axes without their scale, or the shear of a scale above a rotation: what looks the same
+    // way from the same place.
+    sr_3d_transform_t placed;
+    sr_3d_world_node_transform(world, world->camera, &placed);
+    sr_fixed_t target[3], up[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        target[i] = placed.t[i] - placed.m[i][2];
+        up[i] = placed.m[i][1];
+    }
+    sr_3d_transform_look_at(&camera->transform, placed.t, target, up);
+    if (held->type == SR_3D_PROJECTION_ORTHOGRAPHIC)
+    {
+        sr_3d_orthographic_init(&camera->projection, (sr_fixed_t)((int64_t)held->fovy * width / height), held->fovy, held->near, held->far);
+    }
+    else
+    {
+        sr_3d_perspective_init(&camera->projection, held->fovy, SR_FIXED_DIV(width, height), held->near, held->far);
+    }
+    camera->half_width = SR_INT32_TO_FIXED(width) / 2;
+    camera->half_height = SR_INT32_TO_FIXED(height) / 2;
+    return held->scope;
+}
+
+// How many sprites are handed to sr_3d_draw_sprites() at a time, which copies them.
+#define SR_3D_WORLD_STAGED_SPRITES 8
+
+void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffer, sr_3d_world_draw_args_t args)
+{
+    assert(world != NULL && backbuffer != NULL);
+    assert(args.camera != NULL || world->camera != SR_3D_WORLD_NODE_NONE);
+    assert(world->clear == SR_3D_SCENE_CLEAR_NONE || (world->clear == SR_3D_SCENE_CLEAR_COLOR && world->background_image == NULL));
+
+    uint32_t scope = SR_3D_NODE_SCOPE_ALL;
+    if (args.camera != NULL) { world->drawn_camera = *args.camera; }
+    else { scope = sr_3d_world_node_camera(world, backbuffer, &world->drawn_camera); }
+
+    sr_3d_world_place_nodes(world);
+
+    // A black light leaves the materials' ambient.
+    sr_3d_light_t unlit;
+    memset(&unlit, 0, sizeof(unlit));
+    sr_3d_transform_identity(&unlit.transform);
+    world->drawn_light = unlit;
+    uint32_t light_scope = 0;
+    const sr_3d_world_node_t* light = sr_3d_world_choose_light(world, scope);
+    if (light != NULL)
+    {
+        const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)light->object;
+        world->drawn_light.transform = light->world;
+        world->drawn_light.color = held->color;
+        light_scope = held->scope;
+    }
+
+    if (world->clear == SR_3D_SCENE_CLEAR_COLOR)
+    {
+        sr_3d_clear(backbuffer, args.z_buffer, sr_pack_pixel(world->background_color[0], world->background_color[1], world->background_color[2]));
+    }
+
+    // By index. Each drawn_alpha goes back to 0 as it is read, so that what the next draw's
+    // placing skips is skipped here too.
+    sr_3d_sprite_instance_t sprites[SR_3D_WORLD_STAGED_SPRITES];
+    uint32_t sprites_count = 0;
+    const uint32_t nodes_count = world->nodes.chunks_count * SR_3D_WORLD_CHUNK_NODES;
+    for (uint32_t i = 0; i < nodes_count; ++i)
+    {
+        sr_3d_world_node_t* node = sr_3d_world_at(world, i);
+        const uint32_t alpha = node->drawn_alpha;
+        node->drawn_alpha = 0;
+        if (alpha == 0 || (node->scope & scope) == 0) { continue; }
+        const bool is_mesh = node->kind == SR_3D_NODE_KIND_MESH;
+        if (sprites_count == SR_3D_WORLD_STAGED_SPRITES || (is_mesh && sprites_count != 0))
+        {
+            sr_3d_draw_sprites(backbuffer, args.z_buffer, &world->drawn_camera, sprites, sprites_count, .run = args.run, .fog = world->fog);
+            sprites_count = 0;
+        }
+        if (is_mesh)
+        {
+            const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+            sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, (node->scope & light_scope) != 0 ? &world->drawn_light : &unlit,
+                mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
+                .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255);
+        }
+        else if (node->kind == SR_3D_NODE_KIND_SPRITE)
+        {
+            sr_3d_sprite_instance_t* sprite = &sprites[sprites_count++];
+            memset(sprite, 0, sizeof(*sprite));
+            sprite->sprite = (const sr_3d_sprite_t*)node->object;
+            memcpy(sprite->position, node->world.t, sizeof(sprite->position));
+            sprite->frame = node->frame;
+            sprite->fade = (uint8_t)(255 - alpha);
+        }
+    }
+    if (sprites_count != 0)
+    {
+        sr_3d_draw_sprites(backbuffer, args.z_buffer, &world->drawn_camera, sprites, sprites_count, .run = args.run, .fog = world->fog);
     }
 }
 

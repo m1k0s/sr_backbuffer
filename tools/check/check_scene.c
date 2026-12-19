@@ -1,5 +1,5 @@
-// Part of the check driver (check.c): sr_3d_scene.h's storage of nodes, its tree and its nodes'
-// world transforms, against plain models.
+// Part of the check driver (check.c): sr_3d_scene.h's storage of nodes, its tree, its nodes'
+// world transforms, and the camera and light a world is drawn with, against plain models.
 //
 // Runs of nodes are internal to the library, so this file builds an implementation of its own to
 // reach its static functions. Its public functions take other names here, as the driver links
@@ -15,6 +15,7 @@
 #define sr_3d_world_node_find check_scene_world_node_find
 #define sr_3d_world_node_next check_scene_world_node_next
 #define sr_3d_world_node_transform check_scene_world_node_transform
+#define sr_3d_world_draw_with_args check_scene_world_draw_with_args
 #define sr_3d_prefab_node_find check_scene_prefab_node_find
 #define SR_3D_SCENE_IMPLEMENTATION
 #include "sr_3d_scene.h"
@@ -577,6 +578,78 @@ static void check_transforms(void)
     sr_3d_world_destroy(world);
 }
 
+static void expect_near(const sr_fixed_t* values, const float* right, uint32_t count, const char* what)
+{
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const sr_fixed_t off = values[i] - SR_FLOAT_TO_FIXED(right[i]);
+        expect(off >= -8 && off <= 8, what);
+    }
+}
+
+// The camera and light a world is drawn with, with nothing in it to draw: the pixels are for
+// test_scene_graph (apps/demo/tests_scene_graph.c).
+static void check_draw(void)
+{
+    static const float ones[3] = { 1, 1, 1 };
+    static const sr_3d_node_camera_t orthographic = { .fovy = 10 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = 2, .type = SR_3D_PROJECTION_ORTHOGRAPHIC };
+    static const sr_3d_node_light_t lights[3] =
+    {
+        { .color = { SR_FIXED_1, 0, 0 }, .scope = 1, .type = SR_3D_NODE_LIGHT_DIRECTIONAL },
+        { .color = { 0, SR_FIXED_1, 0 }, .scope = 2, .type = SR_3D_NODE_LIGHT_OMNI },
+        { .color = { 0, 0, SR_FIXED_1 }, .scope = 3, .type = SR_3D_NODE_LIGHT_DIRECTIONAL },
+    };
+    countdown = INT32_MAX;
+    sr_backbuffer_t* pixmap = sr_pixmap_create(32, 16, NULL, scene_allocator, scene_allocator);
+    sr_clear(pixmap, SR_PIXEL_BLACK);
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t outer = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root);
+    const sr_3d_world_node_handle_t camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &orthographic, outer);
+    world->camera = camera;
+
+    // With no clear and no light: black, and the pixels left. The camera is turned within a scale
+    // that isn't uniform and mirrors x, so it looks along a sheared axis, but its own are at right
+    // angles, unit length and right-handed, x being y cross z.
+    place(world, outer, (const float[3]) { 3, 0, 0 }, 90, (const float[3]) { -2, 1, 4 });
+    place(world, camera, (const float[3]) { 1, 1, 1 }, 0, (const float[3]) { 1, 1, 3 });
+    sr_3d_world_draw(world, pixmap, NULL);
+    const sr_3d_camera_t* drawn = &world->drawn_camera;
+    expect_near(&drawn->transform.m[0][0], (const float[9]) { 0, -1, 0, 1, 0, 0, 0, 0, 1 }, 9, "a camera's axes under a mirroring scale");
+    expect_near(drawn->transform.t, (const float[3]) { 2, -2, 4 }, 3, "where a camera is");
+    expect(drawn->projection.type == SR_3D_PROJECTION_ORTHOGRAPHIC && drawn->projection.x_scale == 10 * SR_FIXED_1 && drawn->projection.y_scale == 5 * SR_FIXED_1
+        && drawn->half_width == 16 * SR_FIXED_1 && drawn->half_height == 8 * SR_FIXED_1, "an orthographic camera's projection");
+    expect(world->drawn_light.color.r == 0 && world->drawn_light.color.g == 0 && world->drawn_light.color.b == 0, "a light with none in the world");
+    const sr_pixel_t* pixels = (const sr_pixel_t*)pixmap->buffer;
+    expect(pixels[0] == SR_PIXEL_BLACK, "a clear not asked for");
+
+    // Lights in the order of their indices: one of another scope, one that isn't directional and
+    // the one. Hidden, there is none, though the camera is hidden too and still drawn through.
+    sr_3d_world_node_handle_t added[3];
+    for (uint32_t i = 0; i < 3; ++i) { added[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &lights[i], outer); }
+    world->clear = SR_3D_SCENE_CLEAR_COLOR;
+    world->background_color[0] = 255;
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect(world->drawn_light.color.r == 0 && world->drawn_light.color.b == SR_FIXED_1, "the light of the camera's scope");
+    expect(memcmp(&world->drawn_light.transform, &sr_3d_world_node(world, added[2])->world, sizeof(sr_3d_transform_t)) == 0, "where the light is");
+    expect(pixels[0] == SR_PIXEL_RED && pixels[31] == SR_PIXEL_RED, "the colour cleared to");
+    sr_3d_world_node(world, outer)->visible = false;
+    sr_3d_world_node(world, camera)->placement.position[2] = 2 * SR_FIXED_1;
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect(world->drawn_light.color.b == 0, "a hidden light lights");
+    expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 8 }, 3, "where a hidden camera is");
+
+    // A camera of the caller's own draws every scope, so the first light is the first directional.
+    sr_3d_world_node(world, outer)->visible = true;
+    sr_3d_camera_t own = world->drawn_camera;
+    place(world, outer, (const float[3]) { 0, 0, 0 }, 0, ones);
+    own.transform.t[0] = 77;
+    sr_3d_world_draw(world, pixmap, NULL, .camera = &own);
+    expect(world->drawn_camera.transform.t[0] == 77 && world->drawn_light.color.r == SR_FIXED_1, "the caller's camera");
+    sr_3d_world_destroy(world);
+    sr_backbuffer_destroy(pixmap);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
 // The tree as the list of its walk, each node with its depth: a subtree is a run of it.
 typedef struct { sr_3d_world_node_handle_t handle; uint32_t depth; } walked_t;
 static walked_t tree[512];
@@ -734,6 +807,7 @@ bool check_scene(void)
     check_tree();
     check_tree_failures();
     check_transforms();
+    check_draw();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_random_tree(seed); }
     return !failed;
 }
