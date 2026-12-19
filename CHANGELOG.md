@@ -42,6 +42,12 @@ to the pixels drawn is listed under Changed.
   and then what blends from back to front, whatever order the nodes were made in. A mesh whose
   materials differ in layer or kind is drawn in parts, so that a tree behind a car is seen through
   its windows. The demo's `test_scene_order` shows it.
+- Picking in a scene graph's world: `sr_3d_world_pick()` gives the nearest mesh or sprite node at a
+  point of the last draw's viewport, among those that are visible and pickable and whose scope
+  meets the one given.
+- A scene graph's background image, stretched to the backbuffer, and `SR_3D_SCENE_CLEAR_Z_BUFFER`,
+  which draws a world over what is drawn already, such as a weapon or a 3D HUD over another world.
+  The demo's `test_scene_over` shows both.
 - Layers on materials and sprites, `sr_3d_material_t::layer` and `sr_3d_sprite_t::layer`: -63 to
   63, lower ones drawn first, 0 by default, for code that orders what it draws, as M3G's
   Appearance has. sr_3d's own draw calls don't read them. Asset packs keep them: a pack from

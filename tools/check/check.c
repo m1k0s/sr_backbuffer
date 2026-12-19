@@ -212,6 +212,8 @@ static void draw_scene_order_by_hand(const frame_t* f) { test_scene_order_by_han
 static void draw_scene_order_bands1(const frame_t* f) { test_scene_order_by_hand(f->bb, f->s, f->ox, f->oy, 1, &sr_run_serial); }
 static void draw_scene_order_bands3(const frame_t* f) { test_scene_order_by_hand(f->bb, f->s, f->ox, f->oy, 3, &platform_run_parallel); }
 static void draw_scene_order_bands8(const frame_t* f) { test_scene_order_by_hand(f->bb, f->s, f->ox, f->oy, 8, &platform_run_parallel); }
+static void draw_scene_over(const frame_t* f) { test_scene_over(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_scene_over_by_hand(const frame_t* f) { test_scene_over_by_hand(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_assets(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, false); }
 static void draw_3d_assets_pack(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, true); }
 
@@ -295,6 +297,9 @@ static const scene_t scene_list[] =
     { "scene_order_bands1", draw_scene_order_bands1, true, "scene_order" },
     { "scene_order_bands3", draw_scene_order_bands3, true, "scene_order" },
     { "scene_order_bands8", draw_scene_order_bands8, true, "scene_order" },
+    // And one over an image, with another over it.
+    { "scene_over", draw_scene_over, false, NULL },
+    { "scene_over_by_hand", draw_scene_over_by_hand, false, "scene_over" },
 };
 enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 

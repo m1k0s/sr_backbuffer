@@ -1,6 +1,6 @@
 // Part of the check driver (check.c): sr_3d_scene.h's storage of nodes, its tree, its nodes'
-// world transforms, the camera and light a world is drawn with and the order it is drawn in,
-// against plain models.
+// world transforms, the camera and light a world is drawn with, the order it is drawn in and
+// its picking, against plain models and what is drawn.
 //
 // Runs of nodes are internal to the library, so this file builds an implementation of its own to
 // reach its static functions. Its public functions take other names here, as the driver links
@@ -17,6 +17,7 @@
 #define sr_3d_world_node_next check_scene_world_node_next
 #define sr_3d_world_node_transform check_scene_world_node_transform
 #define sr_3d_world_draw_with_args check_scene_world_draw_with_args
+#define sr_3d_world_pick check_scene_world_pick
 #define sr_3d_prefab_node_find check_scene_prefab_node_find
 #define SR_3D_SCENE_IMPLEMENTATION
 #include "sr_3d_scene.h"
@@ -1055,6 +1056,195 @@ static void check_order(uint32_t seed)
     expect(live_blocks == 0, "a destroyed world left memory allocated");
 }
 
+// Picks, at every pixel, against what is drawn there. Each mesh and sprite has a colour of its own,
+// unlit, so that a pixel says which is there. What a scope's picks should hit is what is drawn once
+// the scopes of all that it shouldn't reach are 0.
+#define PICK_OBJECTS 40
+static sr_pixel_t pick_color(uint32_t object)
+{
+    static const uint8_t levels[4] = { 0, 85, 170, 255 };
+    const uint32_t i = object + 1;  // 0 is the background's, black.
+    return sr_pack_pixel(levels[i & 3], levels[(i >> 2) & 3], levels[(i >> 4) & 3]);
+}
+
+// The object whose colour is nearest a pixel's, as lighting can round one, or -1 for the background.
+static int32_t pick_object(sr_pixel_t pixel)
+{
+    int32_t nearest = -1;
+    int32_t least = INT32_MAX;
+    uint8_t r, g, b;
+    sr_unpack_pixel(pixel, &r, &g, &b);
+    for (int32_t i = -1; i < PICK_OBJECTS; ++i)
+    {
+        uint8_t of_r, of_g, of_b;
+        sr_unpack_pixel(i < 0 ? SR_PIXEL_BLACK : pick_color((uint32_t)i), &of_r, &of_g, &of_b);
+        const int32_t off = (r - of_r) * (r - of_r) + (g - of_g) * (g - of_g) + (b - of_b) * (b - of_b);
+        if (off < least)
+        {
+            least = off;
+            nearest = i;
+        }
+    }
+    return nearest;
+}
+
+static void check_picking(uint32_t seed)
+{
+    enum { WIDTH = 64, HEIGHT = 48, STEPS = 40 };
+    static const sr_3d_node_camera_t lens = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
+    static const sr_3d_material_t unlit = { .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT };
+    static sr_3d_mesh_t meshes[PICK_OBJECTS];
+    static sr_3d_sprite_t sprites[PICK_OBJECTS];
+    static int32_t picked[HEIGHT][WIDTH];
+    static int32_t drawn[HEIGHT][WIDTH];
+    sr_3d_submesh_t strips = cube_mesh()->submeshes[0];
+    strips.material = &unlit;
+
+    random_state = seed;
+    countdown = INT32_MAX;
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator);
+    sr_backbuffer_t* bitmap = sr_bitmap_create(8, 8, order_bits, scene_allocator, scene_allocator);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, scene_allocator);
+    const sr_sprite_sheet_t sheet = { .image = bitmap };
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    world->clear = SR_3D_SCENE_CLEAR_COLOR;
+    world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &lens, world->root);
+    sr_3d_world_node(world, world->camera)->placement.position[2] = 9 * SR_FIXED_1;
+    expect(sr_3d_world_pick(world, SR_3D_NODE_SCOPE_ALL, 0, 0, NULL) == SR_3D_WORLD_NODE_NONE, "a pick in a world never drawn");
+
+    // Every fifth holds nothing, and a third of them all are under another.
+    sr_3d_world_node_handle_t nodes[PICK_OBJECTS];
+    for (uint32_t i = 0; i < PICK_OBJECTS; ++i)
+    {
+        meshes[i] = *cube_mesh();
+        meshes[i].submeshes = &strips;
+        meshes[i].submeshes_count = 1;
+        meshes[i].vertex_colors = NULL;
+        sr_unpack_pixel(pick_color(i), &meshes[i].color[0], &meshes[i].color[1], &meshes[i].color[2]);
+        sprites[i] = (sr_3d_sprite_t) { .sheet = &sheet, .size = { 2 * SR_FIXED_1, 2 * SR_FIXED_1 }, .color = pick_color(i) };
+        const sr_3d_world_node_handle_t parent = i != 0 && random_below(3) == 0 ? nodes[random_below(i)] : world->root;
+        nodes[i] = i % 5 == 4 ? sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, parent)
+            : i % 2 == 0 ? sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &sprites[i], parent)
+            : sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &meshes[i], parent);
+    }
+
+    uint32_t hits = 0;
+    uint32_t wrong = 0;
+    for (uint32_t step = 0; step < STEPS && !failed; ++step)
+    {
+        uint32_t scopes[PICK_OBJECTS];
+        for (uint32_t i = 0; i < PICK_OBJECTS; ++i)
+        {
+            place_at_random(world, nodes[i]);
+            sr_3d_world_node_t* node = sr_3d_world_node(world, nodes[i]);
+            node->visible = random_below(8) != 0;
+            node->pickable = random_below(8) != 0;
+            node->alpha = random_below(8) != 0 ? 255 : 0;
+            node->scope = random_below(4);
+            scopes[i] = node->scope;
+        }
+        sr_3d_world_draw(world, pixmap, z_buffer);
+        const uint32_t scope = 1 + random_below(3);
+        for (int32_t y = 0; y < HEIGHT; ++y)
+        {
+            for (int32_t x = 0; x < WIDTH; ++x)
+            {
+                sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+                const sr_3d_world_node_handle_t node = sr_3d_world_pick(world, scope, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), &hit);
+                picked[y][x] = -1;
+                for (int32_t i = 0; i < PICK_OBJECTS; ++i)
+                {
+                    if (nodes[i] == node) { picked[y][x] = i; }
+                }
+                expect((node == SR_3D_WORLD_NODE_NONE) == (picked[y][x] < 0) && (node != SR_3D_WORLD_NODE_NONE) == (hit.t != SR_FIXED_MAX), "a pick's node and hit that differ");
+                // Nothing is nearer than the hit, and no hit is needed.
+                if ((x + y) % 16 == 0)
+                {
+                    expect(sr_3d_world_pick(world, scope, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), NULL) == node, "a pick with no hit that differs");
+                    expect(node == SR_3D_WORLD_NODE_NONE || sr_3d_world_pick(world, scope, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), &hit) == SR_3D_WORLD_NODE_NONE, "a pick past the farthest wanted");
+                }
+            }
+        }
+
+        for (uint32_t i = 0; i < PICK_OBJECTS; ++i)
+        {
+            bool reached = (scopes[i] & scope) != 0;
+            for (sr_3d_world_node_handle_t n = nodes[i]; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node(world, n)->parent) { reached = reached && sr_3d_world_node(world, n)->pickable; }
+            sr_3d_world_node(world, nodes[i])->scope = reached ? lens.scope : 0;
+        }
+        sr_3d_world_draw(world, pixmap, z_buffer);
+        for (int32_t y = 0; y < HEIGHT; ++y)
+        {
+            for (int32_t x = 0; x < WIDTH; ++x) { drawn[y][x] = pick_object(((const sr_pixel_t*)sr_backbuffer_row(pixmap, y))[x]); }
+        }
+        // At an edge a pick can be out by under a pixel (sr_3d_pick_mesh()): what is next to it.
+        for (int32_t y = 0; y < HEIGHT; ++y)
+        {
+            for (int32_t x = 0; x < WIDTH; ++x)
+            {
+                bool right = false;
+                for (int32_t by = y > 0 ? y - 1 : 0; by <= y + 1 && by < HEIGHT; ++by)
+                {
+                    for (int32_t bx = x > 0 ? x - 1 : 0; bx <= x + 1 && bx < WIDTH; ++bx) { right = right || drawn[by][bx] == picked[y][x]; }
+                }
+                hits += picked[y][x] >= 0;
+                wrong += !right;
+            }
+        }
+    }
+    if (wrong > 0) { fprintf(stderr, "sr_3d_world_pick, seed %u: %u wrong, %u hits\n", (unsigned)seed, (unsigned)wrong, (unsigned)hits); }
+    expect(wrong == 0 && hits > STEPS * WIDTH * HEIGHT / 10, "picks other than what is drawn");
+    sr_3d_world_destroy(world);
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(bitmap);
+    sr_backbuffer_destroy(pixmap);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
+// What a pick makes of nodes changed since the draw: one box over the middle of the viewport.
+static void check_picking_changes(void)
+{
+    enum { WIDTH = 32, HEIGHT = 32 };
+    static const sr_3d_node_camera_t lens = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
+    const sr_fixed_t middle = SR_INT32_TO_FIXED(WIDTH / 2);
+    countdown = INT32_MAX;
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator);
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &lens, world->root);
+    sr_3d_world_node(world, world->camera)->placement.position[2] = 9 * SR_FIXED_1;
+    sr_3d_world_draw(world, pixmap, NULL);
+
+    const sr_3d_world_node_handle_t group = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root);
+    const sr_3d_world_node_handle_t box = sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, cube_mesh(), group);
+#define PICK_MIDDLE(scope_) sr_3d_world_pick(world, scope_, middle, middle, NULL)
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked before it was drawn");
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect(PICK_MIDDLE(1) == box && PICK_MIDDLE(0) == SR_3D_WORLD_NODE_NONE, "a box picked by scope");
+    sr_3d_world_node(world, group)->placement.position[0] = 50 * SR_FIXED_1;
+    expect(PICK_MIDDLE(1) == box, "a node picked other than where it was drawn");
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked where it isn't drawn");
+
+    sr_3d_world_node(world, group)->placement.position[0] = 0;
+    sr_3d_world_draw(world, pixmap, NULL);
+    sr_3d_world_node(world, group)->visible = false;
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked once hidden");
+    sr_3d_world_draw(world, pixmap, NULL);
+    sr_3d_world_node(world, group)->visible = true;
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked that was hidden when drawn");
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect(PICK_MIDDLE(1) == box, "a node not picked once drawn again");
+
+    sr_3d_world_node_remove(world, group);
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a removed node picked");
+    sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, cube_mesh(), world->root);
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked for the one drawn in its place");
+#undef PICK_MIDDLE
+    sr_3d_world_destroy(world);
+    sr_backbuffer_destroy(pixmap);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
 bool check_scene(void)
 {
     check_create();
@@ -1066,5 +1256,7 @@ bool check_scene(void)
     check_draw();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_random_tree(seed); }
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_order(seed); }
+    for (uint32_t seed = 1; seed <= 4; ++seed) { check_picking(seed); }
+    check_picking_changes();
     return !failed;
 }

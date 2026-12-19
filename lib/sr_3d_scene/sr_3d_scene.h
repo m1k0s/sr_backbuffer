@@ -37,7 +37,9 @@ extern "C" {
  *
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
  *    of its cameras sees them, lit, fogged and faded. It orders them by layer, with what blends
- *    after what is opaque and from back to front.
+ *    after what is opaque and from back to front. It clears to a colour or an image first, or
+ *    draws over what is drawn.
+ *  - **Picking**: sr_3d_world_pick() finds the node at a point of the last draw.
  *
  *  It is being built in steps. Nothing plays a world's animations yet.
  *
@@ -287,6 +289,7 @@ typedef struct
     sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
     uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
+    bool shown;                             ///< Internal: whether the last draw placed it, with an alpha of its own and its ancestors' over 0, whatever the camera's scope. Out of date under a node that is hidden.
 } sr_3d_world_node_t;
 
 /** Items in blocks that never move, found through a table of pointers to them. Internal. */
@@ -506,11 +509,14 @@ typedef struct
  *    the camera's view to the node's origin, one for the whole node, so large blended meshes that
  *    reach past each other can still come out wrong. What is left equal is drawn in an instance's
  *    prefab's order, but in no particular order among instances and added nodes.
- *  - **The clear**: SR_3D_SCENE_CLEAR_NONE and SR_3D_SCENE_CLEAR_COLOR. SR_3D_SCENE_CLEAR_Z_BUFFER
- *    and a background image aren't drawn yet, and are asserted.
+ *  - **The clear**: SR_3D_SCENE_CLEAR_COLOR starts a frame, with the background image stretched to
+ *    the whole backbuffer as sr_3d_clear() does, whatever its size. SR_3D_SCENE_CLEAR_Z_BUFFER
+ *    draws the world over what is drawn already, whatever its depth. SR_3D_SCENE_CLEAR_NONE draws
+ *    it among what is drawn already, by depth.
  *  - **When**: into a display's backbuffer it is deferred as sr_3d_draw_mesh() is, so it can be
  *    called before sr_display_wait(). Nodes can be changed and removed as soon as it returns. The
- *    meshes, sprites, materials, textures and fog must stay as they are until the frame is presented.
+ *    meshes, sprites, materials, textures, fog and background image must stay as they are until the
+ *    frame is presented.
  *
  *  It sets sr_3d_world_node_t::world, sr_3d_world_t::drawn_camera and sr_3d_world_t::drawn_light.
  *  What the world doesn't hold can be drawn after it with those and sr_3d_world_t::fog. The world
@@ -529,9 +535,48 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *  sr_3d_world_draw(world, backbuffer, z_buffer);
  *  sr_3d_world_draw(world, backbuffer, z_buffer, .camera = &map_camera);
  *  @endcode
+ *  A world over another, such as a weapon or a 3D HUD, each with a camera of its own:
+ *  @code
+ *  hud->clear = SR_3D_SCENE_CLEAR_Z_BUFFER;        // once, or in its scene
+ *  sr_3d_world_draw(world, backbuffer, z_buffer);
+ *  sr_3d_world_draw(hud, backbuffer, z_buffer);    // over all of the first
+ *  sr_display_wait(display);                       // prepares both while the last frame is sent
+ *  @endcode
  */
 #define sr_3d_world_draw(world, backbuffer, ...) \
     sr_3d_world_draw_with_args(world, backbuffer, SR_ARGS(sr_3d_world_draw_args_t){ .z_buffer = __VA_ARGS__ })
+
+/**
+ *  Picks a node: finds the nearest mesh or sprite at a point of the world's last draw, as
+ *  sr_3d_pick_mesh() and sr_3d_pick_sprite() do.
+ *  @code
+ *  sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+ *  const sr_3d_world_node_handle_t picked = sr_3d_world_pick(world, SCOPE_ENEMIES, SR_INT32_TO_FIXED(touch->x), SR_INT32_TO_FIXED(touch->y), &hit);
+ *  if (picked != SR_3D_WORLD_NODE_NONE) { shoot(picked, hit.point); }
+ *  @endcode
+ *  - **What is picked**: nodes that are visible and pickable, with every ancestor so too, whose
+ *    scope shares a bit with the one given. What is behind any others is picked through them. A
+ *    node that the camera's scope left out can be picked too, such as a larger, unseen box around a
+ *    small thing. Give the camera's scope to pick only what it draws.
+ *  - **Where**: as the last draw saw them, through sr_3d_world_t::drawn_camera. Nodes moved since
+ *    are picked where they were. A node added since, or that the draw didn't show as it was hidden or
+ *    its alpha was 0, isn't picked until the next draw. Poses and sprites' frames are read as they
+ *    are now, so pick before changing them for the next frame.
+ *  - **The nearest** is by depth alone: layers and materials that don't test depth don't count.
+ *    What blends is picked as what is opaque is.
+ *
+ *  It works through every node, and allocates nothing.
+ *  @param world    the world. If it has never been drawn nothing is picked.
+ *  @param scope    which nodes to pick. SR_3D_NODE_SCOPE_ALL for those of any scope but 0.
+ *  @param x        the column in the last draw's viewport, in pixels. A whole number is a pixel's
+ *                  centre.
+ *  @param y        the row, in pixels from 0 at the top.
+ *  @param hit      the hit: its t the farthest wanted, SR_FIXED_MAX for any, then if a node was
+ *                  met nearer, all of it set. So one hit can be taken through several worlds drawn
+ *                  with one camera to find the nearest of all. NULL if only the node is wanted.
+ *  @return the node picked, or SR_3D_WORLD_NODE_NONE with the hit as it was.
+ */
+sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
 
 #ifdef  __cplusplus
 }
@@ -972,7 +1017,7 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
     }
 }
 
-// Sets every node's world transform and drawn_alpha, parents first, but for hidden subtrees, which
+// Sets every node's world transform, drawn_alpha and shown, parents first, but for hidden subtrees, which
 // it skips.
 static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 {
@@ -985,6 +1030,7 @@ static void sr_3d_world_place_nodes(sr_3d_world_t* world)
             sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
             node->drawn_alpha = parent != NULL ? (uint8_t)(((uint32_t)node->alpha * parent->drawn_alpha + 127) / 255) : node->alpha;
         }
+        node->shown = node->visible && node->drawn_alpha != 0;
         n = sr_3d_world_node_next(world, world->root, n, !node->visible);
     }
 }
@@ -1236,6 +1282,15 @@ static uint32_t sr_3d_world_order_next(const sr_3d_world_t* world, sr_3d_world_o
     return order->node;
 }
 
+// Sets a sprite to a node's as the last draw placed it, not faded.
+static void sr_3d_world_place_sprite(sr_3d_sprite_instance_t* sprite, const sr_3d_world_node_t* node)
+{
+    memset(sprite, 0, sizeof(*sprite));
+    sprite->sprite = (const sr_3d_sprite_t*)node->object;
+    memcpy(sprite->position, node->world.t, sizeof(sprite->position));
+    sprite->frame = node->frame;
+}
+
 // How many sprites are handed to sr_3d_draw_sprites() at a time, which copies them.
 #define SR_3D_WORLD_STAGED_SPRITES 8
 
@@ -1243,7 +1298,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
 {
     assert(world != NULL && backbuffer != NULL);
     assert(args.camera != NULL || world->camera != SR_3D_WORLD_NODE_NONE);
-    assert(world->clear == SR_3D_SCENE_CLEAR_NONE || (world->clear == SR_3D_SCENE_CLEAR_COLOR && world->background_image == NULL));
+    assert(world->clear <= SR_3D_SCENE_CLEAR_COLOR);
 
     uint32_t scope = SR_3D_NODE_SCOPE_ALL;
     if (args.camera != NULL) { world->drawn_camera = *args.camera; }
@@ -1268,7 +1323,12 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
 
     if (world->clear == SR_3D_SCENE_CLEAR_COLOR)
     {
-        sr_3d_clear(backbuffer, args.z_buffer, sr_pack_pixel(world->background_color[0], world->background_color[1], world->background_color[2]));
+        sr_3d_clear(backbuffer, args.z_buffer, sr_pack_pixel(world->background_color[0], world->background_color[1], world->background_color[2]),
+            .image = (sr_backbuffer_t*)world->background_image);
+    }
+    else if (world->clear == SR_3D_SCENE_CLEAR_Z_BUFFER)
+    {
+        sr_3d_clear(backbuffer, args.z_buffer, 0, .z_buffer_only = true);
     }
 
     sr_3d_world_order_t order = { SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, 0, 0 };
@@ -1295,10 +1355,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
         else
         {
             sr_3d_sprite_instance_t* sprite = &sprites[sprites_count++];
-            memset(sprite, 0, sizeof(*sprite));
-            sprite->sprite = (const sr_3d_sprite_t*)node->object;
-            memcpy(sprite->position, node->world.t, sizeof(sprite->position));
-            sprite->frame = node->frame;
+            sr_3d_world_place_sprite(sprite, node);
             sprite->fade = (uint8_t)(255 - alpha);
         }
     }
@@ -1306,6 +1363,43 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     {
         sr_3d_draw_sprites(backbuffer, args.z_buffer, &world->drawn_camera, sprites, sprites_count, .run = args.run, .fog = world->fog);
     }
+}
+
+sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit)
+{
+    assert(world != NULL);
+    // Before the first draw there is no camera to make a ray of.
+    if (!sr_3d_world_live_node(world, world->root)->shown) { return SR_3D_WORLD_NODE_NONE; }
+    sr_3d_ray_t ray;
+    sr_3d_camera_ray(&ray, &world->drawn_camera, x, y);
+    sr_3d_hit_t own;
+    if (hit == NULL)
+    {
+        own.t = SR_FIXED_MAX;
+        hit = &own;
+    }
+    sr_3d_world_node_handle_t picked = SR_3D_WORLD_NODE_NONE;
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
+        const bool skipped = !node->shown || !node->visible || !node->pickable;
+        if (!skipped && (node->scope & scope) != 0)
+        {
+            if (node->kind == SR_3D_NODE_KIND_MESH)
+            {
+                const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+                if (sr_3d_pick_mesh(&ray, mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world, hit)) { picked = n; }
+            }
+            else if (node->kind == SR_3D_NODE_KIND_SPRITE)
+            {
+                sr_3d_sprite_instance_t sprite;
+                sr_3d_world_place_sprite(&sprite, node);
+                if (sr_3d_pick_sprite(&ray, &world->drawn_camera, &sprite, hit)) { picked = n; }
+            }
+        }
+        n = sr_3d_world_node_next(world, world->root, n, skipped);
+    }
+    return picked;
 }
 
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator)
