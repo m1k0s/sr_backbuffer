@@ -107,6 +107,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
  *  nk_buffer_free(&last);
  *  @endcode
  *  Images are compared by their pointer and version (sr_backbuffer_t::version), not their pixels.
+ *  One created where a destroyed one was in memory counts as changed.
  *  last grows as the commands need and keeps its memory. If it can't grow, every frame counts as
  *  changed until it can.
  *  @param context  the context, its UI built.

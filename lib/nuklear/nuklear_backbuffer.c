@@ -607,7 +607,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
 }
 
 /* nk_backbuffer_changed keeps a frame as how many bytes of commands it has, the commands
- * themselves, then the version of each image they draw, in the order they're drawn. */
+ * themselves, then the serial and version of each image they draw, in the order they're drawn. */
 
 /* Appends size bytes to a buffer. Returns false if it couldn't grow. */
 static bool nk_backbuffer_push(struct nk_buffer* buffer, const void* data, nk_size size)
@@ -617,10 +617,23 @@ static bool nk_backbuffer_push(struct nk_buffer* buffer, const void* data, nk_si
     return buffer->allocated == allocated + size;
 }
 
-static uint32_t nk_backbuffer_image_version(const struct nk_command* cmd)
+/* What tells an image's pixels from any others at its address. */
+typedef struct
+{
+    uint32_t serial;
+    uint32_t version;
+} nk_backbuffer_image_state_t;
+
+static nk_backbuffer_image_state_t nk_backbuffer_image_state(const struct nk_command* cmd)
 {
     const sr_backbuffer_t* image = (const sr_backbuffer_t*)((const struct nk_command_image*)cmd)->img.handle.ptr;
-    return image != NULL ? image->version : 0;
+    nk_backbuffer_image_state_t state = { 0, 0 };
+    if (image != NULL)
+    {
+        state.serial = image->serial;
+        state.version = image->version;
+    }
+    return state;
 }
 
 NK_API bool nk_backbuffer_changed(struct nk_context* context, struct nk_buffer* last)
@@ -640,9 +653,9 @@ NK_API bool nk_backbuffer_changed(struct nk_context* context, struct nk_buffer* 
     for (const struct nk_command* cmd = first; cmd != NULL && same; cmd = nk__next(context, cmd))
     {
         if (cmd->type != NK_COMMAND_IMAGE) { continue; }
-        const uint32_t version = nk_backbuffer_image_version(cmd);
-        same = previous_size >= offset + sizeof(version) && memcmp(previous + offset, &version, sizeof(version)) == 0;
-        offset += sizeof(version);
+        const nk_backbuffer_image_state_t state = nk_backbuffer_image_state(cmd);
+        same = previous_size >= offset + sizeof(state) && memcmp(previous + offset, &state, sizeof(state)) == 0;
+        offset += sizeof(state);
     }
     if (same && offset == previous_size) { return false; }
 
@@ -651,8 +664,8 @@ NK_API bool nk_backbuffer_changed(struct nk_context* context, struct nk_buffer* 
     for (const struct nk_command* cmd = first; cmd != NULL && kept; cmd = nk__next(context, cmd))
     {
         if (cmd->type != NK_COMMAND_IMAGE) { continue; }
-        const uint32_t version = nk_backbuffer_image_version(cmd);
-        kept = nk_backbuffer_push(last, &version, sizeof(version));
+        const nk_backbuffer_image_state_t state = nk_backbuffer_image_state(cmd);
+        kept = nk_backbuffer_push(last, &state, sizeof(state));
     }
     /* Part of a frame matches no frame: the next is compared with nothing. A buffer that
      * couldn't grow has lost its memory but not its size, which then has to go too. */
