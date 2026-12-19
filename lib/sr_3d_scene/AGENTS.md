@@ -16,12 +16,13 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   freeing allocates nothing and can't fail.
 - A generation is never 0, so neither `SR_3D_WORLD_NODE_NONE` nor a prefab's index passed as a
   handle names a node.
-- `drawn_alpha` is 0 between draws for every node with parts: the placing pass skips hidden
-  subtrees, so what it last set there would be drawn.
-- The parts (`sr_3d_world_part_t`) stay in their last order, which must never show: no two compare
-  equal, so any starting order sorts to one. A removed node's stay, their handle naming nothing,
-  until `sr_3d_world_drop_parts()`.
-- Drawing never allocates: a node's parts get their room as it is made.
-- What allocates is all or nothing: a failure leaves the world as it was, but for spare room.
+- `drawn_alpha` is 0 between draws: the placing pass skips hidden subtrees, so what it last set
+  there would be drawn.
+- The order to draw in is made anew each draw, from links in the nodes, so it keeps nothing between
+  draws and allocates nothing. No two nodes compare equal (`sr_3d_world_drawn_before`), so where
+  the sort starts from never shows.
+- A node has one link but can be drawn in several parts: each must come after the last
+  (`sr_3d_world_order_t`).
+- What allocates is all or nothing: a failure leaves the world as it was.
 - `tools/check/check_scene.c` builds an implementation of its own to reach the static functions: a
   new public function is renamed at its top, or the check driver links it twice.

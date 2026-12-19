@@ -242,7 +242,7 @@ typedef struct
     sr_3d_world_node_handle_t root;     // The environment's instance: every node is under it.
     sr_3d_camera_t drawn_camera;        // What the last draw drew through and lit with.
     sr_3d_light_t drawn_light;
-    // The library's: the chunks of nodes, animators and draw list.
+    // The library's: the chunks of nodes and animators.
 } sr_3d_world_t;
 
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator);
@@ -328,8 +328,7 @@ A walk that removes nodes takes the next one, children skipped, before it remove
 
 ### Storage
 
-Nodes, animators and the draw list are each a pool of fixed-size chunks, with a table of pointers
-to them:
+Nodes and animators are each a pool of fixed-size chunks, with a table of pointers to them:
 
 ```
 table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
@@ -425,8 +424,8 @@ What the world doesn't hold can be drawn after it, with `world->drawn_camera`,
 ### Order
 
 M3G 2.0's. Ordering is the renderer's: nodes are laid out as the game sees them, one a GameObject,
-and no mesh is split to suit it. The draw list holds parts: a part is a mesh node's submeshes of
-one layer and one kind, opaque or blended, found from their materials as the node is added. Most
+and no mesh is split to suit it. What is ordered is parts: a part is a mesh node's submeshes of
+one layer and one kind, opaque or blended, found from their materials at each draw. Most
 meshes are one part. A car body with glass windows is one node and two parts, so that a tree behind
 the car is drawn before the glass and seen through it.
 
@@ -437,13 +436,13 @@ the car is drawn before the glass and seen through it.
 3. Blended parts back to front, by the view-space z of their node's origin: one key a node.
 4. Then by the node's index and the part's, so no two parts are equal and one order is right.
 
-**Sorting in chunks.** The list is a pool of about 16 bytes a part (its depth, node, submeshes,
-layer and kind), grown as nodes are added, so drawing never allocates. It stays in its last frame's
-order: a draw updates the keys and sorts by insertion, which is nearly linear while one frame is
-much like the last, and only compares and moves neighbours, so a chunk's edge costs a shift and a
-mask. As the order is total, the result is the same wherever the list started, and so are the
-regression hashes. Its worst case is a cut or a turn with many blended parts: measure that one
-(step 13).
+**Sorting links in the nodes.** Each draw links the nodes it draws, by index, and merge sorts the
+links, so it allocates nothing and keeps nothing between frames: about 8 bytes a node. Opaque nodes
+start in order and are only walked. A node's parts are drawn in ascending order, so it is in the list
+once, at its next part: those with more wait until the rank they were drawn at is done, then are
+sorted and merged back in. As the order is total, the result is the same whatever order the list
+started in, and so are the regression hashes. Its cost, a cut with many blended parts included, is
+for step 13.
 
 A part is drawn by `sr_3d_draw_mesh()` with a new `.submeshes`, a mask of the submeshes to draw,
 0 for all: a mesh has at most 32. A mesh of two parts transforms its vertices twice (issue 366).
@@ -613,7 +612,7 @@ part of a file, L the most one branch should hold: split it if it grows.
 | 7 | The tree: instantiate, add, remove, reparent, walk, find | M | 6 |
 | 8 | World transforms and bones | S | 7 |
 | 9 | Drawing, in index order | M | 8 |
-| 10 | Order: parts and the sorted draw list | M | 1, 2, 9 |
+| 10 | Order: parts, sorted by links in the nodes | M | 1, 2, 9 |
 | 11 | Animation | L | 9 |
 | 12 | Picking; the background image and clear modes | S | 3, 5, 9 |
 | 13 | Cost on the ESP32 | M | 10, 11 |
@@ -726,6 +725,9 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
   indices.
 - Scopes now, in picking too. Picking now.
 - No mesh is split for drawing: ordering is the renderer's, by parts of a node.
+- The draw order is links in the nodes, sorted anew each draw, rather than a pool of parts kept
+  sorted: no allocation to fail as nodes are added, a bounded worst case, and materials can change
+  layer or kind at any time.
 - Layers on materials and sprites, not nodes.
 - A node can hang from a bone of its parent's skin.
 - `sr_3d_clear()` stretches its image. The queue's groups each hold a camera, a light and a

@@ -307,9 +307,7 @@ static const int16_t tree_skin_frames[2 * 2 * SR_3D_SKIN_BONE_SIZE] =
 };
 static const sr_3d_skin_t tree_skin = { .frames = tree_skin_frames, .frames_count = 2, .bones_count = 2 };
 static const sr_3d_mesh_t tree_mesh = { .positions_range_log2 = 3, .skin = &tree_skin };
-static const sr_backbuffer_t tree_image = { .type = sr_backbuffer_type_bitmap };
-static const sr_sprite_sheet_t tree_sheet = { .image = &tree_image };
-static const sr_3d_sprite_t tree_sprite = { .sheet = &tree_sheet, .layer = 1 };
+static const sr_3d_sprite_t tree_sprite = { .layer = 1 };
 static const sr_3d_node_camera_t tree_camera = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = SR_3D_NODE_SCOPE_ALL };
 
 // An environment: a(s c), h(s) hidden, s. Each s is a spawn point, c the camera.
@@ -818,10 +816,11 @@ static const sr_3d_material_t order_materials[ORDER_MATERIALS] =
 };
 static const bool order_blends[ORDER_MATERIALS] = { [ORDER_GLASS] = true, [ORDER_GLOW] = true, [ORDER_GLASS_OVER] = true };
 
-// Each mesh's materials, by submesh, -1 for a submesh with none and -2 past the last.
+// Each mesh's materials, by submesh, -1 for a submesh with none and -2 past the last. The others
+// change as the worlds do.
 #define ORDER_MESHES 6
 #define ORDER_SUBMESHES 4
-static const int8_t order_mesh_materials[ORDER_MESHES][ORDER_SUBMESHES] =
+static int8_t order_mesh_materials[ORDER_MESHES][ORDER_SUBMESHES] =
 {
     { ORDER_OPAQUE, -2, -2, -2 },
     { ORDER_GLASS, -1, ORDER_GLOW, -2 },
@@ -880,11 +879,11 @@ static uint32_t shown_alpha(const sr_3d_world_t* world, const sr_3d_world_node_t
     return alpha;
 }
 
-// The drawn parts of the world's list against those its nodes should have, sorted.
-static void compare_order(const sr_3d_world_t* world, uint32_t scope)
+// The parts of a draw, in order, against those the world's nodes should have, sorted. Shuffled, the
+// nodes are in a random order before the library sorts them.
+static void compare_order(sr_3d_world_t* world, uint32_t scope, bool shuffled)
 {
     uint32_t count = 0;
-    uint32_t parts = 0;
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
     {
         const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
@@ -923,30 +922,47 @@ static void compare_order(const sr_3d_world_t* world, uint32_t scope)
             if (!there) { continue; }
             expect(node->drawn_alpha == 0, "an alpha kept between draws");
             ++index;
-            ++parts;
             if (alpha != 0) { ordered[count++] = part; }
         }
     }
     qsort(ordered, count, sizeof(ordered[0]), &compare_ordered);
-    expect(world->parts_count == parts, "parts other than the nodes'");
-    uint32_t at = 0;
-    for (uint32_t i = 0; i < world->parts_count && !failed; ++i)
+
+    sr_3d_world_place_nodes(world);
+    sr_3d_world_order_t order = { sr_3d_world_list_drawn(world, scope), SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, 0, 0 };
+    if (shuffled && order.first != SR_3D_WORLD_NO_RUN)
     {
-        const sr_3d_world_part_t* part = sr_3d_world_part_at(world, i);
-        if (part->alpha == 0) { continue; }
-        expect(at < count && part->node == ordered[at].node && part->submeshes == ordered[at].submeshes && part->index == ordered[at].index, "parts drawn out of order");
+        static uint32_t listed[1024];
+        uint32_t listed_count = 0;
+        for (uint32_t i = order.first; i != SR_3D_WORLD_NO_RUN; i = sr_3d_world_at(world, i)->next_drawn) { listed[listed_count++] = i; }
+        for (uint32_t i = listed_count; i > 1; --i)
+        {
+            const uint32_t k = random_below(i);
+            const uint32_t swapped = listed[i - 1];
+            listed[i - 1] = listed[k];
+            listed[k] = swapped;
+        }
+        for (uint32_t i = 0; i < listed_count; ++i)
+        {
+            sr_3d_world_at(world, listed[i])->next_drawn = (uint16_t)(i + 1 < listed_count ? listed[i + 1] : SR_3D_WORLD_NO_RUN);
+        }
+        order.first = listed[0];
+    }
+    order.first = sr_3d_world_sort_drawn(world, order.first);
+    uint32_t at = 0;
+    while (sr_3d_world_order_next(world, &order) != SR_3D_WORLD_NO_RUN)
+    {
+        expect(at < count && order.node == (ordered[at].node & 0xffff) && order.submeshes == ordered[at].submeshes, "parts drawn out of order");
         ++at;
     }
     expect(at == count, "parts left out of a draw");
 }
 
-// Worlds that change at random, with allocations that fail now and then: what each draws, in what
-// order, and that the same is drawn whatever order the list was in.
+// Worlds that change at random, their materials too: what each draws, in what order, and that the
+// order is the same whatever order the nodes are sorted from.
 static void check_order(uint32_t seed)
 {
     enum { WIDTH = 48, HEIGHT = 32, NODES = 160 };
     static sr_3d_world_node_handle_t nodes[NODES];
-    static sr_pixel_t pixels[WIDTH * HEIGHT];
     static const sr_3d_node_camera_t lens = { .fovy = 70 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
     const sr_3d_submesh_t* strips = &cube_mesh()->submeshes[0];
     for (uint32_t m = 0; m < ORDER_MESHES; ++m)
@@ -981,28 +997,18 @@ static void check_order(uint32_t seed)
     world->clear = SR_3D_SCENE_CLEAR_COLOR;
     world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &lens, world->root);
     uint32_t count = 0;
-    uint32_t failures = 0;
     for (uint32_t step = 0; step < 600 && !failed; ++step)
     {
         for (uint32_t changes = 1 + random_below(6); changes > 0; --changes)
         {
             const uint32_t i = count != 0 ? random_below(count) : 0;
-            const uint32_t op = random_below(12);
+            const uint32_t op = random_below(13);
             if ((op < 5 && count < NODES) || count == 0)
             {
                 const sr_3d_world_node_handle_t parent = count != 0 && random_below(3) == 0 ? nodes[i] : world->root;
-                const uint32_t parts_count = world->parts_count;
-                countdown = random_below(4) != 0 ? (int32_t)random_below(3) : INT32_MAX;
                 const sr_3d_world_node_handle_t made = op == 0 ? sr_3d_world_instantiate(world, &pair, parent)
                     : op < 3 ? sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &order_sprites[random_below(ORDER_SPRITES)], parent)
                     : sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &order_meshes[random_below(ORDER_MESHES)], parent);
-                countdown = INT32_MAX;
-                if (made == SR_3D_WORLD_NODE_NONE)
-                {
-                    expect(world->parts_count <= parts_count, "a failed add left parts");
-                    ++failures;
-                    continue;
-                }
                 nodes[count++] = made;
                 place_at_random(world, made);
             }
@@ -1019,7 +1025,15 @@ static void check_order(uint32_t seed)
             else if (op < 9) { place_at_random(world, nodes[i]); }
             else if (op == 9) { sr_3d_world_node(world, nodes[i])->visible = random_below(3) != 0; }
             else if (op == 10) { sr_3d_world_node(world, nodes[i])->alpha = (uint8_t)(random_below(2) == 0 ? 255 : random_below(256)); }
-            else { sr_3d_world_node(world, nodes[i])->scope = 1 + random_below(2); }
+            else if (op == 11) { sr_3d_world_node(world, nodes[i])->scope = 1 + random_below(2); }
+            else
+            {
+                const uint32_t m = random_below(ORDER_MESHES);
+                const uint32_t submesh = random_below(ORDER_SUBMESHES);
+                if (order_mesh_materials[m][submesh] < 0) { continue; }
+                order_mesh_materials[m][submesh] = (int8_t)random_below(ORDER_MATERIALS);
+                order_submeshes[m][submesh].material = &order_materials[order_mesh_materials[m][submesh]];
+            }
         }
         // Around the nodes, now and then from the other side.
         sr_3d_placement_t* camera = &sr_3d_world_node(world, world->camera)->placement;
@@ -1031,33 +1045,9 @@ static void check_order(uint32_t seed)
         camera->position[2] = 9 * cosa;
 
         sr_3d_world_draw(world, pixmap, z_buffer);
-        compare_order(world, lens.scope);
-        for (uint32_t y = 0; y < HEIGHT; ++y) { memcpy(&pixels[y * WIDTH], pixmap->buffer + y * (uint32_t)pixmap->pitch, WIDTH * sizeof(sr_pixel_t)); }
-        for (uint32_t i = world->parts_count; i > 1; --i)
-        {
-            sr_3d_world_part_t* a = sr_3d_world_part_at(world, i - 1);
-            sr_3d_world_part_t* b = sr_3d_world_part_at(world, random_below(i));
-            const sr_3d_world_part_t swapped = *a;
-            *a = *b;
-            *b = swapped;
-        }
-        sr_3d_world_draw(world, pixmap, z_buffer);
-        compare_order(world, lens.scope);
-        for (uint32_t y = 0; y < HEIGHT; ++y)
-        {
-            expect(memcmp(&pixels[y * WIDTH], pixmap->buffer + y * (uint32_t)pixmap->pitch, WIDTH * sizeof(sr_pixel_t)) == 0, "a shuffled list draws other pixels");
-        }
+        compare_order(world, lens.scope, false);
+        compare_order(world, lens.scope, true);
     }
-    expect(failures > 0 && world->parts.chunks_count > 1, "an order checked with no allocation failing, or in one block");
-
-    // Spawning and removing with no draw between reuses the room of the removed ones' parts.
-    const uint32_t chunks = world->parts.chunks_count;
-    for (uint32_t i = 0; i < 4000 && !failed; ++i)
-    {
-        const sr_3d_world_node_handle_t made = sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &order_sprites[0], world->root);
-        sr_3d_world_node_remove(world, made);
-    }
-    expect(world->parts.chunks_count <= chunks + 1, "removed nodes' parts kept for good");
     sr_3d_world_destroy(world);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(bitmap);
