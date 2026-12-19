@@ -48,6 +48,7 @@
 // The meshes are made from others on first use, so that the nodes can be constant.
 static sr_3d_mesh_t graph_box;
 static sr_3d_mesh_t graph_red_box;
+static sr_3d_mesh_t graph_sword;
 static sr_3d_mesh_t graph_character;
 static sr_sprite_sheet_t graph_star_sheet;
 static const sr_3d_sprite_t graph_star = { .sheet = &graph_star_sheet, .size = { GRAPH_F(0.8f), GRAPH_F(0.8f) }, .color = SR_PIXEL_YELLOW };
@@ -104,8 +105,10 @@ static const sr_3d_node_t graph_walker_nodes[GRAPH_WALKER_COUNT] =
 {
     GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_character, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255,
         { { 0, 0, 0 }, GRAPH_UPRIGHT, { GRAPH_CHARACTER_SCALE, GRAPH_CHARACTER_SCALE, GRAPH_CHARACTER_SCALE } }),
-    { .placement = { { GRAPH_F(-0.28f), GRAPH_F(0.2f), GRAPH_F(0.2f) }, GRAPH_UPRIGHT, { GRAPH_F(0.02f), GRAPH_F(0.02f), GRAPH_F(0.2f) } },
-        .object = &graph_box, .scope = GRAPH_SCOPE_LIT, .parent = GRAPH_WALKER_BODY, .animation = SR_3D_PREFAB_NONE,
+    // Against the mesh at rest, its arms out to the sides: the fist is about (0.32, 0.29, -0.04), and
+    // the sword points forwards from it, along -z, its grip inside.
+    { .placement = { { GRAPH_F(0.32f), GRAPH_F(0.29f), GRAPH_F(-0.22f) }, GRAPH_UPRIGHT, { GRAPH_F(0.02f), GRAPH_F(0.02f), GRAPH_F(0.22f) } },
+        .object = &graph_sword, .scope = GRAPH_SCOPE_LIT, .parent = GRAPH_WALKER_BODY, .animation = SR_3D_PREFAB_NONE,
         .bone = TEST_CHARACTER_BONE_ARM_RIGHT, .kind = SR_3D_NODE_KIND_MESH, .alpha = 255 },
 };
 static const sr_3d_prefab_t graph_walker = { .nodes = graph_walker_nodes, .nodes_count = GRAPH_WALKER_COUNT };
@@ -141,6 +144,8 @@ static void graph_prepare(sr_backbuffer_t* backbuffer)
         graph_box.color[0] = 120; graph_box.color[1] = 200; graph_box.color[2] = 140;
         graph_red_box = graph_box;
         graph_red_box.color[0] = 230; graph_red_box.color[1] = 60; graph_red_box.color[2] = 50;
+        graph_sword = graph_box;
+        graph_sword.color[0] = 225; graph_sword.color[1] = 230; graph_sword.color[2] = 240;
         graph_character = *test_character_mesh();
         graph_star_sheet.image = sr_bitmap_create(8, 8, graph_star_bits, allocator, allocator);
         assert(graph_star_sheet.image != NULL);
@@ -313,7 +318,7 @@ void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
         walkers[i][0].pose = frame.poses[i];
         sr_3d_skin_bone_transform(&graph_character, &frame.poses[i], TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
         sr_3d_transform_multiply(&bone, &walkers[i][0].model, &bone);
-        graph_mesh(&walkers[i][1], &graph_box, &bone, &graph_walker_nodes[GRAPH_WALKER_SWORD].placement, alphas[i][1]);
+        graph_mesh(&walkers[i][1], &graph_sword, &bone, &graph_walker_nodes[GRAPH_WALKER_SWORD].placement, alphas[i][1]);
     }
     sr_3d_mesh_instance_t red_box;
     graph_mesh(&red_box, &graph_red_box, NULL, &frame.red_box, 255);
