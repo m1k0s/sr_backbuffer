@@ -516,7 +516,7 @@ static void expect_transform(sr_3d_world_t* world, sr_3d_world_node_handle_t han
 {
     sr_3d_transform_t transform;
     sr_3d_world_node_transform(world, handle, &transform);
-    sr_3d_world_place_nodes(world, SR_3D_NODE_SCOPE_ALL);
+    sr_3d_world_place_nodes(world);
     expect(memcmp(&transform, &sr_3d_world_node(world, handle)->world, sizeof(transform)) == 0, "a node's transform other than the pass's");
     for (uint32_t row = 0; row < 3; ++row)
     {
@@ -553,7 +553,7 @@ static void check_transforms(void)
     sr_3d_world_node(world, root)->placement.position[2] = 0;
     sr_3d_world_node(world, inner)->placement.position[0] = 0;
     const sr_3d_transform_t before = sr_3d_world_node(world, inner)->world;
-    sr_3d_world_place_nodes(world, SR_3D_NODE_SCOPE_ALL);
+    sr_3d_world_place_nodes(world);
     expect(memcmp(&before, &sr_3d_world_node(world, inner)->world, sizeof(before)) == 0 && sr_3d_world_node(world, root)->world.t[2] == 0, "the pass went into a hidden subtree");
     sr_3d_transform_t hidden;
     sr_3d_world_node_transform(world, inner, &hidden);
@@ -698,7 +698,7 @@ static void place_at_random(const sr_3d_world_t* world, sr_3d_world_node_handle_
 static void compare_transforms(sr_3d_world_t* world)
 {
     static sr_3d_transform_t line[512];     // The transform at each depth above where the list is.
-    sr_3d_world_place_nodes(world, SR_3D_NODE_SCOPE_ALL);
+    sr_3d_world_place_nodes(world);
     for (uint32_t i = 0; i < tree_count && !failed; ++i)
     {
         const sr_3d_world_node_t* node = sr_3d_world_node(world, tree[i].handle);

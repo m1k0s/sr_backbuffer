@@ -963,11 +963,9 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
 }
 
 // Sets every node's world transform and drawn_alpha, parents first, but for hidden subtrees, which
-// it skips. Returns the lowest index of a directional light it met whose scope meets the one given,
-// or SR_3D_WORLD_NO_RUN.
-static uint32_t sr_3d_world_place_nodes(sr_3d_world_t* world, uint32_t scope)
+// it skips.
+static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 {
-    uint32_t light = SR_3D_WORLD_NO_RUN;
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
     {
         sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
@@ -976,15 +974,33 @@ static uint32_t sr_3d_world_place_nodes(sr_3d_world_t* world, uint32_t scope)
             const sr_3d_world_node_t* parent = n != world->root ? sr_3d_world_live_node(world, node->parent) : NULL;
             sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
             node->drawn_alpha = parent != NULL ? (uint8_t)(((uint32_t)node->alpha * parent->drawn_alpha + 127) / 255) : node->alpha;
-            if (node->kind == SR_3D_NODE_KIND_LIGHT && (n & 0xffff) < light)
+        }
+        n = sr_3d_world_node_next(world, world->root, n, !node->visible);
+    }
+}
+
+// Chooses the light to draw a scope with: of the visible directional lights whose scope meets it,
+// the one with the lowest index, so that the choice doesn't change as nodes are reparented. Or NULL.
+static const sr_3d_world_node_t* sr_3d_world_choose_light(const sr_3d_world_t* world, uint32_t scope)
+{
+    const sr_3d_world_node_t* chosen = NULL;
+    uint32_t chosen_index = 0;
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
+        const uint32_t index = n & 0xffff;
+        if (node->visible && node->kind == SR_3D_NODE_KIND_LIGHT && (chosen == NULL || index < chosen_index))
+        {
+            const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
+            if (light->type == SR_3D_NODE_LIGHT_DIRECTIONAL && (light->scope & scope) != 0)
             {
-                const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
-                if (held->type == SR_3D_NODE_LIGHT_DIRECTIONAL && (held->scope & scope) != 0) { light = n & 0xffff; }
+                chosen = node;
+                chosen_index = index;
             }
         }
         n = sr_3d_world_node_next(world, world->root, n, !node->visible);
     }
-    return light;
+    return chosen;
 }
 
 // Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer. Returns
@@ -1034,18 +1050,19 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     if (args.camera != NULL) { world->drawn_camera = *args.camera; }
     else { scope = sr_3d_world_node_camera(world, backbuffer, &world->drawn_camera); }
 
+    sr_3d_world_place_nodes(world);
+
     // A black light leaves the materials' ambient.
     sr_3d_light_t unlit;
     memset(&unlit, 0, sizeof(unlit));
     sr_3d_transform_identity(&unlit.transform);
     world->drawn_light = unlit;
     uint32_t light_scope = 0;
-    const uint32_t light = sr_3d_world_place_nodes(world, scope);
-    if (light != SR_3D_WORLD_NO_RUN)
+    const sr_3d_world_node_t* light = sr_3d_world_choose_light(world, scope);
+    if (light != NULL)
     {
-        const sr_3d_world_node_t* node = sr_3d_world_at(world, light);
-        const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
-        world->drawn_light.transform = node->world;
+        const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)light->object;
+        world->drawn_light.transform = light->world;
         world->drawn_light.color = held->color;
         light_scope = held->scope;
     }
