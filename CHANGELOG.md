@@ -33,6 +33,8 @@ to the pixels drawn is listed under Changed.
   walks it, and `sr_3d_prefab_node_find()`, `sr_3d_world_instance_node()` and
   `sr_3d_world_node_find()` find nodes by id. `sr_3d_world_create()` instantiates the scene's
   environment and takes its camera.
+- The scene graph's world transforms: `sr_3d_world_node_transform()` gives where a node is in the
+  world, from its ancestors' placements, or the pose of the skin whose bone it hangs from.
 - Layers on materials and sprites, `sr_3d_material_t::layer` and `sr_3d_sprite_t::layer`: -63 to
   63, lower ones drawn first, 0 by default, for code that orders what it draws, as M3G's
   Appearance has. sr_3d's own draw calls don't read them. Asset packs keep them: a pack from

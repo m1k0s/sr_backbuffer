@@ -32,9 +32,10 @@ extern "C" {
  *
  *  - **The tree**: a prefab is instantiated (sr_3d_world_instantiate()) under any node of a world,
  *    as many times as needed. Nodes are added, removed, moved to other parents, walked and found.
+ *  - **Places**: each node is placed in its parent's space, or on a bone of its parent's skin, to
+ *    follow a hand. sr_3d_world_node_transform() gives where that puts it in the world.
  *
- *  It is being built in steps. Nothing works out where a world's nodes are, plays their animations
- *  or draws them yet.
+ *  It is being built in steps. Nothing plays a world's animations or draws it yet.
  *
  *  It needs sr_backbuffer.h and sr_3d.h. Define SR_3D_SCENE_IMPLEMENTATION before including it in
  *  exactly one file. A world's life:
@@ -267,7 +268,7 @@ typedef struct
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
     sr_3d_world_node_handle_t first_child;  ///< To read: its first child, or SR_3D_WORLD_NODE_NONE.
     sr_3d_world_node_handle_t next_sibling; ///< To read: its parent's next child, or SR_3D_WORLD_NODE_NONE.
-    sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it.
+    sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it. One that was hidden keeps an older one. sr_3d_world_node_transform() gives it as it is now.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
     uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
@@ -443,6 +444,22 @@ sr_3d_world_node_handle_t sr_3d_world_node_find(const sr_3d_world_t* world, sr_3
  *  @return the next node, or SR_3D_WORLD_NODE_NONE after the last.
  */
 sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3d_world_node_handle_t within, sr_3d_world_node_handle_t node, bool skip_children);
+
+/**
+ *  Gives a node's transform to world space from the placements and poses as they are now, for a
+ *  node wanted before the draw, such as one that a camera follows. It is exactly what a draw would
+ *  make of them. A hidden node has one too.
+ *  @code
+ *  world = parent's world * placement            // in its parent's space
+ *  world = parent's world * bone * placement     // on a bone, in the parent's pose
+ *  @endcode
+ *  It works through all the node's ancestors at each call. After a draw, sr_3d_world_node_t::world
+ *  has the same for nothing until something moves.
+ *  @param world        the world.
+ *  @param node         the node.
+ *  @param transform    its transform from its own space to world space, set.
+ */
+void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform);
 
 #ifdef  __cplusplus
 }
@@ -837,6 +854,66 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
         at = sr_3d_world_live_node(world, node);    // Fails above the root: node wasn't in within.
     }
     return SR_3D_WORLD_NODE_NONE;
+}
+
+// Works out a node's world transform from its parent's, which is NULL for the world's root alone.
+// transform can be parent's.
+static void sr_3d_world_place(const sr_3d_world_t* world, const sr_3d_world_node_t* node, const sr_3d_transform_t* parent, sr_3d_transform_t* transform)
+{
+    sr_3d_transform_t placed;
+    sr_3d_transform_from_placement(&placed, &node->placement);
+    if (parent == NULL)
+    {
+        *transform = placed;
+        return;
+    }
+    sr_3d_transform_t posed;
+    if (node->bone != SR_3D_NODE_NO_BONE)
+    {
+        const sr_3d_world_node_t* above = sr_3d_world_live_node(world, node->parent);
+        sr_3d_skin_bone_transform((const sr_3d_mesh_t*)above->object, &above->pose, node->bone, &posed);
+        sr_3d_transform_multiply(&posed, parent, &posed);
+        parent = &posed;
+    }
+    sr_3d_transform_multiply(transform, parent, &placed);
+}
+
+void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform)
+{
+    assert(transform != NULL);
+    // From the root down, as sr_3d_world_place_nodes() multiplies, so that both round alike. Each
+    // step climbs from the node again to find the next one down, which needs no stack: trees are
+    // shallow, and a step up costs far less than a multiply.
+    sr_3d_world_node_handle_t placed = SR_3D_WORLD_NODE_NONE;
+    while (placed != node)
+    {
+        sr_3d_world_node_handle_t next = node;
+        const sr_3d_world_node_t* at = sr_3d_world_live_node(world, next);
+        while (at->parent != placed)
+        {
+            next = at->parent;
+            at = sr_3d_world_live_node(world, next);
+        }
+        sr_3d_world_place(world, at, placed != SR_3D_WORLD_NODE_NONE ? transform : NULL, transform);
+        placed = next;
+    }
+}
+
+// Sets every node's world transform, parents first, but for hidden subtrees, which it skips.
+// It is inline as only the checks call it until worlds are drawn, and an unused static function
+// is a warning.
+static inline void sr_3d_world_place_nodes(sr_3d_world_t* world)
+{
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    {
+        sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
+        if (node->visible)
+        {
+            const sr_3d_transform_t* parent = n != world->root ? &sr_3d_world_live_node(world, node->parent)->world : NULL;
+            sr_3d_world_place(world, node, parent, &node->world);
+        }
+        n = sr_3d_world_node_next(world, world->root, n, !node->visible);
+    }
 }
 
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator)
