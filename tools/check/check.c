@@ -483,6 +483,30 @@ static uint32_t rect_and_image_frame(sr_display_t* display, sr_backbuffer_t* ima
     return present_counting_sends(display);
 }
 
+// An allocator that hands out a block's bytes in turn and takes none back: rewound (used = 0), it
+// gives a display created as the last was the last one's addresses.
+typedef struct
+{
+    uint64_t words[8192];
+    size_t used;                            // How many words.
+} rewound_t;
+
+static void* rewound_allocate(sr_handle_t data, size_t size)
+{
+    rewound_t* rewound = (rewound_t*)data.ptr;
+    const size_t words = (size + sizeof(uint64_t) - 1) / sizeof(uint64_t);
+    if (words > sizeof(rewound->words) / sizeof(uint64_t) - rewound->used) { return NULL; }
+    void* p = &rewound->words[rewound->used];
+    rewound->used += words;
+    return p;
+}
+
+static void rewound_free(sr_handle_t data, void* p)
+{
+    SR_UNUSED(data);
+    SR_UNUSED(p);
+}
+
 // What check_band_skipping's meshes are drawn into and seen with.
 typedef struct
 {
@@ -625,8 +649,28 @@ static void check_band_skipping(sr_allocator_t a)
         else { lights[i - 2].color.r = SR_FIXED_1 / 2; }
         expect_sends(i < 2 ? "two cameras, one moved" : "two lights, one changed", two_cameras_frame(&m, cameras, lights), 1);
     }
-    sr_3d_z_buffer_destroy(m.z_buffer);
     sr_display_destroy(m.display);
+
+    // A display created where one that presented a frame was destroyed: its third frame the same is
+    // skipped as any display's, whatever the other drew.
+    static rewound_t rewound;
+    const sr_allocator_t r = { { &rewound }, &rewound_allocate, &rewound_free };
+    m.display = sr_display_create(64, 48, 16, r, NULL, &send, NULL, r);
+    const sr_backbuffer_t* const destroyed = m.display->backbuffer;
+    mesh_frame(&m, 20, NULL, NULL);
+    sr_display_destroy(m.display);
+    rewound.used = 0;
+    m.display = sr_display_create(64, 48, 16, r, NULL, &send, NULL, r);
+    if (m.display->backbuffer != destroyed)
+    {
+        fprintf(stderr, "band skipping, a display where another was: not at its address\n");
+        check.failed = true;
+    }
+    expect_sends("a display where another was, the first frame", mesh_frame(&m, 0, NULL, NULL), 3);
+    mesh_frame(&m, 0, NULL, NULL);
+    expect_sends("a display where another was, the same frame", mesh_frame(&m, 0, NULL, NULL), 0);
+    sr_display_destroy(m.display);
+    sr_3d_z_buffer_destroy(m.z_buffer);
 }
 
 // Presents the frame begin_frame began for a setting's scene and adds its hash to theirs.
