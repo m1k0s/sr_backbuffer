@@ -512,6 +512,7 @@ typedef struct
 {
     sr_display_t* display;
     sr_3d_z_buffer_t* z_buffer;
+    const sr_3d_z_buffer_t* depth;          // What mesh_frame clears z_buffer to, or NULL for far.
     sr_3d_camera_t camera;
     sr_3d_light_t light;
 } band_meshes_t;
@@ -526,7 +527,7 @@ static uint32_t mesh_frame(const band_meshes_t* m, int32_t angle, const sr_3d_ma
     sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 + angle), 0, SR_FIXED_1, 0);
     sr_3d_transform_t model;
     sr_3d_transform_from_placement(&model, &place);
-    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK, .depth = m->depth);
     sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, cube_mesh(), NULL, &model, .material = material);
     if (sprite != NULL)
     {
@@ -558,6 +559,131 @@ static uint32_t two_cameras_frame(const band_meshes_t* m, const sr_3d_camera_t* 
     return present_counting_sends(m->display);
 }
 
+// A green image where a red one of its size, the only thing rewound holds, was destroyed, at the
+// same address and version: only its pixels tell them apart to a caller.
+static sr_backbuffer_t* replace_image(rewound_t* rewound, sr_allocator_t r, sr_backbuffer_t* image)
+{
+    const uint16_t width = image->width;
+    const uint16_t height = image->height;
+    const uint32_t version = image->version;
+    sr_backbuffer_destroy(image);
+    rewound->used = 0;
+    sr_backbuffer_t* replacement = sr_pixmap_create(width, height, NULL, r, r);
+    if (replacement != image)
+    {
+        fprintf(stderr, "an image where another was: not at its address\n");
+        check.failed = true;
+    }
+    sr_clear(replacement, SR_PIXEL_GREEN);
+    replacement->version = version;
+    return replacement;
+}
+
+static void expect_any_sends(const char* what, uint32_t sends)
+{
+    if (sends != 0) { return; }
+    fprintf(stderr, "band skipping, %s: no bands sent\n", what);
+    check.failed = true;
+}
+
+// What is drawn by pointer, replaced by another at its address with its version, is drawn again: an
+// image, a mesh's texture, a sprite's image, the depth a z-buffer is cleared to and an image in
+// Nuklear's commands. m's meshes are drawn into its display.
+static void check_replaced(sr_allocator_t a, band_meshes_t* m)
+{
+    static rewound_t rewound;
+    const sr_allocator_t r = { { &rewound }, &rewound_allocate, &rewound_free };
+
+    sr_display_t* display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
+    rewound.used = 0;
+    sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, r, r);
+    sr_clear(image, SR_PIXEL_RED);
+    rect_and_image_frame(display, image, 2);
+    expect_sends("an image, the same frame", rect_and_image_frame(display, image, 2), 0);
+    image = replace_image(&rewound, r, image);
+    expect_sends("an image where another was", rect_and_image_frame(display, image, 2), 1);
+    expect_sends("an image where another was, the same frame", rect_and_image_frame(display, image, 2), 0);
+    sr_backbuffer_destroy(image);
+    sr_display_destroy(display);
+
+    rewound.used = 0;
+    image = sr_pixmap_create(8, 8, NULL, r, r);
+    sr_clear(image, SR_PIXEL_RED);
+    sr_3d_material_t textured;
+    memset(&textured, 0, sizeof(textured));
+    textured.ambient.r = textured.ambient.g = textured.ambient.b = SR_FIXED_1;
+    textured.diffuse_map = image;
+    for (int32_t i = 0; i < 3; ++i) { mesh_frame(m, 0, &textured, NULL); }
+    expect_sends("a texture, the same frame", mesh_frame(m, 0, &textured, NULL), 0);
+    image = replace_image(&rewound, r, image);
+    expect_any_sends("a texture where another was", mesh_frame(m, 0, &textured, NULL));
+    sr_backbuffer_destroy(image);
+
+    rewound.used = 0;
+    image = sr_pixmap_create(4, 4, NULL, r, r);
+    sr_clear(image, SR_PIXEL_RED);
+    const sr_sprite_sheet_t sheet = { .image = image };
+    const sr_3d_sprite_t sprite = { .sheet = &sheet };
+    for (int32_t i = 0; i < 3; ++i) { mesh_frame(m, 0, NULL, &sprite); }
+    expect_sends("a sprite's image, the same frame", mesh_frame(m, 0, NULL, &sprite), 0);
+    image = replace_image(&rewound, r, image);
+    expect_any_sends("a sprite's image where another was", mesh_frame(m, 0, NULL, &sprite));
+    sr_backbuffer_destroy(image);
+
+    // Far everywhere, then with a cube over the one drawn, nearer.
+    rewound.used = 0;
+    sr_3d_z_buffer_t* depth = sr_3d_z_buffer_create(64, 48, r);
+    m->depth = depth;
+    for (int32_t i = 0; i < 3; ++i) { mesh_frame(m, 0, NULL, NULL); }
+    expect_sends("a staged depth, the same frame", mesh_frame(m, 0, NULL, NULL), 0);
+    const uint32_t version = depth->version;
+    sr_3d_z_buffer_destroy(depth);
+    rewound.used = 0;
+    sr_3d_z_buffer_t* nearer = sr_3d_z_buffer_create(64, 48, r);
+    if (nearer != depth)
+    {
+        fprintf(stderr, "a z-buffer where another was: not at its address\n");
+        check.failed = true;
+    }
+    const sr_3d_placement_t place = { { 0, SR_FIXED_1, SR_FIXED_1 }, { 0, 0, 0, SR_FIXED_1 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    sr_3d_transform_t model;
+    sr_3d_transform_from_placement(&model, &place);
+    sr_3d_draw_mesh(NULL, nearer, &m->camera, NULL, cube_mesh(), NULL, &model);
+    nearer->version = version;
+    m->depth = nearer;
+    expect_any_sends("a staged depth where another was", mesh_frame(m, 0, NULL, NULL));
+    m->depth = NULL;
+    mesh_frame(m, 0, NULL, NULL);
+    sr_3d_z_buffer_destroy(nearer);
+
+    static struct nk_context context;
+    struct nk_user_font font;
+    struct nk_buffer last;
+    nk_backbuffer_font(&font, proggy_clean_8pt_7b());
+    nk_init_default(&context, &font);
+    nk_buffer_init_default(&last);
+    rewound.used = 0;
+    image = sr_pixmap_create(8, 8, NULL, r, r);
+    sr_clear(image, SR_PIXEL_RED);
+    for (int32_t frame = 0; frame < 5; ++frame)
+    {
+        if (frame == 4) { image = replace_image(&rewound, r, image); }
+        if (nk_begin(&context, "image", nk_rect(0, 0, 60, 40), NK_WINDOW_NO_SCROLLBAR))
+        {
+            nk_layout_row_dynamic(&context, 16, 1);
+            nk_image(&context, nk_image_ptr(image));
+        }
+        nk_end(&context);
+        const bool changed = nk_backbuffer_changed(&context, &last);
+        nk_clear(&context);
+        if (frame == 3 && changed) { fprintf(stderr, "nk_backbuffer_changed: the same image changed what was drawn\n"); check.failed = true; }
+        if (frame == 4 && !changed) { fprintf(stderr, "nk_backbuffer_changed: an image where another was didn't change\n"); check.failed = true; }
+    }
+    sr_backbuffer_destroy(image);
+    nk_buffer_free(&last);
+    nk_free(&context);
+}
+
 // A banded display sends only the bands whose calls changed: none for a frame the same as the
 // last, all of them after sr_display_invalidate, and where an image whose version changed is.
 static void check_band_skipping(sr_allocator_t a)
@@ -583,6 +709,7 @@ static void check_band_skipping(sr_allocator_t a)
 
     // A mesh that stands still: its bands are skipped once its triangles are the last frame's.
     band_meshes_t m;
+    m.depth = NULL;
     m.display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
     m.z_buffer = sr_3d_z_buffer_create(64, 48, a);
     m.camera.half_width = SR_INT32_TO_FIXED(32);
@@ -649,6 +776,7 @@ static void check_band_skipping(sr_allocator_t a)
         else { lights[i - 2].color.r = SR_FIXED_1 / 2; }
         expect_sends(i < 2 ? "two cameras, one moved" : "two lights, one changed", two_cameras_frame(&m, cameras, lights), 1);
     }
+    check_replaced(a, &m);
     sr_display_destroy(m.display);
 
     // A display created where one that presented a frame was destroyed: its third frame the same is
