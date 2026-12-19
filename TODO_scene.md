@@ -22,18 +22,18 @@ Status: agreed. Decided lists the choices, and Steps the work, in pieces to pick
 const sr_3d_scene_t* level = (const sr_3d_scene_t*)sr_assets_get(pack, SR_ASSETS_TYPE_SCENE, GAME_SCENE_LEVEL);
 const sr_3d_prefab_t* goblin_prefab = (const sr_3d_prefab_t*)sr_assets_get(pack, SR_ASSETS_TYPE_PREFAB, GAME_PREFAB_GOBLIN);
 const sr_3d_prefab_t* sword_prefab = (const sr_3d_prefab_t*)sr_assets_get(pack, SR_ASSETS_TYPE_PREFAB, GAME_PREFAB_SWORD);
-const uint32_t hand_slot = sr_3d_prefab_find(goblin_prefab, sr_assets_hash("hand_slot")); // every goblin's
+const uint32_t hand_slot = sr_3d_prefab_node_find(goblin_prefab, sr_assets_hash("hand_slot")); // every goblin's
 sr_3d_world_t* world = sr_3d_world_create(level, allocator);
 
 // 1. A placeholder, found in the environment.
-const sr_3d_handle_t spawn = sr_3d_world_find(world, world->root, sr_assets_hash("spawn_east"));
+const sr_3d_world_node_handle_t spawn = sr_3d_world_node_find(world, world->root, sr_assets_hash("spawn_east"));
 
 // 2. A goblin under it, with a sword in its hand: hand_slot is a node of the goblin's prefab that
 //    hangs from its hand's bone (see Bones).
-const sr_3d_handle_t goblin = sr_3d_world_instantiate(world, goblin_prefab, spawn);
-const sr_3d_handle_t hand = sr_3d_world_instance_node(world, goblin, hand_slot);            // this one's
-const sr_3d_handle_t sword = sr_3d_world_instantiate(world, sword_prefab, hand);
-sr_3d_world_play(world, goblin, GAME_PREFAB_GOBLIN_CLIP_RUN, 0, SR_3D_PLAY_FROM_START);
+const sr_3d_world_node_handle_t goblin = sr_3d_world_instantiate(world, goblin_prefab, spawn);
+const sr_3d_world_node_handle_t hand = sr_3d_world_instance_node(world, goblin, hand_slot); // this one's
+const sr_3d_world_node_handle_t sword = sr_3d_world_instantiate(world, sword_prefab, hand);
+sr_3d_world_node_play(world, goblin, GAME_PREFAB_GOBLIN_CLIP_RUN, 0, SR_3D_PLAY_FROM_START);
 
 // Each frame:
 sr_3d_world_advance(world, seconds);                            // clips into the nodes
@@ -44,8 +44,8 @@ draw_hud(backbuffer);
 sr_display_present(display);
 
 // The goblin drops its sword, then dies: its subtree goes, but not the sword.
-sr_3d_world_reparent(world, sword, world->root, SR_3D_SCENE_NO_BONE);
-sr_3d_world_remove(world, goblin);
+sr_3d_world_node_reparent(world, sword, world->root, SR_3D_NODE_NO_BONE);
+sr_3d_world_node_remove(world, goblin);
 
 // Unloading:
 sr_3d_world_destroy(world);
@@ -77,23 +77,23 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 | `sr_3d_prefab_t` | nodes and their animations, read-only | a pack, or a header |
 | `sr_3d_scene_t` | a prefab, the environment, with the camera, fog and clear | a pack, or a header |
 | `sr_3d_world_t` | every instantiated node, as the game changes it | the library |
-| `sr_3d_handle_t` | names a node of a world | the game |
+| `sr_3d_world_node_handle_t` | names a node of a world | the game |
 
 ## Prefabs and scenes: what is stored
 
 ```c
-#define SR_3D_SCENE_NONE 0xffff            // An index of a prefab that names nothing.
-#define SR_3D_SCENE_NO_BONE 0xff           // Hangs from its parent, not from a bone.
-#define SR_3D_SCENE_SCOPE_ALL 0xffffffffu  // Every scope bit: the default.
+#define SR_3D_PREFAB_NONE 0xffff           // An index of a prefab that names nothing.
+#define SR_3D_NODE_NO_BONE 0xff            // Hangs from its parent, not from a bone.
+#define SR_3D_NODE_SCOPE_ALL 0xffffffffu   // Every scope bit: the default.
 
-#define SR_3D_SCENE_NODE_GROUP 0           // A node's kind: places its children alone.
-#define SR_3D_SCENE_NODE_MESH 1            // object: const sr_3d_mesh_t*.
-#define SR_3D_SCENE_NODE_SPRITE 2          // object: const sr_3d_sprite_t*.
-#define SR_3D_SCENE_NODE_CAMERA 3          // object: const sr_3d_scene_camera_t*.
-#define SR_3D_SCENE_NODE_LIGHT 4           // object: const sr_3d_scene_light_t*.
+#define SR_3D_NODE_KIND_GROUP 0            // A node's kind: places its children alone.
+#define SR_3D_NODE_KIND_MESH 1             // object: const sr_3d_mesh_t*.
+#define SR_3D_NODE_KIND_SPRITE 2           // object: const sr_3d_sprite_t*.
+#define SR_3D_NODE_KIND_CAMERA 3           // object: const sr_3d_node_camera_t*.
+#define SR_3D_NODE_KIND_LIGHT 4            // object: const sr_3d_node_light_t*.
 
-#define SR_3D_SCENE_HIDDEN 1               // A prefab node's flags: starts hidden.
-#define SR_3D_SCENE_UNPICKABLE 2           // Neither it nor its subtree is picked.
+#define SR_3D_NODE_HIDDEN 1                // A prefab node's flags: starts hidden.
+#define SR_3D_NODE_UNPICKABLE 2            // Neither it nor its subtree is picked.
 
 typedef struct
 {
@@ -102,16 +102,16 @@ typedef struct
     uint32_t id;                        // Its name's sr_assets_hash(), or 0 for none.
     uint32_t scope;                     // Which cameras draw it, lights light it and picks reach
                                         // it: those whose scope shares a bit with it.
-    uint16_t parent;                    // A node before it, or SR_3D_SCENE_NONE for a root.
+    uint16_t parent;                    // A node before it, or SR_3D_PREFAB_NONE for a root.
     uint16_t frame;                     // A sprite's frame of its sheet.
     uint16_t animation;                 // A skinned mesh's: the prefab's animation its skin
-                                        // follows, or SR_3D_SCENE_NONE (see Animation).
+                                        // follows, or SR_3D_PREFAB_NONE (see Animation).
     uint8_t bone;                       // The bone of its parent's skin it hangs from, or
-                                        // SR_3D_SCENE_NO_BONE.
-    uint8_t kind;                       // SR_3D_SCENE_NODE_*.
-    uint8_t flags;                      // SR_3D_SCENE_HIDDEN, SR_3D_SCENE_UNPICKABLE.
+                                        // SR_3D_NODE_NO_BONE.
+    uint8_t kind;                       // SR_3D_NODE_KIND_*.
+    uint8_t flags;                      // SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE.
     uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
-} sr_3d_prefab_node_t;
+} sr_3d_node_t;
 
 typedef struct
 {
@@ -122,12 +122,12 @@ typedef struct
     sr_fixed_t far;
     uint32_t scope;
     uint8_t type;                       // SR_3D_PROJECTION_PERSPECTIVE or _ORTHOGRAPHIC.
-} sr_3d_scene_camera_t;
+} sr_3d_node_camera_t;
 
-#define SR_3D_SCENE_LIGHT_AMBIENT 0
-#define SR_3D_SCENE_LIGHT_DIRECTIONAL 1
-#define SR_3D_SCENE_LIGHT_OMNI 2
-#define SR_3D_SCENE_LIGHT_SPOT 3
+#define SR_3D_NODE_LIGHT_AMBIENT 0
+#define SR_3D_NODE_LIGHT_DIRECTIONAL 1
+#define SR_3D_NODE_LIGHT_OMNI 2
+#define SR_3D_NODE_LIGHT_SPOT 3
 
 typedef struct
 {
@@ -136,28 +136,28 @@ typedef struct
     sr_fixed_t spot_angle;              // Spot: half its cone's angle in degrees.
     sr_fixed_t spot_exponent;           // Spot: how it falls off towards the cone's edge.
     uint32_t scope;
-    uint8_t type;                       // SR_3D_SCENE_LIGHT_*.
-} sr_3d_scene_light_t;
+    uint8_t type;                       // SR_3D_NODE_LIGHT_*.
+} sr_3d_node_light_t;
 
-#define SR_3D_SCENE_TRANSLATION 0          // A channel's property: 3 sr_fixed_t.
-#define SR_3D_SCENE_ROTATION 1             // 4 values, sr_3d_quaternion_t's 2.30.
-#define SR_3D_SCENE_SCALE 2                // 3 sr_fixed_t.
-#define SR_3D_SCENE_VISIBLE 3              // 1: 0 hides, held, not blended.
-#define SR_3D_SCENE_ALPHA 4                // 1: 0 to 255, blended.
-#define SR_3D_SCENE_FRAME 5                // 1: a sprite's frame, held, not blended.
+#define SR_3D_NODE_CHANNEL_TRANSLATION 0   // A channel's property: 3 sr_fixed_t.
+#define SR_3D_NODE_CHANNEL_ROTATION 1      // 4 values, sr_3d_quaternion_t's 2.30.
+#define SR_3D_NODE_CHANNEL_SCALE 2         // 3 sr_fixed_t.
+#define SR_3D_NODE_CHANNEL_VISIBLE 3       // 1: 0 hides, held, not blended.
+#define SR_3D_NODE_CHANNEL_ALPHA 4         // 1: 0 to 255, blended.
+#define SR_3D_NODE_CHANNEL_FRAME 5         // 1: a sprite's frame, held, not blended.
 
 typedef struct
 {
     uint16_t node;                      // A node of the prefab.
-    uint8_t property;                   // SR_3D_SCENE_TRANSLATION to SR_3D_SCENE_FRAME.
+    uint8_t property;                   // SR_3D_NODE_CHANNEL_TRANSLATION to SR_3D_NODE_CHANNEL_FRAME.
     uint8_t reserved;
-} sr_3d_prefab_channel_t;
+} sr_3d_node_channel_t;
 
 // Clips of many channels sharing their key frames' times: a key frame holds every channel's
 // values one after another, values_count int32_t, as a skin's key frame holds every bone.
 typedef struct
 {
-    const sr_3d_prefab_channel_t* channels;
+    const sr_3d_node_channel_t* channels;
     const int32_t* frames;              // frames_count * values_count values.
     const sr_3d_animation_clip_t* clips;// Runs of the frames, as a mesh's clips are of its skin's.
     uint16_t channels_count;            // 0 for an animation that only skins follow.
@@ -165,12 +165,12 @@ typedef struct
     uint16_t frames_count;
     uint16_t clips_count;
     uint16_t node;                      // The node that holds its animator, at most one animation
-                                        // a node; or SR_3D_SCENE_NONE for the instance's own.
+                                        // a node; or SR_3D_PREFAB_NONE for the instance's own.
 } sr_3d_prefab_animation_t;
 
 typedef struct
 {
-    const sr_3d_prefab_node_t* nodes;   // Parents before their children.
+    const sr_3d_node_t* nodes;          // Parents before their children.
     const sr_3d_prefab_animation_t* animations;
     uint16_t nodes_count;
     uint16_t animations_count;
@@ -186,7 +186,7 @@ typedef struct
     const sr_3d_prefab_t* environment;
     const sr_backbuffer_t* background_image;
     const sr_3d_fog_t* fog;             // Every mesh's and sprite's, or NULL for none.
-    uint16_t camera;                    // The environment's camera node, or SR_3D_SCENE_NONE.
+    uint16_t camera;                    // The environment's camera node, or SR_3D_PREFAB_NONE.
     uint8_t clear;                      // SR_3D_SCENE_CLEAR_*.
     uint8_t background_color[3];
 } sr_3d_scene_t;
@@ -205,8 +205,8 @@ typedef struct
 ## The world: what changes
 
 ```c
-typedef uint32_t sr_3d_handle_t;        // A node of a world.
-#define SR_3D_HANDLE_NONE 0             // No node, so a zeroed handle is none.
+typedef uint32_t sr_3d_world_node_handle_t; // A node of a world.
+#define SR_3D_WORLD_NODE_NONE 0         // No node, so a zeroed handle is none.
 
 typedef struct
 {
@@ -223,9 +223,9 @@ typedef struct
     uint8_t kind;
     uint8_t bone;
     const void* object;
-    sr_3d_handle_t parent;              // SR_3D_HANDLE_NONE for the world's root alone.
-    sr_3d_handle_t first_child;
-    sr_3d_handle_t next_sibling;
+    sr_3d_world_node_handle_t parent;   // SR_3D_WORLD_NODE_NONE for the world's root alone.
+    sr_3d_world_node_handle_t first_child;
+    sr_3d_world_node_handle_t next_sibling;
     sr_3d_transform_t world;            // Its world transform, as the last draw made it.
     // The library's: its generation, its instance's first index, its animators, a held frame.
 } sr_3d_world_node_t;
@@ -233,13 +233,13 @@ typedef struct
 typedef struct
 {
     // The caller's to change, set from the scene.
-    sr_3d_handle_t camera;              // The camera node drawn through.
+    sr_3d_world_node_handle_t camera;   // The camera node drawn through.
     const sr_3d_fog_t* fog;
     const sr_backbuffer_t* background_image;
     uint8_t background_color[3];
     uint8_t clear;                      // SR_3D_SCENE_CLEAR_*.
     // To read.
-    sr_3d_handle_t root;                // The environment's instance: every node is under it.
+    sr_3d_world_node_handle_t root;     // The environment's instance: every node is under it.
     sr_3d_camera_t drawn_camera;        // What the last draw drew through and lit with.
     sr_3d_light_t drawn_light;
     // The library's: the chunks of nodes, animators and draw list.
@@ -249,32 +249,32 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
 void sr_3d_world_destroy(sr_3d_world_t* world);
 
 // The tree.
-sr_3d_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_handle_t parent);
-sr_3d_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_handle_t parent);
-void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_handle_t node);
-void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_handle_t parent, uint32_t bone);
-sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_handle_t node);
-uint32_t sr_3d_prefab_find(const sr_3d_prefab_t* prefab, uint32_t id);
-sr_3d_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t index);
-sr_3d_handle_t sr_3d_world_find(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t id);
-sr_3d_handle_t sr_3d_world_next(const sr_3d_world_t* world, sr_3d_handle_t within, sr_3d_handle_t node, bool skip_children);
-void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_transform_t* transform);
+sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_world_node_handle_t parent);
+sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_world_node_handle_t parent);
+void sr_3d_world_node_remove(sr_3d_world_t* world, sr_3d_world_node_handle_t node);
+void sr_3d_world_node_reparent(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, uint32_t bone);
+sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t node);
+uint32_t sr_3d_prefab_node_find(const sr_3d_prefab_t* prefab, uint32_t id);
+sr_3d_world_node_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index);
+sr_3d_world_node_handle_t sr_3d_world_node_find(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t id);
+sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3d_world_node_handle_t within, sr_3d_world_node_handle_t node, bool skip_children);
+void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform);
 
 // Animation.
-void sr_3d_world_play(sr_3d_world_t* world, sr_3d_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
-sr_3d_animator_t* sr_3d_world_animator(const sr_3d_world_t* world, sr_3d_handle_t node);
+void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
+sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_world_node_handle_t node);
 void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds);
 
 // Drawing and picking.
 #define sr_3d_world_draw(world, backbuffer, ...) ...    // .z_buffer, then .camera and .run by name
-sr_3d_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
+sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
 ```
 
 - **An instance** is a group node holding its prefab's roots, and its handle is that group's. So
   one handle places, moves, hides, fades or removes the whole of it. The world's root is the
   environment's instance; a NULL scene gives a bare group.
 - **Instantiate and add** link the new node first among its parent's children, at the identity.
-  They return `SR_3D_HANDLE_NONE`, with the world as it was, if memory runs out.
+  They return `SR_3D_WORLD_NODE_NONE`, with the world as it was, if memory runs out.
 - **Reparent** takes the node's subtree with it and keeps its placement, as M3G's `addChild()` and
   Unity's `SetParent(p, false)` do, so it moves in the world. Keeping its place would mean
   splitting a transform back into a placement, which a non-uniform scale under a rotation can't
@@ -283,12 +283,12 @@ sr_3d_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_f
   world's root (asserted). What should outlive it is reparented first.
 - **`sr_3d_world_node()`** returns NULL for a removed node, which is how a game asks whether a
   goblin is still there. Every other function asserts that its handles are live.
-- **Finding.** A handle is a world's, so a prefab can't give one: `sr_3d_prefab_find()` gives a
-  node's index in the prefab, or `SR_3D_SCENE_NONE`, the same for every instance.
+- **Finding.** A handle is a world's, so a prefab can't give one: `sr_3d_prefab_node_find()` gives a
+  node's index in the prefab, or `SR_3D_PREFAB_NONE`, the same for every instance.
   `sr_3d_world_instance_node()` turns it into one instance's handle with no search, or
-  `SR_3D_HANDLE_NONE` if that node was removed. Find once a prefab, then take the node at each
-  spawn. `sr_3d_world_find()` does both, searching at each call, for what is found once, such as
-  the environment's placeholders. An index passed as a handle is caught: its generation is 0.
+  `SR_3D_WORLD_NODE_NONE` if that node was removed. Find once a prefab, then take the node at each
+  spawn. `sr_3d_world_node_find()` does both, searching at each call, for what is found once, such
+  as the environment's placeholders. An index passed as a handle is caught: its generation is 0.
 - **`sr_3d_world_node_transform()`** walks a node's parents from their current placements and
   poses, for a node wanted before the draw, such as one a camera follows.
 - **`sr_3d_world_pick()`** meets the ray through a point of the last draw's viewport with every
@@ -301,24 +301,24 @@ sr_3d_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_f
 ```c
 // Every node, depth first, a hidden subtree skipped whole. No stack: next goes to the first
 // child, else the next sibling, else back up through the parents, and stops at within.
-for (sr_3d_handle_t n = world->root; n != SR_3D_HANDLE_NONE; )
+for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; )
 {
     const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
     if (node->visible) { visit(node); }
-    n = sr_3d_world_next(world, world->root, n, !node->visible);
+    n = sr_3d_world_node_next(world, world->root, n, !node->visible);
 }
 
 // A node's children. An instance's are its prefab's roots, so the world root's are the
 // environment's roots and whatever was put beside them.
-for (sr_3d_handle_t c = sr_3d_world_node(world, n)->first_child; c != SR_3D_HANDLE_NONE;
+for (sr_3d_world_node_handle_t c = sr_3d_world_node(world, n)->first_child; c != SR_3D_WORLD_NODE_NONE;
     c = sr_3d_world_node(world, c)->next_sibling) { ... }
 
 // Up to the world's root.
-for (sr_3d_handle_t p = sr_3d_world_node(world, n)->parent; p != SR_3D_HANDLE_NONE;
+for (sr_3d_world_node_handle_t p = sr_3d_world_node(world, n)->parent; p != SR_3D_WORLD_NODE_NONE;
     p = sr_3d_world_node(world, p)->parent) { ... }
 
 // Every spawn point: the nodes of one name.
-for (sr_3d_handle_t n = world->root; n != SR_3D_HANDLE_NONE; n = sr_3d_world_next(world, world->root, n, false))
+for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
 {
     if (sr_3d_world_node(world, n)->id == spawn_id) { spawns[spawns_count++] = n; }
 }
@@ -338,12 +338,12 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
          | 0..31 | | 32..63 | | 64..95 |        each chunk its own allocation, never moved
 ```
 
-- **Nothing moves.** A pointer from `sr_3d_world_node()` or `sr_3d_world_animator()` holds until
-  its node is removed, however the world grows. Nothing is copied to grow but the table, which
+- **Nothing moves.** A pointer from `sr_3d_world_node()` or `sr_3d_world_node_animator()` holds
+  until its node is removed, however the world grows. Nothing is copied to grow but the table, which
   doubles: 4 bytes for every 32 nodes. A table rather than a chain of chunks: a chain is walked for
   every access by index.
 - **No large block is needed**, and a pool's chunks are all one size, which suits the ESP32's heap.
-  A node is about 140 bytes there, a chunk of 32 about 4.5 KB (`SR_3D_SCENE_CHUNK_NODES`, a power
+  A node is about 140 bytes there, a chunk of 32 about 4.5 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
   of two).
 - **When it allocates:** at create, instantiate and add, when a pool is full, and never at advance
   or draw. Chunks are kept for reuse until the world is destroyed.
@@ -365,13 +365,13 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
 - **`sr_3d_world_advance()`** advances every animator, then writes its channels into the nodes. A
   channel no clip animates is the caller's alone. The caller writes after advancing and playing,
   and before drawing.
-- **`sr_3d_world_play()`** plays a clip on a node's animator and writes its channels at once, so a
-  clip played on an event shows this frame; without that, a cut would show a frame late.
+- **`sr_3d_world_node_play()`** plays a clip on a node's animator and writes its channels at once,
+  so a clip played on an event shows this frame; without that, a cut would show a frame late.
 - **Events** are each animator's own:
   ```c
   sr_3d_world_advance(world, seconds);
-  const sr_3d_animator_t* animator = sr_3d_world_animator(world, door);
-  if (animator->events & SR_3D_ANIMATOR_FINISHED) { sr_3d_world_play(world, door, GAME_PREFAB_DOOR_CLIP_CLOSED, 0, SR_3D_PLAY_FROM_START); }
+  const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, door);
+  if (animator->events & SR_3D_ANIMATOR_FINISHED) { sr_3d_world_node_play(world, door, GAME_PREFAB_DOOR_CLIP_CLOSED, 0, SR_3D_PLAY_FROM_START); }
   ```
 - **Values** are `sr_fixed_t`, rotations 2.30, blended by `sr_3d_linear_interpolate()` and
   `sr_3d_quaternion_interpolate()`; visibility and frames step. A node only turning stores 4 values
@@ -379,7 +379,7 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   needs it.
 - **A skin follows an animation** (a prefab node's `animation`): it plays its mesh's clip of the
   same index, at the animator's time. Its key frames are its own, so as a blend starts it holds the
-  one it was nearest, as the animator does. With `SR_3D_SCENE_NONE` the caller sets the node's
+  one it was nearest, as the animator does. With `SR_3D_PREFAB_NONE` the caller sets the node's
   `pose`.
 - A removed or reparented node's channels: none are written for a removed one; a reparented one's
   go on, in its new parent's space.
@@ -536,7 +536,7 @@ typedef struct
 
 typedef struct
 {
-    uint32_t channels_offset;       // channels_count sr_3d_prefab_channel_t.
+    uint32_t channels_offset;       // channels_count sr_3d_node_channel_t.
     uint32_t frames_offset;         // frames_count * values_count int32_t.
     uint32_t first_clip;            // Its clips, a run of the clips' section.
     uint16_t channels_count;
@@ -712,6 +712,10 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
 
 - A header of its own, `sr_3d_scene.h`, for 3D alone: sr_3d stays a renderer, and a 2D graph would
   be a design of its own.
+- Names say what is live: `sr_3d_world_*` is, `sr_3d_world_node_*` what acts on one node, and the
+  rest is read-only: `sr_3d_scene_t`, `sr_3d_prefab_*` for a whole prefab and what spans its nodes,
+  as an animation does, and `sr_3d_node_*` for one stored node and what concerns one. A prefab is a
+  template: an instance is a copy that keeps no edits against it.
 - A prefab is nodes and animations; a scene is a prefab with a camera, fog and clear; both
   instantiate into one world, so blended parts sort across everything in it.
 - The tree's links (parent, first child, next sibling) are the world's nodes', so nodes can be
