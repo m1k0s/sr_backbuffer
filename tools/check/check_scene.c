@@ -686,7 +686,9 @@ static void place_at_random(const sr_3d_world_t* world, sr_3d_world_node_handle_
     for (uint32_t i = 0; i < 3; ++i)
     {
         node->placement.position[i] = (sr_fixed_t)random_below(8 * SR_FIXED_1) - 4 * SR_FIXED_1;
-        node->placement.scale[i] = (sr_fixed_t)(SR_FIXED_1 / 2 + random_below(SR_FIXED_1 / 2)) * (random_below(8) == 0 ? -1 : 1);
+        // A statement each: compilers differ in which half of an expression they call first.
+        node->placement.scale[i] = (sr_fixed_t)(SR_FIXED_1 / 2 + random_below(SR_FIXED_1 / 2));
+        if (random_below(8) == 0) { node->placement.scale[i] = -node->placement.scale[i]; }
         axis[i] = (sr_fixed_t)random_below(2 * SR_FIXED_1) - SR_FIXED_1;
     }
     axis[0] += axis[0] == 0;
