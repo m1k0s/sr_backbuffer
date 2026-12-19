@@ -36,9 +36,10 @@ extern "C" {
  *    follow a hand. sr_3d_world_node_transform() gives where that puts it in the world.
  *
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
- *    of its cameras sees them, lit, fogged and faded.
+ *    of its cameras sees them, lit, fogged and faded. It orders them by layer, with what blends
+ *    after what is opaque and from back to front.
  *
- *  It is being built in steps. Nothing plays a world's animations yet, or sorts what it draws.
+ *  It is being built in steps. Nothing plays a world's animations yet.
  *
  *  It needs sr_backbuffer.h and sr_3d.h. Define SR_3D_SCENE_IMPLEMENTATION before including it in
  *  exactly one file. A world's life:
@@ -68,9 +69,9 @@ extern "C" {
  */
 
 /**
- *  How many nodes each of a world's blocks of memory holds: a power of two, up to 32768. A world
- *  allocates this many at a time, about 4.5 KB on the ESP32 at the default of 32. Set it the same
- *  in every file that includes this one.
+ *  How many nodes, or parts to draw, each of a world's blocks of memory holds: a power of two, up
+ *  to 32768. A world allocates this many at a time, about 4.5 KB of nodes on the ESP32 at the
+ *  default of 32, or 512 bytes of parts. Set it the same in every file that includes this one.
  */
 #ifndef SR_3D_WORLD_CHUNK_NODES
 #define SR_3D_WORLD_CHUNK_NODES 32
@@ -273,7 +274,7 @@ typedef struct
     bool pickable;                          ///< False leaves it and its subtree out of picks.
     uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
-    uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, its alpha with its ancestors' multiplied in. 0 for a hidden one, and between draws.
+    uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, its alpha with its ancestors' multiplied in. 0 between draws for a node that has parts to draw, and so while it is hidden.
     const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
     sr_3d_world_node_handle_t first_child;  ///< To read: its first child, or SR_3D_WORLD_NODE_NONE.
@@ -312,6 +313,8 @@ typedef struct
     sr_allocator_t allocator;                   ///< Internal: where its memory comes from.
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_WORLD_NO_RUN.
+    sr_3d_world_pool_t parts;                   ///< Internal: what its meshes and sprites are drawn as, in the last draw's order.
+    uint32_t parts_count;                       ///< Internal: how many parts there are, those of nodes removed since the last draw included.
 } sr_3d_world_t;
 
 /**
@@ -322,8 +325,8 @@ typedef struct
  *                      root with nothing under it. NULL also gives no camera, fog or background,
  *                      with nothing cleared.
  *  @param allocator    the allocator for the world: a small block for itself, then blocks of
- *                      SR_3D_WORLD_CHUNK_NODES nodes and a table of them, as it needs them. It
- *                      keeps them all until it is destroyed.
+ *                      SR_3D_WORLD_CHUNK_NODES nodes, blocks of as many parts to draw and a table
+ *                      of each, as it needs them. It keeps them all until it is destroyed.
  *  @return the world, or NULL if an allocation fails, which leaves nothing allocated.
  */
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator);
@@ -355,7 +358,7 @@ sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_nod
  *                                         shadow
  *  @endcode
  *  It allocates only when the world has no run of free nodes long enough for the prefab's and one
- *  more.
+ *  more, or no room for the parts its meshes and sprites are drawn as (sr_3d_world_draw()).
  *  @param world    the world.
  *  @param prefab   the prefab, which must stay valid while the world has nodes of it.
  *  @param parent   the node to put the instance under, as its first child.
@@ -366,7 +369,8 @@ sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr
 
 /**
  *  Adds a node of no prefab: at the identity, visible, pickable, opaque, in every scope and with no
- *  id. Change it through sr_3d_world_node(). It allocates only when the world has no free node.
+ *  id. Change it through sr_3d_world_node(). It allocates only when the world has no free node, or
+ *  no room for the parts a mesh or sprite is drawn as (sr_3d_world_draw()).
  *  @param world    the world.
  *  @param kind     what it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
  *  @param object   what it holds, as its kind says, which must stay valid while the node is there.
@@ -490,13 +494,20 @@ typedef struct
  *    isn't drawn. A hidden camera can still be drawn through.
  *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
  *    ancestors', doesn't change what it sees but for where it puts the camera.
- *  - **The light**: the first visible directional light whose scope shares a bit with the camera's,
- *    first as the order below has it. It lights the nodes whose scope shares a bit with its own.
- *    Other nodes, or all of them without such a light, have their materials' ambient colours alone.
- *  - **The order**: an instance's nodes are drawn in its prefab's order. Instances and added nodes
- *    are drawn in no particular order among themselves, as they take the places of removed ones.
- *    Nothing is sorted yet by layer or distance, so a blended mesh or sprite can be drawn before
- *    what is behind it.
+ *  - **The light**: the first visible directional light whose scope shares a bit with the camera's.
+ *    An instance's come in its prefab's order, instances in no particular order. It lights the
+ *    nodes whose scope shares a bit with its own. Other nodes, or all of them without such a light,
+ *    have their materials' ambient colours alone.
+ *  - **The order**: by layer, lowest first (sr_3d_material_t::layer, sr_3d_sprite_t::layer). In a
+ *    layer what is opaque is drawn first, then what blends (sr_3d_material_blends()) from back to
+ *    front. A mesh whose materials differ in layer, or in whether they blend, is drawn in parts,
+ *    each in its own place in the order: a car's body before a tree behind it, then its windows
+ *    with the tree seen through them. Everything in a node that fades blends. Distance is along
+ *    the camera's view to the node's origin, one for the whole node, so large blended meshes that
+ *    reach past each other can still come out wrong. What is left equal is drawn in an instance's
+ *    prefab's order, but in no particular order among instances and added nodes.
+ *  - **Layers and blending are read as a node is made.** Don't change a mesh's materials' or a
+ *    sprite's layer, or whether they blend, while a world has a node of it.
  *  - **The clear**: SR_3D_SCENE_CLEAR_NONE and SR_3D_SCENE_CLEAR_COLOR. SR_3D_SCENE_CLEAR_Z_BUFFER
  *    and a background image aren't drawn yet, and are asserted.
  *  - **When**: into a display's backbuffer it is deferred as sr_3d_draw_mesh() is, so it can be
@@ -598,6 +609,106 @@ static sr_3d_world_node_t* sr_3d_world_at(const sr_3d_world_t* world, uint32_t i
 {
     assert(index / SR_3D_WORLD_CHUNK_NODES < world->nodes.chunks_count);
     return (sr_3d_world_node_t*)world->nodes.chunks[index / SR_3D_WORLD_CHUNK_NODES] + index % SR_3D_WORLD_CHUNK_NODES;
+}
+
+// A part: what one draw call draws of a node. A sprite is one, and a mesh one for each layer and
+// kind, opaque or blended, that its submeshes' materials have. The world's parts are a list, kept
+// in the order they were last drawn in. A removed node's stay, naming nothing, until
+// sr_3d_world_drop_parts().
+typedef struct
+{
+    sr_3d_world_node_handle_t node;
+    uint32_t submeshes;     // sr_3d_draw_mesh_args_t::submeshes: 0 for a whole mesh, and for a sprite.
+    sr_fixed_t depth;       // Where the node's origin is along the camera's +z axis, less the further away. 0 if opaque.
+    uint8_t own_rank;       // SR_3D_WORLD_PART_RANK() of its layer and kind.
+    uint8_t rank;           // own_rank, as a blended part's while the node fades.
+    uint8_t index;          // Which of its node's parts it is.
+    uint8_t alpha;          // Its node's drawn_alpha, or 0 if this draw leaves it out.
+} sr_3d_world_part_t;
+
+// A layer and kind as one number, in the order they are drawn: 1 or more, as layers start at -63.
+#define SR_3D_WORLD_PART_RANK(layer, blends) ((uint32_t)((layer) + 64) * 2 + ((blends) ? 1 : 0))
+
+// The part at a place in the list, which must be in the pool.
+static sr_3d_world_part_t* sr_3d_world_part_at(const sr_3d_world_t* world, uint32_t i)
+{
+    assert(i / SR_3D_WORLD_CHUNK_NODES < world->parts.chunks_count);
+    return (sr_3d_world_part_t*)world->parts.chunks[i / SR_3D_WORLD_CHUNK_NODES] + i % SR_3D_WORLD_CHUNK_NODES;
+}
+
+static uint32_t sr_3d_world_sprite_rank(const sr_3d_sprite_t* sprite)
+{
+    assert(sprite->layer >= -63 && sprite->layer <= 63);
+    return SR_3D_WORLD_PART_RANK(sprite->layer, (sprite->compositing & SR_3D_BLEND_ADD) != 0 || (sprite->sheet->image->type & sr_backbuffer_type_alpha) != 0);
+}
+
+// Gives the next part of what a node holds, in the order of their ranks: the first whose rank is
+// over after, which is 0 to begin with. Returns its rank, or 0 if there is none, and sets
+// submeshes as sr_3d_world_part_t has it.
+static uint32_t sr_3d_world_next_part(uint32_t kind, const void* object, uint32_t after, uint32_t* submeshes)
+{
+    *submeshes = 0;
+    if (kind == SR_3D_NODE_KIND_SPRITE)
+    {
+        return after == 0 ? sr_3d_world_sprite_rank((const sr_3d_sprite_t*)object) : 0;
+    }
+    if (kind != SR_3D_NODE_KIND_MESH) { return 0; }
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)object;
+    assert(mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES);
+    uint32_t next = 0;
+    bool whole = true;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        const sr_3d_material_t* material = mesh->submeshes[i].material;
+        if (material == NULL) { continue; }
+        assert(material->layer >= -63 && material->layer <= 63);
+        const uint32_t rank = SR_3D_WORLD_PART_RANK(material->layer, sr_3d_material_blends(material));
+        if (rank > after && (next == 0 || rank < next))
+        {
+            whole = whole && next == 0;
+            next = rank;
+            *submeshes = 0;
+        }
+        if (rank == next) { *submeshes |= 1u << i; }
+        else { whole = false; }
+    }
+    // A whole mesh's mask is 0, which sr_3d draws faster than one of every submesh.
+    if (whole) { *submeshes = 0; }
+    return next;
+}
+
+static uint32_t sr_3d_world_count_parts(uint32_t kind, const void* object)
+{
+    uint32_t count = 0;
+    uint32_t submeshes;
+    for (uint32_t rank = 0; (rank = sr_3d_world_next_part(kind, object, rank, &submeshes)) != 0;) { ++count; }
+    return count;
+}
+
+// Takes the parts of removed nodes out of the list. The others keep their order.
+static void sr_3d_world_drop_parts(sr_3d_world_t* world)
+{
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < world->parts_count; ++i)
+    {
+        const sr_3d_world_part_t* part = sr_3d_world_part_at(world, i);
+        if (sr_3d_world_node(world, part->node) == NULL) { continue; }
+        if (kept != i) { *sr_3d_world_part_at(world, kept) = *part; }
+        ++kept;
+    }
+    world->parts_count = kept;
+}
+
+// Makes room for count more parts, so that adding them can't fail. Returns false if an allocation
+// fails.
+static bool sr_3d_world_reserve_parts(sr_3d_world_t* world, uint32_t count)
+{
+    uint32_t room = world->parts.chunks_count * SR_3D_WORLD_CHUNK_NODES;
+    if (world->parts_count + count <= room) { return true; }
+    sr_3d_world_drop_parts(world);
+    if (world->parts_count + count <= room) { return true; }
+    const uint32_t chunks = (world->parts_count + count - room + SR_3D_WORLD_CHUNK_NODES - 1) / SR_3D_WORLD_CHUNK_NODES;
+    return sr_3d_world_pool_grow(&world->parts, world->allocator, chunks);
 }
 
 static sr_3d_world_node_handle_t sr_3d_world_handle(const sr_3d_world_t* world, uint32_t index)
@@ -758,6 +869,25 @@ static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const
     sr_3d_transform_identity(&node->world);
 }
 
+// Adds a node's parts to the end of the list, which has room for them.
+static void sr_3d_world_add_parts(sr_3d_world_t* world, uint32_t index)
+{
+    const sr_3d_world_node_t* node = sr_3d_world_at(world, index);
+    uint32_t submeshes;
+    uint32_t count = 0;
+    for (uint32_t rank = 0; (rank = sr_3d_world_next_part(node->kind, node->object, rank, &submeshes)) != 0;)
+    {
+        sr_3d_world_part_t* part = sr_3d_world_part_at(world, world->parts_count++);
+        part->node = sr_3d_world_handle(world, index);
+        part->submeshes = submeshes;
+        part->depth = 0;
+        part->own_rank = (uint8_t)rank;
+        part->rank = (uint8_t)rank;
+        part->index = (uint8_t)count++;
+        part->alpha = 0;
+    }
+}
+
 // Puts a node that is linked to no parent first among a parent's children.
 static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, uint32_t bone)
 {
@@ -780,11 +910,14 @@ static void sr_3d_world_unlink(const sr_3d_world_t* world, sr_3d_world_node_hand
     *link = child->next_sibling;
 }
 
-// Makes an instance, or a group alone with no prefab, linked to no parent. Taking its run is all
-// that can fail.
+// Makes an instance, or a group alone with no prefab, linked to no parent. Room for its parts and
+// its run are all that can fail: the parts' first, as room left unused changes nothing.
 static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3d_prefab_t* prefab)
 {
     const uint32_t nodes_count = prefab != NULL ? prefab->nodes_count : 0;
+    uint32_t parts_count = 0;
+    for (uint32_t i = 0; i < nodes_count; ++i) { parts_count += sr_3d_world_count_parts(prefab->nodes[i].kind, prefab->nodes[i].object); }
+    if (!sr_3d_world_reserve_parts(world, parts_count)) { return SR_3D_WORLD_NODE_NONE; }
     const uint32_t group = sr_3d_world_take_run(world, 1 + nodes_count);
     if (group == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NODE_NONE; }
     sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_NODE_KIND_GROUP, NULL);
@@ -801,6 +934,7 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
         node->alpha = from->alpha;
         node->visible = (from->flags & SR_3D_NODE_HIDDEN) == 0;
         node->pickable = (from->flags & SR_3D_NODE_UNPICKABLE) == 0;
+        sr_3d_world_add_parts(world, first + i);
     }
     // Each is linked first among its siblings, so the last goes first to keep the prefab's order.
     for (uint32_t i = nodes_count; i-- > 0;)
@@ -824,9 +958,11 @@ sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr
 sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_world_node_handle_t parent)
 {
     assert(sr_3d_world_node(world, parent) != NULL);
+    if (!sr_3d_world_reserve_parts(world, sr_3d_world_count_parts(kind, object))) { return SR_3D_WORLD_NODE_NONE; }
     const uint32_t index = sr_3d_world_take_run(world, 1);
     if (index == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NODE_NONE; }
     sr_3d_world_init_node(sr_3d_world_at(world, index), kind, object);
+    sr_3d_world_add_parts(world, index);
     const sr_3d_world_node_handle_t node = sr_3d_world_handle(world, index);
     sr_3d_world_link(world, node, parent, SR_3D_NODE_NO_BONE);
     return node;
@@ -1037,6 +1173,53 @@ static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_bac
     return held->scope;
 }
 
+// Whether a part is drawn before another. No two are equal, so one order of them all is right,
+// whatever order they are sorted from.
+static bool sr_3d_world_part_before(const sr_3d_world_part_t* a, const sr_3d_world_part_t* b)
+{
+    if (a->rank != b->rank) { return a->rank < b->rank; }
+    if (a->depth != b->depth) { return a->depth < b->depth; }
+    if (a->node != b->node) { return (a->node & 0xffff) < (b->node & 0xffff); }
+    return a->index < b->index;
+}
+
+// Puts the parts in the order to draw them in, once the nodes are placed, and sets what each is
+// drawn with. Those this draw leaves out keep their last place and are sorted with the rest.
+static void sr_3d_world_order_parts(sr_3d_world_t* world, uint32_t scope)
+{
+    sr_3d_world_drop_parts(world);
+    const sr_3d_transform_t* camera = &world->drawn_camera.transform;
+    for (uint32_t i = 0; i < world->parts_count; ++i)
+    {
+        sr_3d_world_part_t* part = sr_3d_world_part_at(world, i);
+        const sr_3d_world_node_t* node = sr_3d_world_at(world, part->node & 0xffff);
+        part->alpha = (node->scope & scope) != 0 ? node->drawn_alpha : 0;
+        if (part->alpha == 0) { continue; }
+        part->rank = (uint8_t)(part->own_rank | (part->alpha != 255 ? 1 : 0));
+        part->depth = 0;
+        if ((part->rank & 1) != 0)
+        {
+            int64_t depth = 0;
+            for (uint32_t k = 0; k < 3; ++k) { depth += ((int64_t)node->world.t[k] - camera->t[k]) * camera->m[k][2]; }
+            part->depth = (sr_fixed_t)(depth >> SR_FIXED_SHIFT);
+        }
+    }
+
+    // By insertion: one frame is much like the last, so few parts move, and not far.
+    for (uint32_t i = 1; i < world->parts_count; ++i)
+    {
+        const sr_3d_world_part_t part = *sr_3d_world_part_at(world, i);
+        uint32_t to = i;
+        for (; to > 0; --to)
+        {
+            const sr_3d_world_part_t* before = sr_3d_world_part_at(world, to - 1);
+            if (!sr_3d_world_part_before(&part, before)) { break; }
+            *sr_3d_world_part_at(world, to) = *before;
+        }
+        if (to != i) { *sr_3d_world_part_at(world, to) = part; }
+    }
+}
+
 // How many sprites are handed to sr_3d_draw_sprites() at a time, which copies them.
 #define SR_3D_WORLD_STAGED_SPRITES 8
 
@@ -1072,17 +1255,17 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
         sr_3d_clear(backbuffer, args.z_buffer, sr_pack_pixel(world->background_color[0], world->background_color[1], world->background_color[2]));
     }
 
-    // By index. Each drawn_alpha goes back to 0 as it is read, so that what the next draw's
-    // placing skips is skipped here too.
+    // Each drawn_alpha goes back to 0, so that what the next draw's placing skips isn't drawn.
+    sr_3d_world_order_parts(world, scope);
     sr_3d_sprite_instance_t sprites[SR_3D_WORLD_STAGED_SPRITES];
     uint32_t sprites_count = 0;
-    const uint32_t nodes_count = world->nodes.chunks_count * SR_3D_WORLD_CHUNK_NODES;
-    for (uint32_t i = 0; i < nodes_count; ++i)
+    for (uint32_t i = 0; i < world->parts_count; ++i)
     {
-        sr_3d_world_node_t* node = sr_3d_world_at(world, i);
-        const uint32_t alpha = node->drawn_alpha;
+        const sr_3d_world_part_t* part = sr_3d_world_part_at(world, i);
+        sr_3d_world_node_t* node = sr_3d_world_at(world, part->node & 0xffff);
         node->drawn_alpha = 0;
-        if (alpha == 0 || (node->scope & scope) == 0) { continue; }
+        const uint32_t alpha = part->alpha;
+        if (alpha == 0) { continue; }
         const bool is_mesh = node->kind == SR_3D_NODE_KIND_MESH;
         if (sprites_count == SR_3D_WORLD_STAGED_SPRITES || (is_mesh && sprites_count != 0))
         {
@@ -1094,9 +1277,9 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
             const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
             sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, (node->scope & light_scope) != 0 ? &world->drawn_light : &unlit,
                 mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
-                .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255);
+                .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255, .submeshes = part->submeshes);
         }
-        else if (node->kind == SR_3D_NODE_KIND_SPRITE)
+        else
         {
             sr_3d_sprite_instance_t* sprite = &sprites[sprites_count++];
             memset(sprite, 0, sizeof(*sprite));
@@ -1120,6 +1303,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     memset(world, 0, sizeof(*world));
     world->allocator = allocator;
     world->nodes.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_node_t));
+    world->parts.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_part_t));
     world->free_run = SR_3D_WORLD_NO_RUN;
     if (scene != NULL)
     {
@@ -1132,7 +1316,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     world->root = sr_3d_world_make_instance(world, scene != NULL ? scene->environment : NULL);
     if (world->root == SR_3D_WORLD_NODE_NONE)
     {
-        allocator.free(allocator.data, world);
+        sr_3d_world_destroy(world);
         return NULL;
     }
     if (scene != NULL)
@@ -1148,6 +1332,7 @@ void sr_3d_world_destroy(sr_3d_world_t* world)
     if (world == NULL) { return; }
     const sr_allocator_t allocator = world->allocator;
     sr_3d_world_pool_free(&world->nodes, allocator);
+    sr_3d_world_pool_free(&world->parts, allocator);
     allocator.free(allocator.data, world);
 }
 

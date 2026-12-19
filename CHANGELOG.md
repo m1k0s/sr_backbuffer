@@ -36,8 +36,12 @@ to the pixels drawn is listed under Changed.
   world, from its ancestors' placements, or the pose of the skin whose bone it hangs from.
 - Drawing a scene graph's world: `sr_3d_world_draw()` draws its meshes and sprites through its
   camera node, or a camera of the caller's, with its first directional light, its fog and its clear
-  to a colour, by visibility, scope and alpha, each with its ancestors'. Blended parts aren't sorted
-  yet. The demo's `test_scene_graph` shows it.
+  to a colour, by visibility, scope and alpha, each with its ancestors'. The demo's
+  `test_scene_graph` shows it.
+- The scene graph's drawing order: `sr_3d_world_draw()` draws by layer, in a layer what is opaque
+  and then what blends from back to front, whatever order the nodes were made in. A mesh whose
+  materials differ in layer or kind is drawn in parts, so that a tree behind a car is seen through
+  its windows. The demo's `test_scene_order` shows it.
 - Layers on materials and sprites, `sr_3d_material_t::layer` and `sr_3d_sprite_t::layer`: -63 to
   63, lower ones drawn first, 0 by default, for code that orders what it draws, as M3G's
   Appearance has. sr_3d's own draw calls don't read them. Asset packs keep them: a pack from

@@ -25,7 +25,7 @@ the apps run on.
 |---|---|---|
 | **sr_backbuffer.h** | `lib/backbuffer/` | The rasteriser: backbuffers, 2D drawing, text, images, triangles with interpolated attributes, and displays that send frames whole or a band of rows at a time. |
 | **sr_3d.h** | `lib/sr_3d/` | Meshes, materials and lighting, a camera, a z-buffer, animated meshes and an animator, drawn on several threads. Needs `sr_backbuffer.h` alone. |
-| **sr_3d_scene.h** | `lib/sr_3d_scene/` | A scene graph, being built: worlds that prefabs are instantiated into and that are drawn in one call, with no animation or sorting yet. Needs `sr_backbuffer.h` and `sr_3d.h`. |
+| **sr_3d_scene.h** | `lib/sr_3d_scene/` | A scene graph, being built: worlds that prefabs are instantiated into and that are drawn in one call, sorted by layer and distance, with no animation yet. Needs `sr_backbuffer.h` and `sr_3d.h`. |
 | **sr_assets.h** | `lib/sr_assets/` | Asset packs: textures, sprites, materials, meshes, animation clips and fonts in one file, read in place. Needs `sr_backbuffer.h` and `sr_3d.h`. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
 | **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
