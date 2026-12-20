@@ -2,7 +2,7 @@
 """Converts M3G (JSR 184) files to headers of a scene or a prefab, with its meshes and sprites, which
 tools/assets/make_pack.py packs.
 
-    tools/assets/m3g_to_header.py [--flatten] [--ambient R,G,B] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
+    tools/assets/m3g_to_header.py [--flatten | --fold] [--ambient R,G,B] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
     tools/assets/m3g_to_header.py --out build/m3g ~/content/sphere.m3g
     tools/assets/make_pack.py SPHERE build/m3g/sphere.srpack build/m3g/sphere_assets.h build/m3g/sphere.h
 
@@ -17,9 +17,15 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
   and scaled, the inner turned, holding its object and children. Rendering and picking turned off
   hide it and make it unpickable, and its alpha factor is its fade. Its scope is its scope, -1
   being 0, and one of 0 hides it and makes it unpickable, as no camera, light or pick reaches it.
+- Groups that nothing finds, changes or hangs from are folded away, their transforms multiplied
+  into their children's, as each node costs a draw its placing: one without a userID, with
+  default alpha, rendering, picking and scope, not animated, aligned, a bone or in a skeleton, and
+  with children whose placements the product still holds. --fold folds those with userIDs too,
+  but for a group without children, a placeholder.
 - Ids: a userID's name, from the Swerve Author name table in the header object's authoring
   string, or else id<userID>; its sr_assets_hash() is the node's id, and <NAME>_NODE_NAMES lists
-  the names for make_pack.py.
+  the names for make_pack.py. Names whose defines there would be the same, as names that differ
+  in case alone, are renamed <name>_2 and on.
 - Meshes, in their node's space: a mesh the same as one before is that one. <NAME>_MESHES(X)
   lists them, X(<mesh>) each, and declares const sr_3d_mesh_t <mesh>_mesh. A SkinnedMesh is its
   pose as stored, its skeleton nodes below it.
@@ -1051,13 +1057,32 @@ def placements(m):
     a = [m[r * 4 + c] for r in range(3) for c in range(3)]
     t = (m[3], m[7], m[11])
     lengths = [math.sqrt(sum(a[r * 3 + c] ** 2 for r in range(3))) for c in range(3)]
-    if min(lengths) > 1e-12:
-        cosines = [abs(sum(a[r * 3 + i] * a[r * 3 + j] for r in range(3))) / (lengths[i] * lengths[j]) for i, j in ((0, 1), (0, 2), (1, 2))]
-        if max(cosines) < 1e-5:
-            if determinant3(a) < 0:
-                lengths[2] = -lengths[2]
-            r = [a[i * 3 + c] / lengths[c] for i in range(3) for c in range(3)]
-            return [(t, r, tuple(lengths))]
+    largest = max(lengths)
+    kept = [c for c in range(3) if lengths[c] > 1e-9 * largest] if largest > 0 else []
+    cosines = [abs(sum(a[r * 3 + i] * a[r * 3 + j] for r in range(3))) / (lengths[i] * lengths[j]) for i in kept for j in kept if i < j]
+    if max(cosines, default=0.0) < 1e-5:
+        # A scale of 0 along an axis leaves its column 0: the rotation's is made from the others.
+        columns = [[a[r * 3 + c] / lengths[c] for r in range(3)] if c in kept else None for c in range(3)]
+        mirrored = len(kept) == 3 and determinant3(a) < 0
+        if len(kept) < 3:
+            lengths = [lengths[c] if c in kept else 0.0 for c in range(3)]
+            if not kept:
+                columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], None]
+            elif len(kept) == 1:
+                k = kept[0]
+                x = columns[k]
+                other = [0.0, 0.0, 1.0] if abs(x[2]) < 0.9 else [1.0, 0.0, 0.0]
+                y = [x[1] * other[2] - x[2] * other[1], x[2] * other[0] - x[0] * other[2], x[0] * other[1] - x[1] * other[0]]
+                n = math.sqrt(sum(v * v for v in y))
+                columns[(k + 1) % 3] = [v / n for v in y]
+            missing = next(c for c in range(3) if columns[c] is None)
+            u, v = columns[(missing + 1) % 3], columns[(missing + 2) % 3]
+            columns[missing] = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        if mirrored:
+            lengths[2] = -lengths[2]
+            columns[2] = [-v for v in columns[2]]
+        r = [columns[c][i] for i in range(3) for c in range(3)]
+        return [(t, r, tuple(lengths))]
     u, sigma, v = svd3(a)
     v_transposed = [v[c * 3 + r] for r in range(3) for c in range(3)]
     return [(t, u, tuple(sigma)), ((0.0, 0.0, 0.0), v_transposed, (1.0, 1.0, 1.0))]
@@ -2362,10 +2387,35 @@ class Converter:
             fields.append(".scale = { " + ", ".join(fixed_text(k) for k in s) + " }")
         return ("{ " + ", ".join(fields) + " }") if fields else None, hidden
 
-    def add_node(self, index, objects, parent, chain):
+    def foldable(self, o, objects, chain, local):
+        """Whether a group can go, its transform, local, multiplied into its children's: one that
+        nothing can find, change or hang from. A named one goes only with --fold, and an empty one
+        never, as it is a placeholder. A group whose fold would shear a child, or that is above an
+        animated one without a uniform scale, stays, as no one placement holds the product."""
+        if o["kind"] not in (GROUP, WORLD) or (o["user_id"] and not self.fold) or not o.get("children"):
+            return False
+        if (o["tracks"] or o["alpha_factor"] != 255 or not o["rendering"] or not o["picking"] or o["scope"] != 0xffffffff
+                or o.get("aligned") or id(o) in self.bones or any(c["kind"] == SKINNED_MESH for c, _ in chain[:-1])):
+            return False
+        parts = placements(local)
+        if len(parts) > 1:
+            return False
+        uniform = max(abs(c) for c in parts[0][2]) - min(abs(c) for c in parts[0][2]) <= 1e-6 * max(abs(c) for c in parts[0][2])
+        for index in o["children"]:
+            child = get(objects, index)
+            if child is None or "transform" not in child:
+                continue
+            if child.get("tracks") and not uniform:
+                return False
+            if child["kind"] != SPRITE3D and len(placements(child["transform"])) == 1 and len(placements(multiply(local, child["transform"]))) > 1:
+                return False
+        return True
+
+    def add_node(self, index, objects, parent, chain, folded=None):
         """A node and its subtree, parents first, into self.nodes: each the C of its fields. Its
         Sprite3Ds go into self.sprite_nodes, unplaced. A node whose transform shears becomes two,
-        the outer one holding its id and translation, the inner its object and its children."""
+        the outer one holding its id and translation, the inner its object and its children.
+        folded is the transform of the groups folded away above it, which its own is placed after."""
         o = get(objects, index)
         if o is None or id(o) in self.seen:
             return
@@ -2385,7 +2435,18 @@ class Converter:
             self.warn("node alignment dropped")
         if o["matrix"] is not None and o["matrix"][12:16] != [0.0, 0.0, 0.0, 1.0]:
             self.warn("projective node transforms taken as affine")
-        if o["matrix"] is None:
+        local = o["transform"] if folded is None else multiply(folded, o["transform"])
+        if self.foldable(o, objects, chain, local):
+            self.folded += 1
+            self.node_of[id(o)] = parent
+            for child in o["children"]:
+                self.add_node(child, objects, parent, chain, local)
+            return
+        if folded is not None:
+            parts = placements(local)
+            if len(parts) > 1:
+                self.sheared += 1
+        elif o["matrix"] is None:
             # T R S as stored, exactly.
             angle_axis = o["orientation"]
             r = rotation(*angle_axis) if angle_axis is not None else identity()
@@ -2398,8 +2459,7 @@ class Converter:
         uid = o["user_id"]
         name = None
         if uid:
-            name = self.names.get(uid, f"id{uid}".encode())
-            self.node_names.setdefault(name, assets_hash(name))
+            name = self.unique_name(self.names.get(uid, f"id{uid}".encode()))
         flags = []
         if not o["rendering"]:
             flags.append("SR_3D_NODE_HIDDEN")
@@ -2455,6 +2515,22 @@ class Converter:
             self.add_node(child, objects, parent, chain)
         if kind == SKINNED_MESH:
             self.add_node(o["skeleton"], objects, parent, chain)
+
+    def unique_name(self, name):
+        """A node's name, entered in self.node_names: as it is, unless make_pack.py's define for it,
+        <PREFIX>_NODE_<NAME> in capitals, is another name's, as for names that differ in case
+        alone. Then it is renamed <name>_2 and on, and its id is that name's."""
+        renamed, n = name, 1
+        while True:
+            key = re.sub(r"[^0-9A-Za-z]", "_", renamed.decode("latin-1")).upper()
+            if self.node_defines.setdefault(key, renamed) == renamed:
+                break
+            n += 1
+            renamed = name + f"_{n}".encode()
+        if renamed != name:
+            self.warn("node names that differ in case or punctuation alone renamed <name>_2 and on, their ids with them")
+        self.node_names.setdefault(renamed, assets_hash(renamed))
+        return renamed
 
     def scene_mesh(self, mesh, objects):
         """A mesh node's mesh, in its node's space, as its index in self.scene_meshes, or None if
@@ -2596,17 +2672,19 @@ class Converter:
         return ("{ .color = { " + ", ".join(str(c) for c in fog["color"]) + " }, " +
                 f".near_distance = {fixed_text(fixed(near))}, .far_distance = {fixed_text(fixed(far))} }}")
 
-    def convert_scene(self, scale=1.0):
+    def convert_scene(self, scale=1.0, fold=False):
         """The file's node tree as a prefab, each Mesh in its node's space, and with a World a
         scene of it. Sprites are converted as convert() converts them, unplaced."""
         self.scene = True
         self.scale = scale
+        self.fold = fold
         self.top = identity()
         self.top[0] = self.top[5] = self.top[10] = scale
         self.upper = self.name.upper()
         self.names = name_table(self.objects)
         self.nodes = ["{ .kind = SR_3D_NODE_KIND_GROUP },"]
         self.node_names = {}
+        self.node_defines = {}
         self.node_of = {}
         self.seen = set()
         self.sprite_nodes = []
@@ -2616,6 +2694,11 @@ class Converter:
         self.fogs = {}
         self.animated_nodes = 0
         self.sheared = 0
+        self.folded = 0
+        self.bones = set()
+        for o in self.objects[1:]:
+            if o is not None and o["kind"] == SKINNED_MESH:
+                self.bones.update(id(get(self.objects, b[0])) for b in o["bones"])
         self.mesh_ids = {}
         for o in self.objects[1:]:
             if o is not None and o["kind"] in (MESH, SKINNED_MESH, MORPHING_MESH) and o["user_id"]:
@@ -2801,11 +2884,14 @@ def main():
     ambient = None
     scale = 1.0
     flatten = False
+    fold = False
     files = []
     while args:
         a = args.pop(0)
         if a == "--flatten":
             flatten = True
+        elif a == "--fold":
+            fold = True
         elif a == "--out":
             out = args.pop(0)
         elif a == "--scale":
@@ -2834,7 +2920,7 @@ def main():
             if flatten:
                 converter.convert(scale)
             else:
-                converter.convert_scene(scale)
+                converter.convert_scene(scale, fold)
         except (OSError, M3GError, struct.error, zlib.error, KeyError, ValueError) as e:
             print(f"{path}: not converted: {e}", file=sys.stderr)
             failed += 1
@@ -2845,7 +2931,7 @@ def main():
         summary = f"{len(converter.mesh_names)} meshes, {len(converter.sprite_names)} sprites, {len(converter.textures)} textures, {len(converter.materials)} materials"
         if not flatten:
             summary = (f"{'a scene' if converter.world is not None else 'a prefab'} of {len(converter.nodes)} nodes "
-                       f"({converter.sheared} split for shear), {len(converter.cameras)} cameras, {len(converter.lights)} lights, " + summary)
+                       f"({converter.folded} groups folded, {converter.sheared} split for shear), {len(converter.cameras)} cameras, {len(converter.lights)} lights, " + summary)
         print(f"{target}: {summary}")
         for message, count in sorted(notes.items()):
             print(f"    {message}" + (f" ({count}x)" if count > 1 else ""))

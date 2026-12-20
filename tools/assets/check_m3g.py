@@ -269,11 +269,17 @@ def check_placements():
     check(parts[0][2][2] < 0 and m3g.determinant3(parts[0][1]) > 0, "a mirroring placement: a rotation and a negative scale")
     shear = [1.0, 0.7, 0.0, 4.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.3, 2.0, 6.0, 0.0, 0.0, 0.0, 1.0]
     for matrix, what in ((shear, "a shear"), (m3g.multiply(shear, [-1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]), "a mirrored shear"),
-                         ([1.0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0.5, 0.0, 0, 0, 0, 0, 1.0], "a singular shear")):
+                         ([1.0, 1.0, 0, 0, 0, 0.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0], "a singular shear")):
         parts = m3g.placements(matrix)
         product = m3g.multiply(placement_matrix(*parts[0]), placement_matrix(*parts[1])) if len(parts) == 2 else None
         check(product is not None and close(product, matrix, 1e-6), f"{what}: two placements whose product is the transform")
         check(all(abs(m3g.determinant3(r) - 1.0) < 1e-9 for _, r, _ in parts), f"{what}: both rotations are rotations")
+    turned = m3g.rotation(40.0, (1.0, 1.0, 0.0))
+    for scale, what in (((2.0, 0.0, 3.0), "one axis"), ((0.0, 0.0, 3.0), "two axes"), ((0.0, 0.0, 0.0), "every axis")):
+        flat = m3g.multiply(turned, [scale[0], 0, 0, 0, 0, scale[1], 0, 0, 0, 0, scale[2], 0, 0, 0, 0, 1.0])
+        parts = m3g.placements(flat)
+        check(len(parts) == 1 and close(placement_matrix(*parts[0]), flat) and abs(m3g.determinant3(parts[0][1]) - 1.0) < 1e-9,
+              f"scaled to nothing along {what}: one placement, exact")
     q = m3g.matrix_quaternion([r for i in range(3) for r in m3g.rotation(90.0, (0.0, 1.0, 0.0))[i * 4:i * 4 + 3]])
     check(close(q, (0.0, 2 ** -0.5, 0.0, 2 ** -0.5)), f"90 degrees about y: {q}")
 
@@ -294,8 +300,10 @@ def scene_converter():
     c.scene, c.scale, c.upper = True, 1.0, "CHECK"
     c.objects = [None]
     c.names = {5: b"Door"}
+    c.node_defines = {}
     c.nodes, c.node_names, c.node_of, c.seen, c.sprite_nodes = ["{ .kind = SR_3D_NODE_KIND_GROUP },"], {}, {}, set(), []
     c.cameras, c.lights, c.fogs, c.animated_nodes, c.sheared = [], [], {}, 0, 0
+    c.fold, c.folded, c.bones = False, 0, set()
     return c
 
 
@@ -333,6 +341,49 @@ def check_nodes():
     check("SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE" in text[5] and ".scope" not in text[5], f"scope 0: hidden and unpickable: {text[5]}")
     check(c.sheared == 1 and ".parent = 6" in text[7] and ".parent = 7" in text[8] and ".id" in text[8],
           f"a shear: two nodes, the child under the inner: {text[6:9]}")
+
+
+def transformed(translation=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0), angle=0.0, axis=(0.0, 0.0, 1.0), **fields):
+    """A Group placed by T R S."""
+    m = m3g.multiply(m3g.rotation(angle, axis), [scale[0], 0, 0, 0, 0, scale[1], 0, 0, 0, 0, scale[2], 0, 0, 0, 0, 1.0])
+    m[3], m[7], m[11] = translation
+    return node(translation=translation, scale=scale, orientation=(angle, axis) if angle else None, transform=m, **fields)
+
+
+def folded_nodes(fold, *objects):
+    c = scene_converter()
+    c.fold = fold
+    c.objects = [None] + list(objects)
+    c.add_node(1, c.objects, 0, [])
+    return c
+
+
+def check_folding():
+    outer = transformed((1.0, 0.0, 0.0), (2.0, 2.0, 2.0), children=[2])
+    inner = transformed((0.0, 1.0, 0.0), user_id=5, children=[3])
+    leaf = transformed((0.0, 0.0, 1.0), user_id=9)
+    c = folded_nodes(False, outer, inner, leaf)
+    check(c.folded == 1 and len(c.nodes) == 3, f"an unnamed group folds, named ones stay: {c.nodes}")
+    check("SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(2.0), SR_FLOAT_TO_FIXED(0.0)" in c.nodes[1] and ".scale = { SR_FLOAT_TO_FIXED(2.0)" in c.nodes[1]
+          and ".parent" not in c.nodes[1], f"its child placed by both: {c.nodes[1]}")
+    c = folded_nodes(True, transformed((1.0, 0.0, 0.0), (2.0, 2.0, 2.0), children=[2]), transformed((0.0, 1.0, 0.0), user_id=5, children=[3]),
+                     transformed((0.0, 0.0, 1.0), user_id=9))
+    check(c.folded == 2 and len(c.nodes) == 2 and "SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(2.0), SR_FLOAT_TO_FIXED(2.0)" in c.nodes[1],
+          f"--fold: named groups fold too, an empty one stays: {c.nodes}")
+    c = folded_nodes(True, transformed(scale=(1.0, 3.0, 1.0), children=[2]), transformed(angle=30.0, user_id=9))
+    check(c.folded == 0, "a non-uniform scale above a rotated child stays")
+    c = folded_nodes(True, transformed(children=[2], alpha_factor=128), transformed(user_id=9))
+    check(c.folded == 0, "a faded group stays")
+
+
+def check_name_clashes():
+    c = scene_converter()
+    first, second = c.unique_name(b"PickUp1"), c.unique_name(b"Pick-up1")
+    check((first, second) == (b"PickUp1", b"Pick-up1"), "names whose defines differ stay as they are")
+    again = c.unique_name(b"Pickup1")
+    check(again == b"Pickup1_2" and c.node_names[again] == m3g.assets_hash(b"Pickup1_2"), f"a name whose define is another's: {again}")
+    check(c.unique_name(b"PICKUP1") == b"PICKUP1_3", "and a third")
+    check(c.unique_name(b"PickUp1") == b"PickUp1", "the same name twice is one name")
 
 
 def check_background():
@@ -373,6 +424,8 @@ if __name__ == "__main__":
     check_placements()
     check_names()
     check_nodes()
+    check_name_clashes()
+    check_folding()
     check_background()
     check_scene_materials()
     print(f"check_m3g: {len(failures)} failed" if failures else "check_m3g: ok")

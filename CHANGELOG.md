@@ -105,8 +105,9 @@ to the pixels drawn is listed under Changed.
   Background as the scene's clear, colour and image, the fog most submeshes use, layers on
   materials and sprites, and alpha factors as nodes' fades. A node's id is the hash of its name
   from the authoring tool's table, which `<NAME>_NODE_NAMES` lists for `make_pack.py`. A node
-  whose transform shears is split in two. Animation is dropped until nodes play it; `--flatten`
-  converts as before, animation included. `make_pack.py --view` draws the scene.
+  whose transform shears is split in two. Groups without a userID that nothing changes are folded
+  into their children, and with `--fold` named ones too, as each node costs a draw its placing.
+  Animation is dropped until nodes play it; `--flatten` converts as before, animation included. `make_pack.py --view` draws the scene.
 - A desktop snapshot or recording takes `--snap-size WxH`, which keeps the backbuffer at that
   size for the whole run, whatever the window and the display it is on, so that an app that
   follows the window makes the same frames on every display.
