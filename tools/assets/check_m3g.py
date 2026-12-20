@@ -12,6 +12,9 @@
 - What a Sprite3D becomes: its crop as a sheet of its image's texture, or past the image's edge or
   mirrored as an image of its own, cut out outside; its size from its node's scale; its
   compositing; an alpha factor in its texels' alpha; and none for what M3G doesn't draw.
+- What a scene's nodes become: placements that multiply back to the node's transform, a shear split
+  in two; ids hashed from the authoring tool's names; flags, scope and fade; cameras, lights, the
+  background's crop, repeat and colour, and fog; layers on materials.
 
 Prints each failure, and exits 1 if there was one. Python's standard library only.
 """
@@ -64,6 +67,7 @@ def converter():
     c.textures, c.texture_text, c.materials, c.material_text = {}, [], {}, []
     c.crops, c.sheets, c.sheet_text = {}, {}, []
     c.top = m3g.identity()
+    c.scene = False
     return c
 
 
@@ -242,11 +246,134 @@ def check_sprites():
           "scaled to nothing: dropped, and said")
 
 
+def placement_matrix(translation, r, scale):
+    """A placement's (translation, 3x3 rotation, scale) as a 4x4 transform: T R S."""
+    m = m3g.identity()
+    for i in range(3):
+        for j in range(3):
+            m[i * 4 + j] = r[i * 3 + j] * scale[j]
+        m[i * 4 + 3] = translation[i]
+    return m
+
+
+def close(a, b, tolerance=1e-9):
+    return all(abs(x - y) <= tolerance * max(1.0, abs(y)) for x, y in zip(a, b))
+
+
+def check_placements():
+    trs = m3g.multiply(m3g.multiply(m3g.identity(), m3g.rotation(30.0, (1.0, 2.0, 3.0))), m3g.identity())
+    trs[3], trs[7], trs[11] = 1.0, 2.0, 3.0
+    scaled = m3g.multiply(trs, [2.0, 0, 0, 0, 0, 3.0, 0, 0, 0, 0, -0.5, 0, 0, 0, 0, 1.0])
+    parts = m3g.placements(scaled)
+    check(len(parts) == 1 and close(placement_matrix(*parts[0]), scaled), "a scale along a rotation's axes: one placement, exact")
+    check(parts[0][2][2] < 0 and m3g.determinant3(parts[0][1]) > 0, "a mirroring placement: a rotation and a negative scale")
+    shear = [1.0, 0.7, 0.0, 4.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.3, 2.0, 6.0, 0.0, 0.0, 0.0, 1.0]
+    for matrix, what in ((shear, "a shear"), (m3g.multiply(shear, [-1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]), "a mirrored shear"),
+                         ([1.0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0.5, 0.0, 0, 0, 0, 0, 1.0], "a singular shear")):
+        parts = m3g.placements(matrix)
+        product = m3g.multiply(placement_matrix(*parts[0]), placement_matrix(*parts[1])) if len(parts) == 2 else None
+        check(product is not None and close(product, matrix, 1e-6), f"{what}: two placements whose product is the transform")
+        check(all(abs(m3g.determinant3(r) - 1.0) < 1e-9 for _, r, _ in parts), f"{what}: both rotations are rotations")
+    q = m3g.matrix_quaternion([r for i in range(3) for r in m3g.rotation(90.0, (0.0, 1.0, 0.0))[i * 4:i * 4 + 3]])
+    check(close(q, (0.0, 2 ** -0.5, 0.0, 2 ** -0.5)), f"90 degrees about y: {q}")
+
+
+def check_names():
+    check(m3g.assets_hash(b"gate") == 0x1660eb12 and m3g.assets_hash(b"hand") == 0xc4ba2f20, "assets_hash is sr_assets_hash")
+    header = {"kind": m3g.HEADER, "authoring": b"Swerve\n<SwerveAuthor2NameTable>\n421721094 RootNode\n7 Box \"1\"\n</SwerveAuthor2NameTable>\n"}
+    names = m3g.name_table([None, header])
+    check(names == {421721094: b"RootNode", 7: b'Box "1"'}, f"the name table: {names}")
+    check(m3g.name_table([None, {"kind": m3g.HEADER, "authoring": b"Jester"}]) == {}, "no name table: no names")
+    quoted = m3g.c_string(b'a"\\\xe9')
+    check(quoted == '"a\\"\\\\\\351"', f"a name as C: {quoted}")
+
+
+def scene_converter():
+    """A converter ready to add nodes to, with no file."""
+    c = converter()
+    c.scene, c.scale, c.upper = True, 1.0, "CHECK"
+    c.objects = [None]
+    c.names = {5: b"Door"}
+    c.nodes, c.node_names, c.node_of, c.seen, c.sprite_nodes = ["{ .kind = SR_3D_NODE_KIND_GROUP },"], {}, {}, set(), []
+    c.cameras, c.lights, c.fogs, c.animated_nodes, c.sheared = [], [], {}, 0, 0
+    return c
+
+
+def node(kind=m3g.GROUP, **fields):
+    o = {"kind": kind, "user_id": 0, "tracks": [], "rendering": 1, "picking": 1, "alpha_factor": 255, "scope": 0xffffffff,
+         "translation": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0), "orientation": None, "matrix": None, "transform": m3g.identity(),
+         "children": [], "refs": []}
+    o.update(fields)
+    return o
+
+
+def check_nodes():
+    c = scene_converter()
+    door = node(user_id=5, alpha_factor=64, rendering=0, translation=(1.0, 0.0, 0.0))
+    unnamed = node(user_id=9, picking=0)
+    camera = node(m3g.CAMERA, projection=m3g.PROJECTION_PERSPECTIVE, fovy=60.0, near=0.0, far=100.0, scope=6)
+    spot = node(m3g.LIGHT, mode=m3g.LIGHT_SPOT, color=(255, 128, 0), intensity=2.0, attenuation=(1.0, 0.5, 0.25), spot_angle=30.0, spot_exponent=2.0)
+    nothing = node(scope=0)
+    sheared = node(matrix=[1.0, 0.5, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0], children=[7])
+    sheared["transform"] = sheared["matrix"]
+    c.objects = [None, door, unnamed, camera, spot, nothing, sheared, node(user_id=5)]
+    for i in range(1, 7):
+        c.add_node(i, c.objects, 0, [])
+    text = c.nodes
+    check(".id = 0x%08xu" % m3g.assets_hash(b"Door") in text[1] and "SR_3D_NODE_HIDDEN" in text[1] and ".fade = 191" in text[1],
+          f"a named, hidden, faded node: {text[1]}")
+    check(".position = { SR_FLOAT_TO_FIXED(1.0)" in text[1], f"its translation: {text[1]}")
+    check(".id = 0x%08xu" % m3g.assets_hash(b"id9") in text[2] and "SR_3D_NODE_UNPICKABLE" in text[2], f"an unnamed id, unpickable: {text[2]}")
+    check(c.node_names == {b"Door": m3g.assets_hash(b"Door"), b"id9": m3g.assets_hash(b"id9")}, f"the names: {c.node_names}")
+    check("SR_3D_NODE_KIND_CAMERA" in text[3] and ".scope = 0x00000006u" in text[3], f"a camera's node: {text[3]}")
+    check(".fovy = SR_FLOAT_TO_FIXED(60.0)" in c.cameras[0] and ".near = SR_FLOAT_TO_FIXED(0.0078125)" in c.cameras[0]
+          and ".scope = 0x00000006u" in c.cameras[0], f"a camera, its near plane off 0: {c.cameras[0]}")
+    check("SR_FLOAT_TO_FIXED(2.0), SR_FLOAT_TO_FIXED(1.00390625)" in c.lights[0] and "SR_3D_NODE_LIGHT_SPOT" in c.lights[0]
+          and ".spot_angle = SR_FLOAT_TO_FIXED(30.0)" in c.lights[0], f"a spot light, its intensity in its colour: {c.lights[0]}")
+    check("SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE" in text[5] and ".scope" not in text[5], f"scope 0: hidden and unpickable: {text[5]}")
+    check(c.sheared == 1 and ".parent = 6" in text[7] and ".parent = 7" in text[8] and ".id" in text[8],
+          f"a shear: two nodes, the child under the inner: {text[6:9]}")
+
+
+def check_background():
+    c = converter()
+    c.objects = [None, {"kind": m3g.IMAGE2D, "format": m3g.IMAGE_RGBA, "width": 2, "height": 1, "palette": b"",
+                        "pixels": bytes((255, 0, 0, 255, 0, 0, 255, 0))}]
+    background = {"color": (0, 255, 0, 255), "image": 1, "repeat_x": False, "repeat_y": False, "crop": (-1, 0, 4, 1),
+                  "depth_clear": True, "color_clear": True}
+    clear, color, name = c.background(background)
+    xrgb = texels(c.texture_text[-1], "#if defined(SR_PIXEL_XRGB8888)")
+    check(clear == "SR_3D_SCENE_CLEAR_COLOR" and color == (0, 255, 0), f"a background's clear and colour: {clear} {color}")
+    check(xrgb == [0x00ff00, 0xff0000, 0x00ff00, 0x00ff00], f"a crop past the image: the colour outside, alpha over it: {[hex(v) for v in xrgb]}")
+    clear, _, _ = c.background(dict(background, repeat_x=True, color_clear=False))
+    check(clear == "SR_3D_SCENE_CLEAR_Z_BUFFER", "no colour clear: the z-buffer alone")
+    c.background(dict(background, repeat_x=True, crop=(1, 0, 3, 1)))
+    xrgb = texels(c.texture_text[-1], "#if defined(SR_PIXEL_XRGB8888)")
+    check(xrgb == [0x00ff00, 0xff0000, 0x00ff00], f"a repeating crop: {[hex(v) for v in xrgb]}")
+    check(c.background(None) == ("SR_3D_SCENE_CLEAR_COLOR", (0, 0, 0), None), "no Background: cleared black")
+
+
+def check_scene_materials():
+    c = converter()
+    c.scene = True
+    objs = objects(m3g.BLEND_ALPHA, diffuse_alpha=128)
+    objs[1]["layer"] = 254
+    objs[1]["fog"] = 3
+    text, _ = material(c, objs)
+    check(".layer = -2," in text, f"an appearance's layer on its material: {text}")
+    check("fog dropped" not in c.notes, "a scene's fog isn't dropped by its materials")
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(line_buffering=True)
     check_kinds()
     check_materials()
     check_texels()
     check_sprites()
+    check_placements()
+    check_names()
+    check_nodes()
+    check_background()
+    check_scene_materials()
     print(f"check_m3g: {len(failures)} failed" if failures else "check_m3g: ok")
     sys.exit(1 if failures else 0)
