@@ -1,6 +1,7 @@
 #include "tests.h"
 #include "platform.h"
 #include "sr_3d.h"
+#include "sr_3d_scene.h"
 #include "cube.h"
 #include "proggy_clean_8pt_7b.h"
 #include "noto_sans_mono_regular_8pt_7b.h"
@@ -1616,6 +1617,264 @@ static void perf_crates_suite(sr_backbuffer_t* backbuffer)
     perf_crates_run = &sr_run_serial;
 }
 
+// The scene graph (sr_3d_scene.h): what a world costs over the draws it makes. Each is drawn by
+// sr_3d_world_draw() and by hand, with the same sr_3d calls in the same order from transforms
+// worked out beforehand, so that the difference is the graph's. On a banded display it is all in
+// the recording, as preparing and drawing the meshes are in the replay.
+//
+// The worlds are sized after the M3G corpus's files (TODO_scene.md), the 75th percentile of them
+// (105 nodes, 64 of them groups, 36 meshes) and the 90th (365, 208 and 100): clusters of
+// PERF_GRAPH_CLUSTER crates, each crate three nodes, scattered at random before the camera.
+//   root - camera, sun, cluster - instance - pivot (animated) - crate
+// A crate is two submeshes of three faces. Blended, one of them is glass, so that each crate is
+// drawn in two parts, and the glass ones are sorted back to front from a random order. A draw keeps
+// no order from the one before, so every frame costs what a camera cut does.
+#define PERF_GRAPH_CLUSTER 8
+#define PERF_GRAPH_MAX_CRATES 112
+#define PERF_GRAPH_IDENTITY { { 0, 0, 0 }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }
+
+// A draw by hand.
+typedef struct
+{
+    sr_3d_transform_t model;
+    uint32_t submeshes;
+    sr_fixed_t depth;       // Along the camera's +z axis: less is further away.
+} perf_graph_draw_t;
+
+static sr_3d_submesh_t perf_graph_submeshes[2];
+static sr_3d_mesh_t perf_graph_crate;
+static sr_3d_world_t* perf_graph_world;
+static sr_3d_world_node_handle_t perf_graph_crates[PERF_GRAPH_MAX_CRATES]; // The instances.
+static uint32_t perf_graph_crates_count;
+static perf_graph_draw_t* perf_graph_draws;
+static uint32_t perf_graph_draws_count;
+
+static const sr_3d_material_t perf_graph_glass = { .ambient = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
+    .diffuse = { SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f) }, .transparency = SR_FIXED_1 / 2, .compositing = SR_3D_DEPTH_WRITE_OFF };
+
+enum { PERF_GRAPH_PIVOT, PERF_GRAPH_CRATE, PERF_GRAPH_CRATE_NODES };
+static const sr_3d_node_t perf_graph_crate_nodes[PERF_GRAPH_CRATE_NODES] =
+{
+    { .placement = PERF_GRAPH_IDENTITY, .scope = SR_3D_NODE_SCOPE_ALL, .parent = SR_3D_PREFAB_NONE, .animation = SR_3D_PREFAB_NONE,
+        .bone = SR_3D_NODE_NO_BONE, .kind = SR_3D_NODE_KIND_GROUP, .alpha = 255 },
+    { .placement = PERF_GRAPH_IDENTITY, .scope = SR_3D_NODE_SCOPE_ALL, .parent = PERF_GRAPH_PIVOT, .animation = SR_3D_PREFAB_NONE,
+        .bone = SR_3D_NODE_NO_BONE, .kind = SR_3D_NODE_KIND_MESH, .alpha = 255 },
+};
+// The pivot bobs up and turns a quarter, then comes back: 7 values a key frame.
+static const sr_3d_node_channel_t perf_graph_channels[2] =
+{
+    { .node = PERF_GRAPH_PIVOT, .property = SR_3D_NODE_CHANNEL_TRANSLATION },
+    { .node = PERF_GRAPH_PIVOT, .property = SR_3D_NODE_CHANNEL_ROTATION },
+};
+static const int32_t perf_graph_frames[2 * 7] =
+{
+    0, 0, 0, 0, 0, 0, SR_3D_QUATERNION_ONE,
+    0, SR_FIXED_1 / 4, 0, 0, (int32_t)(0.382683 * SR_3D_QUATERNION_ONE), 0, (int32_t)(0.923880 * SR_3D_QUATERNION_ONE),
+};
+static const sr_3d_animation_clip_t perf_graph_clips[1] = { { .frames_per_second = 2 * SR_FIXED_1, .first_frame = 0, .frames_count = 2, .loops = true } };
+static const sr_3d_prefab_animation_t perf_graph_animations[1] = { { .channels = perf_graph_channels, .frames = perf_graph_frames, .clips = perf_graph_clips,
+    .channels_count = 2, .values_count = 7, .frames_count = 2, .clips_count = 1, .node = PERF_GRAPH_PIVOT } };
+static const sr_3d_mesh_t* const perf_graph_meshes[1] = { &perf_graph_crate };
+static const sr_3d_prefab_t perf_graph_crate_prefab = { .nodes = perf_graph_crate_nodes, .meshes = perf_graph_meshes, .animations = perf_graph_animations,
+    .nodes_count = PERF_GRAPH_CRATE_NODES, .meshes_count = 1, .animations_count = 1 };
+static const sr_3d_node_camera_t perf_graph_camera = { .fovy = SR_INT32_TO_FIXED(50), .near = SR_FLOAT_TO_FIXED(0.3f), .far = SR_INT32_TO_FIXED(30), .scope = SR_3D_NODE_SCOPE_ALL };
+static const sr_3d_node_light_t perf_graph_sun = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .scope = SR_3D_NODE_SCOPE_ALL, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
+
+static void perf_graph_destroy(sr_allocator_t allocator)
+{
+    sr_3d_world_destroy(perf_graph_world);
+    perf_graph_world = NULL;
+    if (perf_graph_draws != NULL) { allocator.free(allocator.data, perf_graph_draws); }
+    perf_graph_draws = NULL;
+}
+
+// Makes a world of clusters of crates. Returns false, with nothing kept, if there is no memory.
+static bool perf_graph_create(sr_allocator_t allocator, uint32_t clusters_count)
+{
+    perf_graph_crates_count = clusters_count * PERF_GRAPH_CLUSTER;
+    assert(perf_graph_crates_count <= PERF_GRAPH_MAX_CRATES);
+    const sr_3d_mesh_t* cube = cube_mesh();
+    perf_graph_crate = *cube;
+    perf_graph_crate.submeshes = perf_graph_submeshes;
+    perf_graph_crate.submeshes_count = 2;
+    // A face is a strip of 4.
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        perf_graph_submeshes[i] = cube->submeshes[0];
+        perf_graph_submeshes[i].strips += i * 12;
+        perf_graph_submeshes[i].strips_count = 12;
+        perf_graph_submeshes[i].strip_lengths += i * 3;
+        perf_graph_submeshes[i].strip_lengths_count = 3;
+    }
+
+    perf_graph_draws = (perf_graph_draw_t*)allocator.allocate(allocator.data, sizeof(perf_graph_draw_t) * perf_graph_crates_count * 2);
+    perf_graph_world = sr_3d_world_create(NULL, allocator);
+    bool made = perf_graph_draws != NULL && perf_graph_world != NULL;
+    if (made)
+    {
+        sr_3d_world_t* world = perf_graph_world;
+        world->clear = SR_3D_SCENE_CLEAR_COLOR;
+        world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &perf_graph_camera, world->root);
+        const sr_3d_world_node_handle_t sun = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &perf_graph_sun, world->root);
+        made = world->camera != SR_3D_WORLD_NODE_NONE && sun != SR_3D_WORLD_NODE_NONE;
+        if (made) { sr_3d_quaternion_rotation(&sr_3d_world_node(world, sun)->placement.rotation, SR_INT32_TO_FIXED(-50), SR_FIXED_1, 0, 0); }
+        sr_3d_world_node_handle_t cluster = SR_3D_WORLD_NODE_NONE;
+        perf_seed = 50;
+        for (uint32_t i = 0; made && i < perf_graph_crates_count; ++i)
+        {
+            if (i % PERF_GRAPH_CLUSTER == 0)
+            {
+                cluster = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root);
+                if (cluster == SR_3D_WORLD_NODE_NONE) { made = false; break; }
+                sr_3d_world_node(world, cluster)->placement.position[1] = SR_FLOAT_TO_FIXED(-0.5f);
+            }
+            perf_graph_crates[i] = sr_3d_world_instantiate(world, &perf_graph_crate_prefab, cluster);
+            if (perf_graph_crates[i] == SR_3D_WORLD_NODE_NONE) { made = false; break; }
+            sr_3d_placement_t* placement = &sr_3d_world_node(world, perf_graph_crates[i])->placement;
+            const int32_t away = perf_range(SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(16));
+            placement->position[0] = perf_range(-away / 2, away / 2);
+            placement->position[1] = perf_range(-away / 4, away / 4);
+            placement->position[2] = -away;
+            sr_3d_quaternion_rotation(&placement->rotation, SR_INT32_TO_FIXED(perf_range(0, 359)), 0, SR_FIXED_1, 0);
+            for (uint32_t k = 0; k < 3; ++k) { placement->scale[k] = SR_FLOAT_TO_FIXED(0.3f); }
+        }
+    }
+    if (!made) { perf_graph_destroy(allocator); }
+    return made;
+}
+
+static void perf_op_graph(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_3d_world_draw(perf_graph_world, backbuffer, perf_z_buffer);
+}
+
+static void perf_op_graph_by_hand(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    const sr_3d_world_t* world = perf_graph_world;
+    sr_3d_clear(backbuffer, perf_z_buffer, SR_PIXEL_BLACK);
+    for (uint32_t k = 0; k < perf_graph_draws_count; ++k)
+    {
+        const perf_graph_draw_t* draw = &perf_graph_draws[k];
+        sr_3d_draw_mesh(backbuffer, perf_z_buffer, &world->drawn_camera, &world->drawn_light, &perf_graph_crate, NULL, &draw->model, .submeshes = draw->submeshes);
+    }
+}
+
+// Presented, the camera a little higher every other frame: a banded display skips the bands of a
+// frame like the last.
+static void perf_graph_present(sr_backbuffer_t* backbuffer, perf_op_t op, sr_fixed_t* height)
+{
+    *height = *height == 0 ? SR_FIXED_1 / 64 : 0;
+    op(backbuffer, 0);
+    sr_display_wait(perf_display);
+    sr_display_present(perf_display);
+}
+
+static void perf_op_frame_graph(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    perf_graph_present(backbuffer, &perf_op_graph, &sr_3d_world_node(perf_graph_world, perf_graph_world->camera)->placement.position[1]);
+}
+
+static void perf_op_frame_graph_by_hand(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    perf_graph_present(backbuffer, &perf_op_graph_by_hand, &perf_graph_world->drawn_camera.transform.t[1]);
+}
+
+static void perf_op_graph_advance(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
+    sr_3d_world_advance(perf_graph_world, SR_FIXED_1 / 60);
+}
+
+// Lists the draws that a world makes, in its order, by drawing it once.
+static void perf_graph_list_draws(sr_backbuffer_t* backbuffer, bool blended)
+{
+    perf_op_graph(backbuffer, 0);
+    perf_replay_bands();
+    const sr_3d_world_t* world = perf_graph_world;
+    const sr_3d_transform_t* camera = &world->drawn_camera.transform;
+    perf_graph_draws_count = 0;
+    for (uint32_t i = 0; i < perf_graph_crates_count; ++i)
+    {
+        perf_graph_draw_t* draw = &perf_graph_draws[perf_graph_draws_count++];
+        draw->model = sr_3d_world_node(world, sr_3d_world_instance_node(world, perf_graph_crates[i], PERF_GRAPH_CRATE))->world;
+        draw->submeshes = blended ? 1u : 0u;
+        draw->depth = 0;
+        for (uint32_t k = 0; k < 3; ++k) { draw->depth += SR_FIXED_MUL(draw->model.t[k] - camera->t[k], camera->m[k][2]); }
+    }
+    if (!blended) { return; }
+    // The glass after all that is opaque, the furthest first.
+    for (uint32_t i = 0; i < perf_graph_crates_count; ++i)
+    {
+        perf_graph_draw_t glass = perf_graph_draws[i];
+        glass.submeshes = 2;
+        uint32_t at = perf_graph_draws_count++;
+        for (; at > perf_graph_crates_count && perf_graph_draws[at - 1].depth > glass.depth; --at) { perf_graph_draws[at] = perf_graph_draws[at - 1]; }
+        perf_graph_draws[at] = glass;
+    }
+}
+
+static void perf_graph_suite(sr_backbuffer_t* backbuffer)
+{
+    if (perf_z_buffer == NULL) { return; }
+    const sr_allocator_t allocator = backbuffer->display->allocator;
+    static const uint8_t clusters[] = { 4, 14 };
+    char name[72];
+    for (uint32_t size = 0; size < sizeof(clusters) / sizeof(clusters[0]); ++size)
+    {
+        if (!perf_graph_create(allocator, clusters[size])) { return; }
+        sr_3d_world_t* world = perf_graph_world;
+        // The root, the camera and the sun, and each crate's instance, pivot and mesh.
+        const unsigned nodes = 3u + clusters[size] + (unsigned)perf_graph_crates_count * (1u + PERF_GRAPH_CRATE_NODES);
+        for (int32_t blended = 0; blended < 2; ++blended)
+        {
+            const char* kind = blended ? "blended" : "opaque";
+            perf_graph_submeshes[1].material = blended ? &perf_graph_glass : perf_graph_submeshes[0].material;
+            perf_graph_list_draws(backbuffer, blended != 0);
+            snprintf(name, sizeof(name), "scene graph %u nodes %s", nodes, kind);
+            perf_run(backbuffer, name, &perf_op_graph, 1);
+            snprintf(name, sizeof(name), "scene graph %u nodes %s by hand", nodes, kind);
+            perf_run(backbuffer, name, &perf_op_graph_by_hand, 1);
+            snprintf(name, sizeof(name), "frame scene graph %u nodes %s, presented", nodes, kind);
+            perf_run_presented(backbuffer, name, &perf_op_frame_graph, 1);
+            snprintf(name, sizeof(name), "frame scene graph %u nodes %s by hand, presented", nodes, kind);
+            perf_run_presented(backbuffer, name, &perf_op_frame_graph_by_hand, 1);
+            sr_display_wait(perf_display);
+        }
+
+        // Hidden but pickable, every node is placed and none drawn: the transform pass. Neither, none
+        // is placed, which leaves what a draw costs besides.
+        sr_3d_world_node_t* root = sr_3d_world_node(world, world->root);
+        world->clear = SR_3D_SCENE_CLEAR_NONE;
+        root->visible = false;
+        snprintf(name, sizeof(name), "scene graph %u nodes placed", nodes);
+        perf_run(backbuffer, name, &perf_op_graph, 1);
+        root->pickable = false;
+        snprintf(name, sizeof(name), "scene graph %u nodes off", nodes);
+        perf_run(backbuffer, name, &perf_op_graph, 1);
+
+        // An animator for each crate, of two channels, all playing, then all finished, then paused.
+        static const char* const states[3] = { "playing", "finished", "paused" };
+        for (uint32_t state = 0; state < 3; ++state)
+        {
+            for (uint32_t i = 0; i < perf_graph_crates_count && state != 0; ++i)
+            {
+                const sr_3d_world_node_handle_t pivot = sr_3d_world_instance_node(world, perf_graph_crates[i], PERF_GRAPH_PIVOT);
+                if (state == 1) { sr_3d_world_node_play(world, pivot, 0, 0, SR_3D_PLAY_ONCE); }
+                else { sr_3d_world_node_animator(world, pivot)->paused = true; }
+            }
+            if (state == 1) { sr_3d_world_advance(world, SR_INT32_TO_FIXED(2)); }
+            snprintf(name, sizeof(name), "scene graph advance %u %s", (unsigned)perf_graph_crates_count, states[state]);
+            perf_run(backbuffer, name, &perf_op_graph_advance, 1);
+        }
+        perf_graph_destroy(allocator);
+    }
+}
+
 // test_3d_teapot, one big lit mesh, averaged over its animation: each call draws one of
 // PERF_TEAPOT_POSES poses spread over its first 30 seconds, so the time per call is the mean
 // over them.
@@ -2173,6 +2432,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_3d_breakdown(backbuffer, "3d scene", &perf_op_3d_scene);
     perf_picking(backbuffer);
     perf_crates_suite(backbuffer);
+    perf_graph_suite(backbuffer);
     perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
     perf_run_presented(backbuffer, "sr_display_present", &perf_op_present, 1);
     perf_run_presented(backbuffer, "sr_display_present + 3d scene prepare", &perf_op_present_overlapped, 1);

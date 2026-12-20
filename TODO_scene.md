@@ -411,10 +411,10 @@ Before anything is (transforms of nodes that haven't moved, group bounds):
   transform differs from what its kept one was made of, not because something wrote to it. The
   game writes straight into nodes, so a flag would miss its changes anyway. An unchanged pose gives
   exactly the same values again, so comparing is enough. A banded display's records compare already.
-- **Skipping the writes changes what callers see.** A game that adds to an animated position each
-  frame relies on advance to set it first: skipped, it drifts. A seek while paused must still show,
-  and so must a speed or clip changed. So skip only if step 13 shows the writes themselves cost,
-  and settle it before games rely on them.
+- **The writes stay.** Skipping them changes what callers see: a game that adds to an animated
+  position each frame relies on advance to set it first, and would drift. A seek, speed or clip
+  changed while paused must still show. On the ESP32 they cost about 4.5 us an animator, under 1% of
+  a frame for 112 of them.
 
 ### Bones
 
@@ -475,8 +475,8 @@ links, so it allocates nothing and keeps nothing between frames: about 8 bytes a
 start in order and are only walked. A node's parts are drawn in ascending order, so it is in the list
 once, at its next part: those with more wait until the rank they were drawn at is done, then are
 sorted and merged back in. As the order is total, the result is the same whatever order the list
-started in, and so are the regression hashes. Its cost, a cut with many blended parts included, is
-for step 13.
+started in, and so are the regression hashes. With 112 blended parts in random order it costs at
+most 0.6% of a frame on the ESP32, a cut or not.
 
 A part is drawn by `sr_3d_draw_mesh()` with a new `.submeshes`, a mask of the submeshes to draw,
 0 for all: a mesh has at most 32. A mesh of two parts transforms its vertices twice (issue 366).
@@ -719,8 +719,8 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
 
 - **Lights** (issue 360): several, omni and spot, ambient apart from materials.
 - **Level of detail** (issue 361): a group's children by resolution.
-- **Group bounds** (issue 362), to cull a subtree at once. Also transforms kept for nodes that
-  haven't moved, if step 13 shows the pass.
+- **Group bounds** (issue 362), to cull a subtree at once. Transforms kept for nodes that
+  haven't moved are issue 392: placing every node is 3 to 5% of a frame on the ESP32.
 - **Animation events** (issue 363): ids on a clip's keys.
 - **A sprite's size from its node's scale** (issue 364).
 - **Opaque parts front to back** (issue 365), and **a mesh of several parts prepared once**

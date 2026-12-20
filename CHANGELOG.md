@@ -48,12 +48,14 @@ to the pixels drawn is listed under Changed.
   therefore places hidden nodes too: clear `pickable` as well as `visible` to have it skip them.
 - A scene graph's background image, stretched to the backbuffer, and `SR_3D_SCENE_CLEAR_Z_BUFFER`,
   which draws a world over what is drawn already, such as a weapon or a 3D HUD over another world.
+  The demo's `test_scene_over` shows both.
 - Animation in a scene graph's world: each instance has animators of its own for its prefab's
   animations, its first clips playing. `sr_3d_world_advance()` moves them on and writes what they
   animate into the nodes, `sr_3d_world_node_play()` plays a clip, shown at once, and
   `sr_3d_world_node_animator()` gives a node's animator, for its events and speed. A mesh's skin can
   follow an animation. The demo's `test_scene_animation` shows it.
-  The demo's `test_scene_over` shows both.
+- The perf suite times a scene graph's worlds of 103 and 353 nodes against the same draws by hand,
+  placing their nodes alone, and advancing animators that play, have finished or are paused.
 - Prefabs and scenes in asset packs, `SR_ASSETS_TYPE_PREFAB` and `SR_ASSETS_TYPE_SCENE`: a scene
   graph's nodes, cameras, lights, animations, fog and background, with the meshes and sprites they
   hold. Nodes, cameras, lights and fog are read in place: an `sr_3d_node_t` holds an index in its
