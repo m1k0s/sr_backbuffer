@@ -1,7 +1,7 @@
 # What a branch passes before tools/land.py lands it (AGENTS.md's "Land"): on each desktop, the test
 # app in debug and release and the other apps (hello_2d_world, hello_3d_world, hello_platform,
 # orbit_camera, animation_viewer, animated_crate, alien_march, alien_march_3d, ruin_dash,
-# procedural_worlds and power_test) in one configuration, release but for cl's debug
+# procedural_worlds, scene_raid and power_test) in one configuration, release but for cl's debug
 # (tools/precommit.sh builds an app it touches in debug; the debug builds of every app took half
 # of a run); every ESP32 env and the other apps on one; the test app with every REPORT_* switch
 # (snapshots and reports, off otherwise) once on each platform; the regression tests (every
@@ -112,6 +112,7 @@ jobs:
       - run: platforms/macos/build.sh release alien_march_3d
       - run: platforms/macos/build.sh release ruin_dash
       - run: platforms/macos/build.sh release procedural_worlds
+      - run: platforms/macos/build.sh release scene_raid
       - run: platforms/macos/build.sh release power_test
       - run: platforms/macos/build.sh debug demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
       - name: ccache's hits
@@ -146,6 +147,7 @@ jobs:
       - run: platforms/linux/build.sh release alien_march_3d
       - run: platforms/linux/build.sh release ruin_dash
       - run: platforms/linux/build.sh release procedural_worlds
+      - run: platforms/linux/build.sh release scene_raid
       - run: platforms/linux/build.sh release power_test
       - run: platforms/linux/build.sh release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
       - run: platforms/linux/build.sh debug demo -DLINUX_PRESENT=0
@@ -268,6 +270,9 @@ jobs:
       - name: Run platforms\windows\build.bat procedural_worlds
         run: platforms\windows\build.bat ${{ matrix.examples }} procedural_worlds
         shell: cmd
+      - name: Run platforms\windows\build.bat scene_raid
+        run: platforms\windows\build.bat ${{ matrix.examples }} scene_raid
+        shell: cmd
       - name: Run platforms\windows\build.bat power_test
         run: platforms\windows\build.bat ${{ matrix.examples }} power_test
         shell: cmd
@@ -309,6 +314,7 @@ jobs:
       - run: SR_APP=alien_march_3d pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=ruin_dash pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=procedural_worlds pio run -e T-Display-S3-AMOLED-touch
+      - run: SR_APP=scene_raid pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=power_test pio run -e T-Display-S3-AMOLED-touch
       - run: PLATFORMIO_BUILD_FLAGS='-DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1' pio run -e T-Display-S3-AMOLED-touch
       # The test app's motion scene, on a board with a motion sensor.
