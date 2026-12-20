@@ -4428,7 +4428,8 @@ static SR_ALWAYS_INLINE void sr_3d_camera_project_point(sr_fixed_t* result, cons
 }
 
 // The transform functions are written out in full rather than as loops over rows and
-// columns, so that they come out straight-line whatever the compiler unrolls.
+// columns, so that they come out straight-line whatever the compiler unrolls, but for
+// sr_3d_transform_multiply().
 
 // A row of a transform's linear part times a vector, rounded to nearest, from 64-bit
 // products (each term would otherwise be truncated on its own).
@@ -4451,6 +4452,14 @@ void sr_3d_transform_identity(sr_3d_transform_t* transform)
     transform->t[2] = 0;
 }
 
+// A row of a linear part times another, rounded as sr_3d_transform_row() does. A function of its
+// own, with a loop: written out in sr_3d_transform_multiply(), GCC keeps nearly every product on
+// the ESP32's stack, which took twice as long.
+static SR_NOINLINE void sr_3d_transform_multiply_row(sr_fixed_t* result, const sr_fixed_t* row, const sr_fixed_t (*m)[3])
+{
+    for (int32_t i = 0; i < 3; ++i) { result[i] = sr_3d_transform_row(row, m[0][i], m[1][i], m[2][i]); }
+}
+
 void sr_3d_transform_multiply(sr_3d_transform_t* result, const sr_3d_transform_t* a, const sr_3d_transform_t* b)
 {
     assert(result != NULL);
@@ -4460,16 +4469,10 @@ void sr_3d_transform_multiply(sr_3d_transform_t* result, const sr_3d_transform_t
     // Into a copy: result may be a or b.
     const sr_fixed_t (*am)[3] = a->m;
     const sr_fixed_t (*bm)[3] = b->m;
-    sr_3d_transform_t r = { { { 0 } }, { 0 } };
-    r.m[0][0] = sr_3d_transform_row(am[0], bm[0][0], bm[1][0], bm[2][0]);
-    r.m[0][1] = sr_3d_transform_row(am[0], bm[0][1], bm[1][1], bm[2][1]);
-    r.m[0][2] = sr_3d_transform_row(am[0], bm[0][2], bm[1][2], bm[2][2]);
-    r.m[1][0] = sr_3d_transform_row(am[1], bm[0][0], bm[1][0], bm[2][0]);
-    r.m[1][1] = sr_3d_transform_row(am[1], bm[0][1], bm[1][1], bm[2][1]);
-    r.m[1][2] = sr_3d_transform_row(am[1], bm[0][2], bm[1][2], bm[2][2]);
-    r.m[2][0] = sr_3d_transform_row(am[2], bm[0][0], bm[1][0], bm[2][0]);
-    r.m[2][1] = sr_3d_transform_row(am[2], bm[0][1], bm[1][1], bm[2][1]);
-    r.m[2][2] = sr_3d_transform_row(am[2], bm[0][2], bm[1][2], bm[2][2]);
+    sr_3d_transform_t r;
+    sr_3d_transform_multiply_row(r.m[0], am[0], bm);
+    sr_3d_transform_multiply_row(r.m[1], am[1], bm);
+    sr_3d_transform_multiply_row(r.m[2], am[2], bm);
     r.t[0] = sr_3d_transform_row(am[0], b->t[0], b->t[1], b->t[2]) + a->t[0];
     r.t[1] = sr_3d_transform_row(am[1], b->t[0], b->t[1], b->t[2]) + a->t[1];
     r.t[2] = sr_3d_transform_row(am[2], b->t[0], b->t[1], b->t[2]) + a->t[2];
