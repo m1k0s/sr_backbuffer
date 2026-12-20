@@ -1584,8 +1584,10 @@ static uint32_t sr_3d_world_list_drawn(sr_3d_world_t* world, uint32_t scope)
     {
         sr_3d_world_node_t* node = sr_3d_world_at(world, i);
         if (node->drawn_alpha == 0) { continue; }
+        // Most nodes are groups, so what isn't drawn is told first by what is already in the cache.
         uint32_t submeshes;
-        const uint32_t rank = (node->scope & scope) != 0 ? sr_3d_world_next_part(node, 0, &submeshes) : 0;
+        const bool draws = node->kind == SR_3D_NODE_KIND_MESH || node->kind == SR_3D_NODE_KIND_SPRITE;
+        const uint32_t rank = draws && (node->scope & scope) != 0 ? sr_3d_world_next_part(node, 0, &submeshes) : 0;
         if (rank == 0)
         {
             node->drawn_alpha = 0;
