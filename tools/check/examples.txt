@@ -10,4 +10,5 @@ animated_crate
 alien_march
 alien_march_3d
 ruin_dash
+scene_raid
 procedural_worlds
