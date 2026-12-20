@@ -50,51 +50,48 @@ enum { ID_GATE = 1 };
 #define SCOPE_SCENERY 1u
 #define SCOPE_TARGET 2u
 
-// A node: the placement comes last, as AT() or written out.
-#define NODE(kind_, object_, parent_, bone_, animation_, ...) \
-    { .placement = __VA_ARGS__, .object = (object_), .parent = (parent_), .bone = (bone_), .animation = (animation_), .kind = (kind_), .scope = SCOPE_SCENERY, .alpha = 255 }
-#define GROUP(parent_, ...) NODE(SR_3D_NODE_KIND_GROUP, 0, parent_, SR_3D_NODE_NO_BONE, SR_3D_PREFAB_NONE, __VA_ARGS__)
-#define BOX(box_, parent_, ...) NODE(SR_3D_NODE_KIND_MESH, box_, parent_, SR_3D_NODE_NO_BONE, SR_3D_PREFAB_NONE, __VA_ARGS__)
-#define ROOT SR_3D_PREFAB_NONE
+// A box: the placement comes last, as AT() or written out. Each prefab's first node is its
+// instance's group, which isn't given, and the parent of what has none here.
+#define BOX(box_, parent_, ...) { .placement = __VA_ARGS__, .object = (box_), .parent = (parent_), .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_SCENERY }
 #define UPRIGHT { 0, 0, 0, SR_3D_QUATERNION_ONE }
 #define AT(x, y, z, sx, sy, sz) { { F(x), F(y), F(z) }, UPRIGHT, { F(sx), F(sy), F(sz) } }
 #define TURNED(x, y, z, ...) { { F(x), F(y), F(z) }, __VA_ARGS__, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }
 
 // The yard. Each gate's placeholder faces the chest, down its own -z.
 #define GATE_DISTANCE 6.0f
-enum { YARD_SUN, YARD_CAMERA, YARD_FLOOR, YARD_CHEST, YARD_CHEST_BODY, YARD_CHEST_LID, YARD_GATE_LEFT, YARD_GATE_BACK, YARD_GATE_RIGHT, YARD_COUNT };
-#define GATE_PLACE(x, z, ...) { .placement = TURNED(x, 0, z, __VA_ARGS__), .id = ID_GATE, .scope = SCOPE_SCENERY, .parent = ROOT, .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE, .alpha = 255 }
+enum { YARD, YARD_SUN, YARD_CAMERA, YARD_FLOOR, YARD_CHEST, YARD_CHEST_BODY, YARD_CHEST_LID, YARD_GATE_LEFT, YARD_GATE_BACK, YARD_GATE_RIGHT, YARD_COUNT };
+#define GATE_PLACE(x, z, ...) { .placement = TURNED(x, 0, z, __VA_ARGS__), .id = ID_GATE }
 static const sr_3d_node_t yard_nodes[YARD_COUNT] =
 {
     // 50 degrees down, from over the camera's right shoulder.
-    NODE(SR_3D_NODE_KIND_LIGHT, 0, ROOT, SR_3D_NODE_NO_BONE, SR_3D_PREFAB_NONE, TURNED(0, 0, 0, { Q(-0.403058), Q(0.272532), Q(0.127084), Q(0.864361) })),
+    [YARD_SUN] = { .placement.rotation = { Q(-0.403058), Q(0.272532), Q(0.127084), Q(0.864361) }, .kind = SR_3D_NODE_KIND_LIGHT },
     // 40 degrees down. resize() moves it back until the yard fits.
-    NODE(SR_3D_NODE_KIND_CAMERA, 0, ROOT, SR_3D_NODE_NO_BONE, SR_3D_PREFAB_NONE, TURNED(0, 8, 10, { Q(-0.342020), 0, 0, Q(0.939693) })),
-    BOX(BOX_FLOOR, ROOT, AT(0, -0.1f, 3, 8.4f, 0.1f, 11.4f)),
-    GROUP(ROOT, AT(0, 0, 0, 1, 1, 1)),
-    BOX(BOX_WOOD, YARD_CHEST, AT(0, 0.35f, 0, 0.6f, 0.35f, 0.4f)),
-    BOX(BOX_GOLD, YARD_CHEST, AT(0, 0.8f, 0, 0.64f, 0.1f, 0.44f)),
-    GATE_PLACE(-GATE_DISTANCE, 0, { 0, Q(-0.707107), 0, Q(0.707107) }),
-    GATE_PLACE(0, -GATE_DISTANCE, { 0, SR_3D_QUATERNION_ONE, 0, 0 }),
-    GATE_PLACE(GATE_DISTANCE, 0, { 0, Q(0.707107), 0, Q(0.707107) }),
+    [YARD_CAMERA] = { .placement = TURNED(0, 8, 10, { Q(-0.342020), 0, 0, Q(0.939693) }), .kind = SR_3D_NODE_KIND_CAMERA },
+    [YARD_FLOOR] = BOX(BOX_FLOOR, YARD, AT(0, -0.1f, 3, 8.4f, 0.1f, 11.4f)),
+    [YARD_CHEST] = { .kind = SR_3D_NODE_KIND_GROUP },
+    [YARD_CHEST_BODY] = BOX(BOX_WOOD, YARD_CHEST, AT(0, 0.35f, 0, 0.6f, 0.35f, 0.4f)),
+    [YARD_CHEST_LID] = BOX(BOX_GOLD, YARD_CHEST, AT(0, 0.8f, 0, 0.64f, 0.1f, 0.44f)),
+    [YARD_GATE_LEFT] = GATE_PLACE(-GATE_DISTANCE, 0, { 0, Q(-0.707107), 0, Q(0.707107) }),
+    [YARD_GATE_BACK] = GATE_PLACE(0, -GATE_DISTANCE, { 0, SR_3D_QUATERNION_ONE, 0, 0 }),
+    [YARD_GATE_RIGHT] = GATE_PLACE(GATE_DISTANCE, 0, { 0, Q(0.707107), 0, Q(0.707107) }),
 };
 #define GATES_COUNT 3
 #define CAMERA_FOVY 50
-static const sr_3d_node_camera_t yard_camera = { .fovy = SR_INT32_TO_FIXED(CAMERA_FOVY), .near = SR_FIXED_1, .far = SR_INT32_TO_FIXED(60), .scope = SR_3D_NODE_SCOPE_ALL };
-static const sr_3d_node_light_t yard_sun = { .color = { F(1.0f), F(0.96f), F(0.88f) }, .scope = SR_3D_NODE_SCOPE_ALL, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
+static const sr_3d_node_camera_t yard_camera = { .fovy = SR_INT32_TO_FIXED(CAMERA_FOVY), .near = SR_FIXED_1, .far = SR_INT32_TO_FIXED(60) };
+static const sr_3d_node_light_t yard_sun = { .color = { F(1.0f), F(0.96f), F(0.88f) }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
 static const sr_3d_prefab_t yard = { .nodes = yard_nodes, .meshes = meshes, .cameras = &yard_camera, .lights = &yard_sun,
     .nodes_count = YARD_COUNT, .meshes_count = MESH_COUNT, .cameras_count = 1, .lights_count = 1 };
 static const sr_3d_scene_t yard_scene = { .environment = &yard, .camera = YARD_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 52, 66, 84 } };
 
 // A gate, whose door sinks into the ground. It rests shut, its animation's first clip.
-enum { GATE_LEFT_POST, GATE_RIGHT_POST, GATE_LINTEL, GATE_DOOR, GATE_COUNT };
+enum { GATE, GATE_LEFT_POST, GATE_RIGHT_POST, GATE_LINTEL, GATE_DOOR, GATE_COUNT };
 enum { GATE_CLIP_SHUT, GATE_CLIP_OPENING, GATE_CLIP_SHUTTING, GATE_CLIP_COUNT };
 static const sr_3d_node_t gate_nodes[GATE_COUNT] =
 {
-    BOX(BOX_STONE, ROOT, AT(-1.0f, 1.2f, 0, 0.25f, 1.2f, 0.3f)),
-    BOX(BOX_STONE, ROOT, AT(1.0f, 1.2f, 0, 0.25f, 1.2f, 0.3f)),
-    BOX(BOX_STONE, ROOT, AT(0, 2.55f, 0, 1.35f, 0.2f, 0.35f)),
-    BOX(BOX_WOOD, ROOT, AT(0, 1.15f, 0, 0.75f, 1.15f, 0.08f)),
+    [GATE_LEFT_POST] = BOX(BOX_STONE, GATE, AT(-1.0f, 1.2f, 0, 0.25f, 1.2f, 0.3f)),
+    [GATE_RIGHT_POST] = BOX(BOX_STONE, GATE, AT(1.0f, 1.2f, 0, 0.25f, 1.2f, 0.3f)),
+    [GATE_LINTEL] = BOX(BOX_STONE, GATE, AT(0, 2.55f, 0, 1.35f, 0.2f, 0.35f)),
+    [GATE_DOOR] = BOX(BOX_WOOD, GATE, AT(0, 1.15f, 0, 0.75f, 1.15f, 0.08f)),
 };
 static const sr_3d_node_channel_t gate_channels[1] = { { GATE_DOOR, SR_3D_NODE_CHANNEL_TRANSLATION, 0 } };
 static const int32_t gate_frames[3][3] = { { 0, F(1.15f), 0 }, { 0, F(-1.2f), 0 }, { 0, F(1.15f), 0 } };
@@ -105,32 +102,34 @@ static const sr_3d_animation_clip_t gate_clips[GATE_CLIP_COUNT] =
     { .frames_per_second = SR_INT32_TO_FIXED(2), .first_frame = 1, .frames_count = 2 },
 };
 static const sr_3d_prefab_animation_t gate_animation = { .channels = gate_channels, .frames = gate_frames[0], .clips = gate_clips,
-    .channels_count = 1, .values_count = 3, .frames_count = 3, .clips_count = GATE_CLIP_COUNT, .node = SR_3D_PREFAB_NONE };
+    .channels_count = 1, .values_count = 3, .frames_count = 3, .clips_count = GATE_CLIP_COUNT, .node = GATE };
 static const sr_3d_prefab_t gate_prefab = { .nodes = gate_nodes, .meshes = meshes, .animations = &gate_animation,
     .nodes_count = GATE_COUNT, .meshes_count = MESH_COUNT, .animations_count = 1 };
 
 // A raider: the character, whose skin follows the instance's animation, the place in its hand for
 // a sword, and the hidden box that taps are picked against.
-enum { RAIDER_BODY, RAIDER_HAND, RAIDER_TARGET, RAIDER_COUNT };
+enum { RAIDER, RAIDER_BODY, RAIDER_HAND, RAIDER_TARGET, RAIDER_COUNT };
 static const sr_3d_node_t raider_nodes[RAIDER_COUNT] =
 {
-    NODE(SR_3D_NODE_KIND_MESH, MESH_RAIDER, ROOT, SR_3D_NODE_NO_BONE, 0, AT(0, 0, 0, 2, 2, 2)),
+    [RAIDER_BODY] = { .placement = AT(0, 0, 0, 2, 2, 2), .object = MESH_RAIDER, .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_SCENERY,
+        .animation = 0, .flags = SR_3D_NODE_FOLLOWS_ANIMATION },
     // The fist, with the character at rest, its arms out to the sides.
-    NODE(SR_3D_NODE_KIND_GROUP, 0, RAIDER_BODY, CHARACTER_MALE_G_BONE_ARM_RIGHT, SR_3D_PREFAB_NONE, AT(0.32f, 0.29f, -0.04f, 1, 1, 1)),
-    { .placement = AT(0, 0.9f, 0, 0.8f, 1.0f, 0.8f), .object = BOX_STONE, .scope = SCOPE_TARGET, .parent = ROOT, .animation = SR_3D_PREFAB_NONE,
-        .bone = SR_3D_NODE_NO_BONE, .kind = SR_3D_NODE_KIND_MESH, .flags = SR_3D_NODE_HIDDEN, .alpha = 255 },
+    [RAIDER_HAND] = { .placement.position = { F(0.32f), F(0.29f), F(-0.04f) }, .parent = RAIDER_BODY,
+        .bone = CHARACTER_MALE_G_BONE_ARM_RIGHT, .flags = SR_3D_NODE_ON_BONE },
+    [RAIDER_TARGET] = { .placement = AT(0, 0.9f, 0, 0.8f, 1.0f, 0.8f), .object = BOX_STONE, .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_TARGET,
+        .flags = SR_3D_NODE_HIDDEN },
 };
 // It has no channels: its clips are the mesh's, which meshes_init() gives it.
-static sr_3d_prefab_animation_t raider_animation = { .node = SR_3D_PREFAB_NONE };
+static sr_3d_prefab_animation_t raider_animation = { .node = RAIDER };
 static const sr_3d_prefab_t raider_prefab = { .nodes = raider_nodes, .meshes = meshes, .animations = &raider_animation,
     .nodes_count = RAIDER_COUNT, .meshes_count = MESH_COUNT, .animations_count = 1 };
 
 // A sword, from its grip along -z.
-enum { SWORD_BLADE, SWORD_GUARD, SWORD_COUNT };
+enum { SWORD, SWORD_BLADE, SWORD_GUARD, SWORD_COUNT };
 static const sr_3d_node_t sword_nodes[SWORD_COUNT] =
 {
-    BOX(BOX_STEEL, ROOT, AT(0, 0, -0.26f, 0.012f, 0.03f, 0.22f)),
-    BOX(BOX_GOLD, ROOT, AT(0, 0, -0.05f, 0.02f, 0.08f, 0.02f)),
+    [SWORD_BLADE] = BOX(BOX_STEEL, SWORD, AT(0, 0, -0.26f, 0.012f, 0.03f, 0.22f)),
+    [SWORD_GUARD] = BOX(BOX_GOLD, SWORD, AT(0, 0, -0.05f, 0.02f, 0.08f, 0.02f)),
 };
 static const sr_3d_prefab_t sword_prefab = { .nodes = sword_nodes, .meshes = meshes, .nodes_count = SWORD_COUNT, .meshes_count = MESH_COUNT };
 
@@ -286,9 +285,9 @@ static void lane_update(lane_t* lane, sr_fixed_t seconds)
         if (lane->seconds > 0)
         {
             // Everything under the raider fades with it. A dropped sword isn't any more.
-            const uint8_t alpha = (uint8_t)(SR_FIXED_DIV(lane->seconds, FADE_SECONDS) * 255 / SR_FIXED_1);
-            sr_3d_world_node(world, lane->raider)->alpha = alpha;
-            sr_3d_world_node(world, lane->sword)->alpha = alpha;
+            const uint8_t fade = (uint8_t)(255 - SR_FIXED_DIV(lane->seconds, FADE_SECONDS) * 255 / SR_FIXED_1);
+            sr_3d_world_node(world, lane->raider)->fade = fade;
+            sr_3d_world_node(world, lane->sword)->fade = fade;
             break;
         }
         if (lane->sword_dropped) { sr_3d_world_node_remove(world, lane->sword); }
