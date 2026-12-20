@@ -8,15 +8,24 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
 - Packs written are read by older and newer builds: a type is only ever added to
   `sr_assets_type_t`, a field only at a record's end (the section's `record_size` covers it).
   Anything else raises `SR_ASSETS_FORMAT_VERSION`. The record sizes are checked at compile time.
+  Records in arrays of their own (submeshes, a prefab's animations) have no size in the pack, so
+  they can't grow: only their reserved bytes are left.
+- A struct with no pointers is read in place: `sr_glyph_t`, and a prefab's nodes, cameras, lights
+  and channels and a scene's fog. Its layout is the format. Keep new ones so, with indices for
+  pointers, rather than a record copied field by field.
 - A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
   indices, bones, references between records) is checked at load, which returns NULL rather
-  than asserting. A new field the draw calls read gets a check.
+  than asserting. A new field the draw calls read gets a check, and a pack that fails it alone in
+  `tools/check/check_assets.c`. Counts aren't checked when the block's size is added up: in 64 bits.
+- Prefabs and scenes are checked against what `sr_3d_scene.h` asserts, so an assert added there needs
+  a check here. It includes that header for its types alone: call none of its functions.
 - Pixmaps are `SR_PIXEL_RGB565_SWAPPED` in the pack, alpha pixmaps' colours too, read in place
   in builds of it; others convert at load (`sr_assets_pixel`), and the writer converts back
   (`sr_assets_writer_565`).
   The two must round-trip exactly for 565-exact colours: `check.c`'s `3d_assets_pack` must
   match `3d_assets` in `pixel888` too.
-- `MeshExporter.cs` writes the same format: change it with the structs.
+- `MeshExporter.cs` writes the same format, less fonts, prefabs and scenes: change it with the
+  structs.
 - `tools/assets/make_pack.py` makes a pack and its ids header from generated mesh and font
   headers, hand edits kept (Ruin Dash's fonts: the command is in the script's docstring; its
   meshes' pack is MeshExporter.cs's, which `--compare` checks). An app doesn't compile those

@@ -6,6 +6,8 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   rest is read-only: `sr_3d_scene_t`, `sr_3d_prefab_*` for a whole prefab and what spans its nodes,
   and `sr_3d_node_*` for one stored node (`sr_3d_node_t`) and what concerns one. Constants follow
   what they describe.
+- `sr_3d_node_t`, `sr_3d_node_camera_t` and `sr_3d_node_light_t` have no pointers: asset packs hold
+  them as they are, so changing one is a new pack version (`lib/sr_assets/AGENTS.md`).
 - It includes `sr_3d.h` alone, which stays unaware of nodes.
 - Nodes never move: the caller keeps `sr_3d_world_node()`'s pointers. Growing adds blocks, and
   copies only the table of them.

@@ -5,6 +5,7 @@
 #define SR_ASSETS_H_
 
 #include "sr_3d.h"
+#include "sr_3d_scene.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -14,19 +15,20 @@ extern "C" {
 
 /**
  *  @file sr_assets.h
- *  Asset packs: textures, sprite sheets, sprites, materials, meshes, their animation clips and
- *  fonts in one file, read in place, in a single header.
+ *  Asset packs: textures, sprite sheets, sprites, materials, meshes, their animation clips, fonts,
+ *  prefabs and scenes in one file, read in place, in a single header.
  *
  *  - **Loading:** sr_assets_load() takes a pack's bytes, typically a file mapped by the platform,
  *    and makes the library's own structs for everything in it (sr_backbuffer_t, sr_sprite_sheet_t,
- *    sr_3d_sprite_t, sr_3d_material_t, sr_3d_mesh_t, sr_3d_animation_clip_t, sr_font_t) in one
- *    allocation. Their arrays (positions, strips, key frames, pixels, glyphs) stay in the pack and
- *    are read in place.
+ *    sr_3d_sprite_t, sr_3d_material_t, sr_3d_mesh_t, sr_3d_animation_clip_t, sr_font_t,
+ *    sr_3d_prefab_t, sr_3d_scene_t) in one allocation. Their arrays (positions, strips, key
+ *    frames, pixels, glyphs, nodes) stay in the pack and are read in place.
  *  - **Finding:** sr_assets_get() gives an asset by type and id. An id is a hash of the asset's
  *    name (sr_assets_hash()), so it can be a constant the exporter generates or a name hashed as
  *    the program runs.
  *  - **Sharing:** assets in a pack refer to each other, so submeshes share materials, and
- *    materials, sprite sheets and fonts share textures.
+ *    materials, sprite sheets and fonts share textures. Prefabs share the meshes and sprites that
+ *    their nodes hold, and scenes their environments.
  *  - **Writing:** sr_assets_write() makes a pack from the library's structs, in builds with
  *    SR_ASSETS_WRITER: tools and tests. mesh_3d_unity_exporter writes packs from Unity. The
  *    format is internal: this file's implementation describes it.
@@ -35,7 +37,9 @@ extern "C" {
  *  place in builds of that format, alpha pixmaps (sr_backbuffer_type_alpha) included. Other
  *  builds convert them once, as the pack loads.
  *
- *  It needs sr_backbuffer.h and sr_3d.h. Define SR_ASSETS_IMPLEMENTATION before including it in
+ *  It needs sr_backbuffer.h, sr_3d.h and sr_3d_scene.h, though of the last only the types: a
+ *  program that uses no prefab or scene needn't build its implementation. Define
+ *  SR_ASSETS_IMPLEMENTATION before including it in
  *  exactly one file. A pack's life:
  *  @code
  *  platform_file_t file;
@@ -68,7 +72,9 @@ typedef enum
     SR_ASSETS_TYPE_MATERIAL = 3,    ///< A material (sr_3d_material_t).
     SR_ASSETS_TYPE_MESH = 4,        ///< A mesh (sr_3d_mesh_t), with its submeshes, skin and clips.
     SR_ASSETS_TYPE_CLIP = 5,        ///< An animation clip of a mesh (sr_3d_animation_clip_t), named "<mesh>/<clip>".
-    SR_ASSETS_TYPE_FONT = 6         ///< A font (sr_font_t): its glyphs, and a pixmap or bitmap font's image a texture.
+    SR_ASSETS_TYPE_FONT = 6,        ///< A font (sr_font_t): its glyphs, and a pixmap or bitmap font's image a texture.
+    SR_ASSETS_TYPE_PREFAB = 7,      ///< A prefab (sr_3d_prefab_t), with its nodes, their cameras and lights, and its animations. Its clips are found by their index.
+    SR_ASSETS_TYPE_SCENE = 8        ///< A scene (sr_3d_scene_t), with its fog.
 } sr_assets_type_t;
 
 /** A loaded pack: see sr_assets_load(). Its fields are internal. */
@@ -83,7 +89,8 @@ typedef struct sr_assets_t sr_assets_t;
  *  A pack that is damaged, that a newer exporter wrote in a version this build can't read, or
  *  whose fixed point isn't this build's (SR_FIXED_SHIFT) doesn't load. Neither does one that
  *  refers to anything outside itself: every array, index and reference is checked, so a pack
- *  that loads can't make drawing read out of bounds. Types this build doesn't know are skipped.
+ *  that loads can't make drawing read out of bounds. Nor does one with a prefab or scene that
+ *  breaks what sr_3d_scene.h asks of them, such as a parent after its child. Types this build doesn't know are skipped.
  *  @param data         the pack's bytes, 4-byte aligned, as a mapped file and a block from an
  *                      allocator are.
  *  @param size         how many bytes it has.
@@ -138,10 +145,14 @@ typedef struct
 /**
  *  Writes a pack of assets. What they point to goes in too, once however many point to it: a
  *  mesh's submeshes, their materials and the materials' textures, a mesh's skin and clips, a
- *  sprite's sheet and its image, a font's glyphs and its image. What no entry names is unnamed in the pack, reached only
- *  through what points to it. A clip entry names one of a written mesh's clips, or is a clip of
+ *  sprite's sheet and its image, a font's glyphs and its image, a prefab's animations and what its
+ *  nodes hold, a scene's environment and background image. What no entry names is unnamed in the
+ *  pack, reached only through what points to it. A clip entry names one of a written mesh's clips, or is a clip of
  *  its own. Pixmaps are converted to SR_PIXEL_RGB565_SWAPPED, an alpha pixmap's colours too and its
  *  alpha kept: in an SR_PIXEL_XRGB8888 build, each colour channel loses its low bits.
+ *
+ *  Prefabs and scenes are written as they are and checked as the pack loads. One that breaks what
+ *  sr_3d_scene.h asks makes a pack that sr_assets_load() refuses.
  *  @param entries      the assets, each of its type and name once. Layers are from -63 to 63.
  *  @param count        how many there are.
  *  @param allocator    the allocator the pack comes from, and the memory used while writing.
@@ -359,6 +370,50 @@ typedef struct
     uint8_t reserved[3];        // 0.
 } sr_assets_file_font_t;
 
+// A prefab: sr_3d_prefab_t. Its nodes, cameras and lights are the library's structs, read in place,
+// so a change to one is a new version. The meshes and sprites are indices in their sections, for
+// the loader to make the prefab's tables of pointers from.
+typedef struct
+{
+    uint32_t nodes_offset;          // sr_3d_prefab_t::nodes: nodes_count sr_3d_node_t.
+    uint32_t meshes_offset;         // sr_3d_prefab_t::meshes: meshes_count uint32_t, each a mesh's index.
+    uint32_t sprites_offset;        // sr_3d_prefab_t::sprites: sprites_count uint32_t, each a sprite's index.
+    uint32_t cameras_offset;        // sr_3d_prefab_t::cameras: cameras_count sr_3d_node_camera_t.
+    uint32_t lights_offset;         // sr_3d_prefab_t::lights: lights_count sr_3d_node_light_t.
+    uint32_t animations_offset;     // sr_3d_prefab_t::animations: animations_count sr_assets_file_animation_t.
+    uint16_t nodes_count;           // sr_3d_prefab_t::nodes_count.
+    uint16_t meshes_count;          // sr_3d_prefab_t::meshes_count.
+    uint16_t sprites_count;         // sr_3d_prefab_t::sprites_count.
+    uint16_t cameras_count;         // sr_3d_prefab_t::cameras_count.
+    uint16_t lights_count;          // sr_3d_prefab_t::lights_count.
+    uint16_t animations_count;      // sr_3d_prefab_t::animations_count.
+} sr_assets_file_prefab_t;
+
+// A prefab's animation: sr_3d_prefab_animation_t.
+typedef struct
+{
+    uint32_t channels_offset;       // sr_3d_prefab_animation_t::channels, read in place: channels_count sr_3d_node_channel_t.
+    uint32_t frames_offset;         // sr_3d_prefab_animation_t::frames: frames_count * values_count int32_t.
+    uint32_t first_clip;            // sr_3d_prefab_animation_t::clips: its first clip's index in the clips' section.
+    uint16_t channels_count;        // sr_3d_prefab_animation_t::channels_count.
+    uint16_t values_count;          // sr_3d_prefab_animation_t::values_count.
+    uint16_t frames_count;          // sr_3d_prefab_animation_t::frames_count.
+    uint16_t clips_count;           // sr_3d_prefab_animation_t::clips_count: they follow one another from first_clip.
+    uint16_t node;                  // sr_3d_prefab_animation_t::node.
+    uint16_t reserved;              // 0.
+} sr_assets_file_animation_t;
+
+// A scene: sr_3d_scene_t, with its fog, read in place.
+typedef struct
+{
+    uint32_t environment;           // Its environment's index among the prefabs, or SR_ASSETS_NONE for an empty one.
+    uint32_t background_texture;    // Its background image's index, or SR_ASSETS_NONE.
+    sr_3d_fog_t fog;                // sr_3d_scene_t::fog. Its far_distance is 0 for no fog.
+    uint16_t camera;                // sr_3d_scene_t::camera.
+    uint8_t clear;                  // sr_3d_scene_t::clear.
+    uint8_t background_color[3];    // sr_3d_scene_t::background_color.
+    uint8_t reserved[2];            // 0.
+} sr_assets_file_scene_t;
 
 // The records' sizes are the format's: a change to one is a new version, but for fields added at its
 // end, which the loader reads only from sections whose records have them.
@@ -372,15 +427,32 @@ typedef char sr_assets_check_submesh_[sizeof(sr_assets_file_submesh_t) == 20 ? 1
 typedef char sr_assets_check_mesh_[sizeof(sr_assets_file_mesh_t) == 88 ? 1 : -1];
 typedef char sr_assets_check_clip_[sizeof(sr_assets_file_clip_t) == 16 ? 1 : -1];
 typedef char sr_assets_check_font_[sizeof(sr_assets_file_font_t) == 28 ? 1 : -1];
+typedef char sr_assets_check_prefab_[sizeof(sr_assets_file_prefab_t) == 36 ? 1 : -1];
+typedef char sr_assets_check_animation_[sizeof(sr_assets_file_animation_t) == 24 ? 1 : -1];
+typedef char sr_assets_check_scene_[sizeof(sr_assets_file_scene_t) == 28 ? 1 : -1];
 // A font's glyphs are read in place: sr_glyph_t's fields, 2 bytes each, in the order they're stored.
 typedef char sr_assets_check_glyph_[sizeof(sr_glyph_t) == 14 && offsetof(sr_glyph_t, x) == 0 && offsetof(sr_glyph_t, y) == 2 &&
     offsetof(sr_glyph_t, width) == 4 && offsetof(sr_glyph_t, height) == 6 && offsetof(sr_glyph_t, x_advance) == 8 &&
     offsetof(sr_glyph_t, x_offset) == 10 && offsetof(sr_glyph_t, y_offset) == 12 ? 1 : -1];
 // A skin's vertices are read in place, 3 bytes each.
 typedef char sr_assets_check_skin_vertex_[sizeof(sr_3d_skin_vertex_t) == 3 ? 1 : -1];
+// So are a prefab's nodes, cameras and lights, its animations' channels and a scene's fog.
+typedef char sr_assets_check_node_[sizeof(sr_3d_node_t) == 64 && offsetof(sr_3d_node_t, placement) == 0 && offsetof(sr_3d_placement_t, position) == 0 &&
+    offsetof(sr_3d_placement_t, rotation) == 12 && offsetof(sr_3d_placement_t, scale) == 28 && offsetof(sr_3d_node_t, id) == 40 && offsetof(sr_3d_node_t, scope) == 44 &&
+    offsetof(sr_3d_node_t, object) == 48 && offsetof(sr_3d_node_t, parent) == 50 && offsetof(sr_3d_node_t, frame) == 52 && offsetof(sr_3d_node_t, animation) == 54 &&
+    offsetof(sr_3d_node_t, bone) == 56 && offsetof(sr_3d_node_t, kind) == 57 && offsetof(sr_3d_node_t, flags) == 58 && offsetof(sr_3d_node_t, alpha) == 59 ? 1 : -1];
+typedef char sr_assets_check_camera_[sizeof(sr_3d_node_camera_t) == 20 && offsetof(sr_3d_node_camera_t, fovy) == 0 && offsetof(sr_3d_node_camera_t, near) == 4 &&
+    offsetof(sr_3d_node_camera_t, far) == 8 && offsetof(sr_3d_node_camera_t, scope) == 12 && offsetof(sr_3d_node_camera_t, type) == 16 ? 1 : -1];
+typedef char sr_assets_check_light_[sizeof(sr_3d_node_light_t) == 40 && offsetof(sr_3d_node_light_t, color) == 0 && offsetof(sr_3d_node_light_t, attenuation) == 12 &&
+    offsetof(sr_3d_node_light_t, spot_angle) == 24 && offsetof(sr_3d_node_light_t, spot_exponent) == 28 && offsetof(sr_3d_node_light_t, scope) == 32 &&
+    offsetof(sr_3d_node_light_t, type) == 36 ? 1 : -1];
+typedef char sr_assets_check_channel_[sizeof(sr_3d_node_channel_t) == 4 && offsetof(sr_3d_node_channel_t, node) == 0 &&
+    offsetof(sr_3d_node_channel_t, property) == 2 ? 1 : -1];
+typedef char sr_assets_check_fog_[sizeof(sr_3d_fog_t) == 12 && offsetof(sr_3d_fog_t, color) == 0 && offsetof(sr_3d_fog_t, near_distance) == 4 &&
+    offsetof(sr_3d_fog_t, far_distance) == 8 ? 1 : -1];
 
-// The types this build knows: SR_ASSETS_TYPE_FONT is the last.
-#define SR_ASSETS_TYPES 7
+// The types this build knows: SR_ASSETS_TYPE_SCENE is the last.
+#define SR_ASSETS_TYPES 9
 
 // A type's assets: its section's records and ids, and the structs made of them.
 typedef struct
@@ -404,14 +476,16 @@ struct sr_assets_t
 static const uint32_t sr_assets_object_sizes[SR_ASSETS_TYPES] =
 {
     sizeof(sr_backbuffer_t), sizeof(sr_sprite_sheet_t), sizeof(sr_3d_sprite_t),
-    sizeof(sr_3d_material_t), sizeof(sr_3d_mesh_t), sizeof(sr_3d_animation_clip_t), sizeof(sr_font_t)
+    sizeof(sr_3d_material_t), sizeof(sr_3d_mesh_t), sizeof(sr_3d_animation_clip_t), sizeof(sr_font_t),
+    sizeof(sr_3d_prefab_t), sizeof(sr_3d_scene_t)
 };
 
 // The smallest record each type's section can have: the oldest packs'.
 static const uint32_t sr_assets_smallest_record_sizes[SR_ASSETS_TYPES] =
 {
     sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), SR_ASSETS_SPRITE_SIZE_NO_LAYER,
-    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t)
+    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t),
+    sizeof(sr_assets_file_prefab_t), sizeof(sr_assets_file_scene_t)
 };
 
 uint32_t sr_assets_hash(const char* name)
@@ -477,12 +551,12 @@ static bool sr_assets_indices_u16(const uint16_t* indices, uint32_t count, uint3
 
 // The bytes a texture of a record converts into in builds other than SR_PIXEL_RGB565_SWAPPED's: a
 // multiple of 4, so that every alpha pixmap's texels stay aligned.
-static size_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
+static uint64_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
 {
-    const size_t texels = (size_t)record->width * record->height;
+    const uint64_t texels = (uint64_t)record->width * record->height;
     switch (record->kind)
     {
-    case SR_ASSETS_TEXTURE_PIXMAP: return (texels * sizeof(sr_pixel_t) + 3u) & ~(size_t)3u;
+    case SR_ASSETS_TEXTURE_PIXMAP: return (texels * sizeof(sr_pixel_t) + 3u) & ~(uint64_t)3u;
     case SR_ASSETS_TEXTURE_ALPHA: return texels * sizeof(sr_alpha_texel_t);
     default: return 0;
     }
@@ -678,6 +752,23 @@ static bool sr_assets_load_submesh(const sr_assets_pack_t* pack, const sr_assets
     return true;
 }
 
+// A clips_count run of the clips' section, each clip's frames among the frames_count there are: sets
+// *clips to it, or to NULL for none.
+static bool sr_assets_clips(const sr_assets_t* assets, uint32_t first_clip, uint32_t clips_count, uint32_t frames_count, const sr_3d_animation_clip_t** clips)
+{
+    *clips = NULL;
+    if (clips_count == 0) { return true; }
+    const sr_assets_section_t* section = &assets->sections[SR_ASSETS_TYPE_CLIP];
+    if ((uint64_t)first_clip + clips_count > section->count) { return false; }
+    const sr_3d_animation_clip_t* clip = (const sr_3d_animation_clip_t*)section->objects + first_clip;
+    for (uint32_t i = 0; i < clips_count; ++i)
+    {
+        if ((uint32_t)clip[i].first_frame + clip[i].frames_count > frames_count) { return false; }
+    }
+    *clips = clip;
+    return true;
+}
+
 static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_mesh_t* record, sr_3d_mesh_t* mesh, sr_3d_submesh_t** submeshes, sr_3d_skin_t** skins)
 {
     const uint32_t vertices = record->vertices_count;
@@ -751,18 +842,8 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
     }
 
     // Its clips, which play its skin's key frames.
-    const sr_assets_section_t* clips = &assets->sections[SR_ASSETS_TYPE_CLIP];
-    if (record->clips_count != 0)
-    {
-        if ((uint64_t)record->first_clip + record->clips_count > clips->count) { return false; }
-        const sr_3d_animation_clip_t* clip = (const sr_3d_animation_clip_t*)(clips->objects + (size_t)record->first_clip * clips->object_size);
-        for (uint32_t i = 0; i < record->clips_count; ++i)
-        {
-            if (mesh->skin == NULL || (uint32_t)clip[i].first_frame + clip[i].frames_count > mesh->skin->frames_count) { return false; }
-        }
-        mesh->clips = clip;
-        mesh->clips_count = record->clips_count;
-    }
+    if (!sr_assets_clips(assets, record->first_clip, record->clips_count, mesh->skin != NULL ? mesh->skin->frames_count : 0u, &mesh->clips)) { return false; }
+    mesh->clips_count = record->clips_count;
     return true;
 }
 
@@ -772,16 +853,248 @@ static bool sr_assets_layer_fits(int32_t layer)
     return layer >= -63 && layer <= 63;
 }
 
+// Whether a rotation's length is 1, to within about 6%: far from it, turning by it overflows.
+static bool sr_assets_rotation_fits(int32_t x, int32_t y, int32_t z, int32_t w)
+{
+    // Scaled down so that the sum of four fits.
+    const uint64_t length_squared = ((uint64_t)((int64_t)x * x) >> 4) + ((uint64_t)((int64_t)y * y) >> 4) + ((uint64_t)((int64_t)z * z) >> 4) + ((uint64_t)((int64_t)w * w) >> 4);
+    const uint64_t one = (uint64_t)1 << (2 * SR_3D_QUATERNION_SHIFT - 4);
+    return length_squared > one - one / 8u && length_squared < one + one / 8u;
+}
+
+static bool sr_assets_scale_fits(const int32_t* scale)
+{
+    return scale[0] != 0 && scale[1] != 0 && scale[2] != 0;
+}
+
+// Whether a sheet has a frame, as drawing a sprite asserts.
+static bool sr_assets_frame_fits(const sr_sprite_sheet_t* sheet, uint32_t frame)
+{
+    return frame < (sheet->count == 0 ? 1u : sheet->count);
+}
+
+// Whether a camera is within what sr_3d_perspective_init() and sr_3d_orthographic_init() assert.
+static bool sr_assets_camera_fits(const sr_3d_node_camera_t* camera)
+{
+    if (camera->type == SR_3D_PROJECTION_PERSPECTIVE)
+    {
+        if (camera->fovy <= 0 || camera->fovy >= SR_INT32_TO_FIXED(180) || camera->near < SR_FIXED_1 / 128 || camera->far <= camera->near) { return false; }
+        // An angle so near 0 or 180 that its half's sine or cosine is 0 has no projection.
+        sr_fixed_t sina, cosa;
+        sr_maths_trig(camera->fovy / 2, &sina, &cosa);
+        return sina != 0 && cosa != 0;
+    }
+    // The width is the height times the viewport's aspect: room for that of any from 1:32 to 32:1.
+    return camera->type == SR_3D_PROJECTION_ORTHOGRAPHIC && camera->fovy >= SR_FIXED_1 / 64 && camera->fovy <= SR_FIXED_MAX / 32 &&
+        camera->near >= 0 && (int64_t)camera->far - camera->near >= SR_FIXED_1 / 64;
+}
+
+// Whether a prefab's node is one that a world can hold and draw, those before it being so. The
+// animation it follows is checked once the prefab's are made.
+static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index)
+{
+    const sr_3d_node_t* node = &prefab->nodes[index];
+    const sr_3d_quaternion_t* rotation = &node->placement.rotation;
+    if ((node->parent != SR_3D_PREFAB_NONE && node->parent >= index) || !sr_assets_scale_fits(node->placement.scale) ||
+        !sr_assets_rotation_fits(rotation->x, rotation->y, rotation->z, rotation->w))
+    {
+        return false;
+    }
+    if (node->bone != SR_3D_NODE_NO_BONE)
+    {
+        if (node->parent == SR_3D_PREFAB_NONE || prefab->nodes[node->parent].kind != SR_3D_NODE_KIND_MESH) { return false; }
+        const sr_3d_skin_t* skin = prefab->meshes[prefab->nodes[node->parent].object]->skin;
+        if (skin == NULL || node->bone >= skin->bones_count) { return false; }
+    }
+    switch (node->kind)
+    {
+    case SR_3D_NODE_KIND_GROUP: return true;
+    case SR_3D_NODE_KIND_MESH: return node->object < prefab->meshes_count;
+    case SR_3D_NODE_KIND_SPRITE: return node->object < prefab->sprites_count && sr_assets_frame_fits(prefab->sprites[node->object]->sheet, node->frame);
+    case SR_3D_NODE_KIND_CAMERA: return node->object < prefab->cameras_count;
+    case SR_3D_NODE_KIND_LIGHT: return node->object < prefab->lights_count;
+    default: return false;
+    }
+}
+
+// How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_FRAME is the last.
+static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_FRAME + 1] = { 3, 4, 3, 1, 1, 1 };
+
+// Whether a channel is of a node of the prefab's, and its values, values_count apart from one key
+// frame to the next, are ones the node can take.
+static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_node_channel_t* channel, const int32_t* values, uint32_t values_count, uint32_t frames_count)
+{
+    if (channel->node >= prefab->nodes_count) { return false; }
+    const sr_3d_node_t* node = &prefab->nodes[channel->node];
+    switch (channel->property)
+    {
+    case SR_3D_NODE_CHANNEL_ROTATION:
+        for (uint32_t i = 0; i < frames_count; ++i)
+        {
+            const int32_t* q = values + (size_t)i * values_count;
+            if (!sr_assets_rotation_fits(q[0], q[1], q[2], q[3])) { return false; }
+        }
+        return true;
+    case SR_3D_NODE_CHANNEL_SCALE:
+        for (uint32_t i = 0; i < frames_count; ++i) { if (!sr_assets_scale_fits(values + (size_t)i * values_count)) { return false; } }
+        return true;
+    case SR_3D_NODE_CHANNEL_ALPHA:
+        for (uint32_t i = 0; i < frames_count; ++i) { if ((uint32_t)values[(size_t)i * values_count] > 255u) { return false; } }
+        return true;
+    case SR_3D_NODE_CHANNEL_FRAME:
+        if (node->kind != SR_3D_NODE_KIND_SPRITE) { return false; }
+        for (uint32_t i = 0; i < frames_count; ++i)
+        {
+            if (!sr_assets_frame_fits(prefab->sprites[node->object]->sheet, (uint32_t)values[(size_t)i * values_count])) { return false; }
+        }
+        return true;
+    default:
+        // A position can be anywhere, and any value but 0 is visible.
+        return true;
+    }
+}
+
+// Makes an animation of a prefab whose nodes are made.
+static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_animation_t* record, const sr_3d_prefab_t* prefab, sr_3d_prefab_animation_t* animation)
+{
+    const void* channels;
+    const void* frames;
+    const sr_3d_animation_clip_t* clips;
+    if ((record->node != SR_3D_PREFAB_NONE && record->node >= prefab->nodes_count) ||
+        !sr_assets_array(pack, record->channels_offset, record->channels_count, sizeof(sr_3d_node_channel_t), 2, false, &channels) ||
+        !sr_assets_array(pack, record->frames_offset, (uint64_t)record->frames_count * record->values_count, 4, 4, false, &frames) ||
+        !sr_assets_clips(assets, record->first_clip, record->clips_count, record->frames_count, &clips))
+    {
+        return false;
+    }
+    // The channels' values fill a key frame. Each channel's are in it before they are read.
+    const sr_3d_node_channel_t* channel = (const sr_3d_node_channel_t*)channels;
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < record->channels_count; ++i)
+    {
+        if (channel[i].property > SR_3D_NODE_CHANNEL_FRAME) { return false; }
+        const uint32_t first = total;
+        total += sr_assets_channel_sizes[channel[i].property];
+        if (total > record->values_count || !sr_assets_channel_fits(prefab, &channel[i], (const int32_t*)frames + first, record->values_count, record->frames_count)) { return false; }
+    }
+    if (total != record->values_count) { return false; }
+    *animation = (sr_3d_prefab_animation_t){ .channels = channel, .frames = (const int32_t*)frames, .clips = clips, .channels_count = record->channels_count,
+        .values_count = record->values_count, .frames_count = record->frames_count, .clips_count = record->clips_count, .node = record->node };
+    return true;
+}
+
+// Where the next of the arrays that assets point to go in the block.
+typedef struct
+{
+    uint8_t* converted;                         // Textures' pixels, in builds that convert them.
+    sr_3d_submesh_t* submeshes;
+    sr_3d_skin_t* skins;
+    const sr_3d_mesh_t** meshes;                // Prefabs' tables.
+    const sr_3d_sprite_t** sprites;
+    sr_3d_prefab_animation_t* animations;
+} sr_assets_arrays_t;
+
+static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_prefab_t* record, sr_3d_prefab_t* prefab, sr_assets_arrays_t* arrays)
+{
+    const void* nodes;
+    const void* meshes;
+    const void* sprites;
+    const void* cameras;
+    const void* lights;
+    const void* animation_records;
+    if (!sr_assets_array(pack, record->nodes_offset, record->nodes_count, sizeof(sr_3d_node_t), 4, false, &nodes) ||
+        !sr_assets_array(pack, record->meshes_offset, record->meshes_count, sizeof(uint32_t), 4, false, &meshes) ||
+        !sr_assets_array(pack, record->sprites_offset, record->sprites_count, sizeof(uint32_t), 4, false, &sprites) ||
+        !sr_assets_array(pack, record->cameras_offset, record->cameras_count, sizeof(sr_3d_node_camera_t), 4, false, &cameras) ||
+        !sr_assets_array(pack, record->lights_offset, record->lights_count, sizeof(sr_3d_node_light_t), 4, false, &lights) ||
+        !sr_assets_array(pack, record->animations_offset, record->animations_count, sizeof(sr_assets_file_animation_t), 4, false, &animation_records))
+    {
+        return false;
+    }
+    sr_3d_prefab_animation_t* animations = arrays->animations;
+    *prefab = (sr_3d_prefab_t){ .nodes = (const sr_3d_node_t*)nodes, .meshes = arrays->meshes, .sprites = arrays->sprites,
+        .cameras = (const sr_3d_node_camera_t*)cameras, .lights = (const sr_3d_node_light_t*)lights, .animations = animations,
+        .nodes_count = record->nodes_count, .meshes_count = record->meshes_count, .sprites_count = record->sprites_count,
+        .cameras_count = record->cameras_count, .lights_count = record->lights_count, .animations_count = record->animations_count };
+    arrays->animations += record->animations_count;
+
+    // The tables of what its nodes hold, then what is read in place.
+    const sr_assets_section_t* all_meshes = &assets->sections[SR_ASSETS_TYPE_MESH];
+    for (uint32_t i = 0; i < record->meshes_count; ++i)
+    {
+        const uint32_t mesh = ((const uint32_t*)meshes)[i];
+        if (mesh >= all_meshes->count) { return false; }
+        *arrays->meshes++ = (const sr_3d_mesh_t*)all_meshes->objects + mesh;
+    }
+    const sr_assets_section_t* all_sprites = &assets->sections[SR_ASSETS_TYPE_SPRITE];
+    for (uint32_t i = 0; i < record->sprites_count; ++i)
+    {
+        const uint32_t sprite = ((const uint32_t*)sprites)[i];
+        if (sprite >= all_sprites->count) { return false; }
+        *arrays->sprites++ = (const sr_3d_sprite_t*)all_sprites->objects + sprite;
+    }
+    for (uint32_t i = 0; i < prefab->cameras_count; ++i) { if (!sr_assets_camera_fits(&prefab->cameras[i])) { return false; } }
+    for (uint32_t i = 0; i < prefab->lights_count; ++i) { if (prefab->lights[i].type > SR_3D_NODE_LIGHT_SPOT) { return false; } }
+    for (uint32_t i = 0; i < prefab->nodes_count; ++i) { if (!sr_assets_node_fits(prefab, i)) { return false; } }
+
+    // At most one animation is played on each node, and on the instance's own group.
+    for (uint32_t i = 0; i < prefab->animations_count; ++i)
+    {
+        if (!sr_assets_load_animation(pack, assets, (const sr_assets_file_animation_t*)animation_records + i, prefab, &animations[i])) { return false; }
+        for (uint32_t j = 0; j < i; ++j) { if (animations[j].node == animations[i].node) { return false; } }
+    }
+    // A skin that follows an animation plays its mesh's clip of the same index.
+    for (uint32_t i = 0; i < prefab->nodes_count; ++i)
+    {
+        const sr_3d_node_t* node = &prefab->nodes[i];
+        if (node->animation == SR_3D_PREFAB_NONE) { continue; }
+        if (node->animation >= prefab->animations_count || node->kind != SR_3D_NODE_KIND_MESH) { return false; }
+        const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
+        if (mesh->skin == NULL || mesh->clips_count < animations[node->animation].clips_count) { return false; }
+    }
+    return true;
+}
+
+static bool sr_assets_load_scene(const sr_assets_t* assets, const sr_assets_file_scene_t* record, sr_3d_scene_t* scene)
+{
+    const sr_assets_section_t* prefabs = &assets->sections[SR_ASSETS_TYPE_PREFAB];
+    const sr_assets_section_t* textures = &assets->sections[SR_ASSETS_TYPE_TEXTURE];
+    const sr_3d_prefab_t* environment = NULL;
+    const sr_backbuffer_t* image = NULL;
+    if (record->environment != SR_ASSETS_NONE)
+    {
+        if (record->environment >= prefabs->count) { return false; }
+        environment = (const sr_3d_prefab_t*)prefabs->objects + record->environment;
+    }
+    if (record->background_texture != SR_ASSETS_NONE)
+    {
+        if (record->background_texture >= textures->count) { return false; }
+        image = (const sr_backbuffer_t*)textures->objects + record->background_texture;
+        if ((image->type & sr_backbuffer_type_bitmap) != 0) { return false; }
+    }
+    if (record->camera != SR_3D_PREFAB_NONE &&
+        (environment == NULL || record->camera >= environment->nodes_count || environment->nodes[record->camera].kind != SR_3D_NODE_KIND_CAMERA))
+    {
+        return false;
+    }
+    if (record->clear > SR_3D_SCENE_CLEAR_COLOR) { return false; }
+    const sr_3d_fog_t* fog = record->fog.far_distance != 0 ? &record->fog : NULL;
+    if (fog != NULL && (fog->near_distance < 0 || fog->far_distance <= fog->near_distance)) { return false; }
+    *scene = (sr_3d_scene_t){ .environment = environment, .background_image = image, .fog = fog, .camera = record->camera, .clear = record->clear,
+        .background_color = { record->background_color[0], record->background_color[1], record->background_color[2] } };
+    return true;
+}
+
 // Makes every section's structs in the block, in an order in which what they refer to is
 // made first.
-static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, uint8_t* converted, sr_3d_submesh_t* submeshes, sr_3d_skin_t* skins)
+static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr_assets_arrays_t* arrays)
 {
     sr_assets_section_t* sections = assets->sections;
 
     sr_assets_section_t* textures = &sections[SR_ASSETS_TYPE_TEXTURE];
     for (uint32_t i = 0; i < textures->count; ++i)
     {
-        if (!sr_assets_load_texture(pack, (const sr_assets_file_texture_t*)sr_assets_record(textures, i), (sr_backbuffer_t*)textures->objects + i, &converted)) { return false; }
+        if (!sr_assets_load_texture(pack, (const sr_assets_file_texture_t*)sr_assets_record(textures, i), (sr_backbuffer_t*)textures->objects + i, &arrays->converted)) { return false; }
     }
 
     sr_assets_section_t* sheets = &sections[SR_ASSETS_TYPE_SHEET];
@@ -839,7 +1152,7 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, ui
     sr_assets_section_t* meshes = &sections[SR_ASSETS_TYPE_MESH];
     for (uint32_t i = 0; i < meshes->count; ++i)
     {
-        if (!sr_assets_load_mesh(pack, assets, (const sr_assets_file_mesh_t*)sr_assets_record(meshes, i), (sr_3d_mesh_t*)meshes->objects + i, &submeshes, &skins)) { return false; }
+        if (!sr_assets_load_mesh(pack, assets, (const sr_assets_file_mesh_t*)sr_assets_record(meshes, i), (sr_3d_mesh_t*)meshes->objects + i, &arrays->submeshes, &arrays->skins)) { return false; }
     }
 
     sr_assets_section_t* fonts = &sections[SR_ASSETS_TYPE_FONT];
@@ -847,11 +1160,23 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, ui
     {
         if (!sr_assets_load_font(pack, assets, (const sr_assets_file_font_t*)sr_assets_record(fonts, i), (sr_font_t*)fonts->objects + i)) { return false; }
     }
+
+    sr_assets_section_t* prefabs = &sections[SR_ASSETS_TYPE_PREFAB];
+    for (uint32_t i = 0; i < prefabs->count; ++i)
+    {
+        if (!sr_assets_load_prefab(pack, assets, (const sr_assets_file_prefab_t*)sr_assets_record(prefabs, i), (sr_3d_prefab_t*)prefabs->objects + i, arrays)) { return false; }
+    }
+
+    sr_assets_section_t* scenes = &sections[SR_ASSETS_TYPE_SCENE];
+    for (uint32_t i = 0; i < scenes->count; ++i)
+    {
+        if (!sr_assets_load_scene(assets, (const sr_assets_file_scene_t*)sr_assets_record(scenes, i), (sr_3d_scene_t*)scenes->objects + i)) { return false; }
+    }
     return true;
 }
 
 // Rounds a size up to the block's alignment, which every struct in it is aligned to.
-#define SR_ASSETS_ALIGN(n) (((n) + 15u) & ~(size_t)15u)
+#define SR_ASSETS_ALIGN(n) (((uint64_t)(n) + 15u) & ~(uint64_t)15u)
 
 sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allocator)
 {
@@ -898,17 +1223,18 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
         section->object_size = sr_assets_object_sizes[type];
     }
 
-    // The block: the pack's own struct, then each type's structs, then the submeshes and
-    // skins the meshes point to, then any converted pixels.
-    size_t bytes = SR_ASSETS_ALIGN(sizeof(sr_assets_t));
-    size_t offsets[SR_ASSETS_TYPES];
+    // The block: the pack's own struct, then each type's structs, then the arrays
+    // that the meshes and prefabs point to, then any converted pixels. The counts aren't checked yet, so their
+    // sizes are added in 64 bits: past size_t's, a block would be smaller than what goes in it.
+    uint64_t bytes = SR_ASSETS_ALIGN(sizeof(sr_assets_t));
+    uint64_t offsets[SR_ASSETS_TYPES];
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type)
     {
         offsets[type] = bytes;
-        bytes += SR_ASSETS_ALIGN((size_t)found.sections[type].count * sr_assets_object_sizes[type]);
+        bytes += SR_ASSETS_ALIGN((uint64_t)found.sections[type].count * sr_assets_object_sizes[type]);
     }
-    uint32_t submeshes_count = 0;
-    uint32_t skins_count = 0;
+    uint64_t submeshes_count = 0;
+    uint64_t skins_count = 0;
     const sr_assets_section_t* meshes = &found.sections[SR_ASSETS_TYPE_MESH];
     for (uint32_t i = 0; i < meshes->count; ++i)
     {
@@ -916,11 +1242,28 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
         submeshes_count += record->submeshes_count;
         skins_count += record->skin_vertices_offset != 0 ? 1u : 0u;
     }
-    const size_t submeshes_offset = bytes;
-    bytes += SR_ASSETS_ALIGN((size_t)submeshes_count * sizeof(sr_3d_submesh_t));
-    const size_t skins_offset = bytes;
-    bytes += SR_ASSETS_ALIGN((size_t)skins_count * sizeof(sr_3d_skin_t));
-    const size_t pixels_offset = bytes;
+    const uint64_t submeshes_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(submeshes_count * sizeof(sr_3d_submesh_t));
+    const uint64_t skins_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(skins_count * sizeof(sr_3d_skin_t));
+    uint64_t prefab_meshes_count = 0;
+    uint64_t prefab_sprites_count = 0;
+    uint64_t animations_count = 0;
+    const sr_assets_section_t* prefabs = &found.sections[SR_ASSETS_TYPE_PREFAB];
+    for (uint32_t i = 0; i < prefabs->count; ++i)
+    {
+        const sr_assets_file_prefab_t* record = (const sr_assets_file_prefab_t*)sr_assets_record(prefabs, i);
+        prefab_meshes_count += record->meshes_count;
+        prefab_sprites_count += record->sprites_count;
+        animations_count += record->animations_count;
+    }
+    const uint64_t prefab_meshes_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(prefab_meshes_count * sizeof(const sr_3d_mesh_t*));
+    const uint64_t prefab_sprites_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(prefab_sprites_count * sizeof(const sr_3d_sprite_t*));
+    const uint64_t animations_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(animations_count * sizeof(sr_3d_prefab_animation_t));
+    const uint64_t pixels_offset = bytes;
 #if !defined(SR_PIXEL_RGB565_SWAPPED)
     const sr_assets_section_t* textures = &found.sections[SR_ASSETS_TYPE_TEXTURE];
     for (uint32_t i = 0; i < textures->count; ++i)
@@ -930,14 +1273,18 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     }
 #endif
 
-    uint8_t* block = (uint8_t*)allocator.allocate(allocator.data, bytes);
+    if (bytes != (size_t)bytes) { return NULL; }
+    uint8_t* block = (uint8_t*)allocator.allocate(allocator.data, (size_t)bytes);
     if (block == NULL) { return NULL; }
-    memset(block, 0, bytes);
+    memset(block, 0, (size_t)bytes);
     sr_assets_t* assets = (sr_assets_t*)block;
     *assets = found;
     assets->allocator = allocator;
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type) { assets->sections[type].objects = block + offsets[type]; }
-    if (!sr_assets_make(&pack, assets, block + pixels_offset, (sr_3d_submesh_t*)(block + submeshes_offset), (sr_3d_skin_t*)(block + skins_offset)))
+    sr_assets_arrays_t arrays = { .converted = block + pixels_offset, .submeshes = (sr_3d_submesh_t*)(block + submeshes_offset), .skins = (sr_3d_skin_t*)(block + skins_offset),
+        .meshes = (const sr_3d_mesh_t**)(block + prefab_meshes_offset), .sprites = (const sr_3d_sprite_t**)(block + prefab_sprites_offset),
+        .animations = (sr_3d_prefab_animation_t*)(block + animations_offset) };
+    if (!sr_assets_make(&pack, assets, &arrays))
     {
         allocator.free(allocator.data, block);
         return NULL;
@@ -977,7 +1324,8 @@ const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint
 static const uint32_t sr_assets_record_sizes[SR_ASSETS_TYPES] =
 {
     sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), sizeof(sr_assets_file_sprite_t),
-    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t)
+    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t),
+    sizeof(sr_assets_file_prefab_t), sizeof(sr_assets_file_scene_t)
 };
 
 // A growing array of pointers or ids, doubling as it grows.
@@ -994,7 +1342,7 @@ typedef struct
     bool failed;
     sr_assets_writer_list_t objects[SR_ASSETS_TYPES];    // const void*: each type's structs, in record order.
     sr_assets_writer_list_t ids[SR_ASSETS_TYPES];        // sr_assets_file_id_t.
-    uint32_t* first_clips;                                      // Each mesh's first clip.
+    uint32_t* first_clips;                                      // Each mesh's first clip, then each prefab's.
     uint8_t* data;                                              // The pack as it is written.
     uint32_t size;
     uint32_t capacity;
@@ -1031,6 +1379,16 @@ static uint32_t sr_assets_writer_add(sr_assets_writer_t* writer, uint32_t type, 
     if (room == NULL) { return SR_ASSETS_NONE; }
     *room = object;
     return list->count - 1u;
+}
+
+// Adds clips as they are, even those that are there already, so that they follow one another.
+static void sr_assets_writer_add_clips(sr_assets_writer_t* writer, const sr_3d_animation_clip_t* clips, uint32_t count)
+{
+    for (uint32_t i = 0; clips != NULL && i < count; ++i)
+    {
+        const void** room = (const void**)sr_assets_writer_grow(writer, &writer->objects[SR_ASSETS_TYPE_CLIP], sizeof(const void*));
+        if (room != NULL) { *room = &clips[i]; }
+    }
 }
 
 static uint32_t sr_assets_writer_find(const sr_assets_writer_t* writer, uint32_t type, const void* object)
@@ -1230,6 +1588,44 @@ static void sr_assets_writer_font(sr_assets_writer_t* writer, const sr_font_t* f
     record->format = (uint8_t)font->format;
 }
 
+// Writes a prefab and its animations, whose clips follow one another from first_clip.
+static void sr_assets_writer_prefab(sr_assets_writer_t* writer, const sr_3d_prefab_t* prefab, uint32_t first_clip, sr_assets_file_prefab_t* record)
+{
+    memset(record, 0, sizeof(*record));
+    record->nodes_count = prefab->nodes_count;
+    record->nodes_offset = sr_assets_writer_array(writer, prefab->nodes, (size_t)prefab->nodes_count * sizeof(sr_3d_node_t));
+    record->cameras_count = prefab->cameras_count;
+    record->cameras_offset = sr_assets_writer_array(writer, prefab->cameras, (size_t)prefab->cameras_count * sizeof(sr_3d_node_camera_t));
+    record->lights_count = prefab->lights_count;
+    record->lights_offset = sr_assets_writer_array(writer, prefab->lights, (size_t)prefab->lights_count * sizeof(sr_3d_node_light_t));
+    record->meshes_count = prefab->meshes_count;
+    record->meshes_offset = prefab->meshes_count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)prefab->meshes_count * sizeof(uint32_t));
+    record->sprites_count = prefab->sprites_count;
+    record->sprites_offset = prefab->sprites_count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)prefab->sprites_count * sizeof(uint32_t));
+    for (uint32_t i = 0; i < prefab->meshes_count && !writer->failed; ++i)
+    {
+        ((uint32_t*)(void*)(writer->data + record->meshes_offset))[i] = sr_assets_writer_find(writer, SR_ASSETS_TYPE_MESH, prefab->meshes[i]);
+    }
+    for (uint32_t i = 0; i < prefab->sprites_count && !writer->failed; ++i)
+    {
+        ((uint32_t*)(void*)(writer->data + record->sprites_offset))[i] = sr_assets_writer_find(writer, SR_ASSETS_TYPE_SPRITE, prefab->sprites[i]);
+    }
+
+    record->animations_count = prefab->animations_count;
+    record->animations_offset = prefab->animations_count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)prefab->animations_count * sizeof(sr_assets_file_animation_t));
+    for (uint32_t i = 0; i < prefab->animations_count && !writer->failed; ++i)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
+        const uint16_t clips_count = animation->clips != NULL ? animation->clips_count : 0;
+        const uint32_t channels = sr_assets_writer_array(writer, animation->channels, (size_t)animation->channels_count * sizeof(sr_3d_node_channel_t));
+        const uint32_t frames = sr_assets_writer_array(writer, animation->frames, (size_t)animation->frames_count * animation->values_count * sizeof(int32_t));
+        const sr_assets_file_animation_t animation_record = { channels, frames, first_clip,
+            animation->channels_count, animation->values_count, animation->frames_count, clips_count, animation->node, 0 };
+        first_clip += clips_count;
+        if (!writer->failed) { memcpy(writer->data + record->animations_offset + i * sizeof(animation_record), &animation_record, sizeof(animation_record)); }
+    }
+}
+
 static int sr_assets_writer_compare(const void* a, const void* b)
 {
     const uint32_t x = ((const sr_assets_file_id_t*)a)->hash;
@@ -1254,6 +1650,8 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
                 sr_assets_file_mesh_t mesh;
                 sr_assets_file_clip_t clip;
                 sr_assets_file_font_t font;
+                sr_assets_file_prefab_t prefab;
+                sr_assets_file_scene_t scene;
             } record;
             memset(&record, 0, sizeof(record));
             switch (type)
@@ -1293,6 +1691,18 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
             case SR_ASSETS_TYPE_FONT:
                 sr_assets_writer_font(writer, (const sr_font_t*)object, &record.font);
                 break;
+            case SR_ASSETS_TYPE_PREFAB:
+                sr_assets_writer_prefab(writer, (const sr_3d_prefab_t*)object, writer->first_clips[writer->objects[SR_ASSETS_TYPE_MESH].count + i], &record.prefab);
+                break;
+            case SR_ASSETS_TYPE_SCENE:
+            {
+                const sr_3d_scene_t* scene = (const sr_3d_scene_t*)object;
+                static const sr_3d_fog_t no_fog = { { 0, 0, 0 }, 0, 0 };
+                record.scene = (sr_assets_file_scene_t){ sr_assets_writer_find(writer, SR_ASSETS_TYPE_PREFAB, scene->environment),
+                    sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, scene->background_image), scene->fog != NULL ? *scene->fog : no_fog, scene->camera, scene->clear,
+                    { scene->background_color[0], scene->background_color[1], scene->background_color[2] }, { 0, 0 } };
+                break;
+            }
             default:
             {
                 const sr_3d_animation_clip_t* clip = (const sr_3d_animation_clip_t*)object;
@@ -1349,27 +1759,38 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
     memset(&writer, 0, sizeof(writer));
     writer.allocator = allocator;
 
-    // The meshes, then their clips in order, so that each mesh's are a range.
+    // The meshes, the prefabs and the scenes' environments, then the prefabs' meshes and sprites.
     for (uint32_t i = 0; i < count; ++i)
     {
-        if (entries[i].type == SR_ASSETS_TYPE_MESH) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_MESH, entries[i].asset); }
+        const sr_assets_entry_t* entry = &entries[i];
+        if (entry->type == SR_ASSETS_TYPE_MESH || entry->type == SR_ASSETS_TYPE_PREFAB) { sr_assets_writer_add(&writer, (uint32_t)entry->type, entry->asset); }
+        else if (entry->type == SR_ASSETS_TYPE_SCENE) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_PREFAB, ((const sr_3d_scene_t*)entry->asset)->environment); }
     }
+    const uint32_t prefabs = writer.objects[SR_ASSETS_TYPE_PREFAB].count;
+    for (uint32_t i = 0; i < prefabs; ++i)
+    {
+        const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_PREFAB, i);
+        for (uint32_t j = 0; j < prefab->meshes_count; ++j) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_MESH, prefab->meshes[j]); }
+        for (uint32_t j = 0; j < prefab->sprites_count; ++j) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_SPRITE, prefab->sprites[j]); }
+    }
+    // Their clips in order, so that each mesh's and each animation's are a range.
     const uint32_t meshes = writer.objects[SR_ASSETS_TYPE_MESH].count;
-    writer.first_clips = meshes == 0 ? NULL : (uint32_t*)allocator.allocate(allocator.data, meshes * sizeof(uint32_t));
-    if (meshes != 0 && writer.first_clips == NULL) { writer.failed = true; }
+    writer.first_clips = meshes + prefabs == 0 ? NULL : (uint32_t*)allocator.allocate(allocator.data, (size_t)(meshes + prefabs) * sizeof(uint32_t));
+    if (meshes + prefabs != 0 && writer.first_clips == NULL) { writer.failed = true; }
     for (uint32_t i = 0; i < meshes && !writer.failed; ++i)
     {
         const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_MESH, i);
         writer.first_clips[i] = writer.objects[SR_ASSETS_TYPE_CLIP].count;
-        // Each clip added as it is, even one equal to another mesh's, so that the range holds.
-        for (uint32_t j = 0; mesh->clips != NULL && j < mesh->clips_count; ++j)
-        {
-            const void** room = (const void**)sr_assets_writer_grow(&writer, &writer.objects[SR_ASSETS_TYPE_CLIP], sizeof(const void*));
-            if (room != NULL) { *room = &mesh->clips[j]; }
-        }
+        sr_assets_writer_add_clips(&writer, mesh->clips, mesh->clips_count);
+    }
+    for (uint32_t i = 0; i < prefabs && !writer.failed; ++i)
+    {
+        const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_PREFAB, i);
+        writer.first_clips[meshes + i] = writer.objects[SR_ASSETS_TYPE_CLIP].count;
+        for (uint32_t j = 0; j < prefab->animations_count; ++j) { sr_assets_writer_add_clips(&writer, prefab->animations[j].clips, prefab->animations[j].clips_count); }
     }
     // The other entries, then what they point to: a sprite's sheet before the sheets' images,
-    // the meshes' materials before the materials' textures, and the fonts' images.
+    // the meshes' materials before the materials' textures, and the fonts' and scenes' images.
     for (uint32_t i = 0; i < count; ++i)
     {
         if (entries[i].type != SR_ASSETS_TYPE_MESH) { sr_assets_writer_add(&writer, (uint32_t)entries[i].type, entries[i].asset); }
@@ -1395,6 +1816,10 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
     {
         const sr_font_t* font = (const sr_font_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_FONT, i);
         if (font->format != sr_font_concat_bitmaps) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_TEXTURE, font->data); }
+    }
+    for (uint32_t i = 0; i < writer.objects[SR_ASSETS_TYPE_SCENE].count; ++i)
+    {
+        sr_assets_writer_add(&writer, SR_ASSETS_TYPE_TEXTURE, ((const sr_3d_scene_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_SCENE, i))->background_image);
     }
 
     // The ids, sorted, each once.

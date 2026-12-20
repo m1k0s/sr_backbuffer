@@ -657,7 +657,7 @@ def build_and_run(source_text, headers, arguments=()):
         source = os.path.join(folder, "make_pack.c")
         with open(source, "w") as f:
             f.write(source_text)
-        includes = [f"-I{os.path.join(REPO, path)}" for path in ("lib/backbuffer", "lib/sr_3d", "lib/sr_assets", "apps/content/fonts")]
+        includes = [f"-I{os.path.join(REPO, path)}" for path in ("lib/backbuffer", "lib/sr_3d", "lib/sr_3d_scene", "lib/sr_assets", "apps/content/fonts")]
         includes += sorted({f"-I{os.path.dirname(os.path.abspath(h))}" for h in headers})
         binary = os.path.join(folder, "make_pack")
         compiler = os.environ.get("CC", "cc")
