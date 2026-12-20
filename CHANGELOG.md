@@ -28,10 +28,13 @@ to the pixels drawn is listed under Changed.
   (prefabs of nodes and their animations, scenes, worlds and handles), `sr_3d_world_create()`,
   `sr_3d_world_destroy()` and `sr_3d_world_node()`. Nothing plays a world's animations yet.
 - The scene graph's tree: `sr_3d_world_instantiate()` puts a prefab under any node of a world,
-  `sr_3d_world_node_add()`, `_remove()` and `_reparent()` change the tree, `sr_3d_world_node_next()`
-  walks it, and `sr_3d_prefab_node_find()`, `sr_3d_world_instance_node()` and
+  `sr_3d_world_node_add()`, `_remove()`, `_reparent()` and `_reparent_to_bone()` change the tree,
+  `sr_3d_world_node_next()` walks it, and `sr_3d_prefab_node_find()`, `sr_3d_world_instance_node()` and
   `sr_3d_world_node_find()` find nodes by id. `sr_3d_world_create()` instantiates the scene's
   environment and takes its camera.
+- `sr_3d_world_node_reparent(world, sword, world->root, .in_place = true)` keeps a node where it is
+  in the world as it changes parent, such as a sword dropped from a hand. Without it, the node
+  keeps its placement. `sr_3d_world_node_reparent_to_bone()` takes it too.
 - The scene graph's world transforms: `sr_3d_world_node_transform()` gives where a node is in the
   world, from its ancestors' placements, or the pose of the skin whose bone it hangs from.
 - Drawing a scene graph's world: `sr_3d_world_draw()` draws its meshes and sprites through its
