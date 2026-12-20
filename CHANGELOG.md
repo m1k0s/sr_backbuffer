@@ -54,6 +54,8 @@ to the pixels drawn is listed under Changed.
   animate into the nodes, `sr_3d_world_node_play()` plays a clip, shown at once, and
   `sr_3d_world_node_animator()` gives a node's animator, for its events and speed. A mesh's skin can
   follow an animation. The demo's `test_scene_animation` shows it.
+- The perf suite times a scene graph's worlds of 103 and 353 nodes against the same draws by hand,
+  placing their nodes alone, and advancing animators that play, have finished or are paused.
 - Prefabs and scenes in asset packs, `SR_ASSETS_TYPE_PREFAB` and `SR_ASSETS_TYPE_SCENE`: a scene
   graph's nodes, cameras, lights, animations, fog and background, with the meshes and sprites they
   hold. Nodes, cameras, lights and fog are read in place: an `sr_3d_node_t` holds an index in its
