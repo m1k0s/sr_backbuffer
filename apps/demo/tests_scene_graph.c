@@ -71,12 +71,23 @@ static sr_sprite_sheet_t graph_star_sheet;
 static const sr_3d_sprite_t graph_star = { .sheet = &graph_star_sheet, .size = { GRAPH_F(0.8f), GRAPH_F(0.8f) }, .color = SR_PIXEL_YELLOW };
 static uint8_t graph_star_bits[8] = { 0x18, 0x18, 0xff, 0x7e, 0x3c, 0x7e, 0xe7, 0xc3 };
 
-static const sr_3d_node_camera_t graph_camera = { .fovy = SR_INT32_TO_FIXED(60), .near = GRAPH_F(0.5f), .far = SR_INT32_TO_FIXED(100),
-    .scope = GRAPH_SCOPE_LIT | GRAPH_SCOPE_UNLIT };
-static const sr_3d_node_light_t graph_sun = { .color = { GRAPH_F(1.0f), GRAPH_F(0.95f), GRAPH_F(0.8f) }, .scope = GRAPH_SCOPE_LIT, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
-static const sr_3d_node_light_t graph_red_light = { .color = { SR_FIXED_1, 0, 0 }, .scope = GRAPH_SCOPE_LIT, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
-static const sr_3d_node_light_t graph_unseen_light = { .color = { SR_FIXED_1, 0, 0 }, .scope = GRAPH_SCOPE_UNSEEN, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
-static const sr_3d_node_light_t graph_ambient_light = { .color = { SR_FIXED_1, 0, 0 }, .scope = SR_3D_NODE_SCOPE_ALL, .type = SR_3D_NODE_LIGHT_AMBIENT };
+static const sr_3d_node_camera_t graph_cameras[1] =
+{
+    { .fovy = SR_INT32_TO_FIXED(60), .near = GRAPH_F(0.5f), .far = SR_INT32_TO_FIXED(100), .scope = GRAPH_SCOPE_LIT | GRAPH_SCOPE_UNLIT },
+};
+enum { GRAPH_LIGHT_SUN, GRAPH_LIGHT_RED, GRAPH_LIGHT_UNSEEN, GRAPH_LIGHT_AMBIENT, GRAPH_LIGHT_COUNT };
+static const sr_3d_node_light_t graph_lights[GRAPH_LIGHT_COUNT] =
+{
+    { .color = { GRAPH_F(1.0f), GRAPH_F(0.95f), GRAPH_F(0.8f) }, .scope = GRAPH_SCOPE_LIT, .type = SR_3D_NODE_LIGHT_DIRECTIONAL },
+    { .color = { SR_FIXED_1, 0, 0 }, .scope = GRAPH_SCOPE_LIT, .type = SR_3D_NODE_LIGHT_DIRECTIONAL },
+    { .color = { SR_FIXED_1, 0, 0 }, .scope = GRAPH_SCOPE_UNSEEN, .type = SR_3D_NODE_LIGHT_DIRECTIONAL },
+    { .color = { SR_FIXED_1, 0, 0 }, .scope = SR_3D_NODE_SCOPE_ALL, .type = SR_3D_NODE_LIGHT_AMBIENT },
+};
+
+// What the nodes of each prefab below hold, by index.
+static const sr_3d_mesh_t* const graph_level_meshes[1] = { &graph_box };
+enum { GRAPH_WALKER_MESH_CHARACTER, GRAPH_WALKER_MESH_SWORD, GRAPH_WALKER_MESH_COUNT };
+static const sr_3d_mesh_t* const graph_walker_meshes[GRAPH_WALKER_MESH_COUNT] = { &graph_character, &graph_sword };
 
 enum
 {
@@ -88,30 +99,31 @@ enum
 
 static const sr_3d_node_t graph_level_nodes[GRAPH_LEVEL_COUNT] =
 {
-    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_ambient_light, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_red_light, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, SR_3D_NODE_HIDDEN, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_unseen_light, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_AMBIENT, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_RED, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, SR_3D_NODE_HIDDEN, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_UNSEEN, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
     // Turned 50 degrees down about x.
-    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_sun, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255,
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_SUN, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255,
         { { 0, 0, 0 }, { GRAPH_Q(-0.422618), 0, 0, GRAPH_Q(0.906308) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_red_light, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, NULL, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, { { 0, 0, 0 }, GRAPH_UPRIGHT, { GRAPH_F(2.0f), GRAPH_F(2.0f), GRAPH_F(2.0f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_RED, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, 0, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, { { 0, 0, 0 }, GRAPH_UPRIGHT, { GRAPH_F(2.0f), GRAPH_F(2.0f), GRAPH_F(2.0f) } }),
     // 9 units back and 3.5 up once scaled, turned 15 degrees down.
-    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, &graph_camera, GRAPH_LEVEL_BOOM, SR_3D_NODE_SCOPE_ALL, 0, 255,
+    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, 0, GRAPH_LEVEL_BOOM, SR_3D_NODE_SCOPE_ALL, 0, 255,
         { { 0, GRAPH_F(1.75f), GRAPH_F(4.5f) }, { GRAPH_Q(-0.130526), 0, 0, GRAPH_Q(0.991445) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(-0.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(4.5f), GRAPH_F(0.1f), GRAPH_F(4.5f) } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(1.2f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(0.5f), GRAPH_F(1.0f), GRAPH_F(0.5f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(-0.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(4.5f), GRAPH_F(0.1f), GRAPH_F(4.5f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(1.2f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(0.5f), GRAPH_F(1.0f), GRAPH_F(0.5f) } }),
     // Turned 30 degrees about z.
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, GRAPH_LEVEL_BOX, GRAPH_SCOPE_LIT, 0, 255,
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, GRAPH_LEVEL_BOX, GRAPH_SCOPE_LIT, 0, 255,
         { { GRAPH_F(2.0f), GRAPH_F(0.6f), 0 }, { 0, 0, GRAPH_Q(0.258819), GRAPH_Q(0.965926) }, { GRAPH_F(0.5f), GRAPH_F(0.25f), GRAPH_F(0.5f) } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, SR_3D_NODE_HIDDEN, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, NULL, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, SR_3D_NODE_HIDDEN, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, GRAPH_LEVEL_HIDDEN_GROUP, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_UNSEEN, 0, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, NULL, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 0, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, GRAPH_LEVEL_CLEAR_GROUP, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, SR_3D_NODE_HIDDEN, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, SR_3D_NODE_HIDDEN, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, GRAPH_LEVEL_HIDDEN_GROUP, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_UNSEEN, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 0, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, GRAPH_LEVEL_CLEAR_GROUP, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
 };
-static const sr_3d_prefab_t graph_level = { .nodes = graph_level_nodes, .nodes_count = GRAPH_LEVEL_COUNT };
+static const sr_3d_prefab_t graph_level = { .nodes = graph_level_nodes, .meshes = graph_level_meshes, .cameras = graph_cameras, .lights = graph_lights,
+    .nodes_count = GRAPH_LEVEL_COUNT, .meshes_count = 1, .cameras_count = 1, .lights_count = GRAPH_LIGHT_COUNT };
 static const sr_3d_fog_t graph_fog = { { 90, 110, 150 }, SR_INT32_TO_FIXED(6), SR_INT32_TO_FIXED(18) };
 static const sr_3d_scene_t graph_scene = { .environment = &graph_level, .fog = &graph_fog, .camera = GRAPH_LEVEL_CAMERA,
     .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 90, 110, 150 } };
@@ -120,15 +132,16 @@ enum { GRAPH_WALKER_BODY, GRAPH_WALKER_SWORD, GRAPH_WALKER_COUNT };
 
 static const sr_3d_node_t graph_walker_nodes[GRAPH_WALKER_COUNT] =
 {
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_character, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255,
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, GRAPH_WALKER_MESH_CHARACTER, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255,
         { { 0, 0, 0 }, GRAPH_UPRIGHT, { GRAPH_CHARACTER_SCALE, GRAPH_CHARACTER_SCALE, GRAPH_CHARACTER_SCALE } }),
     // Against the mesh at rest, its arms out to the sides: the fist is about (0.32, 0.29, -0.04), and
     // the sword points forwards from it, along -z, its grip inside.
     { .placement = { { GRAPH_F(0.32f), GRAPH_F(0.29f), GRAPH_F(-0.22f) }, GRAPH_UPRIGHT, { GRAPH_F(0.02f), GRAPH_F(0.02f), GRAPH_F(0.22f) } },
-        .object = &graph_sword, .scope = GRAPH_SCOPE_LIT, .parent = GRAPH_WALKER_BODY, .animation = SR_3D_PREFAB_NONE,
+        .object = GRAPH_WALKER_MESH_SWORD, .scope = GRAPH_SCOPE_LIT, .parent = GRAPH_WALKER_BODY, .animation = SR_3D_PREFAB_NONE,
         .bone = TEST_CHARACTER_BONE_ARM_RIGHT, .kind = SR_3D_NODE_KIND_MESH, .alpha = 255 },
 };
-static const sr_3d_prefab_t graph_walker = { .nodes = graph_walker_nodes, .nodes_count = GRAPH_WALKER_COUNT };
+static const sr_3d_prefab_t graph_walker = { .nodes = graph_walker_nodes, .meshes = graph_walker_meshes,
+    .nodes_count = GRAPH_WALKER_COUNT, .meshes_count = GRAPH_WALKER_MESH_COUNT };
 
 // What moves with the frame, the same for the world and by hand.
 typedef struct
@@ -373,7 +386,7 @@ static void graph_draw_items(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_t*
     }
 }
 
-// Sets a camera to graph_camera at a placement on a boom, less the boom's scale.
+// Sets a camera to graph_cameras[0] at a placement on a boom, less the boom's scale.
 static void graph_camera_by_hand(sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, const sr_3d_placement_t* on, const sr_3d_placement_t* placement)
 {
     sr_3d_transform_t boom, placed;
@@ -424,7 +437,7 @@ void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
     memset(&unlit, 0, sizeof(unlit));
     sr_3d_transform_identity(&unlit.transform);
     sr_3d_transform_from_placement(&sun.transform, &graph_level_nodes[GRAPH_LEVEL_SUN].placement);
-    sun.color = graph_sun.color;
+    sun.color = graph_lights[GRAPH_LIGHT_SUN].color;
 
     sr_3d_mesh_instance_t level[3];
     graph_mesh(&level[0], &graph_box, NULL, &graph_level_nodes[GRAPH_LEVEL_FLOOR].placement, 255);
@@ -518,25 +531,31 @@ enum
     ORDER_COUNT
 };
 
+enum { ORDER_MESH_MARKER, ORDER_MESH_CRATE, ORDER_MESH_CAR, ORDER_MESH_FIR, ORDER_MESH_FLOOR, ORDER_MESH_COUNT };
+static const sr_3d_mesh_t* const order_meshes[ORDER_MESH_COUNT] = { &order_marker, &graph_red_box, &order_car, &graph_box, &graph_sword };
+enum { ORDER_SPRITE_BUSH, ORDER_SPRITE_HALO, ORDER_SPRITE_COUNT };
+static const sr_3d_sprite_t* const order_sprites[ORDER_SPRITE_COUNT] = { &order_bush, &order_halo };
+
 static const sr_3d_node_t order_nodes[ORDER_COUNT] =
 {
     // Turned 50 degrees down about x.
-    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_sun, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255,
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_SUN, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255,
         { { 0, 0, 0 }, { GRAPH_Q(-0.422618), 0, 0, GRAPH_Q(0.906308) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, NULL, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, 0, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
     // Turned 6 degrees down.
-    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, &graph_camera, ORDER_BOOM, SR_3D_NODE_SCOPE_ALL, 0, 255,
+    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, 0, ORDER_BOOM, SR_3D_NODE_SCOPE_ALL, 0, 255,
         { { 0, GRAPH_F(1.7f), GRAPH_F(4.8f) }, { GRAPH_Q(-0.052336), 0, 0, GRAPH_Q(0.998630) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &order_marker, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(0.4f), GRAPH_F(1.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(0.12f), GRAPH_F(0.12f), GRAPH_F(0.12f) } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_red_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 130, { { GRAPH_F(-0.2f), GRAPH_F(0.6f), GRAPH_F(1.25f) }, GRAPH_UPRIGHT, { GRAPH_F(0.4f), GRAPH_F(0.6f), GRAPH_F(0.2f) } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &order_bush, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(-1.1f), 0, GRAPH_F(1.7f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &order_car, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &order_bush, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(0.9f), 0, GRAPH_F(-1.7f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(-0.5f), GRAPH_F(1.1f), GRAPH_F(-2.0f) }, GRAPH_UPRIGHT, { GRAPH_F(0.12f), GRAPH_F(1.1f), GRAPH_F(0.12f) } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_sword, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(-0.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(3.2f), GRAPH_F(0.1f), GRAPH_F(3.2f) } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &order_halo, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(1.8f), 0 }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, ORDER_MESH_MARKER, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(0.4f), GRAPH_F(1.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(0.12f), GRAPH_F(0.12f), GRAPH_F(0.12f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, ORDER_MESH_CRATE, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 130, { { GRAPH_F(-0.2f), GRAPH_F(0.6f), GRAPH_F(1.25f) }, GRAPH_UPRIGHT, { GRAPH_F(0.4f), GRAPH_F(0.6f), GRAPH_F(0.2f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, ORDER_SPRITE_BUSH, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(-1.1f), 0, GRAPH_F(1.7f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, ORDER_MESH_CAR, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, ORDER_SPRITE_BUSH, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(0.9f), 0, GRAPH_F(-1.7f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, ORDER_MESH_FIR, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(-0.5f), GRAPH_F(1.1f), GRAPH_F(-2.0f) }, GRAPH_UPRIGHT, { GRAPH_F(0.12f), GRAPH_F(1.1f), GRAPH_F(0.12f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, ORDER_MESH_FLOOR, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(-0.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(3.2f), GRAPH_F(0.1f), GRAPH_F(3.2f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, ORDER_SPRITE_HALO, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(1.8f), 0 }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
 };
-static const sr_3d_prefab_t order_level = { .nodes = order_nodes, .nodes_count = ORDER_COUNT };
+static const sr_3d_prefab_t order_level = { .nodes = order_nodes, .meshes = order_meshes, .sprites = order_sprites, .cameras = graph_cameras, .lights = graph_lights,
+    .nodes_count = ORDER_COUNT, .meshes_count = ORDER_MESH_COUNT, .sprites_count = ORDER_SPRITE_COUNT, .cameras_count = 1, .lights_count = GRAPH_LIGHT_COUNT };
 static const sr_3d_scene_t order_scene = { .environment = &order_level, .camera = ORDER_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 40, 60, 110 } };
 
 // What graph_prepare() makes, the bushes' image and the marker, and where the boom and the camera
@@ -591,7 +610,7 @@ static void order_draw_by_hand(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_
     graph_camera_by_hand(&camera, backbuffer, boom, placement);
     sr_3d_light_t sun;
     sr_3d_transform_from_placement(&sun.transform, &order_nodes[ORDER_SUN].placement);
-    sun.color = graph_sun.color;
+    sun.color = graph_lights[GRAPH_LIGHT_SUN].color;
 
     sr_3d_mesh_instance_t marker, crate, car, fir, floor;
     graph_mesh(&marker, &order_marker, NULL, &order_nodes[ORDER_MARKER].placement, 255);
@@ -643,15 +662,18 @@ static const sr_3d_scene_t over_scene = { .environment = &order_level, .backgrou
 enum { OVER_SUN, OVER_CAMERA, OVER_BOX, OVER_STAR, OVER_SECOND_STAR, OVER_COUNT };
 #define OVER_AT(x, y, scale) { { GRAPH_F(x), GRAPH_F(y), 0 }, GRAPH_UPRIGHT, { GRAPH_F(scale), GRAPH_F(scale), GRAPH_F(scale) } }
 
+static const sr_3d_mesh_t* const over_hud_meshes[1] = { &graph_red_box };
+static const sr_3d_sprite_t* const over_hud_sprites[1] = { &graph_star };
 static const sr_3d_node_t over_hud_nodes[OVER_COUNT] =
 {
-    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_sun, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
-    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, &graph_camera, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, { { 0, 0, GRAPH_F(12.0f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
-    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_red_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(0, -2.0f, 1.2f)),
-    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &graph_star, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(-2.2f, -2.0f, 1.0f)),
-    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &graph_star, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(2.2f, -2.0f, 1.0f)),
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_SUN, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, 0, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, { { 0, 0, GRAPH_F(12.0f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(0, -2.0f, 1.2f)),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(-2.2f, -2.0f, 1.0f)),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(2.2f, -2.0f, 1.0f)),
 };
-static const sr_3d_prefab_t over_hud = { .nodes = over_hud_nodes, .nodes_count = OVER_COUNT };
+static const sr_3d_prefab_t over_hud = { .nodes = over_hud_nodes, .meshes = over_hud_meshes, .sprites = over_hud_sprites, .cameras = graph_cameras, .lights = graph_lights,
+    .nodes_count = OVER_COUNT, .meshes_count = 1, .sprites_count = 1, .cameras_count = 1, .lights_count = GRAPH_LIGHT_COUNT };
 static const sr_3d_scene_t over_hud_scene = { .environment = &over_hud, .camera = OVER_CAMERA, .clear = SR_3D_SCENE_CLEAR_Z_BUFFER };
 
 void test_scene_over(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
@@ -688,7 +710,7 @@ void test_scene_over_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     graph_camera_by_hand(&camera, backbuffer, &identity, &over_hud_nodes[OVER_CAMERA].placement);
     sr_3d_light_t sun;
     sr_3d_transform_identity(&sun.transform);
-    sun.color = graph_sun.color;
+    sun.color = graph_lights[GRAPH_LIGHT_SUN].color;
     sr_3d_placement_t turned = over_hud_nodes[OVER_BOX].placement;
     sr_3d_quaternion_rotation(&turned.rotation, cosa * 180, 0, SR_FIXED_1, 0);
     sr_3d_mesh_instance_t box;

@@ -294,7 +294,7 @@ static void check_create(void)
 #define CHECK_NODE(id_, parent_, bone_, kind_, object_, flags_) \
     { .placement = { { (id_) * SR_FIXED_1, 0, 0 }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FIXED_1, SR_FIXED_1, 2 * SR_FIXED_1 } }, \
         .object = (object_), .id = (id_), .scope = 6, .parent = (parent_), .frame = 3, .animation = SR_3D_PREFAB_NONE, .bone = (bone_), .kind = (kind_), .flags = (flags_), .alpha = 99 }
-#define CHECK_GROUP(id_, parent_, flags_) CHECK_NODE(id_, parent_, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_GROUP, NULL, flags_)
+#define CHECK_GROUP(id_, parent_, flags_) CHECK_NODE(id_, parent_, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_GROUP, 0, flags_)
 
 // Never drawn, so a mesh needs no more than the bones that nodes hang from. Its range makes a
 // translation's step 1/4096, as sr_fixed_t's. The second bone is at rest in the first frame, and
@@ -316,22 +316,23 @@ static const sr_3d_node_t level_nodes[] =
 {
     CHECK_GROUP('a', SR_3D_PREFAB_NONE, 0),
     CHECK_GROUP('s', 0, 0),
-    CHECK_NODE('c', 0, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_CAMERA, &tree_camera, 0),
+    CHECK_NODE('c', 0, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_CAMERA, 0, 0),
     CHECK_GROUP('h', SR_3D_PREFAB_NONE, SR_3D_NODE_HIDDEN),
     CHECK_GROUP('s', 3, 0),
     CHECK_GROUP('s', SR_3D_PREFAB_NONE, 0),
 };
-static const sr_3d_prefab_t level = { .nodes = level_nodes, .nodes_count = 6 };
+static const sr_3d_prefab_t level = { .nodes = level_nodes, .cameras = &tree_camera, .nodes_count = 6, .cameras_count = 1 };
 static const sr_3d_scene_t level_scene = { .environment = &level, .camera = 2 };
 
 // A goblin: b(w) t, its w a slot on its second bone.
 static const sr_3d_node_t goblin_nodes[] =
 {
-    CHECK_NODE('b', SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, &tree_mesh, 0),
-    CHECK_NODE('w', 0, 1, SR_3D_NODE_KIND_GROUP, NULL, 0),
+    CHECK_NODE('b', SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, 0, 0),
+    CHECK_NODE('w', 0, 1, SR_3D_NODE_KIND_GROUP, 0, 0),
     CHECK_GROUP('t', SR_3D_PREFAB_NONE, SR_3D_NODE_UNPICKABLE),
 };
-static const sr_3d_prefab_t goblin_prefab = { .nodes = goblin_nodes, .nodes_count = 3 };
+static const sr_3d_mesh_t* const goblin_meshes[1] = { &tree_mesh };
+static const sr_3d_prefab_t goblin_prefab = { .nodes = goblin_nodes, .meshes = goblin_meshes, .nodes_count = 3, .meshes_count = 1 };
 static const sr_3d_node_t sword_nodes[] = { CHECK_GROUP('k', SR_3D_PREFAB_NONE, 0) };
 static const sr_3d_prefab_t sword_prefab = { .nodes = sword_nodes, .nodes_count = 1 };
 
@@ -988,12 +989,14 @@ static void check_order(uint32_t seed)
     // A mesh and a sprite under it, then another mesh.
     sr_3d_node_t pair_nodes[3] =
     {
-        CHECK_NODE(1, SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, &order_meshes[3], 0),
-        CHECK_NODE(1, 0, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_SPRITE, &order_sprites[2], 0),
-        CHECK_NODE(1, SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, &order_meshes[2], 0),
+        CHECK_NODE(1, SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, 0, 0),
+        CHECK_NODE(1, 0, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_SPRITE, 0, 0),
+        CHECK_NODE(1, SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, 1, 0),
     };
     for (uint32_t i = 0; i < 3; ++i) { pair_nodes[i].scope = 1; pair_nodes[i].frame = 0; }
-    const sr_3d_prefab_t pair = { .nodes = pair_nodes, .nodes_count = 3 };
+    const sr_3d_mesh_t* const pair_meshes[2] = { &order_meshes[3], &order_meshes[2] };
+    const sr_3d_sprite_t* const pair_sprites[1] = { &order_sprites[2] };
+    const sr_3d_prefab_t pair = { .nodes = pair_nodes, .meshes = pair_meshes, .sprites = pair_sprites, .nodes_count = 3, .meshes_count = 2, .sprites_count = 1 };
 
     random_state = seed;
     countdown = INT32_MAX;

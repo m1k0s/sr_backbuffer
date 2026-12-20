@@ -8,8 +8,11 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
 - Packs written are read by older and newer builds: a type is only ever added to
   `sr_assets_type_t`, a field only at a record's end (the section's `record_size` covers it).
   Anything else raises `SR_ASSETS_FORMAT_VERSION`. The record sizes are checked at compile time.
-  Records in arrays of their own (submeshes, a prefab's nodes, cameras, lights and animations) have
-  no size in the pack, so they can't grow: only their reserved bytes are left.
+  Records in arrays of their own (submeshes, a prefab's animations) have no size in the pack, so
+  they can't grow: only their reserved bytes are left.
+- A struct with no pointers is read in place: `sr_glyph_t`, and a prefab's nodes, cameras, lights
+  and channels and a scene's fog. Its layout is the format. Keep new ones so, with indices for
+  pointers, rather than a record copied field by field.
 - A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
   indices, bones, references between records) is checked at load, which returns NULL rather
   than asserting. A new field the draw calls read gets a check, and a pack that fails it alone in

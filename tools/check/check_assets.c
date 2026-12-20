@@ -69,21 +69,28 @@ static const sr_3d_sprite_t star = { .sheet = &star_sheet, .size = { SR_FIXED_1,
 static sr_3d_mesh_t box;    // With no skin.
 static sr_3d_mesh_t body;   // With a skin and one clip.
 
-static const sr_3d_node_camera_t camera = { .fovy = SR_INT32_TO_FIXED(60), .near = F(0.5f), .far = SR_INT32_TO_FIXED(100), .scope = 5, .type = SR_3D_PROJECTION_PERSPECTIVE };
-static const sr_3d_node_camera_t orthographic = { .fovy = SR_INT32_TO_FIXED(10), .near = 0, .far = SR_INT32_TO_FIXED(50), .scope = 6, .type = SR_3D_PROJECTION_ORTHOGRAPHIC };
+enum { CAMERA_PERSPECTIVE, CAMERA_ORTHOGRAPHIC, CAMERAS_COUNT };
+static const sr_3d_node_camera_t cameras[CAMERAS_COUNT] =
+{
+    { .fovy = SR_INT32_TO_FIXED(60), .near = F(0.5f), .far = SR_INT32_TO_FIXED(100), .scope = 5, .type = SR_3D_PROJECTION_PERSPECTIVE },
+    { .fovy = SR_INT32_TO_FIXED(10), .near = 0, .far = SR_INT32_TO_FIXED(50), .scope = 6, .type = SR_3D_PROJECTION_ORTHOGRAPHIC },
+};
 static const sr_3d_node_light_t light = { .color = { F(0.1f), F(0.2f), F(0.3f) }, .attenuation = { 1, 2, 3 }, .spot_angle = 4, .spot_exponent = 5, .scope = 7, .type = SR_3D_NODE_LIGHT_SPOT };
+enum { MESH_BODY, MESH_BOX, MESHES_COUNT };
+static const sr_3d_mesh_t* const meshes[MESHES_COUNT] = { &body, &box };
+static const sr_3d_sprite_t* const sprites[1] = { &star };
 
 #define NODE(kind_, object_, parent_, ...) .placement = __VA_ARGS__, .object = (object_), .scope = SR_3D_NODE_SCOPE_ALL, .parent = (parent_), .kind = (kind_), .alpha = 255
 static const sr_3d_node_t nodes[NODES_COUNT] =
 {
-    { NODE(SR_3D_NODE_KIND_GROUP, NULL, SR_3D_PREFAB_NONE, AT(1.0f, 2.0f, 3.0f)), .id = 11, .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
-    { NODE(SR_3D_NODE_KIND_MESH, &box, NODE_GROUP, AT(4.0f, 5.0f, 6.0f)), .id = 12, .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE, .flags = SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE },
-    { NODE(SR_3D_NODE_KIND_MESH, &body, NODE_GROUP, AT(0.0f, 0.0f, 0.0f)), .id = 13, .animation = 1, .bone = SR_3D_NODE_NO_BONE },
-    { NODE(SR_3D_NODE_KIND_SPRITE, &star, NODE_BODY, AT(0.0f, 1.0f, 0.0f)), .id = 14, .frame = 3, .animation = SR_3D_PREFAB_NONE, .bone = TEST_CHARACTER_BONE_ARM_RIGHT },
-    { NODE(SR_3D_NODE_KIND_CAMERA, &camera, SR_3D_PREFAB_NONE, AT(0.0f, 0.0f, 9.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
-    { NODE(SR_3D_NODE_KIND_CAMERA, &orthographic, NODE_CAMERA, AT(0.0f, 0.0f, 0.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
-    { NODE(SR_3D_NODE_KIND_LIGHT, &light, SR_3D_PREFAB_NONE, AT(0.0f, 9.0f, 0.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
-    { NODE(SR_3D_NODE_KIND_CAMERA, &camera, SR_3D_PREFAB_NONE, AT(9.0f, 0.0f, 0.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
+    { NODE(SR_3D_NODE_KIND_GROUP, 0, SR_3D_PREFAB_NONE, AT(1.0f, 2.0f, 3.0f)), .id = 11, .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
+    { NODE(SR_3D_NODE_KIND_MESH, MESH_BOX, NODE_GROUP, AT(4.0f, 5.0f, 6.0f)), .id = 12, .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE, .flags = SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE },
+    { NODE(SR_3D_NODE_KIND_MESH, MESH_BODY, NODE_GROUP, AT(0.0f, 0.0f, 0.0f)), .id = 13, .animation = 1, .bone = SR_3D_NODE_NO_BONE },
+    { NODE(SR_3D_NODE_KIND_SPRITE, 0, NODE_BODY, AT(0.0f, 1.0f, 0.0f)), .id = 14, .frame = 3, .animation = SR_3D_PREFAB_NONE, .bone = TEST_CHARACTER_BONE_ARM_RIGHT },
+    { NODE(SR_3D_NODE_KIND_CAMERA, CAMERA_PERSPECTIVE, SR_3D_PREFAB_NONE, AT(0.0f, 0.0f, 9.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
+    { NODE(SR_3D_NODE_KIND_CAMERA, CAMERA_ORTHOGRAPHIC, NODE_CAMERA, AT(0.0f, 0.0f, 0.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
+    { NODE(SR_3D_NODE_KIND_LIGHT, 0, SR_3D_PREFAB_NONE, AT(0.0f, 9.0f, 0.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
+    { NODE(SR_3D_NODE_KIND_CAMERA, CAMERA_PERSPECTIVE, SR_3D_PREFAB_NONE, AT(9.0f, 0.0f, 0.0f)), .animation = SR_3D_PREFAB_NONE, .bone = SR_3D_NODE_NO_BONE },
 };
 
 static const sr_3d_node_channel_t channels[CHANNELS_COUNT] =
@@ -110,7 +117,8 @@ static const sr_3d_prefab_animation_t animations[2] =
     // One that only a skin follows.
     { .clips = &followed_clip, .frames_count = 6, .clips_count = 1, .node = NODE_BODY },
 };
-static const sr_3d_prefab_t prefab = { nodes, animations, NODES_COUNT, 2 };
+static const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .sprites = sprites, .cameras = cameras, .lights = &light, .animations = animations,
+    .nodes_count = NODES_COUNT, .meshes_count = MESHES_COUNT, .sprites_count = 1, .cameras_count = CAMERAS_COUNT, .lights_count = 1, .animations_count = 2 };
 static const sr_3d_fog_t fog = { { 10, 20, 30 }, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(20) };
 static const sr_3d_scene_t scene = { .environment = &prefab, .background_image = &sky_image, .fog = &fog, .camera = NODE_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 1, 2, 3 } };
 static const sr_3d_scene_t empty_scene = { .camera = SR_3D_PREFAB_NONE, .clear = SR_3D_SCENE_CLEAR_Z_BUFFER };
@@ -122,6 +130,9 @@ static const sr_assets_entry_t entries[] =
     { SR_ASSETS_TYPE_SCENE, "empty", &empty_scene },
 };
 enum { SCENE, EMPTY_SCENE, ENTRIES_COUNT };
+
+static uint8_t* pack;
+static uint32_t pack_size;
 
 static bool clips_equal(const sr_3d_animation_clip_t* a, const sr_3d_animation_clip_t* b)
 {
@@ -143,27 +154,20 @@ static void check_loaded(const sr_assets_t* assets)
     expect(loaded->background_image != NULL && loaded->background_image->width == 2 && memcmp(loaded->background_image->buffer, sky_pixels, sizeof(sky_pixels)) == 0, "a scene's background image");
 
     const sr_3d_prefab_t* environment = loaded->environment;
-    expect(environment != NULL && environment->nodes_count == NODES_COUNT && environment->animations_count == 2, "a scene's environment");
-    if (environment == NULL || environment->nodes_count != NODES_COUNT || environment->animations_count != 2) { return; }
-    for (uint32_t i = 0; i < NODES_COUNT; ++i)
-    {
-        const sr_3d_node_t* a = &environment->nodes[i];
-        const sr_3d_node_t* b = &nodes[i];
-        expect(memcmp(&a->placement, &b->placement, sizeof(a->placement)) == 0 && a->id == b->id && a->scope == b->scope && a->parent == b->parent && a->frame == b->frame &&
-            a->animation == b->animation && a->bone == b->bone && a->kind == b->kind && a->flags == b->flags && a->alpha == b->alpha && (a->object == NULL) == (b->object == NULL), "a node's fields");
-    }
-    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)environment->nodes[NODE_BODY].object;
-    expect(mesh->vertices_count == body.vertices_count && mesh->skin != NULL && mesh->clips_count == 1 && clips_equal(mesh->clips, body.clips), "a node's mesh");
-    expect(((const sr_3d_mesh_t*)environment->nodes[NODE_BOX].object)->vertices_count == box.vertices_count, "another node's mesh");
-    expect(((const sr_3d_sprite_t*)environment->nodes[NODE_SPRITE].object)->sheet->count == 4, "a node's sprite");
-    const sr_3d_node_camera_t* a = (const sr_3d_node_camera_t*)environment->nodes[NODE_CAMERA].object;
-    const sr_3d_node_camera_t* b = (const sr_3d_node_camera_t*)environment->nodes[NODE_ORTHOGRAPHIC].object;
-    expect(a->fovy == camera.fovy && a->near == camera.near && a->far == camera.far && a->scope == camera.scope && a->type == camera.type, "a node's camera");
-    expect(b->fovy == orthographic.fovy && b->near == orthographic.near && b->far == orthographic.far && b->scope == orthographic.scope && b->type == orthographic.type, "a node's orthographic camera");
-    expect(environment->nodes[NODE_CAMERA_AGAIN].object == a, "a camera of two nodes is written twice");
-    const sr_3d_node_light_t* lit = (const sr_3d_node_light_t*)environment->nodes[NODE_LIGHT].object;
-    expect(lit->color.r == light.color.r && lit->color.g == light.color.g && lit->color.b == light.color.b && memcmp(lit->attenuation, light.attenuation, sizeof(light.attenuation)) == 0 &&
-        lit->spot_angle == light.spot_angle && lit->spot_exponent == light.spot_exponent && lit->scope == light.scope && lit->type == light.type, "a node's light");
+    const bool counted = environment != NULL && environment->nodes_count == NODES_COUNT && environment->meshes_count == MESHES_COUNT && environment->sprites_count == 1 &&
+        environment->cameras_count == CAMERAS_COUNT && environment->lights_count == 1 && environment->animations_count == 2;
+    expect(counted, "a scene's environment");
+    if (!counted) { return; }
+    expect(memcmp(environment->nodes, nodes, sizeof(nodes)) == 0, "a prefab's nodes");
+    expect(memcmp(environment->cameras, cameras, sizeof(cameras)) == 0, "a prefab's cameras");
+    expect(memcmp(environment->lights, &light, sizeof(light)) == 0, "a prefab's lights");
+    const sr_3d_mesh_t* mesh = environment->meshes[MESH_BODY];
+    expect(mesh->vertices_count == body.vertices_count && mesh->skin != NULL && mesh->clips_count == 1 && clips_equal(mesh->clips, body.clips), "a prefab's mesh");
+    expect(environment->meshes[MESH_BOX]->vertices_count == box.vertices_count && environment->meshes[MESH_BOX]->skin == NULL, "a prefab's other mesh");
+    expect(environment->sprites[0]->sheet->count == 4, "a prefab's sprite");
+    // Read in place.
+    const uintptr_t at = (uintptr_t)environment->nodes;
+    expect(at >= (uintptr_t)pack && at < (uintptr_t)pack + pack_size, "a prefab's nodes copied out of the pack");
 
     for (uint32_t i = 0; i < 2; ++i)
     {
@@ -176,9 +180,6 @@ static void check_loaded(const sr_assets_t* assets)
     expect(memcmp(environment->animations[0].channels, channels, sizeof(channels)) == 0, "an animation's channels");
     expect(memcmp(environment->animations[0].frames, frames, sizeof(frames)) == 0, "an animation's key frames");
 }
-
-static uint8_t* pack;
-static uint32_t pack_size;
 
 // Loads the pack with a field of it changed, then changes it back: it must load, or not.
 static void expect_load(bool loads, void* field, const void* value, size_t size, const char* what)
@@ -217,9 +218,11 @@ static void check_damaged(void)
     sr_assets_file_header_t* header = (sr_assets_file_header_t*)(void*)pack;
     sr_assets_file_scene_t* scenes = (sr_assets_file_scene_t*)pack_at(pack_section(SR_ASSETS_TYPE_SCENE)->records_offset);
     sr_assets_file_prefab_t* file = (sr_assets_file_prefab_t*)pack_at(pack_section(SR_ASSETS_TYPE_PREFAB)->records_offset);
-    sr_assets_file_node_t* node = (sr_assets_file_node_t*)pack_at(file->nodes_offset);
-    sr_assets_file_camera_t* cameras = (sr_assets_file_camera_t*)pack_at(file->cameras_offset);
-    sr_assets_file_light_t* lights = (sr_assets_file_light_t*)pack_at(file->lights_offset);
+    sr_3d_node_t* node = (sr_3d_node_t*)pack_at(file->nodes_offset);
+    sr_3d_node_camera_t* camera = (sr_3d_node_camera_t*)pack_at(file->cameras_offset);
+    sr_3d_node_light_t* lights = (sr_3d_node_light_t*)pack_at(file->lights_offset);
+    uint32_t* mesh = (uint32_t*)pack_at(file->meshes_offset);
+    uint32_t* sprite = (uint32_t*)pack_at(file->sprites_offset);
     sr_assets_file_animation_t* animation = (sr_assets_file_animation_t*)pack_at(file->animations_offset);
     sr_3d_node_channel_t* channel = (sr_3d_node_channel_t*)pack_at(animation[0].channels_offset);
     int32_t* value = (int32_t*)pack_at(animation[0].frames_offset) + VALUES_COUNT;  // The second key frame's.
@@ -228,7 +231,7 @@ static void check_damaged(void)
     const uint32_t sprites_count = pack_section(SR_ASSETS_TYPE_SPRITE)->count;
     const uint32_t textures_count = pack_section(SR_ASSETS_TYPE_TEXTURE)->count;
     const uint32_t clips_count = pack_section(SR_ASSETS_TYPE_CLIP)->count;
-    expect(file->cameras_count == 2 && file->lights_count == 1 && pack_section(SR_ASSETS_TYPE_PREFAB)->count == 1, "what is written of a prefab");
+    expect(pack_section(SR_ASSETS_TYPE_PREFAB)->count == 1, "a prefab of one scene written other than once");
 
     // A pack from before there were prefabs.
     LOADED(header->sections_count, uint32_t, SR_ASSETS_TYPE_PREFAB);
@@ -239,6 +242,10 @@ static void check_damaged(void)
     REFUSED(file->nodes_offset, uint32_t, 0);
     REFUSED(file->nodes_offset, uint32_t, pack_size - 4);
     REFUSED(file->nodes_offset, uint32_t, file->nodes_offset + 2);
+    REFUSED(file->meshes_offset, uint32_t, 0);
+    REFUSED(file->meshes_offset, uint32_t, pack_size - 4);
+    REFUSED(file->sprites_offset, uint32_t, 0);
+    REFUSED(file->sprites_offset, uint32_t, pack_size);
     REFUSED(file->cameras_offset, uint32_t, 0);
     REFUSED(file->cameras_offset, uint32_t, pack_size - 4);
     REFUSED(file->lights_offset, uint32_t, 0);
@@ -259,21 +266,23 @@ static void check_damaged(void)
 
     // Objects.
     REFUSED(node[NODE_GROUP].kind, uint8_t, SR_3D_NODE_KIND_LIGHT + 1);
-    REFUSED(node[NODE_GROUP].object, uint32_t, 0);
-    REFUSED(node[NODE_BOX].object, uint32_t, meshes_count);
-    REFUSED(node[NODE_BOX].object, uint32_t, SR_ASSETS_NONE);
-    REFUSED(node[NODE_SPRITE].object, uint32_t, sprites_count);
-    REFUSED(node[NODE_CAMERA].object, uint32_t, 2);
-    REFUSED(node[NODE_LIGHT].object, uint32_t, 1);
+    REFUSED(mesh[MESH_BOX], uint32_t, meshes_count);
+    REFUSED(mesh[MESH_BOX], uint32_t, SR_ASSETS_NONE);
+    REFUSED(sprite[0], uint32_t, sprites_count);
+    LOADED(node[NODE_GROUP].object, uint16_t, UINT16_MAX);
+    REFUSED(node[NODE_BOX].object, uint16_t, MESHES_COUNT);
+    REFUSED(node[NODE_SPRITE].object, uint16_t, 1);
+    REFUSED(node[NODE_CAMERA].object, uint16_t, CAMERAS_COUNT);
+    REFUSED(node[NODE_LIGHT].object, uint16_t, 1);
     REFUSED(node[NODE_SPRITE].frame, uint16_t, 4);
 
     // Placements.
-    REFUSED(node[NODE_GROUP].scale[0], int32_t, 0);
-    REFUSED(node[NODE_GROUP].scale[1], int32_t, 0);
-    REFUSED(node[NODE_GROUP].scale[2], int32_t, 0);
-    REFUSED(node[NODE_GROUP].rotation[3], int32_t, 0);
-    REFUSED(node[NODE_GROUP].rotation[3], int32_t, INT32_MIN);
-    REFUSED(node[NODE_GROUP].rotation[0], int32_t, SR_3D_QUATERNION_ONE);
+    REFUSED(node[NODE_GROUP].placement.scale[0], int32_t, 0);
+    REFUSED(node[NODE_GROUP].placement.scale[1], int32_t, 0);
+    REFUSED(node[NODE_GROUP].placement.scale[2], int32_t, 0);
+    REFUSED(node[NODE_GROUP].placement.rotation.w, int32_t, 0);
+    REFUSED(node[NODE_GROUP].placement.rotation.w, int32_t, INT32_MIN);
+    REFUSED(node[NODE_GROUP].placement.rotation.x, int32_t, SR_3D_QUATERNION_ONE);
 
     // A skin that follows an animation: one there is, with no more clips than its mesh, and a skin.
     REFUSED(node[NODE_BODY].animation, uint16_t, 2);
@@ -282,18 +291,18 @@ static void check_damaged(void)
     REFUSED(node[NODE_SPRITE].animation, uint16_t, 1);
 
     // Cameras and lights.
-    REFUSED(cameras[0].type, uint8_t, SR_3D_PROJECTION_ORTHOGRAPHIC + 1);
-    REFUSED(cameras[0].fovy, int32_t, 0);
-    REFUSED(cameras[0].fovy, int32_t, 1);
-    REFUSED(cameras[0].fovy, int32_t, SR_INT32_TO_FIXED(180));
-    LOADED(cameras[0].near_distance, int32_t, SR_FIXED_1 / 128);
-    REFUSED(cameras[0].near_distance, int32_t, SR_FIXED_1 / 128 - 1);
-    REFUSED(cameras[0].far_distance, int32_t, camera.near);
-    REFUSED(cameras[1].fovy, int32_t, 0);
-    REFUSED(cameras[1].fovy, int32_t, SR_FIXED_MAX);
-    REFUSED(cameras[1].near_distance, int32_t, -1);
-    LOADED(cameras[1].far_distance, int32_t, SR_FIXED_1 / 64);
-    REFUSED(cameras[1].far_distance, int32_t, SR_FIXED_1 / 64 - 1);
+    REFUSED(camera[0].type, uint8_t, SR_3D_PROJECTION_ORTHOGRAPHIC + 1);
+    REFUSED(camera[0].fovy, int32_t, 0);
+    REFUSED(camera[0].fovy, int32_t, 1);
+    REFUSED(camera[0].fovy, int32_t, SR_INT32_TO_FIXED(180));
+    LOADED(camera[0].near, int32_t, SR_FIXED_1 / 128);
+    REFUSED(camera[0].near, int32_t, SR_FIXED_1 / 128 - 1);
+    REFUSED(camera[0].far, int32_t, cameras[0].near);
+    REFUSED(camera[1].fovy, int32_t, 0);
+    REFUSED(camera[1].fovy, int32_t, SR_FIXED_MAX);
+    REFUSED(camera[1].near, int32_t, -1);
+    LOADED(camera[1].far, int32_t, SR_FIXED_1 / 64);
+    REFUSED(camera[1].far, int32_t, SR_FIXED_1 / 64 - 1);
     REFUSED(lights[0].type, uint8_t, SR_3D_NODE_LIGHT_SPOT + 1);
 
     // Animations: where they are played, their arrays, their clips and their channels.
@@ -334,9 +343,9 @@ static void check_damaged(void)
     REFUSED(scenes[SCENE].camera, uint16_t, NODES_COUNT);
     REFUSED(scenes[EMPTY_SCENE].camera, uint16_t, 0);
     REFUSED(scenes[SCENE].clear, uint8_t, SR_3D_SCENE_CLEAR_COLOR + 1);
-    LOADED(scenes[SCENE].fog_far, int32_t, 0);
-    REFUSED(scenes[SCENE].fog_near, int32_t, -1);
-    REFUSED(scenes[SCENE].fog_far, int32_t, fog.near_distance);
+    LOADED(scenes[SCENE].fog.far_distance, int32_t, 0);
+    REFUSED(scenes[SCENE].fog.near_distance, int32_t, -1);
+    REFUSED(scenes[SCENE].fog.far_distance, int32_t, fog.near_distance);
 }
 
 // Every byte of some records changed in turn: what loads makes a world, with nothing asserted or,
@@ -405,8 +414,9 @@ bool check_assets(void)
         const sr_assets_file_section_t* prefabs = pack_section(SR_ASSETS_TYPE_PREFAB);
         const sr_assets_file_prefab_t file = *(const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset);
         check_bytes(prefabs->records_offset, sizeof(file));
-        check_bytes(file.nodes_offset, file.nodes_count * sizeof(sr_assets_file_node_t));
-        check_bytes(file.cameras_offset, file.cameras_count * sizeof(sr_assets_file_camera_t));
+        check_bytes(file.nodes_offset, file.nodes_count * sizeof(sr_3d_node_t));
+        check_bytes(file.meshes_offset, file.meshes_count * sizeof(uint32_t));
+        check_bytes(file.cameras_offset, file.cameras_count * sizeof(sr_3d_node_camera_t));
         check_bytes(file.animations_offset, file.animations_count * sizeof(sr_assets_file_animation_t));
         check_bytes(((const sr_assets_file_animation_t*)pack_at(file.animations_offset))->channels_offset, sizeof(channels));
         check_bytes(pack_section(SR_ASSETS_TYPE_SCENE)->records_offset, ENTRIES_COUNT * sizeof(sr_assets_file_scene_t));

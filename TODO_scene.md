@@ -87,10 +87,10 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 #define SR_3D_NODE_SCOPE_ALL 0xffffffffu   // Every scope bit: the default.
 
 #define SR_3D_NODE_KIND_GROUP 0            // A node's kind: places its children alone.
-#define SR_3D_NODE_KIND_MESH 1             // object: const sr_3d_mesh_t*.
-#define SR_3D_NODE_KIND_SPRITE 2           // object: const sr_3d_sprite_t*.
-#define SR_3D_NODE_KIND_CAMERA 3           // object: const sr_3d_node_camera_t*.
-#define SR_3D_NODE_KIND_LIGHT 4            // object: const sr_3d_node_light_t*.
+#define SR_3D_NODE_KIND_MESH 1             // object: one of the prefab's meshes.
+#define SR_3D_NODE_KIND_SPRITE 2           // object: one of the prefab's sprites.
+#define SR_3D_NODE_KIND_CAMERA 3           // object: one of the prefab's cameras.
+#define SR_3D_NODE_KIND_LIGHT 4            // object: one of the prefab's lights.
 
 #define SR_3D_NODE_HIDDEN 1                // A prefab node's flags: starts hidden.
 #define SR_3D_NODE_UNPICKABLE 2            // Neither it nor its subtree is picked.
@@ -98,10 +98,10 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 typedef struct
 {
     sr_3d_placement_t placement;        // In its parent's space (see Bones for one on a bone).
-    const void* object;                 // What it holds, by kind; NULL for a group.
     uint32_t id;                        // Its name's sr_assets_hash(), or 0 for none.
     uint32_t scope;                     // Which cameras draw it, lights light it and picks reach
                                         // it: those whose scope shares a bit with it.
+    uint16_t object;                    // What it holds: an index in the prefab's table for its kind.
     uint16_t parent;                    // A node before it, or SR_3D_PREFAB_NONE for a root.
     uint16_t frame;                     // A sprite's frame of its sheet.
     uint16_t animation;                 // A skinned mesh's: the prefab's animation its skin
@@ -111,6 +111,7 @@ typedef struct
     uint8_t kind;                       // SR_3D_NODE_KIND_*.
     uint8_t flags;                      // SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE.
     uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
+    uint32_t reserved;
 } sr_3d_node_t;
 
 typedef struct
@@ -122,6 +123,7 @@ typedef struct
     sr_fixed_t far;
     uint32_t scope;
     uint8_t type;                       // SR_3D_PROJECTION_PERSPECTIVE or _ORTHOGRAPHIC.
+    uint8_t reserved[3];
 } sr_3d_node_camera_t;
 
 #define SR_3D_NODE_LIGHT_AMBIENT 0
@@ -137,6 +139,7 @@ typedef struct
     sr_fixed_t spot_exponent;           // Spot: how it falls off towards the cone's edge.
     uint32_t scope;
     uint8_t type;                       // SR_3D_NODE_LIGHT_*.
+    uint8_t reserved[3];
 } sr_3d_node_light_t;
 
 #define SR_3D_NODE_CHANNEL_TRANSLATION 0   // A channel's property: 3 sr_fixed_t.
@@ -171,8 +174,16 @@ typedef struct
 typedef struct
 {
     const sr_3d_node_t* nodes;          // Parents before their children.
+    const sr_3d_mesh_t* const* meshes;  // What nodes hold, by their object.
+    const sr_3d_sprite_t* const* sprites;
+    const sr_3d_node_camera_t* cameras;
+    const sr_3d_node_light_t* lights;
     const sr_3d_prefab_animation_t* animations;
     uint16_t nodes_count;
+    uint16_t meshes_count;
+    uint16_t sprites_count;
+    uint16_t cameras_count;
+    uint16_t lights_count;
     uint16_t animations_count;
 } sr_3d_prefab_t;
 
@@ -201,6 +212,8 @@ typedef struct
   gives the first, and a walk finds them all.
 - **Prefabs within prefabs** are flattened by the exporter. Their meshes are still shared.
 - Either can be a `const` struct in a header, with no pack.
+- **Nodes, cameras and lights have no pointers**, so a pack's are read in place. Instantiating copies
+  the nodes into the world, which is the only copy made of them.
 
 ## The world: what changes
 
@@ -506,33 +519,19 @@ stays: today's packs load, and older builds skip them.
 ```c
 typedef struct
 {
-    uint32_t nodes_offset;          // nodes_count sr_assets_file_node_t.
-    uint32_t cameras_offset;        // sr_assets_file_camera_t, which nodes index.
-    uint32_t lights_offset;         // sr_assets_file_light_t, which nodes index.
+    uint32_t nodes_offset;          // nodes_count sr_3d_node_t.
+    uint32_t meshes_offset;         // meshes_count uint32_t, each a mesh's index.
+    uint32_t sprites_offset;        // sprites_count uint32_t, each a sprite's index.
+    uint32_t cameras_offset;        // cameras_count sr_3d_node_camera_t.
+    uint32_t lights_offset;         // lights_count sr_3d_node_light_t.
     uint32_t animations_offset;     // animations_count sr_assets_file_animation_t.
     uint16_t nodes_count;
+    uint16_t meshes_count;
+    uint16_t sprites_count;
     uint16_t cameras_count;
     uint16_t lights_count;
     uint16_t animations_count;
-} sr_assets_file_prefab_t;          // 24 bytes
-
-typedef struct
-{
-    int32_t position[3];
-    int32_t rotation[4];            // 2.30.
-    int32_t scale[3];
-    uint32_t object;                // By kind: a mesh's, sprite's, camera's or light's index.
-    uint32_t id;
-    uint32_t scope;
-    uint16_t parent;
-    uint16_t frame;
-    uint16_t animation;
-    uint8_t bone;
-    uint8_t kind;
-    uint8_t flags;
-    uint8_t alpha;
-    uint16_t reserved;
-} sr_assets_file_node_t;            // 64 bytes
+} sr_assets_file_prefab_t;          // 36 bytes
 
 typedef struct
 {
@@ -551,17 +550,13 @@ typedef struct
 {
     uint32_t environment;           // A prefab's index, or SR_ASSETS_NONE for an empty one.
     uint32_t background_texture;    // A texture's index, or SR_ASSETS_NONE.
-    int32_t fog_near;
-    int32_t fog_far;                // 0 for no fog.
+    sr_3d_fog_t fog;                // Its far_distance is 0 for no fog.
     uint16_t camera;                // A node's index, or 0xffff.
     uint8_t clear;
     uint8_t background_color[3];
-    uint8_t fog_color[3];
-    uint8_t reserved[3];
+    uint8_t reserved[2];
 } sr_assets_file_scene_t;           // 28 bytes
 ```
-
-A camera's and a light's records are their structs' fields, 20 and 40 bytes (`sr_assets.h`).
 
 - **A prefab's clips have no names in the pack**: "<mesh>/<clip>" is a mesh's, and a prefab often
   shares its mesh's name. The ids header gives their indices (`GAME_PREFAB_GOBLIN_CLIP_RUN`).
@@ -572,7 +567,7 @@ A camera's and a light's records are their structs' fields, 20 and 40 bytes (`sr
   many clips as its animation, or more; a scene's camera a camera node; a camera's angle and planes;
   rotations of length 1; key frames' values as their nodes' fields.
 - **The writer** takes `sr_3d_prefab_t` and `sr_3d_scene_t` entries, and writes what they point to
-  once, as for meshes.
+  once, as for meshes, with nodes, cameras, lights and fog as they are in memory.
 
 ## Importers
 
