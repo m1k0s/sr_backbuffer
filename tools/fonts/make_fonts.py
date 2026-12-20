@@ -57,7 +57,7 @@ def header_start(name, credit):
 extern "C" {{
 #endif
 
-const sr_font_t* {name}(void);
+extern const sr_font_t {name};
 
 #ifdef  __cplusplus
 }}
@@ -75,11 +75,6 @@ const sr_font_t* {name}(void);
 
 def header_end(name):
     return f"""
-const sr_font_t* {name}(void)
-{{
-    return &{name}_;
-}}
-
 #endif // {name.upper()}_IMPLEMENTATION
 """
 
@@ -107,7 +102,7 @@ def glyph_table(glyphs, first):
 def concat_font(name, data, glyphs, first, last, y_advance, baseline):
     return (f"static const uint8_t {name}_bitmaps[] PROGMEM = {{\n{bytes_table(data)}\n}};\n\n"
             f"static const sr_glyph_t {name}_glyphs[] PROGMEM = {{\n{glyph_table(glyphs, first)}\n}};\n\n"
-            f"static sr_font_t {name}_ PROGMEM = {{\n"
+            f"const sr_font_t {name} PROGMEM = {{\n"
             f"    (uint8_t *){name}_bitmaps,\n"
             f"    (sr_glyph_t *){name}_glyphs,\n"
             f"    0x{first:02X},\n"
@@ -206,7 +201,7 @@ def make_font8x8_pixmap(font8x8):
     # Rows 0 to 6 hold capitals, the baseline row is 6 and descenders reach row 7.
     table = [(i * 8, 0, 8, 8, 8, 0, -6) for i in range(count)]
     out.append(f"static const sr_glyph_t {name}_glyphs[] PROGMEM = {{\n{glyph_table(table, first)}\n}};\n\n")
-    out.append(f"""static sr_font_t {name}_ PROGMEM = {{
+    out.append(f"""const sr_font_t {name} PROGMEM = {{
     (sr_backbuffer_t *)&{name}_backbuffer,
     (sr_glyph_t *){name}_glyphs,
     0x{first:02X},

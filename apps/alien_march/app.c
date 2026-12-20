@@ -159,7 +159,7 @@ static int32_t scale;               // in SCALE_ONEs
 static int32_t field_left;
 static int32_t field_top;
 static const sr_font_t* font;
-static const sr_font_t* title_font;
+static const sr_font_t* const title_font = &font8x8_basic;
 
 static void layout(const sr_backbuffer_t* backbuffer)
 {
@@ -174,7 +174,7 @@ static void layout(const sr_backbuffer_t* backbuffer)
     scale = scale < SCALE_ONE / 4 ? SCALE_ONE / 4 : scale;
     field_left = screen.inset_left + (width - FIELD_WIDTH * scale / SCALE_ONE) / 2;
     field_top = screen.inset_top + (height - FIELD_HEIGHT * scale / SCALE_ONE) / 2;
-    font = scale >= 2 * SCALE_ONE ? noto_sans_mono_regular_13pt_7b() : minogram_6x10();
+    font = scale >= 2 * SCALE_ONE ? &noto_sans_mono_regular_13pt_7b : &minogram_6x10;
 }
 
 // A distance in the field, in screen pixels: rounded down, also left of the field (the saucer
@@ -293,7 +293,7 @@ static void draw_play(sr_backbuffer_t* backbuffer)
     if (game.saucer_score_ticks > 0)
     {
         snprintf(saucer_score_text, sizeof(saucer_score_text), "%u", (unsigned)game.saucer_score);
-        draw_text(backbuffer, minogram_6x10(), saucer_score_text, game.saucer_score_x + sprite_width(SPRITE_SAUCER) / 2, SAUCER_Y - 1, ALIGN_CENTER, colors[PALETTE_SAUCER]);
+        draw_text(backbuffer, &minogram_6x10, saucer_score_text, game.saucer_score_x + sprite_width(SPRITE_SAUCER) / 2, SAUCER_Y - 1, ALIGN_CENTER, colors[PALETTE_SAUCER]);
     }
 
     draw_formation(backbuffer);
@@ -343,7 +343,7 @@ static void draw_play(sr_backbuffer_t* backbuffer)
         draw_text(backbuffer, title_font, "GAME OVER", FIELD_WIDTH / 2, 86, ALIGN_CENTER, colors[PALETTE_TEXT]);
         if (game.state_ticks >= TICKS_PER_SECOND)
         {
-            draw_text(backbuffer, minogram_6x10(), "PRESS TO PLAY", FIELD_WIDTH / 2, 98, ALIGN_CENTER, colors[PALETTE_TEXT]);
+            draw_text(backbuffer, &minogram_6x10, "PRESS TO PLAY", FIELD_WIDTH / 2, 98, ALIGN_CENTER, colors[PALETTE_TEXT]);
         }
     }
 }
@@ -363,17 +363,17 @@ static void draw_title(sr_backbuffer_t* backbuffer)
         const int32_t y = 62 + i * 18;
         const int32_t sprite = table_sprites[i] + (i == 0 ? 0 : frame);
         draw_sprite(backbuffer, sprite, 62 - sprite_width(sprite) / 2, y, colors[table_colors[i]]);
-        draw_text(backbuffer, minogram_6x10(), table_points[i], 76, y - 1, ALIGN_LEFT, colors[table_colors[i]]);
+        draw_text(backbuffer, &minogram_6x10, table_points[i], 76, y - 1, ALIGN_LEFT, colors[table_colors[i]]);
     }
 
     // The prompt blinks.
     if ((game.tick / 30) % 3 != 0)
     {
-        draw_text(backbuffer, minogram_6x10(), "PRESS A BUTTON OR TAP", FIELD_WIDTH / 2, 150, ALIGN_CENTER, colors[PALETTE_SCORE]);
+        draw_text(backbuffer, &minogram_6x10, "PRESS A BUTTON OR TAP", FIELD_WIDTH / 2, 150, ALIGN_CENTER, colors[PALETTE_SCORE]);
     }
-    draw_text(backbuffer, minogram_6x10(), "KEYS: ARROWS MOVE, SPACE FIRES", FIELD_WIDTH / 2, 164, ALIGN_CENTER, colors[PALETTE_TEXT]);
-    draw_text(backbuffer, minogram_6x10(), "BUTTONS: 1 LEFT, 2 RIGHT, FIRING", FIELD_WIDTH / 2, 174, ALIGN_CENTER, colors[PALETTE_TEXT]);
-    draw_text(backbuffer, minogram_6x10(), "TOUCH: DRAG TO MOVE AND FIRE", FIELD_WIDTH / 2, 184, ALIGN_CENTER, colors[PALETTE_TEXT]);
+    draw_text(backbuffer, &minogram_6x10, "KEYS: ARROWS MOVE, SPACE FIRES", FIELD_WIDTH / 2, 164, ALIGN_CENTER, colors[PALETTE_TEXT]);
+    draw_text(backbuffer, &minogram_6x10, "BUTTONS: 1 LEFT, 2 RIGHT, FIRING", FIELD_WIDTH / 2, 174, ALIGN_CENTER, colors[PALETTE_TEXT]);
+    draw_text(backbuffer, &minogram_6x10, "TOUCH: DRAG TO MOVE AND FIRE", FIELD_WIDTH / 2, 184, ALIGN_CENTER, colors[PALETTE_TEXT]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -428,7 +428,6 @@ void app_init(sr_display_t* app_display)
     {
         colors[i] = sr_pixel(0xff000000u | palette[i]);
     }
-    title_font = font8x8_basic();
     game_init();
     layout(display->backbuffer);
 }

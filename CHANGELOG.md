@@ -753,6 +753,9 @@ to the pixels drawn is listed under Changed.
   that constant data such as a prefab's can point at it: write `&cube_mesh` for `cube_mesh()`.
   `m3g_to_header.py`'s meshes and sprites, `<sprite>_sprite`, are the same. Headers exported before
   need exporting again.
+- A font's header declares the font as a constant of the same name, not a function that returns
+  it, so that constant data can point at it: write `&noto_sans_regular_8pt_7b` for
+  `noto_sans_regular_8pt_7b()`.
 - `sr_3d_draw_mesh()` and `sr_3d_prepare_mesh()` take a pose after the mesh, `NULL` for a mesh
   that isn't animated, and `sr_3d_mesh_instance_t` has a `pose`, zeroed for one.
 - `sr_3d_mesh_t` stores positions in 16 bits a coordinate and normals in 8: `positions` is

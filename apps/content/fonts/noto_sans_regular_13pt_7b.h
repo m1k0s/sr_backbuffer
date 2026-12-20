@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-const sr_font_t* noto_sans_regular_13pt_7b(void);
+extern const sr_font_t noto_sans_regular_13pt_7b;
 
 #ifdef  __cplusplus
 }
@@ -310,7 +310,7 @@ static const sr_glyph_t noto_sans_regular_13pt_7b_glyphs[] PROGMEM = {
     {   2200,    0,  12,   3,  14,    1,   -9 },   // 0x7E '~'
 };
 
-static sr_font_t noto_sans_regular_13pt_7b_ PROGMEM = {
+const sr_font_t noto_sans_regular_13pt_7b PROGMEM = {
     (uint8_t *)noto_sans_regular_13pt_7b_bitmaps,
     (sr_glyph_t *)noto_sans_regular_13pt_7b_glyphs,
     0x20,
@@ -319,11 +319,6 @@ static sr_font_t noto_sans_regular_13pt_7b_ PROGMEM = {
     27,
     sr_font_concat_bitmaps
 };
-
-const sr_font_t* noto_sans_regular_13pt_7b(void)
-{
-    return &noto_sans_regular_13pt_7b_;
-}
 
 #endif // NOTO_SANS_REGULAR_13PT_7B_IMPLEMENTATION
 

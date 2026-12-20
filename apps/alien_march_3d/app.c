@@ -746,7 +746,7 @@ static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
 static sr_3d_light_t light;
 static const sr_font_t* font;
-static const sr_font_t* title_font;
+static const sr_font_t* const title_font = &font8x8_basic;
 static platform_screen_t screen;
 
 // The cannon's row on the screen, for touches: where the field's left and right edges land.
@@ -1163,7 +1163,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
     assert(z_buffer != NULL);
     platform_screen(&screen);
-    font = backbuffer->height >= LARGE_HEIGHT ? noto_sans_mono_regular_13pt_7b() : minogram_6x10();
+    font = backbuffer->height >= LARGE_HEIGHT ? &noto_sans_mono_regular_13pt_7b : &minogram_6x10;
     camera_fit(backbuffer);
 }
 
@@ -1221,7 +1221,7 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
             field_point(point, TABLE_X + 20, TABLE_Y + i * TABLE_SPACING + 4, 4);
             if (project(point, &x, &y))
             {
-                draw_text(backbuffer, minogram_6x10(), table_points[i], SR_FIXED_TO_INT32(x), SR_FIXED_TO_INT32(y) - 5, ALIGN_LEFT, table_colors[i]);
+                draw_text(backbuffer, &minogram_6x10, table_points[i], SR_FIXED_TO_INT32(x), SR_FIXED_TO_INT32(y) - 5, ALIGN_LEFT, table_colors[i]);
             }
         }
         if ((game.tick / 30) % 3 != 0)
@@ -1244,7 +1244,7 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
         if (project(point, &x, &y))
         {
             snprintf(saucer_score_text, sizeof(saucer_score_text), "%u", (unsigned)game.saucer_score);
-            draw_text(backbuffer, minogram_6x10(), saucer_score_text, SR_FIXED_TO_INT32(x), SR_FIXED_TO_INT32(y) - 10, ALIGN_CENTER, PALETTE_SAUCER);
+            draw_text(backbuffer, &minogram_6x10, saucer_score_text, SR_FIXED_TO_INT32(x), SR_FIXED_TO_INT32(y) - 10, ALIGN_CENTER, PALETTE_SAUCER);
         }
     }
     const int32_t centre_y = backbuffer->height / 2 - font->y_advance;
@@ -1310,7 +1310,6 @@ void app_init(sr_display_t* app_display)
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&light.transform, light_position, origin, up);
 
-    title_font = font8x8_basic();
     resize(display->backbuffer);
 }
 

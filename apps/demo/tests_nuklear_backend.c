@@ -19,7 +19,7 @@ static struct nk_context* test_nuklear_begin(test_nuklear_t** nuklear, sr_backbu
     {
         *nuklear = (test_nuklear_t*)backbuffer->display->allocator.allocate(backbuffer->display->allocator.data, sizeof(test_nuklear_t));
         assert(*nuklear != NULL);
-        nk_backbuffer_font(&(*nuklear)->font, proggy_clean_8pt_7b());
+        nk_backbuffer_font(&(*nuklear)->font, &proggy_clean_8pt_7b);
         const nk_bool initialised = nk_init_default(&(*nuklear)->context, &(*nuklear)->font);
         assert(initialised);
         SR_UNUSED(initialised);

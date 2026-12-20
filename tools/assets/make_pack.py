@@ -16,7 +16,7 @@ Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh
 <NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh,
 and with them the sprites <NAME>_SPRITES(X) lists, each <sprite> named after its <sprite>_sprite,
 their sheets and images unnamed; or a font as tools/fonts/make_fonts.py writes it, declaring
-const sr_font_t* <name>(void). The pack names each mesh and font <name>, and each of a mesh's
+extern const sr_font_t <name>. The pack names each mesh and font <name>, and each of a mesh's
 clips <name>/<clip> (<NAME>_CLIP_NAMES), in the clips' order, so that the header's clip and bone
 enums still index them; the clips of a header of several meshes, which have no names, are
 <mesh>/0 and on. IDS gets a #define for each: <PREFIX>_MESH_<NAME>, <PREFIX>_CLIP_<NAME>_<CLIP>,
@@ -86,9 +86,9 @@ def header_name(header):
 
 
 def is_font(header):
-    """Whether a header is a font: make_fonts.py's declare const sr_font_t* <name>(void)."""
+    """Whether a header is a font: make_fonts.py's declare extern const sr_font_t <name>."""
     with open(header) as f:
-        return re.search(r"const\s+sr_font_t\s*\*\s*" + header_name(header) + r"\s*\(\s*void\s*\)", f.read()) is not None
+        return re.search(r"extern\s+const\s+sr_font_t\s+" + header_name(header) + r"\s*;", f.read()) is not None
 
 
 def listed(header, kind):
@@ -319,7 +319,7 @@ def program(prefix, pack, ids, headers):
         upper = name.upper()
         if is_font(header):
             lines += [
-                f'    add(SR_ASSETS_TYPE_FONT, "{name}", {name}());',
+                f'    add(SR_ASSETS_TYPE_FONT, "{name}", &{name});',
                 f'    define("FONT", "{name}");',
             ]
             continue
@@ -537,7 +537,7 @@ def compare_program(pack, headers):
         name = header_name(header)
         upper = name.upper()
         if is_font(header):
-            source += compare_named("FONT", "sr_font_t", "compare_font", f'"{name}"', f"{name}()") + "\n"
+            source += compare_named("FONT", "sr_font_t", "compare_font", f'"{name}"', f"&{name}") + "\n"
             continue
         source += f"#if defined({upper}_MESHES)\n"
         source += "#define MAKE_PACK_MESH(mesh) " + compare_named("MESH", "sr_3d_mesh_t", "compare", "#mesh", "&mesh##_mesh") + "\n"
@@ -569,7 +569,7 @@ static const sr_pixel_t background = sr_pack_pixel(40, 44, 52);
 static const sr_pixel_t panel = sr_pack_pixel(28, 31, 38);
 static const sr_pixel_t ink = sr_pack_pixel(200, 204, 212);
 static const sr_pixel_t faint = sr_pack_pixel(130, 136, 148);
-static const sr_font_t* label_font;
+static const sr_font_t* const label_font = &noto_sans_regular_8pt_7b;
 static int32_t label;     // The height under a cell for its three lines of label.
 
 static void view_text(sr_backbuffer_t* sheet, const sr_font_t* font, const char* text, int32_t x, int32_t top, sr_pixel_t color)
@@ -777,7 +777,6 @@ int main(int argc, char** argv)
     const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
     sr_assets_t* assets = sr_assets_load(data, (uint32_t)size, allocator);
     if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load\n"); return 1; }
-    label_font = noto_sans_regular_8pt_7b();
     label = label_font->y_advance * 3 + 2;
 
     uint32_t* meshes = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_MESH].ids_count + 1u));

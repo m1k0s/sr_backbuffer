@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-const sr_font_t* proggy_clean_8pt_7b(void);
+extern const sr_font_t proggy_clean_8pt_7b;
 
 #ifdef  __cplusplus
 }
@@ -163,7 +163,7 @@ static const sr_glyph_t proggy_clean_8pt_7b_glyphs[] PROGMEM = {
     {   454,    0,   7,   2,   7,    0,   -4 }    // 0x7E '~'
 };
 
-static sr_font_t proggy_clean_8pt_7b_ PROGMEM = {
+const sr_font_t proggy_clean_8pt_7b PROGMEM = {
     (uint8_t *)proggy_clean_8pt_7b_bitmaps,
     (sr_glyph_t *)proggy_clean_8pt_7b_glyphs,
     0x20,
@@ -172,11 +172,6 @@ static sr_font_t proggy_clean_8pt_7b_ PROGMEM = {
     9,
     sr_font_concat_bitmaps
 };
-
-const sr_font_t* proggy_clean_8pt_7b(void)
-{
-    return &proggy_clean_8pt_7b_;
-}
 
 #endif // PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
 

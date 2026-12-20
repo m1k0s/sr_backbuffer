@@ -124,7 +124,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 
     if (toggle)
     {
-        const sr_font_t* f = proggy_clean_8pt_7b();
+        const sr_font_t* f = &proggy_clean_8pt_7b;
 
         static int16_t w = 0;
         if (w == 0)
@@ -1226,13 +1226,13 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
     // Glyphs whose pixels reach outside their layout box:
     // sans 'J' starts 2 pixels left of the cursor; serif 'j' starts 1 pixel left of it and 'f'
     // ends 1 pixel past its advance.
-    const struct
+    static const struct
     {
         const sr_font_t* font;
         const char* text;
     } cases[2] = {
-        { noto_sans_regular_8pt_7b(), "Jaj" },
-        { noto_serif_regular_7pt_7b(), "jif" },
+        { &noto_sans_regular_8pt_7b, "Jaj" },
+        { &noto_serif_regular_7pt_7b, "jif" },
     };
 
     const int32_t gap = 6;

@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-const sr_font_t* minogram_6x10(void);
+extern const sr_font_t minogram_6x10;
 
 #ifdef  __cplusplus
 }
@@ -137,7 +137,7 @@ static const sr_glyph_t minogram_6x10_glyphs[] PROGMEM = {
     {  0,  0, 0,  0, 4, 0,  0 }, // ~ -> ' '
 };
 
-static sr_font_t minogram_6x10_ PROGMEM = {
+const sr_font_t minogram_6x10 PROGMEM = {
     (sr_backbuffer_t *)&minogram_6x10_backbuffer,
     (sr_glyph_t *)minogram_6x10_glyphs,
     0x20,
@@ -146,10 +146,5 @@ static sr_font_t minogram_6x10_ PROGMEM = {
     7,
     sr_font_bitmap
 };
-
-const sr_font_t* minogram_6x10(void)
-{
-    return &minogram_6x10_;
-}
 
 #endif // MINOGRAM_6X10_IMPLEMENTATION

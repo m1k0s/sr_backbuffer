@@ -250,7 +250,7 @@ void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
     // in a box sized to it, then text wholly outside the scissor, whole and cut to a box.
     {
         static const char text[] = "edge\r cases \x01\x7f\xe9!";
-        const sr_font_t* font = proggy_clean_8pt_7b();
+        const sr_font_t* font = &proggy_clean_8pt_7b;
         int16_t w, h;
         sr_font_text_size(font, sizeof(text) - 1, text, &w, &h);
         const int16_t x = (int16_t)(cx - w / 2);

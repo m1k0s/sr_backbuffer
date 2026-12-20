@@ -18,7 +18,7 @@
 #include "platform.h"
 
 static sr_display_t* display;
-static const sr_font_t* font;
+static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
 static bool redraw;                 // Something shown has changed since the last frame drawn.
 
 static sr_allocator_t allocator;    // The platform's default, for the files read.
@@ -411,7 +411,6 @@ static void read_files(void)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_8pt_7b();
     start_millis = platform_millis();
     read_files();
     refresh_status();

@@ -72,7 +72,7 @@ static const char text[] = "Hello, 3D world!";
 #define TEXT_LENGTH (sizeof(text) - 1)
 
 static sr_display_t* display;
-static const sr_font_t* font;
+static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
 static int16_t text_width;
 static int16_t text_height;
 static sr_3d_light_t light;
@@ -116,7 +116,6 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_8pt_7b();
     sr_font_text_size(font, TEXT_LENGTH, text, &text_width, &text_height);
 
     // The camera 7 units back from the cube, which is 2 across: far enough that the cube fits

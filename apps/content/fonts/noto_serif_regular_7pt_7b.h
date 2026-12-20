@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-const sr_font_t* noto_serif_regular_7pt_7b(void);
+extern const sr_font_t noto_serif_regular_7pt_7b;
 
 #ifdef  __cplusplus
 }
@@ -188,7 +188,7 @@ static const sr_glyph_t noto_serif_regular_7pt_7b_glyphs[] PROGMEM = {
     {    737,    0,   6,   3,   8,    1,   -6 },   // 0x7E '~'
 };
 
-static sr_font_t noto_serif_regular_7pt_7b_ PROGMEM = {
+const sr_font_t noto_serif_regular_7pt_7b PROGMEM = {
     (uint8_t *)noto_serif_regular_7pt_7b_bitmaps,
     (sr_glyph_t *)noto_serif_regular_7pt_7b_glyphs,
     0x20,
@@ -197,11 +197,6 @@ static sr_font_t noto_serif_regular_7pt_7b_ PROGMEM = {
     14,
     sr_font_concat_bitmaps
 };
-
-const sr_font_t* noto_serif_regular_7pt_7b(void)
-{
-    return &noto_serif_regular_7pt_7b_;
-}
 
 #endif // NOTO_SERIF_REGULAR_7PT_7B_IMPLEMENTATION
 
