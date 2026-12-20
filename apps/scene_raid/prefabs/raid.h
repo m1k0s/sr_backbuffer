@@ -1,8 +1,8 @@
 // scene_raid's prefabs and scene, written by hand as an exporter would write them: the source of
 // resources/raid.srpack and raid_assets.h. The app doesn't include it, so a change here needs both
-// made again, from the repository's root:
+// made again, from the repository's root, in one line:
 //
-//   tools/assets/make_pack.py RAID apps/scene_raid/resources/raid.srpack apps/scene_raid/raid_assets.h \
+//   tools/assets/make_pack.py RAID apps/scene_raid/resources/raid.srpack apps/scene_raid/raid_assets.h
 //       apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
 //
 // The raider is character-male-g from Mini Characters 2.0 by Kenney (www.kenney.nl, CC0:

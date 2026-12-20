@@ -387,5 +387,3 @@ void app_event(const app_event_t* event)
 // sources.txt names: compiled once for every app, and cached across them.
 #define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
 #include "noto_sans_regular_8pt_7b.h"
-#define SR_ASSETS_IMPLEMENTATION
-#include "sr_assets.h"
