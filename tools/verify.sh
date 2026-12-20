@@ -70,11 +70,11 @@ app()
         Darwin) platforms/macos/build.sh debug && platforms/macos/build.sh release &&
             platforms/macos/build.sh release hello_2d_world &&
             platforms/macos/build.sh release hello_3d_world && platforms/macos/build.sh release hello_platform &&
-            platforms/macos/build.sh release orbit_camera && platforms/macos/build.sh release animation_viewer && platforms/macos/build.sh release animated_crate && platforms/macos/build.sh release alien_march && platforms/macos/build.sh release alien_march_3d && platforms/macos/build.sh release ruin_dash && platforms/macos/build.sh release procedural_worlds && platforms/macos/build.sh release power_test ;;
+            platforms/macos/build.sh release orbit_camera && platforms/macos/build.sh release animation_viewer && platforms/macos/build.sh release animated_crate && platforms/macos/build.sh release alien_march && platforms/macos/build.sh release alien_march_3d && platforms/macos/build.sh release ruin_dash && platforms/macos/build.sh release procedural_worlds && platforms/macos/build.sh release scene_raid && platforms/macos/build.sh release power_test ;;
         Linux) platforms/linux/build.sh debug && platforms/linux/build.sh release &&
             platforms/linux/build.sh release hello_2d_world &&
             platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform &&
-            platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release power_test ;;
+            platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release power_test ;;
     esac
 }
 
@@ -93,19 +93,20 @@ esp32()
         SR_APP=alien_march_3d "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=ruin_dash "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=procedural_worlds "$pio" run -e T-Display-S3-AMOLED-touch &&
+        SR_APP=scene_raid "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=power_test "$pio" run -e T-Display-S3-AMOLED-touch
 }
 
 on_linux()
 {
-    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release power_test && tools/check/regression.sh"
+    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release power_test && tools/check/regression.sh"
 }
 
 # on_windows COMPILER CONFIGURATION: the test app in debug and release, the other apps in
 # CONFIGURATION, as build.yml builds them with COMPILER.
 on_windows()
 {
-    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat $2 hello_2d_world&& platforms\\windows\\build.bat $2 hello_3d_world&& platforms\\windows\\build.bat $2 hello_platform&& platforms\\windows\\build.bat $2 orbit_camera&& platforms\\windows\\build.bat $2 animation_viewer&& platforms\\windows\\build.bat $2 animated_crate&& platforms\\windows\\build.bat $2 alien_march&& platforms\\windows\\build.bat $2 alien_march_3d&& platforms\\windows\\build.bat $2 ruin_dash&& platforms\\windows\\build.bat $2 procedural_worlds&& platforms\\windows\\build.bat $2 power_test&& tools\\check\\regression.bat\""
+    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat $2 hello_2d_world&& platforms\\windows\\build.bat $2 hello_3d_world&& platforms\\windows\\build.bat $2 hello_platform&& platforms\\windows\\build.bat $2 orbit_camera&& platforms\\windows\\build.bat $2 animation_viewer&& platforms\\windows\\build.bat $2 animated_crate&& platforms\\windows\\build.bat $2 alien_march&& platforms\\windows\\build.bat $2 alien_march_3d&& platforms\\windows\\build.bat $2 ruin_dash&& platforms\\windows\\build.bat $2 procedural_worlds&& platforms\\windows\\build.bat $2 scene_raid&& platforms\\windows\\build.bat $2 power_test&& tools\\check\\regression.bat\""
 }
 
 if $remote; then

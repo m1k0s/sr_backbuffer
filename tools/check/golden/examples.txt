@@ -46,6 +46,12 @@ ruin_dash 2s c6982ded9c99af2b
 ruin_dash 3s 2adfd4beb19ae5c0
 ruin_dash 4s a4499cfc0148e2f8
 ruin_dash 5s 8c2c25d1fff5246e
+scene_raid 0s 372884cc14ccc928
+scene_raid 1s 637d633ee77a42d5
+scene_raid 2s f523acb52611427f
+scene_raid 3s c33fef87ac9923f4
+scene_raid 4s abd1b3bbbfc13c59
+scene_raid 5s d9b84a6308202f33
 procedural_worlds 0s f856b58fdbebdca5
 procedural_worlds 1s 54d2bb559f2c3b90
 procedural_worlds 2s 8ed6dcdcd9dd28c3
