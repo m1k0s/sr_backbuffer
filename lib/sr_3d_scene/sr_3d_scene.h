@@ -65,8 +65,8 @@ extern "C" {
  *  draw_hud(display->backbuffer);
  *  sr_display_present(display);
  *
- *  // It drops the sword, then goes.
- *  sr_3d_world_node_reparent(world, sword, world->root, SR_3D_NODE_NO_BONE);
+ *  // It drops the sword where it is, then goes.
+ *  sr_3d_world_node_reparent(world, sword, world->root, .in_place = true);
  *  sr_3d_world_node_remove(world, goblin);
  *
  *  sr_3d_world_destroy(world);
@@ -447,16 +447,78 @@ sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t ki
 void sr_3d_world_node_remove(sr_3d_world_t* world, sr_3d_world_node_handle_t node);
 
 /**
- *  Puts a node and its subtree under another parent, as its first child. The node keeps its
- *  placement, which is then in the new parent's space, so it moves in the world. It stays a node
- *  of the instance it was made in, for sr_3d_world_instance_node() and sr_3d_world_node_find().
+ *  sr_3d_world_node_reparent()'s last argument and the optional one after it, given by name. One
+ *  left out is zero, which means its default.
+ */
+typedef struct
+{
+    sr_3d_world_node_handle_t parent;   ///< The node's new parent, which can't be the node or in its subtree: sr_3d_world_node_reparent()'s last positional argument.
+    bool in_place;                      ///< True to keep the node where it is in the world. False, the default, to keep its placement.
+} sr_3d_world_node_reparent_args_t;
+
+/**
+ *  Puts a node and its subtree under another parent, as its first child. It stays a node of the
+ *  instance it was made in, for sr_3d_world_instance_node() and sr_3d_world_node_find(). It takes
+ *  its new parent's visibility, alpha and bone's pose, and leaves its old one's. A clip that
+ *  animates it goes on, in the new parent's space.
+ *  - **By default** the node keeps its placement, which is then in the new parent's space, so it
+ *    moves in the world: a sword at the identity goes into the hand it is put under.
+ *  - **In place** it stays where it is in the world, as the placements and poses are now, and its
+ *    placement changes to suit: a sword is dropped where the hand had it. A clip that animates its
+ *    placement writes over that at the next sr_3d_world_advance().
+ *  - **What a placement can't hold**: a node turned within a parent whose scale isn't uniform is
+ *    sheared. In place, its position is still exact but for rounding, and its rotation and scale
+ *    are close. Under a parent whose scale has rounded to nothing it keeps its placement.
+ *
+ *  It allocates nothing.
  *  @param world    the world.
  *  @param node     the node, which can't be the world's root.
- *  @param parent   its new parent, which can't be the node or in its subtree.
- *  @param bone     the bone of the new parent's skin to hang it from, or SR_3D_NODE_NO_BONE. Only
- *                  a mesh with a skin has bones.
+ *  @param args     the new parent and the optional argument (sr_3d_world_node_reparent_args_t).
  */
-void sr_3d_world_node_reparent(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, uint32_t bone);
+void sr_3d_world_node_reparent_with_args(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_reparent_args_t args);
+
+/**
+ *  Puts a node under another parent: sr_3d_world_node_reparent_with_args() with the parent last,
+ *  then any optional argument by name (sr_3d_world_node_reparent_args_t).
+ *  @code
+ *  sr_3d_world_node_reparent(world, sword, hand);                          // into the hand
+ *  sr_3d_world_node_reparent(world, sword, world->root, .in_place = true); // dropped where it is
+ *  @endcode
+ */
+#define sr_3d_world_node_reparent(world, node, ...) \
+    sr_3d_world_node_reparent_with_args(world, node, SR_ARGS(sr_3d_world_node_reparent_args_t){ .parent = __VA_ARGS__ })
+
+/**
+ *  sr_3d_world_node_reparent_to_bone()'s last argument and the optional one after it, given by
+ *  name. One left out is zero, which means its default.
+ */
+typedef struct
+{
+    uint32_t bone;  ///< The bone of the new parent's skin to hang the node from: sr_3d_world_node_reparent_to_bone()'s last positional argument.
+    bool in_place;  ///< True to keep the node where it is in the world. False, the default, to keep its placement.
+} sr_3d_world_node_reparent_to_bone_args_t;
+
+/**
+ *  Puts a node and its subtree on a bone of another parent's skin, to follow it. It is otherwise
+ *  sr_3d_world_node_reparent_with_args(). Its placement is then in the parent's mesh's space,
+ *  against the mesh at rest.
+ *  @param world    the world.
+ *  @param node     the node, which can't be the world's root.
+ *  @param parent   its new parent, a mesh with a skin, which can't be the node or in its subtree.
+ *  @param args     the bone and the optional argument (sr_3d_world_node_reparent_to_bone_args_t).
+ */
+void sr_3d_world_node_reparent_to_bone_with_args(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, sr_3d_world_node_reparent_to_bone_args_t args);
+
+/**
+ *  Puts a node on a bone: sr_3d_world_node_reparent_to_bone_with_args() with the bone last, then any
+ *  optional argument by name (sr_3d_world_node_reparent_to_bone_args_t).
+ *  @code
+ *  sr_3d_world_node_reparent_to_bone(world, hat, body, GOBLIN_BONE_HEAD);
+ *  sr_3d_world_node_reparent_to_bone(world, arrow, body, GOBLIN_BONE_TORSO, .in_place = true); // sticks where it hit
+ *  @endcode
+ */
+#define sr_3d_world_node_reparent_to_bone(world, node, parent, ...) \
+    sr_3d_world_node_reparent_to_bone_with_args(world, node, parent, SR_ARGS(sr_3d_world_node_reparent_to_bone_args_t){ .bone = __VA_ARGS__ })
 
 /**
  *  Finds a prefab's node by its id. Its index is the same in every instance:
@@ -1253,14 +1315,6 @@ void sr_3d_world_node_remove(sr_3d_world_t* world, sr_3d_world_node_handle_t nod
     }
 }
 
-void sr_3d_world_node_reparent(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, uint32_t bone)
-{
-    assert(node != world->root);
-    for (sr_3d_world_node_handle_t above = parent; above != SR_3D_WORLD_NODE_NONE; above = sr_3d_world_live_node(world, above)->parent) { assert(above != node); }
-    sr_3d_world_unlink(world, node);
-    sr_3d_world_link(world, node, parent, bone);
-}
-
 uint32_t sr_3d_prefab_node_find(const sr_3d_prefab_t* prefab, uint32_t id)
 {
     assert(prefab != NULL);
@@ -1360,6 +1414,181 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
         sr_3d_world_place(world, at, placed != SR_3D_WORLD_NODE_NONE ? transform : NULL, transform);
         placed = next;
     }
+}
+
+static uint64_t sr_3d_world_magnitude(int64_t value)
+{
+    return value < 0 ? 0u - (uint64_t)value : (uint64_t)value;
+}
+
+// Inverts a transform's linear part, and gives no translation: its cofactors, transposed, over its
+// determinant. False if there is no inverse, as when a scale has rounded to nothing.
+static bool sr_3d_world_invert(sr_3d_transform_t* inverse, const sr_3d_transform_t* transform)
+{
+    const sr_fixed_t (*m)[3] = transform->m;
+    int64_t cofactors[3][3];    // Twice SR_FIXED_SHIFT fraction bits.
+    uint64_t bits = 0;
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        // Taking the other rows and columns in cyclic order gives each its sign.
+        const uint32_t i1 = (i + 1) % 3, i2 = (i + 2) % 3;
+        for (uint32_t j = 0; j < 3; ++j)
+        {
+            const uint32_t j1 = (j + 1) % 3, j2 = (j + 2) % 3;
+            cofactors[i][j] = (int64_t)m[i1][j1] * m[i2][j2] - (int64_t)m[i1][j2] * m[i2][j1];
+            bits |= sr_3d_world_magnitude(cofactors[i][j]);
+        }
+    }
+    if (bits == 0) { return false; }
+    // Each quotient is (cofactor * 2^(2 * SR_FIXED_SHIFT)) / determinant, whose fraction bits are
+    // three times SR_FIXED_SHIFT. What of that shift doesn't fit comes off the determinant, so that
+    // a small scale keeps its precision and a large one fits.
+    const int32_t room = (int32_t)SR_CLZ64(bits) - 2;
+    const int32_t up = room < 2 * SR_FIXED_SHIFT ? (room > 0 ? room : 0) : 2 * SR_FIXED_SHIFT;
+    const int64_t determinant = (m[0][0] * cofactors[0][0] + m[0][1] * cofactors[0][1] + m[0][2] * cofactors[0][2]) >> (2 * SR_FIXED_SHIFT - up);
+    const uint64_t divisor = sr_3d_world_magnitude(determinant);
+    if (divisor == 0) { return false; }
+    sr_3d_transform_identity(inverse);
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        for (uint32_t j = 0; j < 3; ++j)
+        {
+            const int64_t entry = (int64_t)(((sr_3d_world_magnitude(cofactors[j][i]) << up) + divisor / 2) / divisor);
+            inverse->m[i][j] = (sr_fixed_t)((cofactors[j][i] < 0) != (determinant < 0) ? -entry : entry);
+        }
+    }
+    return true;
+}
+
+// a x b for unit vectors in 2.30, brought to unit length. False if they are parallel.
+static bool sr_3d_world_cross(int32_t* result, const int32_t* a, const int32_t* b)
+{
+    sr_3d_quaternion_t q;
+    q.x = (int32_t)(((int64_t)a[1] * b[2] - (int64_t)a[2] * b[1]) >> SR_3D_QUATERNION_SHIFT);
+    q.y = (int32_t)(((int64_t)a[2] * b[0] - (int64_t)a[0] * b[2]) >> SR_3D_QUATERNION_SHIFT);
+    q.z = (int32_t)(((int64_t)a[0] * b[1] - (int64_t)a[1] * b[0]) >> SR_3D_QUATERNION_SHIFT);
+    q.w = 0;
+    if ((q.x | q.y | q.z) == 0) { return false; }
+    sr_3d_quaternion_normalize(&q);
+    result[0] = q.x; result[1] = q.y; result[2] = q.z;
+    return true;
+}
+
+// The rotation that takes x, y and z to these unit axes in 2.30, at right angles and right-handed.
+static void sr_3d_world_rotation_from_axes(sr_3d_quaternion_t* rotation, const int32_t (*axes)[3])
+{
+    // Each member times four of the largest, in quarters so that they fit. Normalising divides
+    // the largest out.
+    const int32_t quarter = SR_3D_QUATERNION_ONE / 4;
+    const int32_t xx = axes[0][0] / 4, yy = axes[1][1] / 4, zz = axes[2][2] / 4;
+    int32_t q[4];
+    if (xx + yy + zz >= 0)
+    {
+        q[0] = axes[1][2] / 4 - axes[2][1] / 4;
+        q[1] = axes[2][0] / 4 - axes[0][2] / 4;
+        q[2] = axes[0][1] / 4 - axes[1][0] / 4;
+        q[3] = quarter + xx + yy + zz;
+    }
+    else
+    {
+        const uint32_t i = xx >= yy && xx >= zz ? 0 : yy >= zz ? 1 : 2;
+        const uint32_t j = (i + 1) % 3, k = (i + 2) % 3;
+        q[i] = quarter + axes[i][i] / 4 - axes[j][j] / 4 - axes[k][k] / 4;
+        q[j] = axes[i][j] / 4 + axes[j][i] / 4;
+        q[k] = axes[i][k] / 4 + axes[k][i] / 4;
+        q[3] = axes[j][k] / 4 - axes[k][j] / 4;
+    }
+    *rotation = (sr_3d_quaternion_t) { q[0], q[1], q[2], q[3] };
+    sr_3d_quaternion_normalize(rotation);
+}
+
+// Changes a placement in one transform's space to the same place in another's. One whose scale has
+// rounded to nothing has no inverse, and leaves it as it was.
+static void sr_3d_world_place_between(sr_3d_placement_t* placement, const sr_3d_transform_t* from, const sr_3d_transform_t* to)
+{
+    sr_3d_transform_t inverse;
+    if (!sr_3d_world_invert(&inverse, to)) { return; }
+
+    // The position, then twice what it is still out by, as the inverse's entries are rounded.
+    sr_fixed_t position[3], reached[3];
+    sr_3d_transform_point(position, from, placement->position);
+    memset(placement->position, 0, sizeof(placement->position));
+    for (uint32_t pass = 0; pass < 3; ++pass)
+    {
+        sr_3d_transform_point(reached, to, placement->position);
+        for (uint32_t i = 0; i < 3; ++i) { reached[i] = position[i] - reached[i]; }
+        sr_3d_transform_direction(reached, &inverse, reached);
+        for (uint32_t i = 0; i < 3; ++i) { placement->position[i] += reached[i]; }
+    }
+
+    // Where its own axes go, the columns, without its scale: a thin node's keep their precision.
+    // Their lengths are what its scale changes by.
+    sr_3d_transform_t turned = *from;
+    memset(turned.t, 0, sizeof(turned.t));
+    sr_3d_transform_multiply(&turned, &inverse, &turned);
+    sr_3d_transform_rotate(&turned, &placement->rotation);
+    int32_t axes[3][3];
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        sr_3d_quaternion_t axis = { turned.m[0][i], turned.m[1][i], turned.m[2][i], 0 };
+        sr_3d_quaternion_normalize(&axis);
+        axes[i][0] = axis.x; axes[i][1] = axis.y; axes[i][2] = axis.z;
+    }
+    // The nearest right angles that keep x. Any shear is lost here. A mirror shows as a z that
+    // points the other way, which its scale takes.
+    if (!sr_3d_world_cross(axes[2], axes[0], axes[1]))
+    {
+        // Squashed flat by what it was under: it stays too small to see rather than show again.
+        for (uint32_t i = 0; i < 3; ++i) { placement->scale[i] = 1; }
+        return;
+    }
+    sr_3d_world_cross(axes[1], axes[2], axes[0]);
+    sr_3d_world_rotation_from_axes(&placement->rotation, (const int32_t (*)[3])axes);
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const int64_t length = ((int64_t)turned.m[0][i] * axes[i][0] + (int64_t)turned.m[1][i] * axes[i][1] + (int64_t)turned.m[2][i] * axes[i][2]) >> SR_3D_QUATERNION_SHIFT;
+        const sr_fixed_t scale = (sr_fixed_t)((placement->scale[i] * length + SR_FIXED_1 / 2) >> SR_FIXED_SHIFT);
+        placement->scale[i] = scale != 0 ? scale : 1;   // None can be 0.
+    }
+}
+
+// The space that a child of a node is placed in: the node's, or one of its bones'.
+static void sr_3d_world_space_under(const sr_3d_world_t* world, sr_3d_world_node_handle_t parent, uint32_t bone, sr_3d_transform_t* transform)
+{
+    sr_3d_world_node_transform(world, parent, transform);
+    if (bone == SR_3D_NODE_NO_BONE) { return; }
+    const sr_3d_world_node_t* above = sr_3d_world_live_node(world, parent);
+    sr_3d_transform_t posed;
+    sr_3d_skin_bone_transform((const sr_3d_mesh_t*)above->object, &above->pose, bone, &posed);
+    sr_3d_transform_multiply(transform, transform, &posed);
+}
+
+static void sr_3d_world_move_node(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, uint32_t bone, bool in_place)
+{
+    assert(node != world->root);
+    for (sr_3d_world_node_handle_t above = parent; above != SR_3D_WORLD_NODE_NONE; above = sr_3d_world_live_node(world, above)->parent) { assert(above != node); }
+    sr_3d_world_node_t* moving = sr_3d_world_live_node(world, node);
+    if (in_place && (moving->parent != parent || moving->bone != bone))
+    {
+        sr_3d_transform_t from, to;
+        sr_3d_world_space_under(world, moving->parent, moving->bone, &from);
+        sr_3d_world_space_under(world, parent, bone, &to);
+        // Two alike, such as a group at the identity and what it is under, change nothing.
+        if (memcmp(&from, &to, sizeof(from)) != 0) { sr_3d_world_place_between(&moving->placement, &from, &to); }
+    }
+    sr_3d_world_unlink(world, node);
+    sr_3d_world_link(world, node, parent, bone);
+}
+
+void sr_3d_world_node_reparent_with_args(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_reparent_args_t args)
+{
+    sr_3d_world_move_node(world, node, args.parent, SR_3D_NODE_NO_BONE, args.in_place);
+}
+
+void sr_3d_world_node_reparent_to_bone_with_args(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, sr_3d_world_node_reparent_to_bone_args_t args)
+{
+    assert(args.bone != SR_3D_NODE_NO_BONE);
+    sr_3d_world_move_node(world, node, parent, args.bone, args.in_place);
 }
 
 void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds)

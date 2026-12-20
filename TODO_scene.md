@@ -43,8 +43,8 @@ sr_display_wait(display);
 draw_hud(backbuffer);
 sr_display_present(display);
 
-// The goblin drops its sword, then dies: its subtree goes, but not the sword.
-sr_3d_world_node_reparent(world, sword, world->root, SR_3D_NODE_NO_BONE);
+// The goblin drops its sword where it is, then dies: its subtree goes, but not the sword.
+sr_3d_world_node_reparent(world, sword, world->root, .in_place = true);
 sr_3d_world_node_remove(world, goblin);
 
 // Unloading:
@@ -265,7 +265,8 @@ void sr_3d_world_destroy(sr_3d_world_t* world);
 sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_world_node_handle_t parent);
 sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_world_node_handle_t parent);
 void sr_3d_world_node_remove(sr_3d_world_t* world, sr_3d_world_node_handle_t node);
-void sr_3d_world_node_reparent(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, uint32_t bone);
+#define sr_3d_world_node_reparent(world, node, ...) ...                 // the parent, then .in_place by name
+#define sr_3d_world_node_reparent_to_bone(world, node, parent, ...) ... // the bone, then .in_place by name
 sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t node);
 uint32_t sr_3d_prefab_node_find(const sr_3d_prefab_t* prefab, uint32_t id);
 sr_3d_world_node_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index);

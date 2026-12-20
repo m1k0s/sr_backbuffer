@@ -11,7 +11,8 @@
 #define sr_3d_world_instantiate check_scene_world_instantiate
 #define sr_3d_world_node_add check_scene_world_node_add
 #define sr_3d_world_node_remove check_scene_world_node_remove
-#define sr_3d_world_node_reparent check_scene_world_node_reparent
+#define sr_3d_world_node_reparent_with_args check_scene_world_node_reparent_with_args
+#define sr_3d_world_node_reparent_to_bone_with_args check_scene_world_node_reparent_to_bone_with_args
 #define sr_3d_world_instance_node check_scene_world_instance_node
 #define sr_3d_world_node_find check_scene_world_node_find
 #define sr_3d_world_node_next check_scene_world_node_next
@@ -428,19 +429,19 @@ static void check_tree(void)
 
     // What is reparented first outlives the instance it was in: another instance, or a node of it.
     sr_3d_world_node(world, sword)->placement.position[1] = 7;
-    sr_3d_world_node_reparent(world, sword, root, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_reparent(world, sword, root);
     expect(sr_3d_world_node(world, sword)->placement.position[1] == 7, "a reparented node's placement changed");
     sr_3d_world_node_remove(world, one);
     expect_walk(world, root, true, ".Skas2bwtchss", "an instance removed, less what was reparented");
     expect(sr_3d_world_node(world, one) == NULL && sr_3d_world_node(world, hand) == NULL && sr_3d_world_node(world, added) == NULL, "a removed subtree's handles give nodes");
     sr_3d_world_node_remove(world, sr_3d_world_node_find(world, two, 't'));
     expect(sr_3d_world_instance_node(world, two, 2) == SR_3D_WORLD_NODE_NONE && sr_3d_world_node_find(world, two, 't') == SR_3D_WORLD_NODE_NONE, "a removed node found in its instance");
-    sr_3d_world_node_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_reparent(world, other_hand, sword);
     expect(sr_3d_world_instance_node(world, two, slot) == other_hand && sr_3d_world_node(world, other_hand)->bone == SR_3D_NODE_NO_BONE, "a reparented node isn't its instance's");
     const sr_3d_world_node_handle_t body = sr_3d_world_node_find(world, two, 'b');
-    sr_3d_world_node_reparent(world, other_hand, body, 0);
+    sr_3d_world_node_reparent_to_bone(world, other_hand, body, 0);
     expect(sr_3d_world_node(world, other_hand)->bone == 0 && sr_3d_world_node(world, other_hand)->parent == body, "a node reparented onto a bone");
-    sr_3d_world_node_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_reparent(world, other_hand, sword);
     sr_3d_world_node_remove(world, two);
     expect_walk(world, root, true, ".Swkaschss", "a node that outlives its instance");
     // Its instance's places wait for it.
@@ -585,8 +586,101 @@ static void check_transforms(void)
     sr_3d_world_node(world, body)->pose.frame = 1;
     sr_3d_world_node(world, body)->pose.next_frame = 1;
     expect_transform(world, sword, (const float[3][4]) { { 0.5f, 0, 0, 6.5f }, { 0, 0, -1, -2 }, { 0, 0.5f, 0, 1 } }, "a transform on a posed bone");
-    sr_3d_world_node_reparent(world, hand, body, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_reparent(world, hand, body);
     expect_transform(world, sword, at_rest, "a transform off its bone");
+    sr_3d_world_destroy(world);
+}
+
+// Reparents a node in place, and expects its transform as it was but for rounding: a few steps.
+static void expect_in_place(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, bool to_bone, uint32_t bone, const char* what)
+{
+    sr_3d_transform_t before, after;
+    sr_3d_world_node_transform(world, node, &before);
+    if (to_bone) { sr_3d_world_node_reparent_to_bone(world, node, parent, bone, .in_place = true); }
+    else { sr_3d_world_node_reparent(world, node, parent, .in_place = true); }
+    expect(sr_3d_world_node(world, node)->parent == parent, "a node reparented in place under another");
+    sr_3d_world_node_transform(world, node, &after);
+    for (uint32_t i = 0; i < 12; ++i)
+    {
+        const sr_fixed_t off = i < 9 ? after.m[i / 3][i % 3] - before.m[i / 3][i % 3] : after.t[i - 9] - before.t[i - 9];
+        expect(off >= -8 && off <= 8, what);
+    }
+}
+
+// Nodes that stay where they are as they change parent.
+static void check_in_place(void)
+{
+    static const float ones[3] = { 1, 1, 1 };
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t root = world->root;
+    const sr_3d_world_node_handle_t big = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, root);
+    const sr_3d_world_node_handle_t small = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, big);
+    const sr_3d_world_node_handle_t node = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, small);
+    place(world, root, (const float[3]) { 0, 0, 7 }, 0, ones);
+    place(world, big, (const float[3]) { 10, -3, 0 }, 70, (const float[3]) { 3, 3, 3 });
+    place(world, small, (const float[3]) { 1, 1, 0 }, 200, (const float[3]) { 0.25f, 0.25f, 0.25f });
+    place(world, node, (const float[3]) { 1, 2, 3 }, 45, (const float[3]) { 0.02f, 1, 2 });
+    expect_in_place(world, node, root, false, 0, "a node out of its parents");
+    expect_in_place(world, node, small, false, 0, "a node into them");
+    expect_in_place(world, node, big, false, 0, "a node up one");
+
+    // Already there, or between two spaces alike, it is exactly as it was.
+    const sr_3d_world_node_handle_t same = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, big);
+    const sr_3d_placement_t kept = sr_3d_world_node(world, node)->placement;
+    sr_3d_world_node_reparent(world, node, big, .in_place = true);
+    sr_3d_world_node_reparent(world, node, same, .in_place = true);
+    expect(memcmp(&kept, &sr_3d_world_node(world, node)->placement, sizeof(kept)) == 0, "a node reparented to the same space");
+
+    // Every half turn, where a rotation's w is 0, about axes that aren't the world's, and a mirror.
+    for (int32_t i = 0; i < 64 && !failed; ++i)
+    {
+        sr_3d_world_node_t* turning = sr_3d_world_node(world, node);
+        sr_3d_quaternion_rotation(&turning->placement.rotation, SR_INT32_TO_FIXED(i % 4 * 90), (i / 4 % 4) * SR_FIXED_1, (i / 16 - 1) * SR_FIXED_1, SR_FIXED_1 / 2);
+        for (uint32_t k = 0; k < 3; ++k) { turning->placement.scale[k] = (i & 1) != 0 && k == (uint32_t)i % 3 ? -SR_FIXED_1 : SR_FIXED_1; }
+        expect_in_place(world, node, (i & 1) != 0 ? root : small, false, 0, "a node turned or mirrored");
+    }
+
+    // A parent that stretches a node along its own axes: a placement still holds it.
+    place(world, big, (const float[3]) { 10, -3, 0 }, 0, (const float[3]) { 2, 1, 0.5f });
+    place(world, small, (const float[3]) { 1, 1, 0 }, 0, (const float[3]) { 1, 4, 1 });
+    sr_3d_world_node_reparent(world, node, small);
+    place(world, node, (const float[3]) { 1, 2, 3 }, 0, ones);
+    expect_in_place(world, node, root, false, 0, "a stretched node");
+
+    // Turned as well, it is sheared: its position holds, and it keeps its x axis.
+    sr_3d_world_node_reparent(world, node, small);
+    place(world, node, (const float[3]) { 1, 2, 3 }, 30, ones);
+    sr_3d_transform_t before, after;
+    sr_3d_world_node_transform(world, node, &before);
+    sr_3d_world_node_reparent(world, node, root, .in_place = true);
+    sr_3d_world_node_transform(world, node, &after);
+    for (uint32_t k = 0; k < 3; ++k) { expect(abs(after.t[k] - before.t[k]) <= 8 && abs(after.m[k][0] - before.m[k][0]) <= 8, "a sheared node"); }
+
+    // Off a posed bone and back on to it, and on to another.
+    const sr_3d_world_node_handle_t goblin = sr_3d_world_instantiate(world, &goblin_prefab, root);
+    const sr_3d_world_node_handle_t body = sr_3d_world_instance_node(world, goblin, 0);
+    place(world, body, (const float[3]) { 5, 0, 0 }, 20, (const float[3]) { 2, 2, 2 });
+    sr_3d_world_node(world, body)->pose.frame = 1;
+    sr_3d_world_node(world, body)->pose.next_frame = 1;
+    place(world, node, (const float[3]) { 1, 2, 3 }, 30, (const float[3]) { 0.02f, 0.02f, 0.2f });
+    expect_in_place(world, node, body, true, 1, "a node on to a bone");
+    expect(sr_3d_world_node(world, node)->bone == 1, "a node on another bone");
+    expect_in_place(world, node, body, true, 0, "a node from one bone to another");
+    expect_in_place(world, node, root, false, 0, "a node off a bone");
+
+    // Out of a parent shrunk to nothing its position holds, and it stays as small as it can.
+    place(world, big, (const float[3]) { 1, 2, 3 }, 0, (const float[3]) { 0.01f, 0.01f, 0.01f });
+    place(world, small, ones, 0, (const float[3]) { 0.01f, 0.01f, 0.01f });
+    sr_3d_world_node_reparent(world, node, small);
+    expect_in_place(world, node, root, false, 0, "a node out of one with no size");
+
+    // Under one it keeps its placement.
+    place(world, big, ones, 0, (const float[3]) { 0.001f, 0.001f, 0.001f });
+    place(world, small, ones, 0, (const float[3]) { 0.001f, 0.001f, 0.001f });
+    const sr_3d_placement_t last = sr_3d_world_node(world, node)->placement;
+    sr_3d_world_node_reparent(world, node, small, .in_place = true);
+    expect(memcmp(&last, &sr_3d_world_node(world, node)->placement, sizeof(last)) == 0, "a node under one with no size");
     sr_3d_world_destroy(world);
 }
 
@@ -809,7 +903,17 @@ static void check_random_tree(uint32_t seed)
             const uint32_t parent = random_below(tree_count);
             if (parent >= i && parent < i + count) { continue; }
             const bool skinned = sr_3d_world_node(world, tree[parent].handle)->kind == SR_3D_NODE_KIND_MESH;
-            sr_3d_world_node_reparent(world, tree[i].handle, tree[parent].handle, skinned ? random_below(2) : SR_3D_NODE_NO_BONE);
+            const bool in_place = random_below(2) == 0;
+            sr_3d_transform_t before, after;
+            sr_3d_world_node_transform(world, tree[i].handle, &before);
+            if (skinned) { sr_3d_world_node_reparent_to_bone(world, tree[i].handle, tree[parent].handle, random_below(2), .in_place = in_place); }
+            else { sr_3d_world_node_reparent(world, tree[i].handle, tree[parent].handle, .in_place = in_place); }
+            // Deep trees of small scales leave an inverse too few bits to compare.
+            if (in_place && tree[parent].depth < 4)
+            {
+                sr_3d_world_node_transform(world, tree[i].handle, &after);
+                for (uint32_t k = 0; k < 3; ++k) { expect(abs(after.t[k] - before.t[k]) <= 16, "a node reparented in place moved"); }
+            }
             memcpy(moved, &tree[i], count * sizeof(moved[0]));
             for (uint32_t k = 0; k < count; ++k) { moved[k].depth = moved[k].depth - tree[i].depth + tree[parent].depth + 1; }
             tree_take(i, count);
@@ -1509,7 +1613,7 @@ static void check_animation(void)
     const sr_3d_world_node_t* sign_place = sr_3d_world_node(world, sign);
     sr_3d_world_node_remove(world, sign);
     const uint16_t sign_frame = sign_place->frame;
-    sr_3d_world_node_reparent(world, panel, world->root, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_reparent(world, panel, world->root);
     sr_3d_world_node_play(world, hinge, DOOR_SHUT, 0, SR_3D_PLAY_FROM_START);
     expect(sign_place->frame == sign_frame, "a removed node animated");
     expect(sr_3d_world_node(world, panel)->alpha == 10, "a reparented node not animated");
@@ -1636,6 +1740,7 @@ bool check_scene(void)
     check_tree();
     check_tree_failures();
     check_transforms();
+    check_in_place();
     check_draw();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_random_tree(seed); }
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_order(seed); }
