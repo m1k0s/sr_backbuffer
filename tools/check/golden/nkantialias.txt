@@ -55,6 +55,7 @@ frame 3d_assets 54a4debd3a859a87
 frame 3d_assets_pack 54a4debd3a859a87
 frame text_pack b7eaecc71621a92d
 frame scene_graph b344247d9f3e8ab1
+frame scene_graph_pack b344247d9f3e8ab1
 frame scene_graph_by_hand b344247d9f3e8ab1
 frame scene_graph_bands1 b344247d9f3e8ab1
 frame scene_graph_bands3 b344247d9f3e8ab1
@@ -123,6 +124,7 @@ scissors 3d_assets 233573092f0746fb
 scissors 3d_assets_pack 233573092f0746fb
 scissors text_pack 1786335ed61010a9
 scissors scene_graph a56cc5a5b068577f
+scissors scene_graph_pack a56cc5a5b068577f
 scissors scene_graph_by_hand a56cc5a5b068577f
 scissors scene_graph_bands1 a56cc5a5b068577f
 scissors scene_graph_bands3 a56cc5a5b068577f
@@ -178,6 +180,7 @@ banded32 3d_assets d0e3d2f7fd7b783d
 banded32 3d_assets_pack d0e3d2f7fd7b783d
 banded32 text_pack e8f9333ff3016678
 banded32 scene_graph 0b7f8c724ca44149
+banded32 scene_graph_pack 0b7f8c724ca44149
 banded32 scene_graph_by_hand 0b7f8c724ca44149
 banded32 scene_order f56931ccad067e17
 banded32 scene_order_by_hand f56931ccad067e17
@@ -227,6 +230,7 @@ banded7 3d_assets 835f3c9cce9869a9
 banded7 3d_assets_pack 835f3c9cce9869a9
 banded7 text_pack 2a5dc9b2c345b292
 banded7 scene_graph 248c96d593ecb2c2
+banded7 scene_graph_pack 248c96d593ecb2c2
 banded7 scene_graph_by_hand 248c96d593ecb2c2
 banded7 scene_order 26f4b464b80e00c8
 banded7 scene_order_by_hand 26f4b464b80e00c8
@@ -289,6 +293,7 @@ resized 3d_assets fee439fd66f2bb7a
 resized 3d_assets_pack fee439fd66f2bb7a
 resized text_pack 79725b67c645f8e3
 resized scene_graph 6db752965e534b99
+resized scene_graph_pack 6db752965e534b99
 resized scene_graph_by_hand 6db752965e534b99
 resized scene_graph_bands1 6db752965e534b99
 resized scene_graph_bands3 6db752965e534b99
@@ -344,6 +349,7 @@ resized_banded32 3d_assets 8a4f5f66d28c3946
 resized_banded32 3d_assets_pack 8a4f5f66d28c3946
 resized_banded32 text_pack c185f32113004ef7
 resized_banded32 scene_graph 56857883ad5c7e31
+resized_banded32 scene_graph_pack 56857883ad5c7e31
 resized_banded32 scene_graph_by_hand 56857883ad5c7e31
 resized_banded32 scene_order 26d54345e47a7b51
 resized_banded32 scene_order_by_hand 26d54345e47a7b51

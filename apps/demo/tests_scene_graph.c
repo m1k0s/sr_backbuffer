@@ -1,6 +1,8 @@
 #include "tests.h"
 #include "sr_3d.h"
 #include "sr_3d_scene.h"
+#define SR_ASSETS_WRITER 1
+#include "sr_assets.h"
 #include "cube.h"
 #include "meshes/test_character.h"
 #include <string.h>
@@ -19,6 +21,8 @@
  *   another scope before the one that does, and one after it.
  * - Then a second world over the first, with no clear of its own, drawn through the first's
  *   camera: a red box beside the first character.
+ * - With from_pack, the same from an asset pack (sr_assets.h) of them, written and loaded on first
+ *   use, which must draw the same pixels.
  *
  * test_scene_order: a world whose order shows, seen from a camera that goes all the way round it.
  * The car is one node, its body opaque and its windows glass. Each thing's index is out of order:
@@ -210,47 +214,99 @@ static void graph_move(graph_frame_t* frame, const sr_backbuffer_t* backbuffer, 
     for (int32_t i = 0; i < 3; ++i) { frame->red_box.scale[i] = GRAPH_F(0.4f); }
 }
 
-void test_scene_graph(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+// What test_scene_graph's worlds are made of.
+typedef struct
+{
+    const sr_3d_scene_t* scene;
+    const sr_3d_prefab_t* walker;
+    const sr_3d_sprite_t* star;
+    const sr_3d_mesh_t* red_box;
+} graph_assets_t;
+
+static const graph_assets_t graph_structs = { &graph_scene, &graph_walker, &graph_star, &graph_red_box };
+
+// The same from an asset pack of them, which is never unloaded.
+static graph_assets_t graph_pack(sr_allocator_t allocator)
+{
+    const sr_assets_entry_t entries[] =
+    {
+        { SR_ASSETS_TYPE_SCENE, "level", graph_structs.scene },
+        { SR_ASSETS_TYPE_PREFAB, "walker", graph_structs.walker },
+        { SR_ASSETS_TYPE_SPRITE, "star", graph_structs.star },
+        { SR_ASSETS_TYPE_MESH, "red_box", graph_structs.red_box },
+    };
+    void* pack;
+    uint32_t size;
+    const bool written = sr_assets_write(entries, sizeof(entries) / sizeof(*entries), allocator, &pack, &size);
+    assert(written);
+    SR_UNUSED(written);
+    const sr_assets_t* assets = sr_assets_load(pack, size, allocator);
+    assert(assets != NULL);
+    return (graph_assets_t){
+        .scene = (const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, sr_assets_hash("level")),
+        .walker = (const sr_3d_prefab_t*)sr_assets_get(assets, SR_ASSETS_TYPE_PREFAB, sr_assets_hash("walker")),
+        .star = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("star")),
+        .red_box = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, sr_assets_hash("red_box")) };
+}
+
+// Two worlds, the second drawn over the first, with what moves in them.
+typedef struct
+{
+    sr_3d_world_t* world;
+    sr_3d_world_t* overlay;
+    sr_3d_world_node_handle_t stars[GRAPH_STARS];
+    sr_3d_world_node_handle_t walkers[2];
+    sr_3d_world_node_handle_t red_box;
+} graph_worlds_t;
+
+static void graph_worlds_make(graph_worlds_t* worlds, const graph_assets_t* assets, sr_allocator_t allocator)
+{
+    sr_3d_world_t* world = sr_3d_world_create(assets->scene, allocator);
+    sr_3d_world_t* overlay = sr_3d_world_create(NULL, allocator);
+    assert(world != NULL && overlay != NULL);
+    worlds->world = world;
+    worlds->overlay = overlay;
+    for (int32_t i = 0; i < GRAPH_STARS; ++i) { worlds->stars[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, assets->star, world->root); }
+    sr_3d_world_node(world, worlds->stars[0])->alpha = 100;
+    for (int32_t i = 0; i < 2; ++i) { worlds->walkers[i] = sr_3d_world_instantiate(world, assets->walker, world->root); }
+    sr_3d_world_node(world, worlds->walkers[1])->alpha = 160;
+    const sr_3d_world_node_handle_t body = sr_3d_world_instance_node(world, worlds->walkers[1], GRAPH_WALKER_BODY);
+    const sr_3d_world_node_handle_t sword = sr_3d_world_instance_node(world, worlds->walkers[1], GRAPH_WALKER_SWORD);
+    sr_3d_world_node(world, body)->scope = GRAPH_SCOPE_UNLIT;
+    sr_3d_world_node(world, sword)->scope = GRAPH_SCOPE_UNLIT;
+    sr_3d_world_node(world, sword)->alpha = 128;
+    worlds->red_box = sr_3d_world_node_add(overlay, SR_3D_NODE_KIND_MESH, assets->red_box, overlay->root);
+}
+
+void test_scene_graph(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool from_pack)
 {
     assert(backbuffer != NULL);
-    static sr_3d_world_t* world;
-    static sr_3d_world_t* overlay;
-    static sr_3d_world_node_handle_t stars[GRAPH_STARS];
-    static sr_3d_world_node_handle_t walkers[2];
-    static sr_3d_world_node_handle_t red_box;
+    static graph_worlds_t made[2];
     graph_prepare(backbuffer);
-    if (world == NULL)
+    graph_worlds_t* worlds = &made[from_pack ? 1 : 0];
+    if (worlds->world == NULL)
     {
-        world = sr_3d_world_create(&graph_scene, backbuffer->display->allocator);
-        overlay = sr_3d_world_create(NULL, backbuffer->display->allocator);
-        assert(world != NULL && overlay != NULL);
-        for (int32_t i = 0; i < GRAPH_STARS; ++i) { stars[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &graph_star, world->root); }
-        sr_3d_world_node(world, stars[0])->alpha = 100;
-        for (int32_t i = 0; i < 2; ++i) { walkers[i] = sr_3d_world_instantiate(world, &graph_walker, world->root); }
-        sr_3d_world_node(world, walkers[1])->alpha = 160;
-        const sr_3d_world_node_handle_t body = sr_3d_world_instance_node(world, walkers[1], GRAPH_WALKER_BODY);
-        const sr_3d_world_node_handle_t sword = sr_3d_world_instance_node(world, walkers[1], GRAPH_WALKER_SWORD);
-        sr_3d_world_node(world, body)->scope = GRAPH_SCOPE_UNLIT;
-        sr_3d_world_node(world, sword)->scope = GRAPH_SCOPE_UNLIT;
-        sr_3d_world_node(world, sword)->alpha = 128;
-        red_box = sr_3d_world_node_add(overlay, SR_3D_NODE_KIND_MESH, &graph_red_box, overlay->root);
+        const sr_allocator_t allocator = backbuffer->display->allocator;
+        const graph_assets_t assets = from_pack ? graph_pack(allocator) : graph_structs;
+        graph_worlds_make(worlds, &assets, allocator);
     }
 
     graph_frame_t frame;
     graph_move(&frame, backbuffer, sina, cosa, ox, oy);
+    sr_3d_world_t* world = worlds->world;
     sr_3d_world_node(world, sr_3d_world_instance_node(world, world->root, GRAPH_LEVEL_BOOM))->placement = frame.boom;
     sr_3d_world_node(world, sr_3d_world_instance_node(world, world->root, GRAPH_LEVEL_CAMERA))->placement = frame.camera;
     sr_3d_world_node(world, sr_3d_world_instance_node(world, world->root, GRAPH_LEVEL_BOX))->placement = frame.box;
-    for (int32_t i = 0; i < GRAPH_STARS; ++i) { sr_3d_world_node(world, stars[i])->placement = frame.stars[i]; }
+    for (int32_t i = 0; i < GRAPH_STARS; ++i) { sr_3d_world_node(world, worlds->stars[i])->placement = frame.stars[i]; }
     for (int32_t i = 0; i < 2; ++i)
     {
-        sr_3d_world_node(world, walkers[i])->placement = frame.walkers[i];
-        sr_3d_world_node(world, sr_3d_world_instance_node(world, walkers[i], GRAPH_WALKER_BODY))->pose = frame.poses[i];
+        sr_3d_world_node(world, worlds->walkers[i])->placement = frame.walkers[i];
+        sr_3d_world_node(world, sr_3d_world_instance_node(world, worlds->walkers[i], GRAPH_WALKER_BODY))->pose = frame.poses[i];
     }
-    sr_3d_world_node(overlay, red_box)->placement = frame.red_box;
+    sr_3d_world_node(worlds->overlay, worlds->red_box)->placement = frame.red_box;
 
     sr_3d_world_draw(world, backbuffer, graph_z_buffer);
-    sr_3d_world_draw(overlay, backbuffer, graph_z_buffer, .camera = &world->drawn_camera);
+    sr_3d_world_draw(worlds->overlay, backbuffer, graph_z_buffer, .camera = &world->drawn_camera);
 }
 
 // Sets a mesh to draw by hand: its model transform is parent * placement, or placement alone.

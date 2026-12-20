@@ -1919,7 +1919,7 @@ static void add_check_driver(const check_t *check, const check_tools_t *tools,
     const char *const driver[] = {"external/Nuklear-4.13.4/demo/demo.c",
                                   "tools/check/platform_host.c", CHECK_PLATFORM_SOURCE,
                                   "platforms/desktop/platform_files.c", "tools/check/check.c",
-                                  "tools/check/check_scene.c", NULL};
+                                  "tools/check/check_assets.c", "tools/check/check_scene.c", NULL};
     list_add_many(&sources, driver);
 
     list_t objects = {0};

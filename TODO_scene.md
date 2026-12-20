@@ -549,7 +549,7 @@ typedef struct
 
 typedef struct
 {
-    uint32_t environment;           // A prefab's index.
+    uint32_t environment;           // A prefab's index, or SR_ASSETS_NONE for an empty one.
     uint32_t background_texture;    // A texture's index, or SR_ASSETS_NONE.
     int32_t fog_near;
     int32_t fog_far;                // 0 for no fog.
@@ -561,13 +561,16 @@ typedef struct
 } sr_assets_file_scene_t;           // 28 bytes
 ```
 
+A camera's and a light's records are their structs' fields, 20 and 40 bytes (`sr_assets.h`).
+
 - **A prefab's clips have no names in the pack**: "<mesh>/<clip>" is a mesh's, and a prefab often
   shares its mesh's name. The ids header gives their indices (`GAME_PREFAB_GOBLIN_CLIP_RUN`).
 - **Load checks**, as a pack is untrusted: a parent before its child; an object in its section and
   of its kind; a bone's parent a skinned mesh with that bone; a frame in its sheet; no scale of 0;
   a channel's node and property, and their values summing to `values_count`; clips within the
   frames, key frames within the pack; one animation a node at most; a following skin's mesh with as
-  many clips as its animation; a scene's camera a camera node; a camera's planes.
+  many clips as its animation, or more; a scene's camera a camera node; a camera's angle and planes;
+  rotations of length 1; key frames' values as their nodes' fields.
 - **The writer** takes `sr_3d_prefab_t` and `sr_3d_scene_t` entries, and writes what they point to
   once, as for meshes.
 

@@ -178,8 +178,9 @@ void test_3d_blending_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // A world of sr_3d_scene.h's (tests_scene_graph.c): a turning box and stars on a floor in fog, and
 // two characters with swords on their arms' bones, one faded, seen from a boom that swings with
 // the angle. test_scene_graph_by_hand draws the same pixels with sr_3d's own calls: directly, or
-// with a band_count, through a triangle list of that many on run's threads, once a frame.
-void test_scene_graph(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// with a band_count, through a triangle list of that many on run's threads, once a frame. With
+// from_pack, the prefabs and the scene are from an asset pack, and the pixels are the same.
+void test_scene_graph(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool from_pack);
 void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 // Another world: a car whose windows show a tree and bushes from both sides, a fading crate and two
 // other layers, from a camera that goes round as sina goes from -1 to 1.

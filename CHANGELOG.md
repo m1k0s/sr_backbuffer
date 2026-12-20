@@ -49,6 +49,12 @@ to the pixels drawn is listed under Changed.
 - A scene graph's background image, stretched to the backbuffer, and `SR_3D_SCENE_CLEAR_Z_BUFFER`,
   which draws a world over what is drawn already, such as a weapon or a 3D HUD over another world.
   The demo's `test_scene_over` shows both.
+- Prefabs and scenes in asset packs, `SR_ASSETS_TYPE_PREFAB` and `SR_ASSETS_TYPE_SCENE`: a scene
+  graph's nodes, cameras, lights, animations, fog and background, with the meshes and sprites they
+  hold. `sr_assets_load` refuses a pack with one that breaks what `sr_3d_scene.h` asks, such as a
+  parent after its child, a scale of 0 or a bone its parent doesn't have. Packs from before load,
+  and older builds load new ones without them. `sr_assets.h` now includes `sr_3d_scene.h`, whose
+  implementation only a program that uses worlds needs.
 - Layers on materials and sprites, `sr_3d_material_t::layer` and `sr_3d_sprite_t::layer`: -63 to
   63, lower ones drawn first, 0 by default, for code that orders what it draws, as M3G's
   Appearance has. sr_3d's own draw calls don't read them. Asset packs keep them: a pack from
