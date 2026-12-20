@@ -13,7 +13,8 @@
   mirrored as an image of its own, cut out outside; its size from its node's scale; its
   compositing; an alpha factor in its texels' alpha; and none for what M3G doesn't draw.
 - What a scene's nodes become: placements that multiply back to the node's transform, a shear split
-  in two; ids hashed from the authoring tool's names; flags, scope and fade; cameras, lights, the
+  in two; ids hashed from the authoring tool's names; flags, scope and fade; sprites placed and
+  shared, their alpha factor the fade rather than their texels'; cameras, lights, the
   background's crop, repeat and colour, and fog; layers on materials.
 
 Prints each failure, and exits 1 if there was one. Python's standard library only.
@@ -301,7 +302,8 @@ def scene_converter():
     c.objects = [None]
     c.names = {5: b"Door"}
     c.node_defines = {}
-    c.nodes, c.node_names, c.node_of, c.seen, c.sprite_nodes = ["{ .kind = SR_3D_NODE_KIND_GROUP },"], {}, {}, set(), []
+    c.nodes, c.node_names, c.node_of, c.seen = ["{ .kind = SR_3D_NODE_KIND_GROUP },"], {}, {}, set()
+    c.sprites, c.sprite_names, c.sprite_text, c.sprite_ids = {}, [], [], {}
     c.cameras, c.lights, c.fogs, c.animated_nodes, c.sheared = [], [], {}, 0, 0
     c.fold, c.folded, c.bones = False, 0, set()
     return c
@@ -341,6 +343,29 @@ def check_nodes():
     check("SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE" in text[5] and ".scope" not in text[5], f"scope 0: hidden and unpickable: {text[5]}")
     check(c.sheared == 1 and ".parent = 6" in text[7] and ".parent = 7" in text[8] and ".id" in text[8],
           f"a shear: two nodes, the child under the inner: {text[6:9]}")
+
+
+def check_sprite_nodes():
+    c = scene_converter()
+    objs = sprite_objects(m3g.BLEND_ALPHA, alpha_factor=128, scale=(2.0, 3.0, 1.0))
+    objs[1].update(picking=1, scope=0xffffffff, translation=(0.0, 1.0, 0.0), refs=[])
+    objs[1]["transform"][7] = 1.0
+    twin = dict(objs[1], transform=list(objs[1]["transform"]))
+    hidden = dict(objs[1], appearance=0, user_id=5)
+    c.objects = objs + [twin, hidden]
+    m3g.LOCAL_TRANSFORMS.clear()
+    for i in (1, 5, 6):
+        c.add_node(i, c.objects, 0, [])
+    text = c.nodes
+    check("SR_3D_NODE_KIND_SPRITE" in text[1] and ".object = 0" in text[1] and ".position = { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(1.0)" in text[1],
+          f"a sprite's node, placed: {text[1]}")
+    check(".fade = 127" in text[1], f"its alpha factor its fade: {text[1]}")
+    check(len(c.sprite_names) == 1 and "SR_FLOAT_TO_FIXED(2.0), SR_FLOAT_TO_FIXED(3.0)" in c.sprite_text[0],
+          f"a scaled sprite's size from its node: {c.sprite_text}")
+    alphas = [v >> 24 for v in texels(c.texture_text[-1], "#if defined(SR_PIXEL_XRGB8888)")]
+    check(alphas[:3] == [255, 0, 128], f"in a scene, the alpha factor stays out of the texels: {alphas}")
+    check("SR_3D_NODE_KIND_SPRITE" in text[2] and ".object = 0" in text[2], f"the same sprite again: the same one: {text[2]}")
+    check("SR_3D_NODE_KIND" not in text[3] and ".id" in text[3], f"a sprite M3G doesn't draw: a group, findable: {text[3]}")
 
 
 def transformed(translation=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0), angle=0.0, axis=(0.0, 0.0, 1.0), **fields):
@@ -424,6 +449,7 @@ if __name__ == "__main__":
     check_placements()
     check_names()
     check_nodes()
+    check_sprite_nodes()
     check_name_clashes()
     check_folding()
     check_background()

@@ -11,7 +11,7 @@ from every root object, becomes an sr_3d_prefab_t: with a World, the environment
 sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_prefab, which
 <NAME>_PREFABS(X) lists. Both are defined where <NAME>_IMPLEMENTATION is.
 
-- Nodes: Group, World, the meshes, Camera and Light, one sr_3d_node_t each, their translation,
+- Nodes: Group, World, the meshes, Sprite3D, Camera and Light, one sr_3d_node_t each, their translation,
   orientation and scale its placement. A node whose general matrix leaves a shear, which no
   placement holds, is two: its transform's singular value decomposition, the outer node turned
   and scaled, the inner turned, holding its object and children. Rendering and picking turned off
@@ -29,6 +29,7 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
 - Meshes, in their node's space: a mesh the same as one before is that one. <NAME>_MESHES(X)
   lists them, X(<mesh>) each, and declares const sr_3d_mesh_t <mesh>_mesh. A SkinnedMesh is its
   pose as stored, its skeleton nodes below it.
+- Sprites, as below, placed at their node's position; the prefab's sprites are <NAME>_SPRITES(X)'s.
 - Cameras: perspective and parallel, the World's active one the scene's camera. The aspect is the
   viewport's.
 - Lights: every one, its colour times its intensity. Ambient ones still light materials too (below).
@@ -48,15 +49,17 @@ A mesh is named <name>_id<userID> when its userID is non-zero and no other mesh'
 <name>_n<its object index>. Meshes share the file's textures and materials, so a pack holds each once.
 
 Sprites: each Sprite3D the root objects reach, with an appearance and a crop that isn't empty,
-becomes an sr_3d_sprite_t, those alike shared, the header listing them in <NAME>_SPRITES(X) by
-layer, those that blend last in each, and declaring const sr_3d_sprite_t <sprite>_sprite,
-named as a mesh is after the first node it draws for. Its image is a texture as a mesh's is, by
-its CompositingMode's blending and alpha threshold, the node's alpha factor as stored multiplying
-its alpha where it blends; its crop is a sheet of that texture, or where the crop reaches past
-the image or is mirrored, an image of the crop, cut out outside the image as M3G does. A scaled
-sprite's size is its node's x and y axes' lengths in the root's space, an unscaled one's { 0, 0 }; it is anchored at
-its centre, and its depth test and write and BLEND_ALPHA_ADD are its compositing. Nothing places
-sprites: their nodes' positions and animation are dropped.
+becomes an sr_3d_sprite_t, those alike shared, the header listing them in <NAME>_SPRITES(X) and
+declaring const sr_3d_sprite_t <sprite>_sprite, named as a mesh is after the first node it draws
+for. Its image is a texture as a mesh's is, by its CompositingMode's blending and alpha
+threshold; its crop is a sheet of that texture, or where the crop reaches past the image or is
+mirrored, an image of the crop, cut out outside the image as M3G does. A scaled sprite's size is
+its node's x and y axes' lengths in the root's space, an unscaled one's { 0, 0 }; it is anchored at
+its centre, and its depth test and write and BLEND_ALPHA_ADD are its compositing. Flattened,
+nothing places sprites: <NAME>_SPRITES(X) lists them by layer, those that blend last in each, the
+node's alpha factor as stored multiplies their alpha where they blend, and their nodes' positions
+and animation are dropped. Crop animation is dropped: the corpus's slides the crop by fractions
+of a texel, which no sheet's frames hold.
 
 Kept: positions, normals, the first texture unit's coordinates (with its texture transform),
 vertex and default colours, triangle strips, materials, culling, shading, perspective correction,
@@ -94,9 +97,9 @@ alpha under the threshold, or 128, becomes the chroma key), vertex colours' alph
 varies, the decal, blend and add texture functions (modulate), further texture units,
 non-uniform scales in animation (uniform), animation of anything but nodes' transforms and
 visibility (nodes' alpha factors, which keep their values as stored, morph weights, materials,
-cameras, lights, textures, sprites' crops), sprites' places and sprites that write no colour;
-node alignment, and in a scene fogs but one. Flattened, fog, cameras, lights other than ambient
-and backgrounds are dropped too, and a node scaled to nothing however it is animated is skipped.
+cameras, lights, textures, sprites' crops), sprites that write no colour, node alignment, and in
+a scene fogs but one. Flattened, sprites' places, fog, cameras, lights other than ambient and
+backgrounds are dropped too, and a node scaled to nothing however it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
 across each mesh); in a scene, the world is scaled whole: translations, cameras' planes and
@@ -2218,7 +2221,8 @@ class Converter:
         None for one that M3G doesn't draw or that is dropped. It is anchored at its centre, as
         M3G's; a scaled one's size is its node's x and y axes' lengths in the root's space, an
         unscaled one's { 0, 0 }, its crop's size in pixels. Its image is a texture as a mesh's is,
-        by its CompositingMode's blending and alpha threshold."""
+        by its CompositingMode's blending and alpha threshold, flattened the alpha factor as stored
+        in its alpha."""
         appearance = get(objects, sprite["appearance"])
         x, y, w, h = sprite["crop"]
         if appearance is None or w == 0 or h == 0:
@@ -2234,12 +2238,14 @@ class Converter:
         if get(objects, appearance["fog"]) is not None and not self.scene:
             self.warn("fog dropped")
 
-        # The alpha factor its node and its ancestors multiply, as stored, which only blending sees.
+        # Flattened, the alpha factor its node and its ancestors multiply, as stored, which only
+        # blending sees. In a scene the nodes' fades are it.
         alpha_factor = 1.0
-        for o, _ in chain:
-            alpha_factor *= o.get("alpha_factor", 255) / 255.0
-        if any(t["property"] == PROPERTY_ALPHA for t in chain_tracks(chain)):
-            self.warn("animation of nodes' alpha factors dropped: their values as stored")
+        if not self.scene:
+            for o, _ in chain:
+                alpha_factor *= o.get("alpha_factor", 255) / 255.0
+            if any(t["property"] == PROPERTY_ALPHA for t in chain_tracks(chain)):
+                self.warn("animation of nodes' alpha factors dropped: their values as stored")
         if not blends:
             alpha_factor = 1.0
 
@@ -2412,8 +2418,8 @@ class Converter:
         return True
 
     def add_node(self, index, objects, parent, chain, folded=None):
-        """A node and its subtree, parents first, into self.nodes: each the C of its fields. Its
-        Sprite3Ds go into self.sprite_nodes, unplaced. A node whose transform shears becomes two,
+        """A node and its subtree, parents first, into self.nodes: each the C of its fields. A node
+        whose transform shears becomes two,
         the outer one holding its id and translation, the inner its object and its children.
         folded is the transform of the groups folded away above it, which its own is placed after."""
         o = get(objects, index)
@@ -2426,9 +2432,6 @@ class Converter:
         if kind not in NODE_KINDS:
             return
         chain = chain + [(o, objects)]
-        if kind == SPRITE3D:
-            self.sprite_nodes.append((o, objects, chain))
-            return
         if o["tracks"]:
             self.animated_nodes += 1
         if o.get("aligned"):
@@ -2476,6 +2479,9 @@ class Converter:
         if kind in (MESH, SKINNED_MESH, MORPHING_MESH):
             held = self.scene_mesh(o, objects)
             held_kind = "SR_3D_NODE_KIND_MESH" if held is not None else held_kind
+        elif kind == SPRITE3D:
+            held = self.scene_sprite(o, objects, chain)
+            held_kind = "SR_3D_NODE_KIND_SPRITE" if held is not None else held_kind
         elif kind == CAMERA:
             held = self.scene_camera(o, scope)
             held_kind = "SR_3D_NODE_KIND_CAMERA" if held is not None else held_kind
@@ -2559,6 +2565,30 @@ class Converter:
         self.mesh_of_text[text] = len(self.scene_meshes)
         self.scene_meshes.append(name)
         return self.mesh_of_text[text]
+
+    def scene_sprite(self, sprite, objects, chain):
+        """A sprite node's sprite as its index in self.sprite_names, or None if there is nothing to
+        draw. Sprites the same as one before are that one. Its fog counts towards the scene's."""
+        appearance = get(objects, sprite["appearance"])
+        fog = get(objects, appearance["fog"]) if appearance is not None else None
+        result = self.convert_sprite(sprite, objects, chain)
+        if result is None:
+            return None
+        if fog is not None:
+            self.fogs[id(fog)] = fog, self.fogs.get(id(fog), (fog, 0))[1] + 1
+        fields = result[2]
+        if fields not in self.sprites:
+            index = next((i for i, o in enumerate(objects) if o is sprite), 0)
+            uid = sprite["user_id"]
+            node_name = f"id{uid}" if uid and self.sprite_ids.get(uid) == 1 else f"n{index}"
+            if objects is not self.objects:
+                node_name = f"x{len(self.sprite_names)}_{node_name}"
+            name = f"{self.name}_{node_name}"
+            self.sprites[fields] = name
+            self.sprite_names.append(name)
+            self.sprite_text.append("\n".join([f"const sr_3d_sprite_t {name}_sprite PROGMEM = {{"] +
+                                              [f"    {field}" for field in fields] + ["};"]))
+        return self.sprite_names.index(self.sprites[fields])
 
     def scene_camera(self, camera, scope):
         """A camera's index in self.cameras, or None for one with a generic projection."""
@@ -2673,8 +2703,8 @@ class Converter:
                 f".near_distance = {fixed_text(fixed(near))}, .far_distance = {fixed_text(fixed(far))} }}")
 
     def convert_scene(self, scale=1.0, fold=False):
-        """The file's node tree as a prefab, each Mesh in its node's space, and with a World a
-        scene of it. Sprites are converted as convert() converts them, unplaced."""
+        """The file's node tree as a prefab, each Mesh in its node's space and each Sprite3D placed
+        by its node, and with a World a scene of it."""
         self.scene = True
         self.scale = scale
         self.fold = fold
@@ -2687,7 +2717,6 @@ class Converter:
         self.node_defines = {}
         self.node_of = {}
         self.seen = set()
-        self.sprite_nodes = []
         self.scene_meshes = []
         self.mesh_of_text = {}
         self.cameras, self.lights = [], []
@@ -2699,10 +2728,12 @@ class Converter:
         for o in self.objects[1:]:
             if o is not None and o["kind"] == SKINNED_MESH:
                 self.bones.update(id(get(self.objects, b[0])) for b in o["bones"])
-        self.mesh_ids = {}
+        self.mesh_ids, self.sprite_ids = {}, {}
         for o in self.objects[1:]:
             if o is not None and o["kind"] in (MESH, SKINNED_MESH, MORPHING_MESH) and o["user_id"]:
                 self.mesh_ids[o["user_id"]] = self.mesh_ids.get(o["user_id"], 0) + 1
+            elif o is not None and o["kind"] == SPRITE3D and o["user_id"]:
+                self.sprite_ids[o["user_id"]] = self.sprite_ids.get(o["user_id"], 0) + 1
         roots = root_indices(self.objects)
         world = next((self.objects[i] for i in roots if self.objects[i]["kind"] == WORLD), None)
         for root in roots:
@@ -2717,11 +2748,8 @@ class Converter:
                     self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
                 elif o["kind"] not in NODE_KINDS:
                     self.warn("animation of cameras, lights and textures dropped")
-        self.convert_sprites(self.sprite_nodes)
-        if self.sprite_names:
-            self.warn("sprites unplaced: their nodes' positions and animation dropped")
-        if len(self.nodes) == 1 and not self.sprite_names:
-            raise M3GError("no nodes or sprites")
+        if len(self.nodes) == 1:
+            raise M3GError("no nodes")
         self.world = world
         if world is not None:
             camera = get(self.objects, world["camera"])
@@ -2755,6 +2783,10 @@ class Converter:
             tables.append(f"static const sr_3d_mesh_t* const {name}_meshes[{len(self.scene_meshes)}] =\n{{\n" +
                           "\n".join(f"    &{n}_mesh," for n in self.scene_meshes) + "\n};")
             prefab += [f".meshes = {name}_meshes", f".meshes_count = {len(self.scene_meshes)}"]
+        if self.sprite_names:
+            tables.append(f"static const sr_3d_sprite_t* const {name}_sprites[{len(self.sprite_names)}] =\n{{\n" +
+                          "\n".join(f"    &{n}_sprite," for n in self.sprite_names) + "\n};")
+            prefab += [f".sprites = {name}_sprites", f".sprites_count = {len(self.sprite_names)}"]
         if self.cameras:
             tables.append(f"static const sr_3d_node_camera_t {name}_cameras[{len(self.cameras)}] =\n{{\n" + "\n".join("    " + c for c in self.cameras) + "\n};")
             prefab += [f".cameras = {name}_cameras", f".cameras_count = {len(self.cameras)}"]
@@ -2789,8 +2821,8 @@ extern "C" {{
 #endif
 
 // {os.path.basename(self.path)}, as tools/assets/m3g_to_header.py converts it: {what} its node tree,
-// each mesh in its node's space. Each X(<mesh>) is <mesh>_mesh, and each X(<sprite>) <sprite>_sprite,
-// in the order M3G draws them; nothing places the sprites yet.
+// each mesh in its node's space and each sprite placed by its node. Each X(<mesh>) is <mesh>_mesh,
+// and each X(<sprite>) <sprite>_sprite.
 #define {upper}_MESHES(X) {meshes}
 #define {upper}_SPRITES(X) {sprites}
 {listing}

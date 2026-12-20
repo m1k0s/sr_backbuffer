@@ -609,8 +609,9 @@ typedef struct
 **`m3g_to_header.py`** writes a prefab a file, and a scene too when it holds a World:
 
 - A Mesh in its node's space, not flattened: one that several nodes use is written once. A rigid
-  mesh's node animation becomes channels, not a one-bone skin.
-- Sprites placed by their nodes, crop animation as frames where crops step on a grid (issue 328).
+  mesh's node animation becomes channels, not a one-bone skin, and a sprite's node's alike.
+- Sprites placed by their nodes. Crop animation is dropped: the corpus's slides the crop by
+  fractions of a texel, which no sheet's frames hold, and none steps on a grid.
 - Cameras, the active one the scene's; the background; fog; every light.
 - Layers on materials and sprites, alpha factors on nodes. A mesh is never split.
 - `--flatten` keeps today's output, for a caller without scenes.
@@ -721,8 +722,8 @@ so whoever lands second brings master in. 6 to 11 are the shortest way to a game
 17. **M3G, still.** The hierarchy, cameras, background, fog, lights, layers, alpha factors,
     `--flatten`. *Done when* `check_m3g.py` passes and a sample of the corpus looks right in
     `--view`.
-18. **M3G, moving.** *Done when* rigid meshes have no skin, and the 61 files that lost precision and
-    the 18 with a non-uniform scale are checked.
+18. **M3G, moving.** *Done when* rigid meshes have no skin, sprites' nodes move, and the 61 files
+    that lost precision and the 18 with a non-uniform scale are checked.
 19. **M3G, sprites.** *Done when* the 47 files place theirs, and issue 328 closes.
 20. **Unity, still**, and 21. **moving.** `check.sh` type-checks them, but only the user can run
     them, in the Unity project: hand over what to export and what to look for. *Done when*
