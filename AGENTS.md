@@ -190,9 +190,10 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 
 Implementation details and bug fixes need no consultation. A change to the API or to how callers
 use it (new entry points, calling patterns, what a caller does each frame) starts with a design
-in the conversation, with example usage before and after, built once the user has agreed it.
-Start from what the caller writes, and propose the end state with a recommendation rather than
-the smallest step towards it.
+in the conversation, with example usage before and after, built once the user has agreed it. A
+`TODO_<topic>.md` agreed earlier isn't that: show the declarations and what it leaves open
+(`/start`, step 5). Start from what the caller writes, and propose the end state with a
+recommendation rather than the smallest step towards it.
 
 - Keep the public surface minimal: anything callers don't need is `static`. Say what became
   public when presenting a change.
