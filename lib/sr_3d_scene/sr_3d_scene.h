@@ -1402,18 +1402,32 @@ sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_wo
 // neither visible nor pickable.
 static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 {
-    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    // The walk of sr_3d_world_node_next(), keeping the parent at hand. Links name live nodes, so
+    // their indices will do.
+    sr_3d_world_node_t* node = sr_3d_world_live_node(world, world->root);
+    sr_3d_world_node_t* parent = NULL;
+    while (true)
     {
-        sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
         node->placed = node->visible || node->pickable;
         if (node->placed)
         {
-            const sr_3d_world_node_t* parent = n != world->root ? sr_3d_world_live_node(world, node->parent) : NULL;
             sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
             const uint32_t alpha = node->visible ? node->alpha : 0;
             node->drawn_alpha = (uint8_t)(parent != NULL ? (alpha * parent->drawn_alpha + 127) / 255 : alpha);
+            if (node->first_child != SR_3D_WORLD_NODE_NONE)
+            {
+                parent = node;
+                node = sr_3d_world_at(world, node->first_child & 0xffff);
+                continue;
+            }
         }
-        n = sr_3d_world_node_next(world, world->root, n, !node->placed);
+        while (parent != NULL && node->next_sibling == SR_3D_WORLD_NODE_NONE)
+        {
+            node = parent;
+            parent = node->parent != SR_3D_WORLD_NODE_NONE ? sr_3d_world_at(world, node->parent & 0xffff) : NULL;
+        }
+        if (parent == NULL) { return; }
+        node = sr_3d_world_at(world, node->next_sibling & 0xffff);
     }
 }
 
