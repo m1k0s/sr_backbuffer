@@ -40,10 +40,10 @@ to the pixels drawn is listed under Changed.
 - `sr_3d_world_node_reparent(world, sword, world->root, .in_place = true)` keeps a node where it is
   in the world as it changes parent, such as a sword dropped from a hand. Without it, the node
   keeps its placement. `sr_3d_world_node_reparent_to_bone()` takes it too.
-- `apps/scene_raid`: a game loop over a scene graph in one file, its prefabs constant: a yard whose
-  placeholders the game finds, gates and raiders instantiated under them, a sword on a raider's hand
-  that it drops where it is, gates' and raiders' animation events, and taps picked by scope against
-  hidden boxes.
+- `apps/scene_raid`: a game loop over a scene graph, its prefabs and scene in an asset pack: a yard
+  whose placeholders the game finds, gates and raiders instantiated under them, a sword on a
+  raider's hand that it drops where it is, gates' and raiders' animation events, and taps picked by
+  scope against hidden boxes.
 - The scene graph's world transforms: `sr_3d_world_node_transform()` gives where a node is in the
   world, from its ancestors' placements, or the pose of the skin whose bone it hangs from.
 - Drawing a scene graph's world: `sr_3d_world_draw()` draws its meshes and sprites through its
@@ -71,6 +71,13 @@ to the pixels drawn is listed under Changed.
   header or a pack. Such an animation had no animator.
 - The perf suite times a scene graph's worlds of 103 and 353 nodes against the same draws by hand,
   placing their nodes alone, and advancing animators that play, have finished or are paused.
+- `tools/assets/make_pack.py` packs prefabs and scenes from headers that list them
+  (`<NAME>_PREFABS(X)`, `<NAME>_SCENES(X)`), and writes their ids, the ids of the nodes' names
+  (`<NAME>_NODE_NAMES`) and each prefab's clips' indices for `sr_3d_world_node_play()`, from
+  `<PREFAB>_PREFAB_CLIP_NAMES` or the names of the clips of the mesh that follows its animation. It
+  refuses a node id without a name, a name no node has and a name for two values, and writes
+  nothing then. `--compare` checks prefabs and scenes, and `--view` draws each scene through its
+  camera and each prefab framed. `tools/assets/check_make_pack.py` checks it.
 - Prefabs and scenes in asset packs, `SR_ASSETS_TYPE_PREFAB` and `SR_ASSETS_TYPE_SCENE`: a scene
   graph's nodes, cameras, lights, animations, fog and background, with the meshes and sprites they
   hold. Nodes, cameras, lights and fog are read in place: an `sr_3d_node_t` holds an index in its

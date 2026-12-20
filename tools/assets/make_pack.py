@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Makes an asset pack (lib/sr_assets) of generated mesh and font headers, with the header of its ids.
+"""Makes an asset pack (lib/sr_assets) of generated headers of meshes, fonts, prefabs and scenes, with
+the header of its ids.
 
     tools/assets/make_pack.py PREFIX PACK IDS HEADER...
     tools/assets/make_pack.py FOREST apps/forest/resources/forest.srpack \\
@@ -7,6 +8,8 @@
     tools/assets/make_pack.py RUIN_DASH apps/ruin_dash/resources/ruin_dash_fonts.srpack \\
         apps/ruin_dash/ruin_dash_fonts.h apps/content/fonts/minogram_6x10.h \\
         apps/content/fonts/noto_sans_mono_regular_13pt_7b.h apps/content/fonts/font8x8_basic.h
+    tools/assets/make_pack.py RAID apps/scene_raid/resources/raid.srpack apps/scene_raid/raid_assets.h \\
+        apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
 
 Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh defined where
 <NAME>_IMPLEMENTATION is; or several meshes, as tools/assets/m3g_to_header.py writes them, which
@@ -19,6 +22,23 @@ enums still index them; the clips of a header of several meshes, which have no n
 <mesh>/0 and on. IDS gets a #define for each: <PREFIX>_MESH_<NAME>, <PREFIX>_CLIP_<NAME>_<CLIP>,
 <PREFIX>_SPRITE_<NAME> and <PREFIX>_FONT_<NAME>, inside a guard named after IDS's file.
 
+A HEADER can hold prefabs and scenes (sr_3d_scene.h) too, or alone, which it lists:
+
+    #define RAID_PREFABS(X) X(gate) X(raider)       each a const sr_3d_prefab_t <prefab>_prefab
+    #define RAID_SCENES(X) X(yard)                  each a const sr_3d_scene_t <scene>_scene
+    #define RAID_NODE_NAMES "gate", "hand"          the names whose sr_assets_hash() its nodes' ids are
+    #define GATE_PREFAB_CLIP_NAMES "shut", "open"   the gate's animations' clips, one animation after
+                                                    another
+
+IDS then has <PREFIX>_PREFAB_<NAME> and <PREFIX>_SCENE_<NAME>, for sr_assets_get();
+<PREFIX>_NODE_<NAME>, a node's id; and <PREFIX>_PREFAB_<NAME>_CLIP_<CLIP>, which unlike the others
+is an index, for sr_3d_world_node_play(), from 0 in each animation. An animation without clips, which
+plays those of the mesh that follows it, gets that mesh's names. A scene's environment is listed as a
+prefab only if the game looks it up or plays its clips. What a prefab holds is packed, but has an id
+only if a header given lists it: pass the header of a mesh that a prefab's header only includes. The
+names and the ids of the nodes must match, and no name may stand for two values: it fails, saying
+which, and writes nothing.
+
 It writes a C program that includes the headers and sr_assets.h with its writer, builds it with
 the host's compiler (cc, or CC) in the boards' pixel format, SR_PIXEL_RGB565_SWAPPED, so that the
 textures' pixels go in unchanged, and runs it. Run it again when a header changes; commit both outputs.
@@ -28,14 +48,18 @@ textures' pixels go in unchanged, and runs it. Run it again when a header change
 checks a pack, such as one MeshExporter.cs's Export Asset Pack wrote, against the headers of
 the same meshes and fonts: each, found by its name, must hold what its header does, a mesh's
 submeshes' materials, their textures' pixels and its clips included, a sprite's sheet and its
-image, and a font's glyphs and image. It prints what differs.
+image, a font's glyphs and image, a prefab's nodes, animations and what it holds, and a scene's
+environment. It prints what differs.
 
     tools/assets/make_pack.py --view PACK PNG [IDS]
 
 draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a cell, its bounding
 box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
 and its right; each sprite's first frame scaled to a cell; each named texture scaled to a cell;
-each font's characters from space to '~'.
+each font's characters from space to '~'. Above them, each scene across the sheet, through its own
+camera; and each prefab in a cell, as a mesh is, its own light lighting it if it has one. Both are as
+they are instantiated, at the start of their first clips. A scene without a camera is seen as a
+prefab is.
 Each is labelled with its name and id: names come from IDS, the ids header make_pack.py or
 MeshExporter.cs wrote, found beside the pack or in the folder above if not given.
 
@@ -45,6 +69,7 @@ fail to compile fails here too.
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -64,6 +89,20 @@ def is_font(header):
     """Whether a header is a font: make_fonts.py's declare const sr_font_t* <name>(void)."""
     with open(header) as f:
         return re.search(r"const\s+sr_font_t\s*\*\s*" + header_name(header) + r"\s*\(\s*void\s*\)", f.read()) is not None
+
+
+def listed(header, kind):
+    """The names that a header's <NAME>_<kind>(X) lists, for <kind> PREFABS or SCENES."""
+    with open(header) as f:
+        text = f.read().replace("\\\n", " ")
+    macro = re.search(r"^[ \t]*#[ \t]*define[ \t]+" + header_name(header).upper() + "_" + kind + r"\(X\)(.*)$", text, re.M)
+    return re.findall(r"\bX\(\s*(\w+)\s*\)", macro.group(1)) if macro else []
+
+
+def is_one_mesh(header):
+    """The preprocessor's condition that a header lists nothing, so is a mesh named after it."""
+    upper = header_name(header).upper()
+    return " && ".join(f"!defined({upper}_{kind})" for kind in ("MESHES", "SPRITES", "PREFABS", "SCENES"))
 
 
 def prelude(headers):
@@ -91,93 +130,248 @@ def prelude(headers):
     return lines
 
 
+MAKE = r"""
+#define MAXIMUM 16384
+static sr_assets_entry_t entries[MAXIMUM];
+static uint32_t count;
+static FILE* ids;
+static bool failed;
+
+// What IDS defines, to find a name that would stand for two values.
+static struct { char* name; uint32_t value; } defined[MAXIMUM];
+static uint32_t defined_count;
+
+static void add(sr_assets_type_t type, const char* name, const void* asset)
+{
+    if (count == MAXIMUM) { fprintf(stderr, "make_pack: too many assets\n"); exit(1); }
+    entries[count++] = (sr_assets_entry_t){ type, name, asset };
+}
+// a, between and b, in memory that is never freed.
+static char* join(const char* a, const char* between, const char* b)
+{
+    const size_t length = strlen(a) + strlen(between) + strlen(b) + 1;
+    char* joined = (char*)malloc(length);
+    if (joined == NULL) { exit(1); }
+    snprintf(joined, length, "%s%s%s", a, between, b);
+    return joined;
+}
+// A #define of PREFIX_kind_name, in upper case, for a value, once however many times it is asked for.
+static void define_value(const char* kind, const char* name, const char* format, uint32_t value)
+{
+    char* macro = join(join(PREFIX "_", kind, "_"), "", name);
+    for (char* c = macro + strlen(PREFIX); *c != 0; ++c)
+    {
+        if (*c >= 'a' && *c <= 'z') { *c = (char)(*c - 'a' + 'A'); }
+        else if (!((*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9'))) { *c = '_'; }
+    }
+    for (uint32_t i = 0; i < defined_count; ++i)
+    {
+        if (strcmp(defined[i].name, macro) != 0) { continue; }
+        if (defined[i].value != value) { fprintf(stderr, "make_pack: %s would stand for two things\n", macro); failed = true; }
+        free(macro);
+        return;
+    }
+    if (defined_count == MAXIMUM) { fprintf(stderr, "make_pack: too many ids\n"); exit(1); }
+    defined[defined_count].name = macro;
+    defined[defined_count++].value = value;
+    char text[16];
+    snprintf(text, sizeof(text), format, (unsigned)value);
+    fprintf(ids, "#define %s %s\n", macro, text);
+}
+static void define(const char* kind, const char* name) { define_value(kind, name, "0x%08xu", sr_assets_hash(name)); }
+
+// The meshes whose clips have names, for the prefabs whose animations play them.
+static struct { const sr_3d_mesh_t* mesh; const char* const* names; uint32_t count; } named_clips[MAXIMUM];
+static uint32_t named_clips_count;
+
+static void add_mesh(const char* name, const sr_3d_mesh_t* mesh, const char* const* clip_names, uint32_t clips_count)
+{
+    add(SR_ASSETS_TYPE_MESH, name, mesh);
+    define("MESH", name);
+    if (clip_names != NULL)
+    {
+        named_clips[named_clips_count].mesh = mesh;
+        named_clips[named_clips_count].names = clip_names;
+        named_clips[named_clips_count++].count = clips_count;
+    }
+    // Clips without names are named by their index.
+    for (uint32_t i = 0; i < (clip_names != NULL ? clips_count : mesh->clips_count) && i < mesh->clips_count; ++i)
+    {
+        char index[12];
+        snprintf(index, sizeof(index), "%u", (unsigned)i);
+        const char* clip = join(name, "/", clip_names != NULL ? clip_names[i] : index);
+        add(SR_ASSETS_TYPE_CLIP, clip, &mesh->clips[i]);
+        define("CLIP", clip);
+    }
+}
+// The prefabs whose nodes' ids are checked: those listed and the scenes' environments.
+static const sr_3d_prefab_t* prefabs[MAXIMUM];
+static uint32_t prefabs_count;
+static void add_prefab(const char* name, const sr_3d_prefab_t* prefab, const char* const* clip_names, uint32_t clips_count)
+{
+    add(SR_ASSETS_TYPE_PREFAB, name, prefab);
+    define("PREFAB", name);
+    prefabs[prefabs_count++] = prefab;
+    const char* kind = join(name, "_", "CLIP");
+    uint32_t clips = 0;
+    for (uint32_t i = 0; i < prefab->animations_count; ++i)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
+        if (animation->channels_count != 0 || animation->clips_count != 0)
+        {
+            for (uint32_t j = 0; j < animation->clips_count; ++j, ++clips)
+            {
+                if (clips < clips_count) { define_value("PREFAB", join(kind, "_", clip_names[clips]), "%u", j); }
+            }
+            continue;
+        }
+        // The clips of the first mesh that follows it.
+        const sr_3d_mesh_t* mesh = NULL;
+        for (uint32_t j = 0; j < prefab->nodes_count && mesh == NULL; ++j)
+        {
+            const sr_3d_node_t* node = &prefab->nodes[j];
+            if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0 && node->animation == i && node->kind == SR_3D_NODE_KIND_MESH && node->object < prefab->meshes_count)
+            {
+                mesh = prefab->meshes[node->object];
+            }
+        }
+        for (uint32_t j = 0; j < named_clips_count; ++j)
+        {
+            if (named_clips[j].mesh != mesh) { continue; }
+            for (uint32_t k = 0; k < named_clips[j].count; ++k) { define_value("PREFAB", join(kind, "_", named_clips[j].names[k]), "%u", k); }
+        }
+    }
+    if (clip_names != NULL && clips != clips_count)
+    {
+        fprintf(stderr, "make_pack: prefab %s has %u clips of its own, but names for %u\n", name, (unsigned)clips, (unsigned)clips_count);
+        failed = true;
+    }
+}
+static void add_scene(const char* name, const sr_3d_scene_t* scene)
+{
+    add(SR_ASSETS_TYPE_SCENE, name, scene);
+    define("SCENE", name);
+    if (scene->environment != NULL) { prefabs[prefabs_count++] = scene->environment; }
+}
+// Defines the nodes' names, each of which must be some node's, as each node's id must be a name's.
+static void add_node_names(const char* const* names, uint32_t names_count)
+{
+    for (uint32_t i = 0; i < names_count; ++i)
+    {
+        bool found = false;
+        for (uint32_t j = 0; j < prefabs_count && !found; ++j)
+        {
+            for (uint32_t k = 0; k < prefabs[j]->nodes_count && !found; ++k) { found = prefabs[j]->nodes[k].id == sr_assets_hash(names[i]); }
+        }
+        if (!found) { fprintf(stderr, "make_pack: no node has the id of \"%s\", 0x%08x\n", names[i], (unsigned)sr_assets_hash(names[i])); failed = true; }
+        define("NODE", names[i]);
+    }
+    for (uint32_t j = 0; j < prefabs_count; ++j)
+    {
+        for (uint32_t k = 0; k < prefabs[j]->nodes_count; ++k)
+        {
+            bool found = prefabs[j]->nodes[k].id == 0;
+            for (uint32_t i = 0; i < names_count && !found; ++i) { found = prefabs[j]->nodes[k].id == sr_assets_hash(names[i]); }
+            if (!found) { fprintf(stderr, "make_pack: node %u's id, 0x%08x, is no listed name's\n", (unsigned)k, (unsigned)prefabs[j]->nodes[k].id); failed = true; }
+        }
+    }
+}
+// Writes the pack, once it loads.
+static int write_pack(const char* path)
+{
+    if (failed) { return 1; }
+    const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
+    void* pack;
+    uint32_t size;
+    if (!sr_assets_write(entries, count, allocator, &pack, &size)) { fprintf(stderr, "make_pack: two assets have the same id\n"); return 1; }
+    sr_assets_t* assets = sr_assets_load(pack, size, allocator);
+    if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load: an asset breaks what its struct asks\n"); return 1; }
+    sr_assets_unload(assets);
+    FILE* out = fopen(path, "wb");
+    if (out == NULL || fwrite(pack, 1, size, out) != size || fclose(out) != 0) { return 1; }
+    printf("%u assets, %u bytes\n", (unsigned)count, (unsigned)size);
+    return 0;
+}
+"""
+
+
 def program(prefix, pack, ids, headers):
+    """The program that writes the pack and the ids header to the two paths it is given."""
     guard = header_name(ids).upper() + "_H_"
-    lines = prelude(headers) + [
-        "static sr_assets_entry_t entries[4096];",
-        "static uint32_t count;",
-        "static FILE* ids;",
-        # The upper-case identifier of a name, for a #define.
-        "static void define(const char* kind, const char* name)",
+    lines = prelude(headers) + [f'#define PREFIX "{prefix}"', MAKE]
+    lines += [
+        "int main(int argc, char** argv)",
         "{",
-        f'    fprintf(ids, "#define {prefix}_%s_", kind);',
-        "    for (const char* c = name; *c != 0; ++c)",
-        "    {",
-        "        const char u = (char)(*c >= 'a' && *c <= 'z' ? *c - 'a' + 'A' : *c);",
-        "        fputc((u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') ? u : '_', ids);",
-        "    }",
-        '    fprintf(ids, " 0x%08xu\\n", (unsigned)sr_assets_hash(name));',
-        "}",
-        "static void add_mesh(const char* name, const sr_3d_mesh_t* mesh, const char* const* clip_names, uint32_t clips_count)",
-        "{",
-        "    entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_MESH, name, mesh };",
-        '    define("MESH", name);',
-        "    // Clips without names are named by their index.",
-        "    for (uint32_t i = 0; i < (clip_names != NULL ? clips_count : mesh->clips_count) && i < mesh->clips_count; ++i)",
-        "    {",
-        "        char index[12];",
-        '        snprintf(index, sizeof(index), "%u", (unsigned)i);',
-        "        const char* clip_name = clip_names != NULL ? clip_names[i] : index;",
-        "        const size_t length = strlen(name) + strlen(clip_name) + 2;",
-        "        char* clip = (char*)malloc(length);",
-        '        snprintf(clip, length, "%s/%s", name, clip_name);',
-        "        entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_CLIP, clip, &mesh->clips[i] };",
-        '        define("CLIP", clip);',
-        "    }",
-        "}",
-        "int main(void)",
-        "{",
-        f'    ids = fopen("{ids}", "w");',
+        "    if (argc != 3) { return 1; }",
+        '    ids = fopen(argv[2], "w");',
         "    if (ids == NULL) { return 1; }",
         '    fprintf(ids, "// The ids of the assets in %s, for sr_assets_get(), as tools/assets/make_pack.py\\n", "' + os.path.basename(pack) + '");',
-        '    fprintf(ids, "// writes them: sr_assets_hash() of each asset\'s name.\\n\\n");',
-        f'    fprintf(ids, "#ifndef {guard}\\n#define {guard}\\n\\n");',
+        '    fprintf(ids, "// writes them: sr_assets_hash() of each asset\'s name.\\n");',
     ]
+    if any(listed(header, "PREFABS") or listed(header, "SCENES") for header in headers):
+        lines += [
+            '    fprintf(ids, "// %s_NODE_<NAME> is a node\'s id, and %s_PREFAB_<NAME>_CLIP_<CLIP> a clip\'s index, for\\n", PREFIX, PREFIX);',
+            '    fprintf(ids, "// sr_3d_world_node_play().\\n");',
+        ]
+    lines.append(f'    fprintf(ids, "\\n#ifndef {guard}\\n#define {guard}\\n\\n");')
     for header in headers:
         name = header_name(header)
         upper = name.upper()
         if is_font(header):
             lines += [
-                f'    entries[count++] = (sr_assets_entry_t){{ SR_ASSETS_TYPE_FONT, "{name}", {name}() }};',
+                f'    add(SR_ASSETS_TYPE_FONT, "{name}", {name}());',
                 f'    define("FONT", "{name}");',
             ]
             continue
         lines += [
-            "    {",
             f"#if defined({upper}_MESHES)",
             "#define MAKE_PACK_MESH(mesh) add_mesh(#mesh, &mesh##_mesh, NULL, 0);",
-            f"        {upper}_MESHES(MAKE_PACK_MESH)",
+            f"    {upper}_MESHES(MAKE_PACK_MESH)",
             "#undef MAKE_PACK_MESH",
+            "#endif",
             f"#if defined({upper}_SPRITES)",
-            "#define MAKE_PACK_SPRITE(sprite) entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_SPRITE, #sprite, &sprite##_sprite }; define(\"SPRITE\", #sprite);",
-            f"        {upper}_SPRITES(MAKE_PACK_SPRITE)",
+            "#define MAKE_PACK_SPRITE(sprite) add(SR_ASSETS_TYPE_SPRITE, #sprite, &sprite##_sprite); define(\"SPRITE\", #sprite);",
+            f"    {upper}_SPRITES(MAKE_PACK_SPRITE)",
             "#undef MAKE_PACK_SPRITE",
             "#endif",
-            f"#elif defined({upper}_CLIP_NAMES)",
-            f"        static const char* const clip_names[] = {{ {upper}_CLIP_NAMES }};",
-            f'        add_mesh("{name}", &{name}_mesh, clip_names, sizeof(clip_names) / sizeof(*clip_names));',
-            "#else",
-            f'        add_mesh("{name}", &{name}_mesh, NULL, 0);',
+            f"#if {is_one_mesh(header)}",
+            *add_with_clips("mesh", name, f"{upper}_CLIP_NAMES"),
             "#endif",
-            "    }",
         ]
+    # The prefabs once every mesh's clips have their names, then the nodes' names once every node is known.
+    for header in headers:
+        for prefab in listed(header, "PREFABS"):
+            lines += add_with_clips("prefab", prefab, f"{prefab.upper()}_PREFAB_CLIP_NAMES")
+        for scene in listed(header, "SCENES"):
+            lines.append(f'    add_scene("{scene}", &{scene}_scene);')
+    lines.append("    static const char* const node_names[] = {")
+    for header in headers:
+        macro = f"{header_name(header).upper()}_NODE_NAMES"
+        lines += [f"#if defined({macro})", f"        {macro},", "#endif"]
     lines += [
+        "        NULL",
+        "    };",
+        "    add_node_names(node_names, sizeof(node_names) / sizeof(*node_names) - 1);",
         f'    fprintf(ids, "\\n#endif // {guard}\\n");',
-        "    fclose(ids);",
-        "    const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };",
-        "    void* pack;",
-        "    uint32_t size;",
-        '    if (!sr_assets_write(entries, count, allocator, &pack, &size)) { fprintf(stderr, "make_pack: two assets have the same id\\n"); return 1; }',
-        "    sr_assets_t* assets = sr_assets_load(pack, size, allocator);",
-        '    if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn\'t load\\n"); return 1; }',
-        "    sr_assets_unload(assets);",
-        f'    FILE* out = fopen("{pack}", "wb");',
-        "    if (out == NULL || fwrite(pack, 1, size, out) != size || fclose(out) != 0) { return 1; }",
-        '    printf("%u assets, %u bytes\\n", (unsigned)count, (unsigned)size);',
-        "    return 0;",
+        "    if (fclose(ids) != 0) { return 1; }",
+        "    return write_pack(argv[1]);",
         "}",
     ]
     return "\n".join(lines) + "\n"
+
+
+def add_with_clips(kind, name, macro):
+    """The lines that add a mesh or a prefab, with its clips' names if its header has their macro."""
+    return [
+        f"#if defined({macro})",
+        "    {",
+        f"        static const char* const clip_names[] = {{ {macro} }};",
+        f'        add_{kind}("{name}", &{name}_{kind}, clip_names, sizeof(clip_names) / sizeof(*clip_names));',
+        "    }",
+        "#else",
+        f'    add_{kind}("{name}", &{name}_{kind}, NULL, 0);',
+        "#endif",
+    ]
 
 
 COMPARE = r"""
@@ -215,6 +409,20 @@ static void compare_font(const char* name, const sr_font_t* a, const sr_font_t* 
     {
         const sr_glyph_t* g = &a->glyphs[i];
         if (!same((const uint8_t*)a->data + g->x, (const uint8_t*)b->data + g->x, ((size_t)g->width * g->height + 7u) / 8u)) { differ(name, "a glyph's bits"); return; }
+    }
+}
+static void compare_clips(const char* name, const sr_3d_animation_clip_t* a, uint32_t a_count, const sr_3d_animation_clip_t* b, uint32_t b_count)
+{
+    if (a_count != b_count) { differ(name, "clips_count"); return; }
+    for (uint32_t i = 0; i < a_count; ++i)
+    {
+        const sr_3d_animation_clip_t* c = &a[i];
+        const sr_3d_animation_clip_t* d = &b[i];
+        if (c->frames_per_second != d->frames_per_second || c->first_frame != d->first_frame || c->frames_count != d->frames_count ||
+            c->loops != d->loops || !same(c->frame_times, d->frame_times, ((size_t)c->frames_count + (c->loops ? 1u : 0u)) * 4u))
+        {
+            differ(name, "a clip");
+        }
     }
 }
 static void compare(const char* name, const sr_3d_mesh_t* a, const sr_3d_mesh_t* b)
@@ -257,22 +465,10 @@ static void compare(const char* name, const sr_3d_mesh_t* a, const sr_3d_mesh_t*
             differ(name, "skin");
         }
     }
-    if (a->clips_count != b->clips_count) { differ(name, "clips_count"); return; }
-    for (uint32_t i = 0; i < a->clips_count; ++i)
-    {
-        const sr_3d_animation_clip_t* c = &a->clips[i];
-        const sr_3d_animation_clip_t* d = &b->clips[i];
-        if (c->frames_per_second != d->frames_per_second || c->first_frame != d->first_frame || c->frames_count != d->frames_count ||
-            c->loops != d->loops || !same(c->frame_times, d->frame_times, ((size_t)c->frames_count + (c->loops ? 1u : 0u)) * 4u))
-        {
-            differ(name, "a clip");
-        }
-    }
+    compare_clips(name, a->clips, a->clips_count, b->clips, b->clips_count);
 }
-static void compare_sprite(const sr_assets_t* assets, const char* name, const sr_3d_sprite_t* sprite)
+static void compare_sprite(const char* name, const sr_3d_sprite_t* sprite, const sr_3d_sprite_t* packed)
 {
-    const sr_3d_sprite_t* packed = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash(name));
-    if (packed == NULL) { differ(name, "presence"); return; }
     if (memcmp(packed->size, sprite->size, sizeof(sprite->size)) != 0 || packed->anchor != sprite->anchor ||
         packed->compositing != sprite->compositing || packed->color != sprite->color || packed->layer != sprite->layer)
     {
@@ -283,10 +479,40 @@ static void compare_sprite(const sr_assets_t* assets, const char* name, const sr
     a.image = b.image = NULL;
     if (memcmp(&a, &b, sizeof(a)) != 0) { differ(name, "the sprite's sheet"); }
 }
-static void compare_named(const sr_assets_t* assets, const char* name, const sr_3d_mesh_t* mesh)
+// Their arrays hold structs without padding, which a pack holds as they are.
+static void compare_prefab(const char* name, const sr_3d_prefab_t* a, const sr_3d_prefab_t* b)
 {
-    const sr_3d_mesh_t* packed = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, sr_assets_hash(name));
-    if (packed == NULL) { differ(name, "presence"); } else { compare(name, mesh, packed); }
+    if (a->nodes_count != b->nodes_count || !same(a->nodes, b->nodes, a->nodes_count * sizeof(sr_3d_node_t))) { differ(name, "the nodes"); }
+    if (a->cameras_count != b->cameras_count || !same(a->cameras, b->cameras, a->cameras_count * sizeof(sr_3d_node_camera_t))) { differ(name, "the cameras"); }
+    if (a->lights_count != b->lights_count || !same(a->lights, b->lights, a->lights_count * sizeof(sr_3d_node_light_t))) { differ(name, "the lights"); }
+    if (a->meshes_count != b->meshes_count || a->sprites_count != b->sprites_count) { differ(name, "what the nodes hold"); return; }
+    for (uint32_t i = 0; i < a->meshes_count; ++i) { compare(name, a->meshes[i], b->meshes[i]); }
+    for (uint32_t i = 0; i < a->sprites_count; ++i) { compare_sprite(name, a->sprites[i], b->sprites[i]); }
+    if (a->animations_count != b->animations_count) { differ(name, "animations_count"); return; }
+    for (uint32_t i = 0; i < a->animations_count; ++i)
+    {
+        const sr_3d_prefab_animation_t* c = &a->animations[i];
+        const sr_3d_prefab_animation_t* d = &b->animations[i];
+        if (c->node != d->node || c->channels_count != d->channels_count || c->values_count != d->values_count || c->frames_count != d->frames_count ||
+            !same(c->channels, d->channels, c->channels_count * sizeof(sr_3d_node_channel_t)) ||
+            !same(c->frames, d->frames, (size_t)c->frames_count * c->values_count * sizeof(int32_t)))
+        {
+            differ(name, "an animation");
+        }
+        compare_clips(name, c->clips, c->clips_count, d->clips, d->clips_count);
+    }
+}
+static void compare_scene(const char* name, const sr_3d_scene_t* a, const sr_3d_scene_t* b)
+{
+    if ((a->environment == NULL) != (b->environment == NULL)) { differ(name, "the environment"); }
+    else if (a->environment != NULL) { compare_prefab(name, a->environment, b->environment); }
+    compare_texture(name, a->background_image, b->background_image);
+    if ((a->fog == NULL) != (b->fog == NULL) || (a->fog != NULL && (memcmp(a->fog->color, b->fog->color, 3) != 0 ||
+        a->fog->near_distance != b->fog->near_distance || a->fog->far_distance != b->fog->far_distance)))
+    {
+        differ(name, "the fog");
+    }
+    if (a->camera != b->camera || a->clear != b->clear || memcmp(a->background_color, b->background_color, 3) != 0) { differ(name, "the camera or the clear"); }
 }
 """
 
@@ -302,30 +528,39 @@ def compare_program(pack, headers):
     source += "    const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };\n"
     source += "    sr_assets_t* assets = sr_assets_load(data, (uint32_t)size, allocator);\n"
     source += '    if (assets == NULL) { printf("the pack doesn\'t load\\n"); return 1; }\n'
+
+    def compare_named(type_name, struct, function, name, asset):
+        return (f'    {{ const {struct}* packed = (const {struct}*)sr_assets_get(assets, SR_ASSETS_TYPE_{type_name}, sr_assets_hash({name})); '
+                f'if (packed == NULL) {{ differ({name}, "presence"); }} else {{ {function}({name}, {asset}, packed); }} }}')
+
     for header in headers:
         name = header_name(header)
+        upper = name.upper()
         if is_font(header):
-            source += "    {\n"
-            source += f'        const sr_font_t* packed = (const sr_font_t*)sr_assets_get(assets, SR_ASSETS_TYPE_FONT, sr_assets_hash("{name}"));\n'
-            source += f'        if (packed == NULL) {{ differ("{name}", "presence"); }} else {{ compare_font("{name}", {name}(), packed); }}\n'
-            source += "    }\n"
+            source += compare_named("FONT", "sr_font_t", "compare_font", f'"{name}"', f"{name}()") + "\n"
             continue
-        source += f"#if defined({name.upper()}_MESHES)\n"
-        source += "#define MAKE_PACK_MESH(mesh) compare_named(assets, #mesh, &mesh##_mesh);\n"
-        source += f"    {name.upper()}_MESHES(MAKE_PACK_MESH)\n"
-        source += "#undef MAKE_PACK_MESH\n"
-        source += f"#if defined({name.upper()}_SPRITES)\n"
-        source += "#define MAKE_PACK_SPRITE(sprite) compare_sprite(assets, #sprite, &sprite##_sprite);\n"
-        source += f"    {name.upper()}_SPRITES(MAKE_PACK_SPRITE)\n"
-        source += "#undef MAKE_PACK_SPRITE\n#endif\n#else\n"
-        source += f'    compare_named(assets, "{name}", &{name}_mesh);\n'
-        source += "#endif\n"
+        source += f"#if defined({upper}_MESHES)\n"
+        source += "#define MAKE_PACK_MESH(mesh) " + compare_named("MESH", "sr_3d_mesh_t", "compare", "#mesh", "&mesh##_mesh") + "\n"
+        source += f"    {upper}_MESHES(MAKE_PACK_MESH)\n"
+        source += "#undef MAKE_PACK_MESH\n#endif\n"
+        source += f"#if defined({upper}_SPRITES)\n"
+        source += "#define MAKE_PACK_SPRITE(sprite) " + compare_named("SPRITE", "sr_3d_sprite_t", "compare_sprite", "#sprite", "&sprite##_sprite") + "\n"
+        source += f"    {upper}_SPRITES(MAKE_PACK_SPRITE)\n"
+        source += "#undef MAKE_PACK_SPRITE\n#endif\n"
+        source += f"#if {is_one_mesh(header)}\n"
+        source += compare_named("MESH", "sr_3d_mesh_t", "compare", f'"{name}"', f"&{name}_mesh") + "\n#endif\n"
+        for prefab in listed(header, "PREFABS"):
+            source += compare_named("PREFAB", "sr_3d_prefab_t", "compare_prefab", f'"{prefab}"', f"&{prefab}_prefab") + "\n"
+        for scene in listed(header, "SCENES"):
+            source += compare_named("SCENE", "sr_3d_scene_t", "compare_scene", f'"{scene}"', f"&{scene}_scene") + "\n"
     source += '    printf(differences == 0 ? "the pack matches the headers\\n" : "%u differences\\n", (unsigned)differences);\n'
     source += "    sr_assets_unload(assets);\n    return differences != 0;\n}\n"
     return source
 
 
 VIEW = r"""
+#define SR_3D_SCENE_IMPLEMENTATION
+#include "sr_3d_scene.h"
 #include "noto_sans_regular_8pt_7b.h"
 #define CELL 192
 #define COLUMNS 5
@@ -342,20 +577,20 @@ static void view_text(sr_backbuffer_t* sheet, const sr_font_t* font, const char*
     sr_draw_text(sheet, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(text), text, (int16_t)x, (int16_t)(top + font->baseline), 0, 0, font, color);
 }
 // An asset's name in the ids header, or "?".
-static const char* view_name(uint32_t hash)
+static const char* view_name(sr_assets_type_t type, uint32_t hash)
 {
     for (uint32_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
     {
-        if (names[i].hash == hash) { return names[i].name; }
+        if (names[i].type == type && names[i].hash == hash) { return names[i].name; }
     }
     return "?";
 }
 // A cell's label: its name, its id and what it holds.
-static void view_label(sr_backbuffer_t* sheet, int32_t x, int32_t y, uint32_t hash, const char* more, const char* holds)
+static void view_label(sr_backbuffer_t* sheet, int32_t x, int32_t y, sr_assets_type_t type, uint32_t hash, const char* more, const char* holds)
 {
     char id[48];
     snprintf(id, sizeof(id), "0x%08x%s", (unsigned)hash, more);
-    view_text(sheet, label_font, view_name(hash), x, y, ink);
+    view_text(sheet, label_font, view_name(type, hash), x, y, ink);
     view_text(sheet, label_font, id, x, y + label_font->y_advance, faint);
     view_text(sheet, label_font, holds, x, y + label_font->y_advance * 2, faint);
 }
@@ -365,7 +600,7 @@ static uint32_t view_list(const sr_assets_t* assets, sr_assets_type_t type, uint
     uint32_t count = 0;
     for (uint32_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
     {
-        if (names[i].hash != 0 && sr_assets_get(assets, type, names[i].hash) != NULL) { hashes[count++] = names[i].hash; }
+        if (names[i].type == type && sr_assets_get(assets, type, names[i].hash) != NULL) { hashes[count++] = names[i].hash; }
     }
     const sr_assets_section_t* section = &assets->sections[type];
     for (uint32_t i = 0; i < section->ids_count; ++i)
@@ -377,49 +612,144 @@ static uint32_t view_list(const sr_assets_t* assets, sr_assets_type_t type, uint
     }
     return count;
 }
-// A mesh in a cell, its bounding box filling the view, tipped towards the camera and turned to show
-// its front and its right.
+// The light on what has none of its own, over the camera's left shoulder as view_camera() places it.
+static const sr_3d_color_t white = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+static const sr_3d_quaternion_t light_rotation = { (int32_t)(-0.660511 * SR_3D_QUATERNION_ONE), (int32_t)(0.525312 * SR_3D_QUATERNION_ONE), 0, (int32_t)(0.536445 * SR_3D_QUATERNION_ONE) };
+
+// A camera that a box fills the view of, turned to see its front and its right from above.
+static void view_camera(sr_3d_camera_t* camera, const sr_backbuffer_t* cell, const sr_fixed_t* center, const sr_fixed_t* extents)
+{
+    // The box's half-diagonal, worked out relative to its largest half-size so that the squares
+    // stay under 3.
+    sr_fixed_t largest = SR_FIXED_1 / 64;
+    for (uint32_t i = 0; i < 3; ++i) { largest = extents[i] > largest ? extents[i] : largest; }
+    sr_fixed_t squares = 0;
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const sr_fixed_t ratio = SR_FIXED_DIV(extents[i], largest);
+        squares += SR_FIXED_MUL(ratio, ratio);
+    }
+    // A box of no size, such as an unscaled sprite's, is seen as one of the smallest.
+    if (squares < SR_FIXED_1) { squares = SR_FIXED_1; }
+    const sr_fixed_t radius = SR_FIXED_MUL(largest, SR_FIXED_MUL(squares, sr_maths_reciprocal_sqrt(squares)));
+    camera->half_width = SR_INT32_TO_FIXED(cell->width) / 2;
+    camera->half_height = SR_INT32_TO_FIXED(cell->height) / 2;
+    // 40 degrees fits a sphere of the radius at 2.92 times it.
+    const sr_fixed_t distance = radius * 3;
+    sr_3d_perspective_init(&camera->projection, SR_INT32_TO_FIXED(40), SR_FIXED_DIV(camera->half_width, camera->half_height), distance - radius - radius / 8, distance + radius + radius / 8);
+    sr_fixed_t tilt_sin, tilt_cos, turn_sin, turn_cos;
+    sr_maths_trig(SR_INT32_TO_FIXED(340), &tilt_sin, &tilt_cos);
+    sr_maths_trig(SR_INT32_TO_FIXED(145), &turn_sin, &turn_cos);
+    sr_3d_transform_identity(&camera->transform);
+    sr_3d_transform_translate(&camera->transform, center[0], center[1], center[2]);
+    sr_3d_transform_rotate_y(&camera->transform, turn_sin, turn_cos);
+    sr_3d_transform_rotate_x(&camera->transform, tilt_sin, tilt_cos);
+    sr_3d_transform_translate(&camera->transform, 0, 0, distance);
+}
+// A mesh in a cell, its bounding box filling the view.
 static void view_mesh(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const sr_3d_mesh_t* packed)
 {
     sr_3d_mesh_t mesh = *packed;
     if (mesh.positions_extents[0] == 0 && mesh.positions_extents[1] == 0 && mesh.positions_extents[2] == 0) { sr_3d_mesh_compute_extents(&mesh); }
-    // The box's half-diagonal, worked out relative to its largest half-size so that the squares
-    // stay under 3.
-    sr_fixed_t largest = mesh.positions_extents[0];
-    largest = mesh.positions_extents[1] > largest ? mesh.positions_extents[1] : largest;
-    largest = mesh.positions_extents[2] > largest ? mesh.positions_extents[2] : largest;
-    largest = largest > SR_FIXED_1 / 64 ? largest : SR_FIXED_1 / 64;
-    sr_fixed_t squares = 0;
-    for (uint32_t i = 0; i < 3; ++i)
-    {
-        const sr_fixed_t ratio = SR_FIXED_DIV(mesh.positions_extents[i], largest);
-        squares += SR_FIXED_MUL(ratio, ratio);
-    }
-    const sr_fixed_t radius = SR_FIXED_MUL(largest, SR_FIXED_MUL(squares, sr_maths_reciprocal_sqrt(squares)));
     sr_3d_camera_t camera;
-    camera.half_width = SR_INT32_TO_FIXED(cell->width) / 2;
-    camera.half_height = SR_INT32_TO_FIXED(cell->height) / 2;
-    // 40 degrees fits a sphere of the radius at 2.92 times it.
-    const sr_fixed_t distance = radius * 3;
-    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(40), SR_FIXED_DIV(camera.half_width, camera.half_height), distance - radius - radius / 8, distance + radius + radius / 8);
-    sr_3d_transform_identity(&camera.transform);
-    sr_3d_transform_translate(&camera.transform, 0, 0, distance);
+    view_camera(&camera, cell, mesh.positions_center, mesh.positions_extents);
     sr_3d_light_t light;
-    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
-    const sr_fixed_t eye[3] = { SR_INT32_TO_FIXED(-1), SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(4) };
-    const sr_fixed_t target[3] = { 0, 0, 0 };
-    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&light.transform, eye, target, up);
-    sr_fixed_t tilt_sin, tilt_cos, turn_sin, turn_cos;
-    sr_maths_trig(SR_INT32_TO_FIXED(20), &tilt_sin, &tilt_cos);
-    sr_maths_trig(SR_INT32_TO_FIXED(215), &turn_sin, &turn_cos);
+    light.color = white;
+    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_rotate(&light.transform, &light_rotation);
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
-    sr_3d_transform_rotate_x(&model, tilt_sin, tilt_cos);
-    sr_3d_transform_rotate_y(&model, turn_sin, turn_cos);
-    sr_3d_transform_translate(&model, -mesh.positions_center[0], -mesh.positions_center[1], -mesh.positions_center[2]);
     sr_3d_clear(cell, z_buffer, panel);
     sr_3d_draw_mesh(cell, z_buffer, &camera, &light, &mesh, NULL, &model);
+}
+// The box round a world's visible meshes and sprites. A sprite's is as large as any way it faces.
+static void view_world_box(const sr_3d_world_t* world, sr_fixed_t* center, sr_fixed_t* extents)
+{
+    sr_fixed_t low[3] = { SR_FIXED_MAX, SR_FIXED_MAX, SR_FIXED_MAX };
+    sr_fixed_t high[3] = { -SR_FIXED_MAX, -SR_FIXED_MAX, -SR_FIXED_MAX };
+    bool hidden = false;
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, hidden))
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
+        hidden = !node->visible;
+        if (hidden || (node->kind != SR_3D_NODE_KIND_MESH && node->kind != SR_3D_NODE_KIND_SPRITE)) { continue; }
+        sr_fixed_t middle[3] = { 0, 0, 0 };
+        sr_fixed_t half[3];
+        if (node->kind == SR_3D_NODE_KIND_MESH)
+        {
+            sr_3d_mesh_t mesh = *(const sr_3d_mesh_t*)node->object;
+            if (mesh.positions_extents[0] == 0 && mesh.positions_extents[1] == 0 && mesh.positions_extents[2] == 0) { sr_3d_mesh_compute_extents(&mesh); }
+            memcpy(middle, mesh.positions_center, sizeof(middle));
+            memcpy(half, mesh.positions_extents, sizeof(half));
+        }
+        else
+        {
+            const sr_fixed_t* size = ((const sr_3d_sprite_t*)node->object)->size;
+            half[0] = half[1] = half[2] = size[0] > size[1] ? size[0] : size[1];
+        }
+        sr_3d_transform_t transform;
+        sr_3d_world_node_transform(world, n, &transform);
+        for (uint32_t corner = 0; corner < 8; ++corner)
+        {
+            sr_fixed_t point[3], placed[3];
+            for (uint32_t i = 0; i < 3; ++i) { point[i] = middle[i] + ((corner >> i & 1u) != 0 ? half[i] : -half[i]); }
+            sr_3d_transform_point(placed, &transform, point);
+            for (uint32_t i = 0; i < 3; ++i)
+            {
+                low[i] = placed[i] < low[i] ? placed[i] : low[i];
+                high[i] = placed[i] > high[i] ? placed[i] : high[i];
+            }
+        }
+    }
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const bool empty = low[i] > high[i];
+        center[i] = empty ? 0 : low[i] / 2 + high[i] / 2;
+        extents[i] = empty ? 0 : high[i] / 2 - low[i] / 2;
+    }
+}
+// A world just made, through its camera, or one that it fills the view of.
+static void view_world(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, sr_3d_world_t* world)
+{
+    sr_3d_camera_t camera;
+    if (world->camera == SR_3D_WORLD_NODE_NONE)
+    {
+        sr_fixed_t center[3], extents[3];
+        view_world_box(world, center, extents);
+        view_camera(&camera, cell, center, extents);
+    }
+    sr_3d_clear(cell, z_buffer, panel);
+    sr_3d_world_draw(world, cell, z_buffer, .camera = world->camera == SR_3D_WORLD_NODE_NONE ? &camera : NULL);
+}
+static bool view_scene(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const sr_3d_scene_t* scene, sr_allocator_t allocator)
+{
+    sr_3d_world_t* world = sr_3d_world_create(scene, allocator);
+    if (world == NULL) { return false; }
+    view_world(cell, z_buffer, world);
+    sr_3d_world_destroy(world);
+    return true;
+}
+// A prefab, with a light for when it has none: a world uses the first.
+static bool view_prefab(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const sr_3d_prefab_t* prefab, sr_allocator_t allocator)
+{
+    static const sr_3d_node_light_t light = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
+    const sr_3d_scene_t scene = { .environment = prefab };
+    sr_3d_world_t* world = sr_3d_world_create(&scene, allocator);
+    if (world == NULL) { return false; }
+    const sr_3d_world_node_handle_t node = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &light, world->root);
+    if (node == SR_3D_WORLD_NODE_NONE) { return false; }
+    sr_3d_world_node(world, node)->placement.rotation = light_rotation;
+    view_world(cell, z_buffer, world);
+    sr_3d_world_destroy(world);
+    return true;
+}
+// Part of the sheet as a pixmap of its own.
+static sr_backbuffer_t* view_cell(const sr_backbuffer_t* sheet, int32_t x, int32_t y, int32_t width, int32_t height, sr_allocator_t allocator)
+{
+    sr_backbuffer_t* cell = sr_pixmap_create((uint16_t)width, (uint16_t)height, sheet->buffer + y * sheet->pitch + x * (int32_t)sizeof(sr_pixel_t), allocator, allocator);
+    if (cell == NULL) { exit(1); }
+    cell->pitch = sheet->pitch;
+    return cell;
 }
 static uint32_t view_rows(uint32_t count) { return (count + COLUMNS - 1u) / COLUMNS; }
 // The printable characters a font has, from space to '~'.
@@ -454,16 +784,23 @@ int main(int argc, char** argv)
     uint32_t* sprites = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_SPRITE].ids_count + 1u));
     uint32_t* textures = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_TEXTURE].ids_count + 1u));
     uint32_t* fonts = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_FONT].ids_count + 1u));
+    uint32_t* scenes = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_SCENE].ids_count + 1u));
+    uint32_t* prefabs = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_PREFAB].ids_count + 1u));
+    const uint32_t scenes_count = view_list(assets, SR_ASSETS_TYPE_SCENE, scenes);
+    const uint32_t prefabs_count = view_list(assets, SR_ASSETS_TYPE_PREFAB, prefabs);
     const uint32_t meshes_count = view_list(assets, SR_ASSETS_TYPE_MESH, meshes);
     const uint32_t sprites_count = view_list(assets, SR_ASSETS_TYPE_SPRITE, sprites);
     const uint32_t textures_count = view_list(assets, SR_ASSETS_TYPE_TEXTURE, textures);
     const uint32_t fonts_count = view_list(assets, SR_ASSETS_TYPE_FONT, fonts);
 
-    // A heading, the meshes', sprites' and textures' cells, then a row for each font, tall enough for its
+    // A heading, the scenes across the sheet, the prefabs', meshes', sprites' and textures' cells, then a row for each font, tall enough for its
     // characters wrapped to the sheet's width.
     const int32_t width = MARGIN + COLUMNS * (CELL + MARGIN);
     const int32_t heading = MARGIN + label_font->y_advance * 2;
-    int32_t height = heading + (int32_t)(view_rows(meshes_count) + view_rows(sprites_count) + view_rows(textures_count)) * (CELL + label + MARGIN);
+    const int32_t scene_width = width - 2 * MARGIN;
+    const int32_t scene_height = scene_width * 2 / 3;
+    int32_t height = heading + (int32_t)scenes_count * (scene_height + label + MARGIN);
+    height += (int32_t)(view_rows(prefabs_count) + view_rows(meshes_count) + view_rows(sprites_count) + view_rows(textures_count)) * (CELL + label + MARGIN);
     char characters[128];
     for (uint32_t i = 0; i < fonts_count; ++i)
     {
@@ -476,23 +813,48 @@ int main(int argc, char** argv)
     sr_pixel_t* pixels = (sr_pixel_t*)calloc((size_t)width * (size_t)height, sizeof(sr_pixel_t));
     sr_backbuffer_t* sheet = sr_pixmap_create((uint16_t)width, (uint16_t)height, (uint8_t*)pixels, allocator, allocator);
     sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(CELL, CELL, allocator);
-    if (pixels == NULL || sheet == NULL || z_buffer == NULL) { return 1; }
+    sr_3d_z_buffer_t* scene_z_buffer = sr_3d_z_buffer_create((uint16_t)scene_width, (uint16_t)scene_height, allocator);
+    if (pixels == NULL || sheet == NULL || z_buffer == NULL || scene_z_buffer == NULL) { return 1; }
     sr_clear(sheet, background);
 
     char line[256];
     const char* slash = strrchr(argv[1], '/');
-    snprintf(line, sizeof(line), "%s: %u bytes, %u meshes, %u sprites, %u textures, %u fonts", slash != NULL ? slash + 1 : argv[1], (unsigned)size,
-             (unsigned)meshes_count, (unsigned)sprites_count, (unsigned)textures_count, (unsigned)fonts_count);
+    snprintf(line, sizeof(line), "%s: %u bytes, %u scenes, %u prefabs, %u meshes, %u sprites, %u textures, %u fonts", slash != NULL ? slash + 1 : argv[1], (unsigned)size,
+             (unsigned)scenes_count, (unsigned)prefabs_count, (unsigned)meshes_count, (unsigned)sprites_count, (unsigned)textures_count, (unsigned)fonts_count);
     view_text(sheet, label_font, line, MARGIN, MARGIN / 2, ink);
 
     int32_t top = heading;
+    for (uint32_t i = 0; i < scenes_count; ++i)
+    {
+        const sr_3d_scene_t* scene = (const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, scenes[i]);
+        sr_backbuffer_t* cell = view_cell(sheet, MARGIN, top, scene_width, scene_height, allocator);
+        if (!view_scene(cell, scene_z_buffer, scene, allocator)) { return 1; }
+        sr_backbuffer_destroy(cell);
+        snprintf(line, sizeof(line), "%u nodes%s%s%s", scene->environment != NULL ? (unsigned)scene->environment->nodes_count : 0u, scene->camera == 0 ? ", no camera" : "",
+                 scene->fog != NULL ? ", fog" : "", scene->background_image != NULL ? ", background image" : "");
+        view_label(sheet, MARGIN, top + scene_height + 1, SR_ASSETS_TYPE_SCENE, scenes[i], "", line);
+        top += scene_height + label + MARGIN;
+    }
+
+    for (uint32_t i = 0; i < prefabs_count; ++i)
+    {
+        const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_get(assets, SR_ASSETS_TYPE_PREFAB, prefabs[i]);
+        const int32_t x = MARGIN + (int32_t)(i % COLUMNS) * (CELL + MARGIN);
+        const int32_t y = top + (int32_t)(i / COLUMNS) * (CELL + label + MARGIN);
+        sr_backbuffer_t* cell = view_cell(sheet, x, y, CELL, CELL, allocator);
+        if (!view_prefab(cell, z_buffer, prefab, allocator)) { return 1; }
+        sr_backbuffer_destroy(cell);
+        snprintf(line, sizeof(line), "%u nodes, %u animations", (unsigned)prefab->nodes_count, (unsigned)prefab->animations_count);
+        view_label(sheet, x, y + CELL + 1, SR_ASSETS_TYPE_PREFAB, prefabs[i], "", line);
+    }
+    top += (int32_t)view_rows(prefabs_count) * (CELL + label + MARGIN);
+
     for (uint32_t i = 0; i < meshes_count; ++i)
     {
         const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, meshes[i]);
         const int32_t x = MARGIN + (int32_t)(i % COLUMNS) * (CELL + MARGIN);
         const int32_t y = top + (int32_t)(i / COLUMNS) * (CELL + label + MARGIN);
-        sr_backbuffer_t* cell = sr_pixmap_create(CELL, CELL, (uint8_t*)&pixels[y * width + x], allocator, allocator);
-        cell->pitch = (uint16_t)(width * (int32_t)sizeof(sr_pixel_t));
+        sr_backbuffer_t* cell = view_cell(sheet, x, y, CELL, CELL, allocator);
         view_mesh(cell, z_buffer, mesh);
         sr_backbuffer_destroy(cell);
         uint32_t triangles = 0;
@@ -507,7 +869,7 @@ int main(int argc, char** argv)
         char uvs[16] = "";
         if (mesh->texcoords0 != NULL) { snprintf(uvs, sizeof(uvs), " %uuv", (unsigned)mesh->vertices_count); }
         snprintf(line, sizeof(line), "%uv %un%s %u tris", (unsigned)mesh->vertices_count, mesh->normals != NULL ? (unsigned)mesh->vertices_count : 0u, uvs, (unsigned)triangles);
-        view_label(sheet, x, y + CELL + 1, meshes[i], more, line);
+        view_label(sheet, x, y + CELL + 1, SR_ASSETS_TYPE_MESH, meshes[i], more, line);
     }
     top += (int32_t)view_rows(meshes_count) * (CELL + label + MARGIN);
 
@@ -536,7 +898,7 @@ int main(int argc, char** argv)
         const char* kind = (image->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : (image->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "";
         snprintf(line, sizeof(line), "%d x %d%s%s%s", (int)frame_w, (int)frame_h, kind, (sprite->compositing & SR_3D_BLEND_ADD) != 0 ? ", add" : "",
                  (sprite->compositing & SR_3D_DEPTH_WRITE_OFF) != 0 ? ", no depth write" : "");
-        view_label(sheet, x, y + CELL + 1, sprites[i], more, line);
+        view_label(sheet, x, y + CELL + 1, SR_ASSETS_TYPE_SPRITE, sprites[i], more, line);
     }
     top += (int32_t)view_rows(sprites_count) * (CELL + label + MARGIN);
 
@@ -551,14 +913,14 @@ int main(int argc, char** argv)
         sr_fill_rect(sheet, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, CELL, CELL, panel);
         sr_draw_image(sheet, SR_CLIP_CHECKED_NONE, (int16_t)(x + (CELL - w) / 2), (int16_t)(y + (CELL - h) / 2), (int16_t)(w > 0 ? w : 1), (int16_t)(h > 0 ? h : 1), texture, ink);
         snprintf(line, sizeof(line), "%u x %u%s", (unsigned)texture->width, (unsigned)texture->height, (texture->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
-        view_label(sheet, x, y + CELL + 1, textures[i], "", line);
+        view_label(sheet, x, y + CELL + 1, SR_ASSETS_TYPE_TEXTURE, textures[i], "", line);
     }
     top += (int32_t)view_rows(textures_count) * (CELL + label + MARGIN);
 
     for (uint32_t i = 0; i < fonts_count; ++i)
     {
         const sr_font_t* font = (const sr_font_t*)sr_assets_get(assets, SR_ASSETS_TYPE_FONT, fonts[i]);
-        snprintf(line, sizeof(line), "%s, 0x%08x: %u to %u, %u apart", view_name(fonts[i]), (unsigned)fonts[i], (unsigned)font->first, (unsigned)font->last, (unsigned)font->y_advance);
+        snprintf(line, sizeof(line), "%s, 0x%08x: %u to %u, %u apart", view_name(SR_ASSETS_TYPE_FONT, fonts[i]), (unsigned)fonts[i], (unsigned)font->first, (unsigned)font->last, (unsigned)font->y_advance);
         view_text(sheet, label_font, line, MARGIN, top, faint);
         top += label_font->y_advance + MARGIN / 2;
         // Its characters, as many to a line as fit.
@@ -591,10 +953,11 @@ int main(int argc, char** argv)
         fwrite(rgb, 1, 3, out);
     }
     fclose(out);
+    sr_3d_z_buffer_destroy(scene_z_buffer);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(sheet);
     sr_assets_unload(assets);
-    printf("%u meshes, %u sprites, %u textures, %u fonts\n", (unsigned)meshes_count, (unsigned)sprites_count, (unsigned)textures_count, (unsigned)fonts_count);
+    printf("%u scenes, %u prefabs, %u meshes, %u sprites, %u textures, %u fonts\n", (unsigned)scenes_count, (unsigned)prefabs_count, (unsigned)meshes_count, (unsigned)sprites_count, (unsigned)textures_count, (unsigned)fonts_count);
     return 0;
 }
 #define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
@@ -617,7 +980,7 @@ def find_ids(pack):
 
 
 def view(pack, png, ids):
-    """Draws a pack's meshes, sprites, named textures and fonts on a sheet, written as a PNG. Names come from
+    """Draws a pack's scenes, prefabs, meshes, sprites, named textures and fonts on a sheet, written as a PNG. Names come from
     an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
     if ids is None:
         ids = find_ids(pack)
@@ -628,11 +991,13 @@ def view(pack, png, ids):
         with open(ids) as f:
             for define, value in re.findall(r"#define\s+(\w+)\s+0x([0-9a-fA-F]{8})u", f.read()):
                 names.append((int(value, 16), define))
-        # Without the prefix and the kind they all share, which is up to the first _MESH_ and so on.
-        kinds = re.compile(r"^.*?_(MESH|TEXTURE|FONT|MATERIAL|CLIP|SHEET|SPRITE)_")
-        names = [(value, kinds.sub("", define).lower()) for value, define in names]
-    table = ", ".join(f'{{ 0x{value:08x}u, "{name}" }}' for value, name in names) or '{ 0, "" }'
-    source = "\n".join(prelude([])) + "\ntypedef struct { uint32_t hash; const char* name; } view_name_t;\n"
+        # The kind they name, up to the first _MESH_ and so on, then the name. A node isn't an asset.
+        kinds = re.compile(r"^.*?_(MESH|TEXTURE|FONT|MATERIAL|CLIP|SHEET|SPRITE|PREFAB|SCENE|NODE)_(.+)$")
+        matches = [(value, kinds.match(define)) for value, define in names]
+        names = [(value, m.group(1), m.group(2).lower()) for value, m in matches if m and m.group(1) != "NODE"]
+    table = ", ".join(f'{{ SR_ASSETS_TYPE_{kind}, 0x{value:08x}u, "{name}" }}' for value, kind, name in names)
+    table = table or '{ SR_ASSETS_TYPE_MESH, 0, "" }'
+    source = "\n".join(prelude([])) + "\ntypedef struct { sr_assets_type_t type; uint32_t hash; const char* name; } view_name_t;\n"
     source += f"static const view_name_t names[] = {{ {table} }};\n" + VIEW
     sys.path.insert(0, os.path.join(REPO, "tools/check"))
     from compare import read_ppm, write_png
@@ -675,8 +1040,14 @@ def main():
         sys.exit(__doc__)
     prefix, pack, ids = sys.argv[1], os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
     headers = sys.argv[4:]
-    os.makedirs(os.path.dirname(pack), exist_ok=True)
-    sys.exit(build_and_run(program(prefix, pack, ids, headers), headers))
+    with tempfile.TemporaryDirectory() as folder:
+        made = [os.path.join(folder, "pack"), os.path.join(folder, "ids")]
+        result = build_and_run(program(prefix, pack, ids, headers), headers, made)
+        if result == 0:
+            os.makedirs(os.path.dirname(pack), exist_ok=True)
+            shutil.copyfile(made[0], pack)
+            shutil.copyfile(made[1], ids)
+    sys.exit(result)
 
 
 if __name__ == "__main__":

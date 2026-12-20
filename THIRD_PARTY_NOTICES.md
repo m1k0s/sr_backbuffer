@@ -16,7 +16,7 @@ don't carry themselves are at the end.
 | [ProggyClean](#fonts) | `apps/content/fonts/proggy_clean_8pt_7b.h` | MIT | its notice, at the end of the file |
 | [Minogram 6x10](#fonts) | `apps/content/fonts/minogram_6x10.h`, `.xbm`, `apps/ruin_dash/resources/ruin_dash_fonts.srpack` | CC0 1.0 | nothing |
 | [font8x8](#fonts) | `apps/content/fonts/font8x8_basic.h`, `lib/sr_3d/sr_3d.h`, `apps/ruin_dash/resources/ruin_dash_fonts.srpack` | public domain | nothing |
-| [Mini Characters](#meshes) | `apps/content/meshes/character_male_g.h`, `apps/demo/meshes/test_character.h` | CC0 1.0 | nothing |
+| [Mini Characters](#meshes) | `apps/content/meshes/character_male_g.h`, `apps/demo/meshes/test_character.h`, `apps/scene_raid/resources/raid.srpack` | CC0 1.0 | nothing |
 | [Mini Forest](#meshes), the archer among it | `apps/ruin_dash/resources/ruin_dash.srpack`, `apps/ruin_dash/make_pack_reference/*.h` | CC0 1.0 | nothing |
 | [Utah Teapot](#meshes) | `apps/content/meshes/utah_teapot.h` | the University of Utah's terms | its name and origin, in its credits |
 | [LilyGO's panel code](#esp32-drivers-and-boards) | `platforms/esp32/lib/lcd/lcd_st7789.cpp`, `lcd_rm67162.cpp` | MIT | LilyGO's notice, [below](#mit-licence) |
@@ -59,7 +59,8 @@ ones that can be remade.
 
 ## Meshes
 
-- `character_male_g.h`, and its copy for the regression tests `test_character.h`: character-male-g from
+- `character_male_g.h`, its copy for the regression tests `test_character.h`, and in
+  `apps/scene_raid/resources/raid.srpack`: character-male-g from
   [Mini Characters](https://kenney.nl/assets/mini-characters) 2.0 by Kenney ([www.kenney.nl](https://www.kenney.nl)), CC0 1.0
   (`apps/content/meshes/kenney_mini_characters_license.txt`).
 - Every mesh in `apps/ruin_dash/resources/ruin_dash.srpack` but character-male-g, and their

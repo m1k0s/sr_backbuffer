@@ -2,7 +2,10 @@
 // through three gates for the gold in a chest, and a tap knocks one out. Build it with an app name
 // after the configuration, such as platforms/macos/run.sh release scene_raid (see AGENTS.md).
 //
-// 1. The environment is a prefab, the yard, as an editor would make it: its floor, chest, sun and
+// All that it draws is in an asset pack, resources/raid.srpack, which tools/assets/make_pack.py makes
+// with raid_assets.h, its ids, from prefabs/raid.h.
+//
+// 1. The environment is a scene, the yard, as an editor would make it: its floor, chest, sun and
 //    camera, and a placeholder for each gate, which the game finds by its id.
 // 2. What comes and goes is prefabs of its own: a gate and its raiders go under a placeholder,
 //    and a sword under a node on the raider's hand.
@@ -23,133 +26,19 @@
 #include "sr_3d.h"
 #include "sr_3d_scene.h"
 #include "noto_sans_regular_8pt_7b.h"
-#include "character_male_g.h"
-#include "cube.h"
+#include "sr_assets.h"
+#include "raid_assets.h"
 #include "app.h"
 #include "platform.h"
 #include <stdio.h>
-#include <string.h>
 
 #define F(f) SR_FLOAT_TO_FIXED(f)
-#define Q(f) ((int32_t)((f) * SR_3D_QUATERNION_ONE))
-
-// ---------------------------------------------------------------------------------------
-// The prefabs, as an exporter would write them
-
-// The meshes: boxes 2 units across, a colour each, and the raider. The boxes are set up from the
-// shared cube in boxes_init(), so that the prefabs can be constant.
-enum { BOX_FLOOR, BOX_STONE, BOX_WOOD, BOX_GOLD, BOX_STEEL, BOX_COUNT };
-static const uint8_t box_colors[BOX_COUNT][3] = { { 104, 132, 88 }, { 150, 146, 140 }, { 134, 88, 50 }, { 240, 190, 60 }, { 214, 222, 232 } };
-static sr_3d_mesh_t boxes[BOX_COUNT];
-enum { MESH_RAIDER = BOX_COUNT, MESH_COUNT };
-static const sr_3d_mesh_t* const meshes[MESH_COUNT] = { &boxes[BOX_FLOOR], &boxes[BOX_STONE], &boxes[BOX_WOOD], &boxes[BOX_GOLD], &boxes[BOX_STEEL], &character_male_g_mesh };
-
-// What a game finds nodes by, and what it picks: the boxes round the raiders alone.
-enum { ID_GATE = 1 };
-#define SCOPE_SCENERY 1u
-#define SCOPE_TARGET 2u
-
-// A box: the placement comes last, as AT() or written out. Each prefab's first node is its
-// instance's group, which isn't given, and the parent of what has none here.
-#define BOX(box_, parent_, ...) { .placement = __VA_ARGS__, .object = (box_), .parent = (parent_), .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_SCENERY }
-#define UPRIGHT { 0, 0, 0, SR_3D_QUATERNION_ONE }
-#define AT(x, y, z, sx, sy, sz) { { F(x), F(y), F(z) }, UPRIGHT, { F(sx), F(sy), F(sz) } }
-#define TURNED(x, y, z, ...) { { F(x), F(y), F(z) }, __VA_ARGS__, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }
-
-// The yard. Each gate's placeholder faces the chest, down its own -z.
-#define GATE_DISTANCE 6.0f
-enum { YARD, YARD_SUN, YARD_CAMERA, YARD_FLOOR, YARD_CHEST, YARD_CHEST_BODY, YARD_CHEST_LID, YARD_GATE_LEFT, YARD_GATE_BACK, YARD_GATE_RIGHT, YARD_COUNT };
-#define GATE_PLACE(x, z, ...) { .placement = TURNED(x, 0, z, __VA_ARGS__), .id = ID_GATE }
-static const sr_3d_node_t yard_nodes[YARD_COUNT] =
-{
-    // 50 degrees down, from over the camera's right shoulder.
-    [YARD_SUN] = { .placement.rotation = { Q(-0.403058), Q(0.272532), Q(0.127084), Q(0.864361) }, .kind = SR_3D_NODE_KIND_LIGHT },
-    // 40 degrees down. resize() moves it back until the yard fits.
-    [YARD_CAMERA] = { .placement = TURNED(0, 8, 10, { Q(-0.342020), 0, 0, Q(0.939693) }), .kind = SR_3D_NODE_KIND_CAMERA },
-    [YARD_FLOOR] = BOX(BOX_FLOOR, YARD, AT(0, -0.1f, 3, 8.4f, 0.1f, 11.4f)),
-    [YARD_CHEST] = { .kind = SR_3D_NODE_KIND_GROUP },
-    [YARD_CHEST_BODY] = BOX(BOX_WOOD, YARD_CHEST, AT(0, 0.35f, 0, 0.6f, 0.35f, 0.4f)),
-    [YARD_CHEST_LID] = BOX(BOX_GOLD, YARD_CHEST, AT(0, 0.8f, 0, 0.64f, 0.1f, 0.44f)),
-    [YARD_GATE_LEFT] = GATE_PLACE(-GATE_DISTANCE, 0, { 0, Q(-0.707107), 0, Q(0.707107) }),
-    [YARD_GATE_BACK] = GATE_PLACE(0, -GATE_DISTANCE, { 0, SR_3D_QUATERNION_ONE, 0, 0 }),
-    [YARD_GATE_RIGHT] = GATE_PLACE(GATE_DISTANCE, 0, { 0, Q(0.707107), 0, Q(0.707107) }),
-};
-#define GATES_COUNT 3
-#define CAMERA_FOVY 50
-static const sr_3d_node_camera_t yard_camera = { .fovy = SR_INT32_TO_FIXED(CAMERA_FOVY), .near = SR_FIXED_1, .far = SR_INT32_TO_FIXED(60) };
-static const sr_3d_node_light_t yard_sun = { .color = { F(1.0f), F(0.96f), F(0.88f) }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
-static const sr_3d_prefab_t yard = { .nodes = yard_nodes, .meshes = meshes, .cameras = &yard_camera, .lights = &yard_sun,
-    .nodes_count = YARD_COUNT, .meshes_count = MESH_COUNT, .cameras_count = 1, .lights_count = 1 };
-static const sr_3d_scene_t yard_scene = { .environment = &yard, .camera = YARD_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 52, 66, 84 } };
-
-// A gate, whose door sinks into the ground. It rests shut, its animation's first clip.
-enum { GATE, GATE_LEFT_POST, GATE_RIGHT_POST, GATE_LINTEL, GATE_DOOR, GATE_COUNT };
-enum { GATE_CLIP_SHUT, GATE_CLIP_OPENING, GATE_CLIP_SHUTTING, GATE_CLIP_COUNT };
-static const sr_3d_node_t gate_nodes[GATE_COUNT] =
-{
-    [GATE_LEFT_POST] = BOX(BOX_STONE, GATE, AT(-1.0f, 1.2f, 0, 0.25f, 1.2f, 0.3f)),
-    [GATE_RIGHT_POST] = BOX(BOX_STONE, GATE, AT(1.0f, 1.2f, 0, 0.25f, 1.2f, 0.3f)),
-    [GATE_LINTEL] = BOX(BOX_STONE, GATE, AT(0, 2.55f, 0, 1.35f, 0.2f, 0.35f)),
-    [GATE_DOOR] = BOX(BOX_WOOD, GATE, AT(0, 1.15f, 0, 0.75f, 1.15f, 0.08f)),
-};
-static const sr_3d_node_channel_t gate_channels[1] = { { GATE_DOOR, SR_3D_NODE_CHANNEL_TRANSLATION, 0 } };
-static const int32_t gate_frames[3][3] = { { 0, F(1.15f), 0 }, { 0, F(-1.2f), 0 }, { 0, F(1.15f), 0 } };
-static const sr_3d_animation_clip_t gate_clips[GATE_CLIP_COUNT] =
-{
-    { .frames_per_second = SR_FIXED_1, .first_frame = 0, .frames_count = 1 },
-    { .frames_per_second = SR_INT32_TO_FIXED(2), .first_frame = 0, .frames_count = 2 },
-    { .frames_per_second = SR_INT32_TO_FIXED(2), .first_frame = 1, .frames_count = 2 },
-};
-static const sr_3d_prefab_animation_t gate_animation = { .channels = gate_channels, .frames = gate_frames[0], .clips = gate_clips,
-    .channels_count = 1, .values_count = 3, .frames_count = 3, .clips_count = GATE_CLIP_COUNT, .node = GATE };
-static const sr_3d_prefab_t gate_prefab = { .nodes = gate_nodes, .meshes = meshes, .animations = &gate_animation,
-    .nodes_count = GATE_COUNT, .meshes_count = MESH_COUNT, .animations_count = 1 };
-
-// A raider: the character, whose skin follows the instance's animation, the place in its hand for
-// a sword, and the hidden box that taps are picked against.
-enum { RAIDER, RAIDER_BODY, RAIDER_HAND, RAIDER_TARGET, RAIDER_COUNT };
-static const sr_3d_node_t raider_nodes[RAIDER_COUNT] =
-{
-    [RAIDER_BODY] = { .placement = AT(0, 0, 0, 2, 2, 2), .object = MESH_RAIDER, .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_SCENERY,
-        .animation = 0, .flags = SR_3D_NODE_FOLLOWS_ANIMATION },
-    // The fist, with the character at rest, its arms out to the sides.
-    [RAIDER_HAND] = { .placement.position = { F(0.32f), F(0.29f), F(-0.04f) }, .parent = RAIDER_BODY,
-        .bone = CHARACTER_MALE_G_BONE_ARM_RIGHT, .flags = SR_3D_NODE_ON_BONE },
-    [RAIDER_TARGET] = { .placement = AT(0, 0.9f, 0, 0.8f, 1.0f, 0.8f), .object = BOX_STONE, .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_TARGET,
-        .flags = SR_3D_NODE_HIDDEN },
-};
-// With no channels and no clips, it plays those of the mesh that follows it.
-static const sr_3d_prefab_animation_t raider_animation = { .node = RAIDER };
-static const sr_3d_prefab_t raider_prefab = { .nodes = raider_nodes, .meshes = meshes, .animations = &raider_animation,
-    .nodes_count = RAIDER_COUNT, .meshes_count = MESH_COUNT, .animations_count = 1 };
-
-// A sword, from its grip along -z.
-enum { SWORD, SWORD_BLADE, SWORD_GUARD, SWORD_COUNT };
-static const sr_3d_node_t sword_nodes[SWORD_COUNT] =
-{
-    [SWORD_BLADE] = BOX(BOX_STEEL, SWORD, AT(0, 0, -0.26f, 0.012f, 0.03f, 0.22f)),
-    [SWORD_GUARD] = BOX(BOX_GOLD, SWORD, AT(0, 0, -0.05f, 0.02f, 0.08f, 0.02f)),
-};
-static const sr_3d_prefab_t sword_prefab = { .nodes = sword_nodes, .meshes = meshes, .nodes_count = SWORD_COUNT, .meshes_count = MESH_COUNT };
-
-static void boxes_init(void)
-{
-    static const sr_3d_material_t matte = { .ambient = { F(0.4f), F(0.4f), F(0.4f) }, .diffuse = { F(0.6f), F(0.6f), F(0.6f) } };
-    static sr_3d_submesh_t submesh;
-    submesh = cube_mesh.submeshes[0];
-    submesh.material = &matte;
-    for (int32_t i = 0; i < BOX_COUNT; ++i)
-    {
-        boxes[i] = cube_mesh;
-        boxes[i].submeshes = &submesh;
-        boxes[i].vertex_colors = NULL;
-        memcpy(boxes[i].color, box_colors[i], sizeof(box_colors[i]));
-    }
-}
 
 // ---------------------------------------------------------------------------------------
 // The game
 
+#define GATES_COUNT 3
+#define SCOPE_TARGET 2u             // The scope in the pack of what is picked: the boxes round the raiders alone.
 #define WALK_SPEED F(1.6f)          // Units a second.
 #define RAIDER_START F(1.4f)        // How far behind its gate a raider starts, on the gate's z,
 #define RAIDER_CLEAR F(-1.0f)       // where it is through,
@@ -177,6 +66,12 @@ typedef struct
 
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
+static platform_file_t assets_file;
+static sr_assets_t* assets;
+static const sr_3d_prefab_t* gate_prefab;
+static const sr_3d_prefab_t* raider_prefab;
+static const sr_3d_prefab_t* sword_prefab;
+static uint32_t raider_hand;            // The node of every raider that its sword goes under.
 static sr_3d_world_t* world;
 static lane_t lanes[GATES_COUNT];
 static int32_t gold = GOLD_START;
@@ -201,18 +96,18 @@ static bool can_knock_out(const lane_t* lane)
 
 static void raider_enter(lane_t* lane)
 {
-    lane->raider = sr_3d_world_instantiate(world, &raider_prefab, lane->place);
+    lane->raider = sr_3d_world_instantiate(world, raider_prefab, lane->place);
     assert(lane->raider != SR_3D_WORLD_NODE_NONE);
-    lane->sword = sr_3d_world_instantiate(world, &sword_prefab, sr_3d_world_instance_node(world, lane->raider, RAIDER_HAND));
+    lane->sword = sr_3d_world_instantiate(world, sword_prefab, sr_3d_world_instance_node(world, lane->raider, raider_hand));
     assert(lane->sword != SR_3D_WORLD_NODE_NONE);
     lane->sword_dropped = false;
     sr_3d_world_node(world, lane->raider)->placement.position[2] = RAIDER_START;
-    sr_3d_world_node_play(world, lane->raider, CHARACTER_MALE_G_CLIP_WALK, 0, SR_3D_PLAY_FROM_START);
+    sr_3d_world_node_play(world, lane->raider, RAID_PREFAB_RAIDER_CLIP_WALK, 0, SR_3D_PLAY_FROM_START);
 }
 
 static void raider_knock_out(lane_t* lane)
 {
-    sr_3d_world_node_play(world, lane->raider, CHARACTER_MALE_G_CLIP_DIE, F(0.1f), SR_3D_PLAY_ONCE);
+    sr_3d_world_node_play(world, lane->raider, RAID_PREFAB_RAIDER_CLIP_DIE, F(0.1f), SR_3D_PLAY_ONCE);
     // The sword is the world's now, where the hand had it.
     sr_3d_world_node_reparent(world, lane->sword, world->root, .in_place = true);
     lane->sword_dropped = true;
@@ -238,7 +133,7 @@ static void lane_update(lane_t* lane, sr_fixed_t seconds)
     case GATE_WAITING:
         lane->seconds -= seconds;
         if (lane->seconds > 0) { break; }
-        sr_3d_world_node_play(world, lane->gate, GATE_CLIP_OPENING, 0, SR_3D_PLAY_ONCE);
+        sr_3d_world_node_play(world, lane->gate, RAID_PREFAB_GATE_CLIP_OPENING, 0, SR_3D_PLAY_ONCE);
         lane->state = GATE_OPENING;
         break;
     case GATE_OPENING:
@@ -251,9 +146,9 @@ static void lane_update(lane_t* lane, sr_fixed_t seconds)
         sr_fixed_t* z = &sr_3d_world_node(world, lane->raider)->placement.position[2];
         const sr_fixed_t before = *z;
         *z -= SR_FIXED_MUL(WALK_SPEED, seconds);
-        if (before > RAIDER_CLEAR && *z <= RAIDER_CLEAR) { sr_3d_world_node_play(world, lane->gate, GATE_CLIP_SHUTTING, 0, SR_3D_PLAY_ONCE); }
+        if (before > RAIDER_CLEAR && *z <= RAIDER_CLEAR) { sr_3d_world_node_play(world, lane->gate, RAID_PREFAB_GATE_CLIP_SHUTTING, 0, SR_3D_PLAY_ONCE); }
         if (*z > RAIDER_STOP) { break; }
-        sr_3d_world_node_play(world, lane->raider, CHARACTER_MALE_G_CLIP_ATTACK_KICK_RIGHT, F(0.1f), SR_3D_PLAY_ONCE);
+        sr_3d_world_node_play(world, lane->raider, RAID_PREFAB_RAIDER_CLIP_ATTACK_KICK_RIGHT, F(0.1f), SR_3D_PLAY_ONCE);
         lane->state = RAIDER_KICKING;
         break;
     }
@@ -324,15 +219,38 @@ static void tap(int32_t x, int32_t y)
     }
 }
 
+static const sr_3d_prefab_t* prefab_find(uint32_t id)
+{
+    const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_get(assets, SR_ASSETS_TYPE_PREFAB, id);
+    assert(prefab != NULL);
+    return prefab;
+}
+
+static void assets_init(void)
+{
+    if (!platform_file_open(PLATFORM_FILES_RESOURCES, "raid.srpack", display->allocator, &assets_file) ||
+        (assets = sr_assets_load(assets_file.data, assets_file.size, display->allocator)) == NULL)
+    {
+        platform_log("scene_raid: resources/raid.srpack is missing or doesn't load\n");
+        assert(false);
+    }
+    gate_prefab = prefab_find(RAID_PREFAB_GATE);
+    raider_prefab = prefab_find(RAID_PREFAB_RAIDER);
+    sword_prefab = prefab_find(RAID_PREFAB_SWORD);
+    raider_hand = sr_3d_prefab_node_find(raider_prefab, RAID_NODE_HAND);
+}
+
 static void game_init(void)
 {
-    world = sr_3d_world_create(&yard_scene, display->allocator);
+    const sr_3d_scene_t* yard = (const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, RAID_SCENE_YARD);
+    assert(yard != NULL);
+    world = sr_3d_world_create(yard, display->allocator);
     assert(world != NULL);
     // The yard says where the gates go, and how many: a walk finds every node of their id.
     int32_t count = 0;
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
     {
-        if (sr_3d_world_node(world, n)->id != ID_GATE) { continue; }
+        if (sr_3d_world_node(world, n)->id != RAID_NODE_GATE) { continue; }
         assert(count < GATES_COUNT);
         lanes[count].place = n;
         lanes[count].seconds = count * F(1.3f);
@@ -340,7 +258,7 @@ static void game_init(void)
     }
     for (int32_t i = 0; i < count; ++i)
     {
-        lanes[i].gate = sr_3d_world_instantiate(world, &gate_prefab, lanes[i].place);
+        lanes[i].gate = sr_3d_world_instantiate(world, gate_prefab, lanes[i].place);
         assert(lanes[i].gate != SR_3D_WORLD_NODE_NONE);
     }
 }
@@ -355,16 +273,16 @@ static void resize(const sr_backbuffer_t* backbuffer)
     z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
     assert(z_buffer != NULL);
 
+    sr_3d_world_node_t* camera = sr_3d_world_node(world, world->camera);
     sr_fixed_t sina, cosa;
-    sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_FOVY / 2), &sina, &cosa);
+    sr_maths_trig(((const sr_3d_node_camera_t*)camera->object)->fovy / 2, &sina, &cosa);
     const sr_fixed_t for_height = SR_FIXED_DIV(SR_FIXED_MUL(F(4.4f), cosa), sina);
     const sr_fixed_t for_width = SR_FIXED_DIV(SR_FIXED_MUL(F(8.8f), cosa), sina) * backbuffer->height / backbuffer->width;
     const sr_fixed_t distance = for_height > for_width ? for_height : for_width;
     // Back along its own z, from between the chest and the back gate.
     sr_maths_trig(SR_INT32_TO_FIXED(40), &sina, &cosa);
-    sr_3d_placement_t* placement = &sr_3d_world_node(world, world->camera)->placement;
-    placement->position[1] = SR_FIXED_1 / 2 + SR_FIXED_MUL(distance, sina);
-    placement->position[2] = SR_FIXED_MUL(distance, cosa) - F(1.6f);
+    camera->placement.position[1] = SR_FIXED_1 / 2 + SR_FIXED_MUL(distance, sina);
+    camera->placement.position[2] = SR_FIXED_MUL(distance, cosa) - F(1.6f);
 }
 
 static void draw_text(sr_backbuffer_t* backbuffer)
@@ -394,7 +312,7 @@ void app_init(sr_display_t* app_display)
 {
     display = app_display;
     font = noto_sans_regular_8pt_7b();
-    boxes_init();
+    assets_init();
     game_init();
     resize(display->backbuffer);
     last_ms = platform_millis();
@@ -427,6 +345,9 @@ void app_cleanup(void)
 {
     sr_3d_world_destroy(world);
     world = NULL;
+    sr_assets_unload(assets);
+    assets = NULL;
+    platform_file_close(&assets_file);
     sr_3d_z_buffer_destroy(z_buffer);
     z_buffer = NULL;
 }
@@ -466,7 +387,3 @@ void app_event(const app_event_t* event)
 // sources.txt names: compiled once for every app, and cached across them.
 #define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
 #include "noto_sans_regular_8pt_7b.h"
-#define CHARACTER_MALE_G_IMPLEMENTATION
-#include "character_male_g.h"
-#define CUBE_IMPLEMENTATION
-#include "cube.h"

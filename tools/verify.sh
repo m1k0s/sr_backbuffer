@@ -3,7 +3,7 @@
 # Windows VM: the gate before tools/land.py when the local CI is down. At the same time, with a
 # line for each step as it ends:
 #
-#   tools/verify.sh            this machine: arduino.sh, check_m3g.py, the regression tests (every
+#   tools/verify.sh            this machine: arduino.sh, check_m3g.py and check_make_pack.py, the regression tests (every
 #                              configuration), the test app in debug and release and the other
 #                              apps in release (build.sh on macOS and Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
@@ -125,8 +125,12 @@ if $remote; then
 fi
 
 steps="arduino assets regression app"
+assets()
+{
+    python3 -I tools/assets/check_m3g.py && python3 -I tools/assets/check_make_pack.py
+}
 step arduino tools/check/arduino.sh
-step assets python3 -I tools/assets/check_m3g.py
+step assets assets
 step regression tools/check/regression.sh
 step app app
 if [ -n "$pio" ]; then
