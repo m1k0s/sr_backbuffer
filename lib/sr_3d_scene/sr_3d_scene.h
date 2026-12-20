@@ -221,7 +221,7 @@ typedef struct
 {
     const sr_3d_node_channel_t* channels;   ///< What the values change, or NULL with no channels.
     const int32_t* frames;                  ///< The key frames: frames_count * values_count values.
-    const sr_3d_animation_clip_t* clips;    ///< The clips, runs of the key frames.
+    const sr_3d_animation_clip_t* clips;    ///< The clips, runs of the key frames. A new instance plays the first from the start, so make it the resting one: a door shut, not opening.
     uint16_t channels_count;                ///< How many channels there are, or 0 for an animation that only skins follow.
     uint16_t values_count;                  ///< How many values a key frame has: the sum of its channels'.
     uint16_t frames_count;                  ///< How many key frames there are.
