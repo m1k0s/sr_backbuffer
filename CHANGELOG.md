@@ -486,6 +486,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Drawing a scene graph's world costs less on the ESP32: a draw keeps the transforms of nodes that
+  haven't moved, finds its light from a list and places nodes with fewer products, the same to the
+  bit. A node takes 40 bytes more. `sr_3d_transform_multiply()` is about twice as fast there.
 - `sr_3d_draw_mesh()` and `sr_3d_draw_sprites()` into a display's backbuffer with another camera or
   light than the calls before no longer draw what is deferred: calls with any cameras and lights
   are deferred together and prepared at one `sr_display_wait()`. The pixels are the same.
