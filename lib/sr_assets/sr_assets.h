@@ -477,12 +477,12 @@ static bool sr_assets_indices_u16(const uint16_t* indices, uint32_t count, uint3
 
 // The bytes a texture of a record converts into in builds other than SR_PIXEL_RGB565_SWAPPED's: a
 // multiple of 4, so that every alpha pixmap's texels stay aligned.
-static size_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
+static uint64_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
 {
-    const size_t texels = (size_t)record->width * record->height;
+    const uint64_t texels = (uint64_t)record->width * record->height;
     switch (record->kind)
     {
-    case SR_ASSETS_TEXTURE_PIXMAP: return (texels * sizeof(sr_pixel_t) + 3u) & ~(size_t)3u;
+    case SR_ASSETS_TEXTURE_PIXMAP: return (texels * sizeof(sr_pixel_t) + 3u) & ~(uint64_t)3u;
     case SR_ASSETS_TEXTURE_ALPHA: return texels * sizeof(sr_alpha_texel_t);
     default: return 0;
     }
@@ -851,7 +851,7 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, ui
 }
 
 // Rounds a size up to the block's alignment, which every struct in it is aligned to.
-#define SR_ASSETS_ALIGN(n) (((n) + 15u) & ~(size_t)15u)
+#define SR_ASSETS_ALIGN(n) (((uint64_t)(n) + 15u) & ~(uint64_t)15u)
 
 sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allocator)
 {
@@ -899,16 +899,17 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     }
 
     // The block: the pack's own struct, then each type's structs, then the submeshes and
-    // skins the meshes point to, then any converted pixels.
-    size_t bytes = SR_ASSETS_ALIGN(sizeof(sr_assets_t));
-    size_t offsets[SR_ASSETS_TYPES];
+    // skins the meshes point to, then any converted pixels. The counts aren't checked yet, so their
+    // sizes are added in 64 bits: past size_t's, a block would be smaller than what goes in it.
+    uint64_t bytes = SR_ASSETS_ALIGN(sizeof(sr_assets_t));
+    uint64_t offsets[SR_ASSETS_TYPES];
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type)
     {
         offsets[type] = bytes;
-        bytes += SR_ASSETS_ALIGN((size_t)found.sections[type].count * sr_assets_object_sizes[type]);
+        bytes += SR_ASSETS_ALIGN((uint64_t)found.sections[type].count * sr_assets_object_sizes[type]);
     }
-    uint32_t submeshes_count = 0;
-    uint32_t skins_count = 0;
+    uint64_t submeshes_count = 0;
+    uint64_t skins_count = 0;
     const sr_assets_section_t* meshes = &found.sections[SR_ASSETS_TYPE_MESH];
     for (uint32_t i = 0; i < meshes->count; ++i)
     {
@@ -916,11 +917,11 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
         submeshes_count += record->submeshes_count;
         skins_count += record->skin_vertices_offset != 0 ? 1u : 0u;
     }
-    const size_t submeshes_offset = bytes;
-    bytes += SR_ASSETS_ALIGN((size_t)submeshes_count * sizeof(sr_3d_submesh_t));
-    const size_t skins_offset = bytes;
-    bytes += SR_ASSETS_ALIGN((size_t)skins_count * sizeof(sr_3d_skin_t));
-    const size_t pixels_offset = bytes;
+    const uint64_t submeshes_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(submeshes_count * sizeof(sr_3d_submesh_t));
+    const uint64_t skins_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(skins_count * sizeof(sr_3d_skin_t));
+    const uint64_t pixels_offset = bytes;
 #if !defined(SR_PIXEL_RGB565_SWAPPED)
     const sr_assets_section_t* textures = &found.sections[SR_ASSETS_TYPE_TEXTURE];
     for (uint32_t i = 0; i < textures->count; ++i)
@@ -930,9 +931,10 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     }
 #endif
 
-    uint8_t* block = (uint8_t*)allocator.allocate(allocator.data, bytes);
+    if (bytes != (size_t)bytes) { return NULL; }
+    uint8_t* block = (uint8_t*)allocator.allocate(allocator.data, (size_t)bytes);
     if (block == NULL) { return NULL; }
-    memset(block, 0, bytes);
+    memset(block, 0, (size_t)bytes);
     sr_assets_t* assets = (sr_assets_t*)block;
     *assets = found;
     assets->allocator = allocator;
