@@ -33,6 +33,14 @@ of your own. Reading the main checkout is fine.
    ```
 
    If it is `status/blocked` or waits on another issue, say so before starting.
+5. **Public API**: when the task adds or changes any, read what it touches, then stop before the
+   first edit and show the user, even when a `TODO_<topic>.md` or the issue has the design:
+   - the declarations as they will be in the header, every name included, and a call or two;
+   - what it allocates, copies and keeps, and what it costs each frame;
+   - each behaviour the design leaves open or that could surprise, with a recommendation.
+
+   End the turn there and build once they agree. A change here costs a turn; after CI it costs
+   ten and another run. Without public API, go straight on.
 
 Then work as the root `AGENTS.md` says: commit on the branch once `tools/precommit.sh` passes,
 with no review needed. The isolation guard's limits are under "Maintainer's setup" there.

@@ -39,8 +39,9 @@
 # --until, --from, --grep or --snap expected lines.
 #
 # --against REV times REV's build first, then the working tree's (or --rev's), each at every pad
-# when --pads is given, and prints each entry once: REV's time, the other's and the change in %
-# (with --pads, the medians and each side's spread), an entry only one side times marked so;
+# when --pads is given, and prints each entry once: REV's time, the other's and the change in %,
+# then the same two times of its record and replay parts on a banded display (with --pads, the
+# medians and each side's spread), an entry only one side times marked so;
 # the other lines are the second build's. --against-lib REV does the same with the working tree
 # whose lib/ (the libraries alone) is REV's, so that today's perf suite, with entries REV's lacks,
 # times the old library. Both need --perf.
@@ -574,19 +575,23 @@ def across_placements(runs):
 
 
 def entry_times(runs):
-    # Each entry timed in every run: (median, spread in %).
+    # Each entry timed in every run: (median, spread in %, the medians of its record and replay
+    # parts or None).
     times = collections.defaultdict(list)
     for _, lines in runs:
         for line in lines:
             match = timed.match(line)
             if match:
-                times[match.group(1)].append(float(match.group(2)))
+                times[match.group(1)].append(tuple(float(v) for v in match.groups()[1:] if v is not None))
     out = {}
     for entry, values in times.items():
         if len(values) == len(runs):
-            values.sort()
-            middle = median(values)
-            out[entry] = (middle, (values[-1] - values[0]) / middle * 100 if middle else 0)
+            whole = sorted(v[0] for v in values)
+            middle = median(whole)
+            parts = None
+            if all(len(v) == 3 for v in values):
+                parts = (median([v[1] for v in values]), median([v[2] for v in values]))
+            out[entry] = (middle, (whole[-1] - whole[0]) / middle * 100 if middle else 0, parts)
     return out
 
 
@@ -604,14 +609,19 @@ def against_lines(base_runs, new_runs):
         if entry in seen or entry not in new:
             continue
         seen.add(entry)
-        n, n_spread = new[entry]
+        n, n_spread, n_parts = new[entry]
         if entry not in base:
             out.append(f'{entry:<34} {"":>9}    {n:9.2f} us (new: {against} doesn\'t time it)')
             continue
-        b, b_spread = base[entry]
+        b, b_spread, b_parts = base[entry]
         change = (n - b) / b * 100 if b else 0
+        notes = []
+        if b_parts and n_parts:
+            notes.append(f'record {b_parts[0]:.2f} -> {n_parts[0]:.2f}, replay {b_parts[1]:.2f} -> {n_parts[1]:.2f}')
+        if spreads:
+            notes.append(f'spread {b_spread:.1f}% -> {n_spread:.1f}%')
         out.append(f'{entry:<34} {b:9.2f} -> {n:9.2f} us {change:+6.1f}%'
-                   + (f' (spread {b_spread:.1f}% -> {n_spread:.1f}%)' if spreads else ''))
+                   + (f' ({"; ".join(notes)})' if notes else ''))
     out += [f'{entry:<34} {base[entry][0]:9.2f} ->           (gone: only {against} times it)'
             for entry in base if entry not in new]
     return out
