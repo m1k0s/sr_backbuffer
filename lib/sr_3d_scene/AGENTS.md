@@ -8,6 +8,10 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   what they describe.
 - `sr_3d_node_t`, `sr_3d_node_camera_t` and `sr_3d_node_light_t` have no pointers: asset packs hold
   them as they are, so changing one is a new pack version (`lib/sr_assets/AGENTS.md`).
+- A stored field of 0 is its default, so a new one needs a 0 that asks for nothing, or a flag where
+  0 is a real index. Node 0 is the instance's group, all 0. `sr_3d_world_make_instance` resolves
+  the defaults into the live node; cameras and lights stay in place, so read their scope through
+  `sr_3d_node_scope`. A live scope of 0, and a pick's, is none.
 - It includes `sr_3d.h` alone, which stays unaware of nodes.
 - Nodes never move: the caller keeps `sr_3d_world_node()`'s pointers. Growing adds blocks, and
   copies only the table of them.
@@ -27,7 +31,7 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   reads them, so time a change to them (`-DPERF_ONLY=graph`).
 - Lights are a list in index order, threaded through `next_drawn`, which only what is drawn uses
   otherwise.
-- Picking goes by `pickable` alone, never `visible` or alpha: a hidden simple mesh can stand in for
+- Picking goes by `pickable` alone, never `visible` or `fade`: a hidden simple mesh can stand in for
   a detailed one. So a draw places hidden nodes too.
 - `sr_3d_world_pick()` reads the last draw's camera and transforms, which a node it skipped doesn't
   have: `placed` tells. A pick skips whole subtrees, as `placed` is out of date under such a node.

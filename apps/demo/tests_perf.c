@@ -1631,7 +1631,6 @@ static void perf_crates_suite(sr_backbuffer_t* backbuffer)
 // no order from the one before, so every frame costs what a camera cut does.
 #define PERF_GRAPH_CLUSTER 8
 #define PERF_GRAPH_MAX_CRATES 112
-#define PERF_GRAPH_IDENTITY { { 0, 0, 0 }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }
 
 // A draw by hand.
 typedef struct
@@ -1652,13 +1651,11 @@ static uint32_t perf_graph_draws_count;
 static const sr_3d_material_t perf_graph_glass = { .ambient = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
     .diffuse = { SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f) }, .transparency = SR_FIXED_1 / 2, .compositing = SR_3D_DEPTH_WRITE_OFF };
 
-enum { PERF_GRAPH_PIVOT, PERF_GRAPH_CRATE, PERF_GRAPH_CRATE_NODES };
+enum { PERF_GRAPH_INSTANCE, PERF_GRAPH_PIVOT, PERF_GRAPH_CRATE, PERF_GRAPH_CRATE_NODES };
 static const sr_3d_node_t perf_graph_crate_nodes[PERF_GRAPH_CRATE_NODES] =
 {
-    { .placement = PERF_GRAPH_IDENTITY, .scope = SR_3D_NODE_SCOPE_ALL, .parent = SR_3D_PREFAB_NONE, .animation = SR_3D_PREFAB_NONE,
-        .bone = SR_3D_NODE_NO_BONE, .kind = SR_3D_NODE_KIND_GROUP, .alpha = 255 },
-    { .placement = PERF_GRAPH_IDENTITY, .scope = SR_3D_NODE_SCOPE_ALL, .parent = PERF_GRAPH_PIVOT, .animation = SR_3D_PREFAB_NONE,
-        .bone = SR_3D_NODE_NO_BONE, .kind = SR_3D_NODE_KIND_MESH, .alpha = 255 },
+    [PERF_GRAPH_PIVOT] = { .parent = PERF_GRAPH_INSTANCE, .kind = SR_3D_NODE_KIND_GROUP },
+    [PERF_GRAPH_CRATE] = { .parent = PERF_GRAPH_PIVOT, .kind = SR_3D_NODE_KIND_MESH },
 };
 // The pivot bobs up and turns a quarter, then comes back: 7 values a key frame.
 static const sr_3d_node_channel_t perf_graph_channels[2] =
@@ -1849,7 +1846,7 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
         if (!perf_graph_create(allocator, clusters[size])) { return; }
         sr_3d_world_t* world = perf_graph_world;
         // The root, the camera and the sun, and each crate's instance, pivot and mesh.
-        const unsigned nodes = 3u + clusters[size] + (unsigned)perf_graph_crates_count * (1u + PERF_GRAPH_CRATE_NODES);
+        const unsigned nodes = 3u + clusters[size] + (unsigned)perf_graph_crates_count * PERF_GRAPH_CRATE_NODES;
         for (int32_t blended = 0; blended < 2; ++blended)
         {
             const char* kind = blended ? "blended" : "opaque";

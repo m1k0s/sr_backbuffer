@@ -440,7 +440,7 @@ typedef char sr_assets_check_skin_vertex_[sizeof(sr_3d_skin_vertex_t) == 3 ? 1 :
 typedef char sr_assets_check_node_[sizeof(sr_3d_node_t) == 64 && offsetof(sr_3d_node_t, placement) == 0 && offsetof(sr_3d_placement_t, position) == 0 &&
     offsetof(sr_3d_placement_t, rotation) == 12 && offsetof(sr_3d_placement_t, scale) == 28 && offsetof(sr_3d_node_t, id) == 40 && offsetof(sr_3d_node_t, scope) == 44 &&
     offsetof(sr_3d_node_t, object) == 48 && offsetof(sr_3d_node_t, parent) == 50 && offsetof(sr_3d_node_t, frame) == 52 && offsetof(sr_3d_node_t, animation) == 54 &&
-    offsetof(sr_3d_node_t, bone) == 56 && offsetof(sr_3d_node_t, kind) == 57 && offsetof(sr_3d_node_t, flags) == 58 && offsetof(sr_3d_node_t, alpha) == 59 ? 1 : -1];
+    offsetof(sr_3d_node_t, bone) == 56 && offsetof(sr_3d_node_t, kind) == 57 && offsetof(sr_3d_node_t, flags) == 58 && offsetof(sr_3d_node_t, fade) == 59 ? 1 : -1];
 typedef char sr_assets_check_camera_[sizeof(sr_3d_node_camera_t) == 20 && offsetof(sr_3d_node_camera_t, fovy) == 0 && offsetof(sr_3d_node_camera_t, near) == 4 &&
     offsetof(sr_3d_node_camera_t, far) == 8 && offsetof(sr_3d_node_camera_t, scope) == 12 && offsetof(sr_3d_node_camera_t, type) == 16 ? 1 : -1];
 typedef char sr_assets_check_light_[sizeof(sr_3d_node_light_t) == 40 && offsetof(sr_3d_node_light_t, color) == 0 && offsetof(sr_3d_node_light_t, attenuation) == 12 &&
@@ -895,14 +895,20 @@ static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index)
 {
     const sr_3d_node_t* node = &prefab->nodes[index];
     const sr_3d_quaternion_t* rotation = &node->placement.rotation;
-    if ((node->parent != SR_3D_PREFAB_NONE && node->parent >= index) || !sr_assets_scale_fits(node->placement.scale) ||
-        !sr_assets_rotation_fits(rotation->x, rotation->y, rotation->z, rotation->w))
+    const sr_fixed_t* scale = node->placement.scale;
+    // The first stands for the instance's group, and is all 0.
+    static const sr_3d_node_t unset = { { { 0 } } };
+    if (index == 0) { return memcmp(node, &unset, sizeof(unset)) == 0; }
+    // A scale or a rotation of all 0 is the default.
+    if (node->parent >= index || ((scale[0] | scale[1] | scale[2]) != 0 && !sr_assets_scale_fits(scale)) ||
+        ((rotation->x | rotation->y | rotation->z | rotation->w) != 0 && !sr_assets_rotation_fits(rotation->x, rotation->y, rotation->z, rotation->w)))
     {
         return false;
     }
-    if (node->bone != SR_3D_NODE_NO_BONE)
+    if ((node->flags & SR_3D_NODE_ON_BONE) == 0 && node->bone != 0) { return false; }
+    if ((node->flags & SR_3D_NODE_ON_BONE) != 0)
     {
-        if (node->parent == SR_3D_PREFAB_NONE || prefab->nodes[node->parent].kind != SR_3D_NODE_KIND_MESH) { return false; }
+        if (prefab->nodes[node->parent].kind != SR_3D_NODE_KIND_MESH) { return false; }
         const sr_3d_skin_t* skin = prefab->meshes[prefab->nodes[node->parent].object]->skin;
         if (skin == NULL || node->bone >= skin->bones_count) { return false; }
     }
@@ -924,7 +930,7 @@ static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_FRAME + 1] = { 3
 // frame to the next, are ones the node can take.
 static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_node_channel_t* channel, const int32_t* values, uint32_t values_count, uint32_t frames_count)
 {
-    if (channel->node >= prefab->nodes_count) { return false; }
+    if (channel->node == 0 || channel->node >= prefab->nodes_count) { return false; }
     const sr_3d_node_t* node = &prefab->nodes[channel->node];
     switch (channel->property)
     {
@@ -938,7 +944,7 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
     case SR_3D_NODE_CHANNEL_SCALE:
         for (uint32_t i = 0; i < frames_count; ++i) { if (!sr_assets_scale_fits(values + (size_t)i * values_count)) { return false; } }
         return true;
-    case SR_3D_NODE_CHANNEL_ALPHA:
+    case SR_3D_NODE_CHANNEL_FADE:
         for (uint32_t i = 0; i < frames_count; ++i) { if ((uint32_t)values[(size_t)i * values_count] > 255u) { return false; } }
         return true;
     case SR_3D_NODE_CHANNEL_FRAME:
@@ -960,7 +966,7 @@ static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_asse
     const void* channels;
     const void* frames;
     const sr_3d_animation_clip_t* clips;
-    if ((record->node != SR_3D_PREFAB_NONE && record->node >= prefab->nodes_count) ||
+    if ((record->node != 0 && record->node >= prefab->nodes_count) ||
         !sr_assets_array(pack, record->channels_offset, record->channels_count, sizeof(sr_3d_node_channel_t), 2, false, &channels) ||
         !sr_assets_array(pack, record->frames_offset, (uint64_t)record->frames_count * record->values_count, 4, 4, false, &frames) ||
         !sr_assets_clips(assets, record->first_clip, record->clips_count, record->frames_count, &clips))
@@ -1047,7 +1053,11 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
     {
         const sr_3d_node_t* node = &prefab->nodes[i];
-        if (node->animation == SR_3D_PREFAB_NONE) { continue; }
+        if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) == 0)
+        {
+            if (node->animation != 0) { return false; }
+            continue;
+        }
         if (node->animation >= prefab->animations_count || node->kind != SR_3D_NODE_KIND_MESH) { return false; }
         const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
         if (mesh->skin == NULL || mesh->clips_count < animations[node->animation].clips_count) { return false; }
@@ -1072,7 +1082,7 @@ static bool sr_assets_load_scene(const sr_assets_t* assets, const sr_assets_file
         image = (const sr_backbuffer_t*)textures->objects + record->background_texture;
         if ((image->type & sr_backbuffer_type_bitmap) != 0) { return false; }
     }
-    if (record->camera != SR_3D_PREFAB_NONE &&
+    if (record->camera != 0 &&
         (environment == NULL || record->camera >= environment->nodes_count || environment->nodes[record->camera].kind != SR_3D_NODE_KIND_CAMERA))
     {
         return false;

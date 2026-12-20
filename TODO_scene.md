@@ -82,9 +82,7 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 ## Prefabs and scenes: what is stored
 
 ```c
-#define SR_3D_PREFAB_NONE 0xffff           // An index of a prefab that names nothing.
-#define SR_3D_NODE_NO_BONE 0xff            // Hangs from its parent, not from a bone.
-#define SR_3D_NODE_SCOPE_ALL 0xffffffffu   // Every scope bit: the default.
+#define SR_3D_NODE_SCOPE_ALL 0xffffffffu   // Every scope bit: what a stored scope of 0 means.
 
 #define SR_3D_NODE_KIND_GROUP 0            // A node's kind: places its children alone.
 #define SR_3D_NODE_KIND_MESH 1             // object: one of the prefab's meshes.
@@ -94,23 +92,25 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 
 #define SR_3D_NODE_HIDDEN 1                // A prefab node's flags: starts hidden.
 #define SR_3D_NODE_UNPICKABLE 2            // Neither it nor its subtree is picked.
+#define SR_3D_NODE_ON_BONE 4               // Hangs from its parent's skin's bone.
+#define SR_3D_NODE_FOLLOWS_ANIMATION 8     // Its skin follows its animation.
 
 typedef struct
 {
-    sr_3d_placement_t placement;        // In its parent's space (see Bones for one on a bone).
+    sr_3d_placement_t placement;        // In its parent's space (see Bones for one on a bone). A
+                                        // rotation or a scale of all 0 is the identity's.
     uint32_t id;                        // Its name's sr_assets_hash(), or 0 for none.
     uint32_t scope;                     // Which cameras draw it, lights light it and picks reach
-                                        // it: those whose scope shares a bit with it.
+                                        // it: those whose scope shares a bit with it. 0 for all.
     uint16_t object;                    // What it holds: an index in the prefab's table for its kind.
-    uint16_t parent;                    // A node before it, or SR_3D_PREFAB_NONE for a root.
+    uint16_t parent;                    // A node before it, or 0 for the instance's group.
     uint16_t frame;                     // A sprite's frame of its sheet.
-    uint16_t animation;                 // A skinned mesh's: the prefab's animation its skin
-                                        // follows, or SR_3D_PREFAB_NONE (see Animation).
-    uint8_t bone;                       // The bone of its parent's skin it hangs from, or
-                                        // SR_3D_NODE_NO_BONE.
+    uint16_t animation;                 // With SR_3D_NODE_FOLLOWS_ANIMATION, a skinned mesh's: the
+                                        // prefab's animation its skin follows (see Animation).
+    uint8_t bone;                       // With SR_3D_NODE_ON_BONE: the bone of its parent's skin.
     uint8_t kind;                       // SR_3D_NODE_KIND_*.
-    uint8_t flags;                      // SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE.
-    uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
+    uint8_t flags;                      // SR_3D_NODE_HIDDEN to SR_3D_NODE_FOLLOWS_ANIMATION.
+    uint8_t fade;                       // 0 for opaque, 255 for invisible (see Fades).
     uint32_t reserved;
 } sr_3d_node_t;
 
@@ -146,12 +146,12 @@ typedef struct
 #define SR_3D_NODE_CHANNEL_ROTATION 1      // 4 values, sr_3d_quaternion_t's 2.30.
 #define SR_3D_NODE_CHANNEL_SCALE 2         // 3 sr_fixed_t.
 #define SR_3D_NODE_CHANNEL_VISIBLE 3       // 1: 0 hides, held, not blended.
-#define SR_3D_NODE_CHANNEL_ALPHA 4         // 1: 0 to 255, blended.
+#define SR_3D_NODE_CHANNEL_FADE 4          // 1: 0 to 255, blended.
 #define SR_3D_NODE_CHANNEL_FRAME 5         // 1: a sprite's frame, held, not blended.
 
 typedef struct
 {
-    uint16_t node;                      // A node of the prefab.
+    uint16_t node;                      // A node of the prefab, not 0.
     uint8_t property;                   // SR_3D_NODE_CHANNEL_TRANSLATION to SR_3D_NODE_CHANNEL_FRAME.
     uint8_t reserved;
 } sr_3d_node_channel_t;
@@ -168,12 +168,12 @@ typedef struct
     uint16_t frames_count;
     uint16_t clips_count;
     uint16_t node;                      // The node that holds its animator, at most one animation
-                                        // a node; or SR_3D_PREFAB_NONE for the instance's own.
+                                        // a node; or 0 for the instance's group.
 } sr_3d_prefab_animation_t;
 
 typedef struct
 {
-    const sr_3d_node_t* nodes;          // Parents before their children.
+    const sr_3d_node_t* nodes;          // Parents before their children, after a node 0 left all 0.
     const sr_3d_mesh_t* const* meshes;  // What nodes hold, by their object.
     const sr_3d_sprite_t* const* sprites;
     const sr_3d_node_camera_t* cameras;
@@ -197,12 +197,17 @@ typedef struct
     const sr_3d_prefab_t* environment;
     const sr_backbuffer_t* background_image;
     const sr_3d_fog_t* fog;             // Every mesh's and sprite's, or NULL for none.
-    uint16_t camera;                    // The environment's camera node, or SR_3D_PREFAB_NONE.
+    uint16_t camera;                    // The environment's camera node, or 0 for none.
     uint8_t clear;                      // SR_3D_SCENE_CLEAR_*.
     uint8_t background_color[3];
 } sr_3d_scene_t;
 ```
 
+- **A field left 0 is its default**, in what is stored: a node of a kind and an object is drawn
+  whole where its instance is. So a prefab's node 0 stands for its instance's group, left all 0 as
+  the group is the game's to place, and an index of 0 names no other node. A bone or an animation
+  of 0 is a real one, so a flag says whether the node has one. Live nodes hold what those resolve
+  to, and a live scope of 0 is none.
 - **One object a node.** A Unity GameObject with a MeshRenderer and a Light becomes two nodes, the
   light a child at the identity. M3G's Mesh, Sprite3D, Camera, Light and Group are one each.
 - **The background and fog are the scene's**, as M3G's World holds one Background and Unity's
@@ -220,6 +225,7 @@ typedef struct
 ```c
 typedef uint32_t sr_3d_world_node_handle_t; // A node of a world.
 #define SR_3D_WORLD_NODE_NONE 0         // No node, so a zeroed handle is none.
+#define SR_3D_WORLD_NODE_NO_BONE 0xff   // Hangs from its parent, not from a bone.
 
 typedef struct
 {
@@ -229,7 +235,7 @@ typedef struct
     uint32_t id;
     uint32_t scope;
     uint16_t frame;                     // A sprite's.
-    uint8_t alpha;
+    uint8_t fade;
     bool visible;                       // False hides it and its subtree, which can still be picked.
     bool pickable;                      // False leaves it and its subtree out of picks.
     // To read.
@@ -284,7 +290,7 @@ void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds);
 sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
 ```
 
-- **An instance** is a group node holding its prefab's roots, and its handle is that group's. So
+- **An instance** is a group node, its prefab's node 0, holding its prefab's roots, and its handle is that group's. So
   one handle places, moves, hides, fades or removes the whole of it. The world's root is the
   environment's instance; a NULL scene gives a bare group.
 - **Instantiate and add** link the new node first among its parent's children, at the identity.
@@ -298,9 +304,10 @@ sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t 
 - **`sr_3d_world_node()`** returns NULL for a removed node, which is how a game asks whether a
   goblin is still there. Every other function asserts that its handles are live.
 - **Finding.** A handle is a world's, so a prefab can't give one: `sr_3d_prefab_node_find()` gives a
-  node's index in the prefab, or `SR_3D_PREFAB_NONE`, the same for every instance.
+  node's index in the prefab, the same for every instance, or 0 for none.
   `sr_3d_world_instance_node()` turns it into one instance's handle with no search, or
-  `SR_3D_WORLD_NODE_NONE` if that node was removed. Find once a prefab, then take the node at each
+  `SR_3D_WORLD_NODE_NONE` if that node was removed or the index is 0: were that the group, removing
+  a node not found would remove the instance. Find once a prefab, then take the node at each
   spawn. `sr_3d_world_node_find()` does both, searching at each call, for what is found once, such
   as the environment's placeholders. An index passed as a handle is caught: its generation is 0.
 - **`sr_3d_world_node_transform()`** walks a node's parents from their current placements and
@@ -362,8 +369,8 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   or draw. Chunks are kept for reuse until the world is destroyed.
 - **Handles** are a 16-bit index and a 16-bit generation, from 1, which goes up as the node is
   removed, so a handle kept too long is caught rather than naming the next node there.
-- **An instance's nodes are a run of consecutive indices**, its group then its prefab's nodes in
-  order, so a clip's channel or `sr_3d_world_instance_node()` reaches a node by adding its index in
+- **An instance's nodes are a run of consecutive indices**, its prefab's nodes in order with its
+  group as node 0, so a clip's channel or `sr_3d_world_instance_node()` reaches a node by adding its index in
   the prefab to the run's first, with no table an instance. A run can cross chunks. It is freed once
   every node in it is removed, one reparented elsewhere included. Free runs are reused first fit and
   merged with their neighbours, so spawning and removing one prefab fits its own holes.
@@ -393,9 +400,9 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   `sr_3d_quaternion_interpolate()`; visibility and frames step. A node only turning stores 4 values
   a key frame. 16-bit values, as skins have, would halve it at a loss of range: not until content
   needs it.
-- **A skin follows an animation** (a prefab node's `animation`): it plays its mesh's clip of the
+- **A skin follows an animation** (`SR_3D_NODE_FOLLOWS_ANIMATION`): it plays its mesh's clip of the
   same index, at the animator's time. Its key frames are its own, so as a blend starts it holds the
-  one it was nearest, as the animator does. With `SR_3D_PREFAB_NONE` the caller sets the node's
+  one it was nearest, as the animator does. Without the flag the caller sets the node's
   `pose`.
 - A removed or reparented node's channels: none are written for a removed one; a reparented one's
   go on, in its new parent's space.
@@ -440,7 +447,7 @@ recording are unchanged:
 1. **World transforms**, depth first: `parent's world * placement`, or for a node on a bone
    `parent's world * bone * placement`. A subtree neither visible nor pickable is skipped. One that
    is hidden alone is placed, for picks. A node is drawn when it is visible, its scope meets the
-   camera's and its alpha, its ancestors' multiplied in, isn't 0. sr_3d culls each mesh by its
+   camera's and neither it nor what is above it is faded out. sr_3d culls each mesh by its
    bounding box.
 2. **The camera**: `.camera`, the game's own, or the world's camera node, its transform less its
    scale and its projection at the viewport's aspect. One or the other (asserted).
@@ -493,8 +500,9 @@ sprite record grows by 4 bytes at its end.
 
 ### Fades
 
-A node's alpha, its ancestors' multiplied in, is its draw's fade: `sr_3d_draw_mesh_args_t::fade` and
-`sr_3d_sprite_instance_t::fade`. `m3g_to_header.py` then stops baking constant alpha factors into
+A node's `fade` and its ancestors', what each leaves multiplied, are its draw's:
+`sr_3d_draw_mesh_args_t::fade` and `sr_3d_sprite_instance_t::fade`. It is a fade as theirs is, 0 for
+opaque, rather than an alpha, so that a node left to its defaults shows. `m3g_to_header.py` then stops baking constant alpha factors into
 materials and sprites' images, and keeps animated ones.
 
 ### Lights
@@ -573,7 +581,7 @@ typedef struct
     uint32_t environment;           // A prefab's index, or SR_ASSETS_NONE for an empty one.
     uint32_t background_texture;    // A texture's index, or SR_ASSETS_NONE.
     sr_3d_fog_t fog;                // Its far_distance is 0 for no fog.
-    uint16_t camera;                // A node's index, or 0xffff.
+    uint16_t camera;                // A node's index, or 0.
     uint8_t clear;
     uint8_t background_color[3];
     uint8_t reserved[2];
@@ -583,7 +591,8 @@ typedef struct
 - **A prefab's clips have no names in the pack**: "<mesh>/<clip>" is a mesh's, and a prefab often
   shares its mesh's name. The ids header gives their indices (`GAME_PREFAB_GOBLIN_CLIP_RUN`).
 - **Load checks**, as a pack is untrusted: a parent before its child; an object in its section and
-  of its kind; a bone's parent a skinned mesh with that bone; a frame in its sheet; no scale of 0;
+  of its kind; a bone's parent a skinned mesh with that bone; a frame in its sheet; no scale of 0,
+  but for all three; a node 0 all 0; no bone or animation without its flag;
   a channel's node and property, and their values summing to `values_count`; clips within the
   frames, key frames within the pack; one animation a node at most; a following skin's mesh with as
   many clips as its animation, or more; a scene's camera a camera node; a camera's angle and planes;
@@ -751,6 +760,7 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
   layer or kind at any time.
 - Layers on materials and sprites, not nodes.
 - A node can hang from a bone of its parent's skin.
+- A stored field left 0 is its default, which reserves a prefab's node 0.
 - `sr_3d_clear()` stretches its image. The queue's groups each hold a camera, a light and a
   z-buffer clear.
 - Events are read from each animator, not returned merged by advance.

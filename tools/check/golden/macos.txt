@@ -67,8 +67,8 @@ frame scene_order_bands3 a7cd99b30afea615
 frame scene_order_bands8 a7cd99b30afea615
 frame scene_over 52bee7fa7fb8a8e1
 frame scene_over_by_hand 52bee7fa7fb8a8e1
-frame scene_animation d2319c1c57a11ad1
-frame scene_animation_by_hand d2319c1c57a11ad1
+frame scene_animation 0c1afca9e0811fce
+frame scene_animation_by_hand 0c1afca9e0811fce
 scissors shapes 327f15bd2574f714
 scissors bitmap a47563f523059448
 scissors pixmap b96e5fd6fe60880f
@@ -138,8 +138,8 @@ scissors scene_order_bands3 beabbb74ecb2cae0
 scissors scene_order_bands8 beabbb74ecb2cae0
 scissors scene_over 123d0f31e5f88dcd
 scissors scene_over_by_hand 123d0f31e5f88dcd
-scissors scene_animation 9bcdd55355999ec3
-scissors scene_animation_by_hand 9bcdd55355999ec3
+scissors scene_animation 90c650225f3fc449
+scissors scene_animation_by_hand 90c650225f3fc449
 banded32 shapes e100524b78300df7
 banded32 bitmap 5725e5fe74263fb2
 banded32 pixmap 2e43dc35d8f52e7d
@@ -190,8 +190,8 @@ banded32 scene_order f56931ccad067e17
 banded32 scene_order_by_hand f56931ccad067e17
 banded32 scene_over 2bbc8cdb50caad2a
 banded32 scene_over_by_hand 2bbc8cdb50caad2a
-banded32 scene_animation 2b85b579e28ff5b1
-banded32 scene_animation_by_hand 2b85b579e28ff5b1
+banded32 scene_animation fa0e4b40ed0f28a4
+banded32 scene_animation_by_hand fa0e4b40ed0f28a4
 banded7 shapes 6a02a57609641aeb
 banded7 bitmap 379592b9715f3143
 banded7 pixmap 43f615b7c981bb40
@@ -242,8 +242,8 @@ banded7 scene_order 26f4b464b80e00c8
 banded7 scene_order_by_hand 26f4b464b80e00c8
 banded7 scene_over 54f79c2440334fc6
 banded7 scene_over_by_hand 54f79c2440334fc6
-banded7 scene_animation e369768c98936f9d
-banded7 scene_animation_by_hand e369768c98936f9d
+banded7 scene_animation 9346273f959c324d
+banded7 scene_animation_by_hand 9346273f959c324d
 resized shapes f4d91dc1a9580fac
 resized bitmap abacff3e57259e4d
 resized pixmap abacff3e57259e4d
@@ -313,8 +313,8 @@ resized scene_order_bands3 25004d713937bc1d
 resized scene_order_bands8 25004d713937bc1d
 resized scene_over 664ef0d3cefeb86d
 resized scene_over_by_hand 664ef0d3cefeb86d
-resized scene_animation 3c135b793f71f547
-resized scene_animation_by_hand 3c135b793f71f547
+resized scene_animation 916c8f2fad5257b5
+resized scene_animation_by_hand 916c8f2fad5257b5
 resized_banded32 shapes 432c9449762b2bef
 resized_banded32 bitmap 62eb240f89eccf75
 resized_banded32 pixmap 62eb240f89eccf75
@@ -365,6 +365,6 @@ resized_banded32 scene_order 26d54345e47a7b51
 resized_banded32 scene_order_by_hand 26d54345e47a7b51
 resized_banded32 scene_over 6b7b67f4688977ed
 resized_banded32 scene_over_by_hand 6b7b67f4688977ed
-resized_banded32 scene_animation 28a6f0e5d452d0dc
-resized_banded32 scene_animation_by_hand 28a6f0e5d452d0dc
+resized_banded32 scene_animation 93758fbac2f23684
+resized_banded32 scene_animation_by_hand 93758fbac2f23684
 nuklear demo 59be172015e53911
