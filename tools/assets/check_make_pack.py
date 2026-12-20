@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Checks make_pack.py on prefabs and scenes:
+
+    tools/assets/check_make_pack.py
+
+- scene_raid's pack and ids are what its header makes, so neither was left behind by a change.
+- A header of a listed mesh and sprite, a prefab of two animations and a scene without a camera packs,
+  gives the ids it should, matches itself (--compare) and is drawn (--view).
+- What make_pack.py refuses: a node's name that no node has, a node's id without a name, too few names
+  for a prefab's clips, a name for two clips, and a prefab that sr_3d_scene.h wouldn't take. Each says
+  so and writes nothing.
+
+Prints each failure, and exits 1 if there was one. Python's standard library only.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RAID = os.path.join(REPO, "apps/scene_raid")
+
+# @DOOR@ and @LAMP@ are filled in with the hashes of their names.
+HEADER = """
+#ifndef SAMPLE_H_
+#define SAMPLE_H_
+#include "sr_3d_scene.h"
+#define SAMPLE_MESHES(X) X(block)
+#define SAMPLE_SPRITES(X) X(flame)
+#define SAMPLE_PREFABS(X) \\
+    X(house)
+#define SAMPLE_SCENES(X) X(street)
+#define SAMPLE_NODE_NAMES "door", "lamp"
+#define HOUSE_PREFAB_CLIP_NAMES "shut", "open", "lit"
+extern const sr_3d_mesh_t block_mesh;
+extern const sr_3d_sprite_t flame_sprite;
+extern const sr_3d_prefab_t house_prefab;
+extern const sr_3d_scene_t street_scene;
+#endif
+#if defined(SAMPLE_IMPLEMENTATION) && !defined(SAMPLE_IMPLEMENTED_)
+#define SAMPLE_IMPLEMENTED_
+static const int16_t block_positions[] = { -16384, -16384, 0, 16384, -16384, 0, 0, 16384, 0 };
+static const uint16_t block_strips[] = { 0, 1, 2 };
+static const uint16_t block_lengths[] = { 3 };
+static const sr_3d_submesh_t block_submesh = { .strips = block_strips, .strips_count = 3, .strip_lengths = block_lengths, .strip_lengths_count = 1 };
+const sr_3d_mesh_t block_mesh = { .positions = block_positions, .vertices_count = 3, .positions_range_log2 = 1,
+    .positions_extents = { SR_FIXED_1, SR_FIXED_1, 0 }, .color = { 200, 100, 50, 255 }, .submeshes = &block_submesh, .submeshes_count = 1 };
+static const sr_pixel_t flame_pixels[] = { SR_PIXEL_WHITE, SR_PIXEL_BLACK, SR_PIXEL_BLACK, SR_PIXEL_WHITE };
+static const sr_backbuffer_t flame_image = { .buffer = (uint8_t*)flame_pixels, .width = 2, .height = 2, .pitch = 2 * sizeof(sr_pixel_t),
+    .scissor_x1 = 1, .scissor_y1 = 1, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external) };
+static const sr_sprite_sheet_t flame_sheet = { .image = &flame_image };
+const sr_3d_sprite_t flame_sprite = { .sheet = &flame_sheet, .size = { SR_FIXED_1, SR_FIXED_1 } };
+static const sr_3d_mesh_t* const house_meshes[] = { &block_mesh };
+static const sr_3d_sprite_t* const house_sprites[] = { &flame_sprite };
+static const sr_3d_node_t house_nodes[] =
+{
+    { .kind = SR_3D_NODE_KIND_GROUP },
+    { .id = @DOOR@, .kind = SR_3D_NODE_KIND_MESH },
+    { .id = @LAMP@, .parent = 1, .kind = SR_3D_NODE_KIND_SPRITE },
+};
+static const sr_3d_node_channel_t door_channel = { 1, SR_3D_NODE_CHANNEL_VISIBLE, 0 };
+static const sr_3d_node_channel_t lamp_channel = { 2, SR_3D_NODE_CHANNEL_FADE, 0 };
+static const int32_t house_frames[] = { 1, 1 };
+static const sr_3d_animation_clip_t house_clips[] = { { .frames_per_second = SR_FIXED_1, .frames_count = 1 }, { .frames_per_second = SR_FIXED_1, .first_frame = 1, .frames_count = 1 } };
+static const sr_3d_prefab_animation_t house_animations[] =
+{
+    { .channels = &door_channel, .frames = house_frames, .clips = house_clips, .channels_count = 1, .values_count = 1, .frames_count = 2, .clips_count = 2, .node = 1 },
+    { .channels = &lamp_channel, .frames = house_frames, .clips = house_clips, .channels_count = 1, .values_count = 1, .frames_count = 2, .clips_count = 1, .node = 2 },
+};
+const sr_3d_prefab_t house_prefab = { .nodes = house_nodes, .meshes = house_meshes, .sprites = house_sprites, .animations = house_animations,
+    .nodes_count = 3, .meshes_count = 1, .sprites_count = 1, .animations_count = 2 };
+static const sr_3d_fog_t street_fog = { { 10, 20, 30 }, SR_FIXED_1, SR_INT32_TO_FIXED(40) };
+const sr_3d_scene_t street_scene = { .environment = &house_prefab, .background_image = &flame_image, .fog = &street_fog, .clear = SR_3D_SCENE_CLEAR_COLOR };
+#endif
+"""
+
+failures = []
+
+
+def check(condition, what):
+    if not condition:
+        failures.append(what)
+
+
+def hash_of(name):
+    """sr_assets_hash()."""
+    value = 2166136261
+    for byte in name.encode():
+        value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
+    return f"0x{value:08x}u"
+
+
+def make_pack(*arguments):
+    result = subprocess.run([sys.executable, os.path.join(REPO, "tools/assets/make_pack.py"), *arguments], capture_output=True, text=True)
+    return result.returncode, result.stdout + result.stderr
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+REFUSALS = (
+    ("a node's name that no node has", '"door", "lamp"', '"door", "lamp", "lmap"', 'no node has the id of "lmap"'),
+    ("a node's id without a name", '"door", "lamp"', '"door"', "is no listed name's"),
+    ("too few clip names", '"shut", "open", "lit"', '"shut", "open"', "3 clips of its own, but names for 2"),
+    ("a name for two clips", '"shut", "open", "lit"', '"shut", "lit", "lit"', "S_PREFAB_HOUSE_CLIP_LIT would stand for two things"),
+    ("a parent after its child", ".parent = 1", ".parent = 2", "the pack doesn't load"),
+)
+
+
+def sample():
+    return HEADER.replace("@DOOR@", hash_of("door")).replace("@LAMP@", hash_of("lamp"))
+
+
+def make_sample(folder, text):
+    """Packs a sample header written into a folder: its status, output, and the paths it has."""
+    header, pack, ids = (os.path.join(folder, name) for name in ("sample.h", "sample.srpack", "sample_ids.h"))
+    with open(header, "w") as f:
+        f.write(text)
+    status, output = make_pack("S", pack, ids, header)
+    return status, output, header, pack, ids
+
+
+def check_refusal(folder, refusal):
+    what, old, new, message = refusal
+    check(sample().count(old) == 1, f"{what}: the sample has changed")
+    status, output, _, pack, ids = make_sample(folder, sample().replace(old, new))
+    check(status != 0 and message in output, f"{what} isn't refused:\n{output}")
+    check(not os.path.exists(pack) and not os.path.exists(ids), f"{what} leaves a pack or an ids header")
+
+
+def check_raid(folder):
+    pack, ids = os.path.join(folder, "raid.srpack"), os.path.join(folder, "raid_assets.h")
+    headers = [os.path.join(RAID, "prefabs/raid.h"), os.path.join(REPO, "apps/content/meshes/character_male_g.h")]
+    status, output = make_pack("RAID", pack, ids, *headers)
+    check(status == 0, f"scene_raid's pack isn't made:\n{output}")
+    if status == 0:
+        again = "differs from what prefabs/raid.h makes: run the command at its top"
+        check(read(pack) == read(os.path.join(RAID, "resources/raid.srpack")), f"resources/raid.srpack {again}")
+        check(read(ids) == read(os.path.join(RAID, "raid_assets.h")).replace(b"\r\n", b"\n"), f"raid_assets.h {again}")
+
+
+def check_sample(folder):
+    good = sample()
+    status, output, header, pack, ids = make_sample(folder, good)
+    check(status == 0, f"the sample isn't packed:\n{output}")
+    if status != 0:
+        return
+    defines = {line.split()[1]: line.split()[2] for line in read(ids).decode().splitlines() if line.startswith("#define") and len(line.split()) == 3}
+    expected = {"S_MESH_BLOCK": hash_of("block"), "S_SPRITE_FLAME": hash_of("flame"), "S_PREFAB_HOUSE": hash_of("house"), "S_SCENE_STREET": hash_of("street"),
+                "S_NODE_DOOR": hash_of("door"), "S_NODE_LAMP": hash_of("lamp"),
+                "S_PREFAB_HOUSE_CLIP_SHUT": "0", "S_PREFAB_HOUSE_CLIP_OPEN": "1", "S_PREFAB_HOUSE_CLIP_LIT": "0"}
+    check(defines == expected, f"the sample's ids are {defines}")
+    status, output = make_pack("--compare", pack, header)
+    check(status == 0, f"the sample's pack doesn't match it:\n{output}")
+    with open(header, "w") as f:
+        f.write(good.replace("{ 10, 20, 30 }", "{ 10, 20, 31 }").replace("house_frames[] = { 1, 1 }", "house_frames[] = { 1, 0 }"))
+    status, output = make_pack("--compare", pack, header)
+    check(status != 0 and "street: the fog differs" in output and "house: an animation differs" in output, f"--compare misses a difference:\n{output}")
+    png = os.path.join(folder, "sample.png")
+    status, output = make_pack("--view", pack, png)
+    check(status == 0 and os.path.exists(png) and "1 scenes, 1 prefabs, 1 meshes, 1 sprites" in output, f"the sample isn't drawn:\n{output}")
+
+
+def main():
+    # Each compiles the libraries: at once, each in a folder of its own.
+    checks = [check_raid, check_sample] + [lambda folder, refusal=refusal: check_refusal(folder, refusal) for refusal in REFUSALS]
+    with tempfile.TemporaryDirectory() as folder:
+        folders = [os.path.join(folder, str(i)) for i in range(len(checks))]
+        for path in folders:
+            os.mkdir(path)
+        with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+            list(pool.map(lambda pair: pair[0](pair[1]), zip(checks, folders)))
+    for failure in failures:
+        print(f"check_make_pack: {failure}")
+    if failures:
+        sys.exit(1)
+    print("check_make_pack: all passed")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)
+    main()
