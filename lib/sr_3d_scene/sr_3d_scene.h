@@ -329,7 +329,7 @@ typedef struct
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
     uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
     sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
-    uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN.
+    uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN. A light, which isn't drawn, keeps the next light's here.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
     bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
     sr_3d_world_animator_t* animator;       ///< Internal: the animator played on it, or NULL.
@@ -365,6 +365,7 @@ typedef struct
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
     uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_WORLD_NO_RUN.
+    uint16_t first_light;                       ///< Internal: the lowest index of a light, or SR_3D_WORLD_NO_RUN.
 } sr_3d_world_t;
 
 /**
@@ -912,6 +913,12 @@ static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
         node->animator->animation = NULL;
         node->animator = NULL;
     }
+    if (node->kind == SR_3D_NODE_KIND_LIGHT)
+    {
+        uint16_t* link = &world->first_light;
+        while (*link != index) { link = &sr_3d_world_at(world, *link)->next_drawn; }
+        *link = node->next_drawn;
+    }
     const uint32_t first = node->run;
     node->run = SR_3D_WORLD_NO_RUN; // Its place can outlive it: sr_3d_world_run_node() reads this.
     sr_3d_world_node_t* run = sr_3d_world_at(world, first);
@@ -936,9 +943,11 @@ static sr_3d_world_node_t* sr_3d_world_live_node(const sr_3d_world_t* world, sr_
     return found;
 }
 
-// Sets a taken node to the defaults, linked to nothing.
-static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const void* object)
+// Sets a taken node to the defaults, with no parent. A light joins the world's list of them, which
+// is in the order of their indices.
+static void sr_3d_world_init_node(sr_3d_world_t* world, uint32_t index, uint32_t kind, const void* object)
 {
+    sr_3d_world_node_t* node = sr_3d_world_at(world, index);
     assert(kind <= SR_3D_NODE_KIND_LIGHT && (object == NULL) == (kind == SR_3D_NODE_KIND_GROUP));
     node->placement.rotation.w = SR_3D_QUATERNION_ONE;
     for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; }
@@ -950,6 +959,13 @@ static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const
     node->kind = (uint8_t)kind;
     node->object = object;
     sr_3d_transform_identity(&node->world);
+    if (kind == SR_3D_NODE_KIND_LIGHT)
+    {
+        uint16_t* link = &world->first_light;
+        while (*link < index) { link = &sr_3d_world_at(world, *link)->next_drawn; }
+        node->next_drawn = *link;
+        *link = (uint16_t)index;
+    }
 }
 
 // Puts a node that is linked to no parent first among a parent's children.
@@ -1163,13 +1179,13 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
         sr_3d_world_pool_shrink(&world->animators, world->allocator, (uint32_t)animator_chunks);
         return SR_3D_WORLD_NODE_NONE;
     }
-    sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_NODE_KIND_GROUP, NULL);
+    sr_3d_world_init_node(world, group, SR_3D_NODE_KIND_GROUP, NULL);
     const uint32_t first = group + 1;
     for (uint32_t i = 0; i < nodes_count; ++i)
     {
         const sr_3d_node_t* from = &prefab->nodes[i];
         sr_3d_world_node_t* node = sr_3d_world_at(world, first + i);
-        sr_3d_world_init_node(node, from->kind, sr_3d_prefab_object(prefab, from));
+        sr_3d_world_init_node(world, first + i, from->kind, sr_3d_prefab_object(prefab, from));
         node->placement = from->placement;
         node->id = from->id;
         node->scope = from->scope;
@@ -1203,7 +1219,7 @@ sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t ki
     assert(sr_3d_world_node(world, parent) != NULL);
     const uint32_t index = sr_3d_world_take_run(world, 1);
     if (index == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NODE_NONE; }
-    sr_3d_world_init_node(sr_3d_world_at(world, index), kind, object);
+    sr_3d_world_init_node(world, index, kind, object);
     const sr_3d_world_node_handle_t node = sr_3d_world_handle(world, index);
     sr_3d_world_link(world, node, parent, SR_3D_NODE_NO_BONE);
     return node;
@@ -1394,24 +1410,17 @@ static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 // the one with the lowest index, so that the choice doesn't change as nodes are reparented. Or NULL.
 static const sr_3d_world_node_t* sr_3d_world_choose_light(const sr_3d_world_t* world, uint32_t scope)
 {
-    const sr_3d_world_node_t* chosen = NULL;
-    uint32_t chosen_index = 0;
-    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    const sr_3d_world_node_t* node;
+    for (uint32_t i = world->first_light; i != SR_3D_WORLD_NO_RUN; i = node->next_drawn)
     {
-        const sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
-        const uint32_t index = n & 0xffff;
-        if (node->visible && node->kind == SR_3D_NODE_KIND_LIGHT && (chosen == NULL || index < chosen_index))
-        {
-            const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
-            if (light->type == SR_3D_NODE_LIGHT_DIRECTIONAL && (light->scope & scope) != 0)
-            {
-                chosen = node;
-                chosen_index = index;
-            }
-        }
-        n = sr_3d_world_node_next(world, world->root, n, !node->visible);
+        node = sr_3d_world_at(world, i);
+        const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
+        if (light->type != SR_3D_NODE_LIGHT_DIRECTIONAL || (light->scope & scope) == 0) { continue; }
+        const sr_3d_world_node_t* above = node;
+        while (above->visible && above->parent != SR_3D_WORLD_NODE_NONE) { above = sr_3d_world_live_node(world, above->parent); }
+        if (above->visible) { return node; }
     }
-    return chosen;
+    return NULL;
 }
 
 // Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer. Returns
@@ -1767,6 +1776,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     world->nodes.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_node_t));
     world->animators.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_ANIMATORS * sizeof(sr_3d_world_animator_t));
     world->free_run = SR_3D_WORLD_NO_RUN;
+    world->first_light = SR_3D_WORLD_NO_RUN;
     if (scene != NULL)
     {
         world->fog = scene->fog;
