@@ -1090,6 +1090,43 @@ static int32_t pick_object(sr_pixel_t pixel)
     return nearest;
 }
 
+// Which of the objects' nodes a pick gives, or -1.
+static int32_t pick_at(const sr_3d_world_t* world, const sr_3d_world_node_handle_t* nodes, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit)
+{
+    hit->t = SR_FIXED_MAX;
+    const sr_3d_world_node_handle_t node = sr_3d_world_pick(world, scope, x, y, hit);
+    int32_t picked = -1;
+    for (int32_t i = 0; i < PICK_OBJECTS; ++i)
+    {
+        if (nodes[i] == node) { picked = i; }
+    }
+    expect((node == SR_3D_WORLD_NODE_NONE) == (picked < 0) && (picked < 0) == (hit->t == SR_FIXED_MAX), "a pick's node and hit that differ");
+    return picked;
+}
+
+// Whether an object, or -1 for none, is what a pick gives within a pixel of a point, as an edge can
+// be out by under one (sr_3d_pick_mesh()). Or whether it is so little behind what is picked that the
+// z-buffer can't tell them apart, 1/64 here, where the first drawn shows.
+static bool pick_near(const sr_3d_world_t* world, const sr_3d_world_node_handle_t* nodes, uint32_t scope, int32_t x, int32_t y, int32_t object)
+{
+    for (int32_t i = 0; i < 33 * 33; ++i)
+    {
+        const sr_fixed_t at_x = SR_INT32_TO_FIXED(x) + (i % 33 - 16) * (SR_FIXED_1 / 16);
+        const sr_fixed_t at_y = SR_INT32_TO_FIXED(y) + (i / 33 - 16) * (SR_FIXED_1 / 16);
+        sr_3d_hit_t hit, behind;
+        const int32_t picked = pick_at(world, nodes, scope, at_x, at_y, &hit);
+        if (picked == object) { return true; }
+        if (picked < 0 || object < 0) { continue; }
+        sr_3d_world_node_t* node = sr_3d_world_node(world, nodes[picked]);
+        const uint32_t kept = node->scope;
+        node->scope = 0;
+        const int32_t next = pick_at(world, nodes, scope, at_x, at_y, &behind);
+        node->scope = kept;
+        if (next == object && behind.t - hit.t < SR_FIXED_1 / 64) { return true; }
+    }
+    return false;
+}
+
 static void check_picking(uint32_t seed)
 {
     enum { WIDTH = 64, HEIGHT = 48, STEPS = 40 };
@@ -1131,6 +1168,7 @@ static void check_picking(uint32_t seed)
     }
 
     uint32_t hits = 0;
+    uint32_t inexact = 0;
     uint32_t wrong = 0;
     for (uint32_t step = 0; step < STEPS && !failed; ++step)
     {
@@ -1151,14 +1189,9 @@ static void check_picking(uint32_t seed)
         {
             for (int32_t x = 0; x < WIDTH; ++x)
             {
-                sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
-                const sr_3d_world_node_handle_t node = sr_3d_world_pick(world, scope, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), &hit);
-                picked[y][x] = -1;
-                for (int32_t i = 0; i < PICK_OBJECTS; ++i)
-                {
-                    if (nodes[i] == node) { picked[y][x] = i; }
-                }
-                expect((node == SR_3D_WORLD_NODE_NONE) == (picked[y][x] < 0) && (node != SR_3D_WORLD_NODE_NONE) == (hit.t != SR_FIXED_MAX), "a pick's node and hit that differ");
+                sr_3d_hit_t hit;
+                picked[y][x] = pick_at(world, nodes, scope, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), &hit);
+                const sr_3d_world_node_handle_t node = picked[y][x] >= 0 ? nodes[picked[y][x]] : SR_3D_WORLD_NODE_NONE;
                 // Nothing is nearer than the hit, and no hit is needed.
                 if ((x + y) % 16 == 0)
                 {
@@ -1179,23 +1212,20 @@ static void check_picking(uint32_t seed)
         {
             for (int32_t x = 0; x < WIDTH; ++x) { drawn[y][x] = pick_object(((const sr_pixel_t*)sr_backbuffer_row(pixmap, y))[x]); }
         }
-        // At an edge a pick can be out by under a pixel (sr_3d_pick_mesh()): what is next to it.
+        for (uint32_t i = 0; i < PICK_OBJECTS; ++i) { sr_3d_world_node(world, nodes[i])->scope = scopes[i]; }
         for (int32_t y = 0; y < HEIGHT; ++y)
         {
             for (int32_t x = 0; x < WIDTH; ++x)
             {
-                bool right = false;
-                for (int32_t by = y > 0 ? y - 1 : 0; by <= y + 1 && by < HEIGHT; ++by)
-                {
-                    for (int32_t bx = x > 0 ? x - 1 : 0; bx <= x + 1 && bx < WIDTH; ++bx) { right = right || drawn[by][bx] == picked[y][x]; }
-                }
                 hits += picked[y][x] >= 0;
-                wrong += !right;
+                if (picked[y][x] == drawn[y][x]) { continue; }
+                ++inexact;
+                wrong += !pick_near(world, nodes, scope, x, y, drawn[y][x]);
             }
         }
     }
-    if (wrong > 0) { fprintf(stderr, "sr_3d_world_pick, seed %u: %u wrong, %u hits\n", (unsigned)seed, (unsigned)wrong, (unsigned)hits); }
-    expect(wrong == 0 && hits > STEPS * WIDTH * HEIGHT / 10, "picks other than what is drawn");
+    if (wrong > 0) { fprintf(stderr, "sr_3d_world_pick, seed %u: %u wrong, %u at edges, %u hits\n", (unsigned)seed, (unsigned)wrong, (unsigned)(inexact - wrong), (unsigned)hits); }
+    expect(wrong == 0 && inexact < hits / 20 && hits > STEPS * WIDTH * HEIGHT / 10, "picks other than what is drawn");
     sr_3d_world_destroy(world);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(bitmap);
