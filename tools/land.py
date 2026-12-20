@@ -8,6 +8,9 @@
 #                                              commits and messages, its files, its CI status
 #   tools/land.py BRANCH -F FILE               land it: a signed merge commit with FILE's
 #                                              message (or -m MESSAGE)
+#   tools/land.py BRANCH -F FILE --master SHA --close N [--comment FILE]
+#                                              land it if master is still at SHA, then close
+#                                              issue N (--close again for another)
 #   tools/land.py BRANCH -F FILE --keep        land it, keeping its worktree, its branch and its
 #                                              CI branches, for more work
 #   tools/land.py BRANCH -F FILE --no-ci       land it without a passing CI run: only when the
@@ -24,11 +27,17 @@
 # The preview runs anywhere. Landing runs in the main checkout, on master: a session isolated in
 # a worktree leaves it first (ExitWorktree). It checks before it changes anything: BRANCH's worktree has nothing
 # uncommitted, no commit message (the merge's nor BRANCH's) names an issue number, and BRANCH's tip passed tools/ci.py (its tree is in ci_passed.txt, which ci.py
-# writes), unless BRANCH changes only notes and docs (*.md, docs/, .claude/). Then it merges,
+# writes), unless BRANCH changes only notes and docs (*.md, docs/, .claude/). Nothing in the main
+# checkout may be in the merge's way: an untracked or ignored file where BRANCH adds one, or an
+# uncommitted change to a file BRANCH changes. With --master, master must be at that commit, the
+# one the preview names: others land while the user reads. Then it merges,
 # always as a merge commit, signed, so it waits for Touch ID; pushes master to `local`; deletes
 # the checkout's CI branches there that exist (wip/<checkout> and board/<env>/<checkout>, as
 # tools/ci.py names them); removes the worktree and deletes the branch. Pushing to GitHub stays
-# with the user. --drop merges and pushes nothing: it cleans up the same way, and prints the
+# with the user. --close closes the issue once master is pushed, through tools/issues.py, with
+# the comment "Done in <merge commit>." and FILE's text after it; an issue that can't be read
+# stops the landing before it starts, and one that then fails to close doesn't undo it (exit
+# status 1, at the end). --drop merges and pushes nothing: it cleans up the same way, and prints the
 # commit BRANCH was at, which `git branch BRANCH <commit>` brings back until git collects it.
 # Commit what is worth keeping first: it refuses a worktree with changes, as landing does.
 #
@@ -79,8 +88,16 @@ parser.add_argument('--keep', action='store_true', help='keep the worktree, the 
 parser.add_argument('--drop', action='store_true', help='clean up without merging or pushing')
 parser.add_argument('--no-ci', action='store_true', help='land without a passing CI run (only when the user says so)')
 parser.add_argument('--sync', action='store_true', help='in a worktree: bring master in, keeping uncommitted work')
+parser.add_argument('--master', metavar='SHA', help='land only if master is still at SHA')
+parser.add_argument('--close', metavar='N', type=int, action='append', default=[],
+                    help='close issue N once landed, naming the merge commit')
+parser.add_argument('--comment', metavar='FILE', help='with one --close, text to add to its comment')
 parser.add_argument('--start', metavar='TASK', help='a worktree of its own for TASK, on a new branch from master')
 args = parser.parse_args()
+if (args.master or args.close or args.comment) and not (args.branch and (args.message or args.file)):
+    parser.error('--master, --close and --comment go with landing a branch (-F or -m)')
+if args.comment and len(args.close) != 1:
+    parser.error('--comment goes with one --close')
 if args.start and (args.branch or args.sync or args.drop or args.keep or args.message or args.file or args.no_ci):
     parser.error('--start takes only the task\'s name')
 if args.sync and (args.drop or args.keep or args.message or args.file or args.no_ci):
@@ -163,10 +180,35 @@ def sync():
         sys.exit(1)
 
 
+def changed_files(branch, *options):
+    # What the merge brings to master, with both of a rename's paths.
+    return git('-c', 'core.quotePath=false', 'diff', '--no-renames', '--name-only', *options,
+               f'master...{branch}', cwd=main).splitlines()
+
+
+def only_docs(branch):
+    return all(f.endswith('.md') or f.startswith(('docs/', '.claude/')) for f in changed_files(branch))
+
+
+def in_the_way(branch):
+    # The main checkout's files that the merge would overwrite: git refuses to, but for ignored
+    # ones, which it replaces without a word.
+    added = changed_files(branch, '--diff-filter=A')
+    found = git('--literal-pathspecs', '-c', 'core.quotePath=false', 'ls-files', '--others', '--', *added,
+                cwd=main).splitlines() if added else []
+    edited = git('-c', 'core.quotePath=false', 'diff', '--no-renames', '--name-only', 'HEAD', cwd=main).splitlines()
+    return [f'{f} (not in git)' for f in found] + \
+        [f'{f} (uncommitted changes)' for f in sorted(set(edited) & set(changed_files(branch)))]
+
+
+def issues(*arguments, text=None):
+    return subprocess.run([sys.executable, os.path.join(main, 'tools', 'issues.py'), *arguments], cwd=main,
+                          input=text, capture_output=True, text=True)
+
+
 def ci_status(branch):
     # Whether BRANCH may land as far as CI goes: (True or False, a line saying why).
-    files = git('diff', '--no-renames', '--name-only', f'master...{branch}', cwd=main).splitlines()
-    if all(f.endswith('.md') or f.startswith(('docs/', '.claude/')) for f in files):
+    if only_docs(branch):
         return True, 'CI: not needed, as it changes only notes and docs'
     tree = git('rev-parse', f'{branch}^{{tree}}', cwd=main)
     try:
@@ -231,7 +273,13 @@ if previewing:
     numbered = issue_numbers(args.branch)
     if numbered:
         step('\nissue numbers in its commit messages, which landing refuses:\n  ' + '\n  '.join(numbered))
-    step(f'\nto land it, with a merge message the user has approved: tools/land.py {args.branch} -F FILE')
+    blocking = in_the_way(args.branch)
+    if blocking:
+        step(f'\nin the way in {main}, which landing refuses:\n  ' + '\n  '.join(blocking))
+    # Notes and docs may land on a master that has moved.
+    at = '' if only_docs(args.branch) else f' --master {git("rev-parse", "--short=12", "master", cwd=repo)}'
+    step(f'\nto land it, with a merge message the user has approved: tools/land.py {args.branch} -F FILE{at}'
+         ' [--close N]')
     sys.exit(0)
 
 if uncommitted:
@@ -248,7 +296,25 @@ if not args.drop and ahead != '0':
     if not passed and not args.no_ci:
         sys.exit(f'land.py: {why} (or --no-ci, when the user says so)')
     step(why if passed else 'CI: skipped (--no-ci)')
+    blocking = in_the_way(args.branch)
+    if blocking:
+        sys.exit(f'land.py: in the way in {main}: see whose they are before moving them\n  ' + '\n  '.join(blocking))
+    comment = ''
+    if args.comment:
+        with open(args.comment, encoding='utf-8') as f:
+            comment = f.read().strip()
+    for number in args.close:
+        shown = issues('show', str(number))
+        if shown.returncode != 0:
+            sys.exit(f'land.py: nothing landed, as issue {number} can\'t be read:\n{shown.stderr.strip()}')
+elif args.close:
+    sys.exit(f'land.py: {args.branch} has nothing master lacks: close the issue with tools/issues.py')
 debian.reach('land.py')  # before anything changes, as it pushes to `local`
+if args.master:
+    expected = git('rev-parse', '--verify', f'{args.master}^{{commit}}', cwd=repo)
+    if git('rev-parse', 'master', cwd=repo) != expected:
+        sys.exit(f'land.py: nothing landed, as master has moved from {args.master}:\n'
+                 + git('log', '--oneline', '--first-parent', f'{expected}..master', cwd=repo))
 
 # A merge commit, signed, with the message given.
 if args.drop:
@@ -267,8 +333,17 @@ if ahead != '0':
     git('push', '-q', 'local', 'master', cwd=repo)
     step(f'master pushed to local at {git("rev-parse", "--short", "master", cwd=repo)}')
 
+unclosed = []
+for number in args.close:
+    done = f'Done in {git("rev-parse", "--short=8", "master", cwd=repo)}.' + (f'\n\n{comment}' if comment else '')
+    closed = issues('close', str(number), text=done)
+    step(f'closed: {closed.stdout.strip()}' if closed.returncode == 0 else
+         f'issue {number} is NOT closed, though the branch landed: {closed.stderr.strip()}')
+    if closed.returncode != 0:
+        unclosed.append(number)
+
 if args.keep:
-    sys.exit(0)
+    sys.exit(1 if unclosed else 0)
 
 # The checkout's CI branches on local: ci.py names them after the checkout's folder.
 checkout = os.path.basename(worktree) if worktree else None
@@ -282,3 +357,4 @@ if checkout:
     step(f'removed the worktree {worktree}')
 git('branch', '-D' if args.drop else '-d', args.branch, cwd=repo)
 step(f'deleted the branch {args.branch}' + (f' (git branch {args.branch} {tip[:12]} brings it back)' if args.drop else ''))
+sys.exit(1 if unclosed else 0)

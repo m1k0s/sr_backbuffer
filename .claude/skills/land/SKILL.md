@@ -39,25 +39,31 @@ on the same tree), and ask at step 6: the user hasn't seen the message.
    message to a file outside the worktree, its path written out (the guard refuses variables):
    the job's `tmp/` folder, or the session's scratch folder. Its subject is `Merge TASK: ` then
    what changed and why, as in `git log --merges`; a body only when the subject can't carry it.
+   An issue's closing comment, if it says more than the commit, goes in another file. Load
+   `ExitWorktree` in the same turn.
 6. **Ask.** Report CI's result, summarise the preview (commits, files, CI status) and show the
    message whole, then ask for the OK in a paragraph of its own, naming the issues landing will
    close. Wait for it, with no timer: a message changed since is shown again, unless the user
    gave its exact words. If master moved during CI, say so, and that syncing means running CI
    again: the OK lands it as it is.
 7. **Land**, on the OK:
-   - Count again as in step 3, with the same exception: others land while the user reads. If
-     master has commits the user wasn't told of in step 6, ask step 3's question again, timer
-     and all. No lands it as it is. After a yes, `/sync` and CI: the OK still holds if the sync
-     had no conflicts and CI passes. Otherwise go back to step 5.
    - `ExitWorktree` with `keep` (`land.py` removes the worktree and the branch itself).
-   - In the main checkout: `tools/land.py TASK -F FILE` in the background, unpiped. The merge
-     is signed: tell the user it is waiting for Touch ID. `--keep` keeps the worktree, the
-     branch and its CI branches for more work.
-8. **After**: close each issue it finishes, naming the merge commit, and report what is left.
+   - In the main checkout, in the background, unpiped, the preview's last line with each issue
+     the work finishes:
 
-   ```bash
-   echo 'Done in abc1234.' | tools/issues.py close N
-   ```
+     ```bash
+     tools/land.py TASK -F FILE --master SHA --close N [--comment FILE]
+     ```
+
+     SHA is master as the user was last told of it, so no count is needed first. The merge is
+     signed: tell the user it is waiting for Touch ID. `--keep` keeps the worktree, the branch
+     and its CI branches for more work.
+   - Refused because master has moved: others land while the user reads. Go back into the
+     worktree and ask step 3's question again, timer and all. No lands it as it is, with the new
+     SHA. After a yes, `/sync` and CI: the OK still holds if the sync had no conflicts and CI
+     passes. Otherwise go back to step 5.
+8. **After**: read `land.py`'s output, which names the merge commit, the issues closed and those
+   they unblock, and report what is left.
 
    `land.py` pushes master to `local` only: GitHub is the user's (`git push`, Touch ID).
 
