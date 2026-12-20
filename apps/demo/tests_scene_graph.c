@@ -29,6 +29,10 @@
  * - A halo of layer -1 is behind everything though it adds and has no depth, and a marker of layer 1,
  *   with no depth either, is over the glass though it is opaque.
  *
+ * test_scene_over: the same world over a background image of a few pixels, stretched, with a second
+ * world over it, a 3D HUD that clears the z-buffer alone. Its own camera is further from its things
+ * than the car is from the first's, so that without its clear the car would hide them.
+ *
  * The _by_hand functions draw the same with sr_3d's own calls, each transform multiplied out from
  * the same placements and each fade, layer and kind written down, so the two must draw the same
  * pixels: with sr_3d_draw_mesh() and sr_3d_draw_sprites(), or with bands, through a triangle list
@@ -524,13 +528,11 @@ void test_scene_order(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t o
     sr_3d_world_draw(world, backbuffer, graph_z_buffer);
 }
 
-void test_scene_order_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
+// Draws the world by hand, once the frame is cleared, through a list or directly (NULL).
+static void order_draw_by_hand(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_t* list, const sr_3d_placement_t* boom, const sr_3d_placement_t* placement, sr_run_parallel_t run)
 {
-    assert(backbuffer != NULL);
-    sr_3d_placement_t boom, placement;
-    order_prepare(backbuffer, sina, ox, oy, &boom, &placement);
     sr_3d_camera_t camera;
-    graph_camera_by_hand(&camera, backbuffer, &boom, &placement);
+    graph_camera_by_hand(&camera, backbuffer, boom, placement);
     sr_3d_light_t sun;
     sr_3d_transform_from_placement(&sun.transform, &order_nodes[ORDER_SUN].placement);
     sun.color = graph_sun.color;
@@ -559,7 +561,85 @@ void test_scene_order_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
         { .sprite = &back_bush, .blends = true },
         { .mesh = &marker, .light = &sun, .layer = 1 },
     };
-    sr_3d_triangle_list_t* list = graph_begin_by_hand(backbuffer, band_count, sr_pack_pixel(40, 60, 110));
     graph_draw_items(backbuffer, list, &camera, NULL, items, sizeof(items) / sizeof(items[0]), run);
+}
+
+void test_scene_order_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
+{
+    assert(backbuffer != NULL);
+    sr_3d_placement_t boom, camera;
+    order_prepare(backbuffer, sina, ox, oy, &boom, &camera);
+    sr_3d_triangle_list_t* list = graph_begin_by_hand(backbuffer, band_count, sr_pack_pixel(40, 60, 110));
+    order_draw_by_hand(backbuffer, list, &boom, &camera, run);
     if (list != NULL) { sr_3d_draw_triangle_list(list, backbuffer, .run = run); }
+}
+
+// test_scene_over. The sky is dusk: darker upwards, and in two columns so that its width shows too.
+#define OVER_SKY(r, g, b) sr_pack_pixel(r, g, b), sr_pack_pixel((r) + 24, (g) + 16, b)
+static sr_pixel_t over_sky_pixels[] =
+{
+    OVER_SKY(20, 24, 70), OVER_SKY(45, 40, 95), OVER_SKY(90, 60, 110), OVER_SKY(150, 85, 100), OVER_SKY(205, 120, 80), OVER_SKY(60, 70, 60),
+};
+static const sr_backbuffer_t over_sky = { .buffer = (uint8_t*)over_sky_pixels, .width = 2, .height = 6, .pitch = 2 * sizeof(sr_pixel_t),
+    .scissor_x1 = 1, .scissor_y1 = 5, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external) };
+static const sr_3d_scene_t over_scene = { .environment = &order_level, .background_image = &over_sky, .camera = ORDER_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR };
+
+enum { OVER_SUN, OVER_CAMERA, OVER_BOX, OVER_STAR, OVER_SECOND_STAR, OVER_COUNT };
+#define OVER_AT(x, y, scale) { { GRAPH_F(x), GRAPH_F(y), 0 }, GRAPH_UPRIGHT, { GRAPH_F(scale), GRAPH_F(scale), GRAPH_F(scale) } }
+
+static const sr_3d_node_t over_hud_nodes[OVER_COUNT] =
+{
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, &graph_sun, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, GRAPH_IDENTITY),
+    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, &graph_camera, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255, { { 0, 0, GRAPH_F(12.0f) }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, &graph_red_box, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(0, -2.0f, 1.2f)),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &graph_star, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(-2.2f, -2.0f, 1.0f)),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, &graph_star, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, OVER_AT(2.2f, -2.0f, 1.0f)),
+};
+static const sr_3d_prefab_t over_hud = { .nodes = over_hud_nodes, .nodes_count = OVER_COUNT };
+static const sr_3d_scene_t over_hud_scene = { .environment = &over_hud, .camera = OVER_CAMERA, .clear = SR_3D_SCENE_CLEAR_Z_BUFFER };
+
+void test_scene_over(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    static sr_3d_world_t* world;
+    static sr_3d_world_t* hud;
+    sr_3d_placement_t boom, camera;
+    order_prepare(backbuffer, sina, ox, oy, &boom, &camera);
+    if (world == NULL)
+    {
+        world = sr_3d_world_create(&over_scene, backbuffer->display->allocator);
+        hud = sr_3d_world_create(&over_hud_scene, backbuffer->display->allocator);
+        assert(world != NULL && hud != NULL);
+    }
+    sr_3d_world_node(world, sr_3d_world_instance_node(world, world->root, ORDER_BOOM))->placement = boom;
+    sr_3d_world_node(world, world->camera)->placement = camera;
+    sr_3d_placement_t* box = &sr_3d_world_node(hud, sr_3d_world_instance_node(hud, hud->root, OVER_BOX))->placement;
+    sr_3d_quaternion_rotation(&box->rotation, cosa * 180, 0, SR_FIXED_1, 0);
+    sr_3d_world_draw(world, backbuffer, graph_z_buffer);
+    sr_3d_world_draw(hud, backbuffer, graph_z_buffer);
+}
+
+void test_scene_over_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    sr_3d_placement_t boom, placement;
+    order_prepare(backbuffer, sina, ox, oy, &boom, &placement);
+    sr_3d_clear(backbuffer, graph_z_buffer, SR_PIXEL_BLACK, .image = (sr_backbuffer_t*)&over_sky);
+    order_draw_by_hand(backbuffer, NULL, &boom, &placement, 0);
+
+    sr_3d_camera_t camera;
+    static const sr_3d_placement_t identity = GRAPH_IDENTITY;
+    graph_camera_by_hand(&camera, backbuffer, &identity, &over_hud_nodes[OVER_CAMERA].placement);
+    sr_3d_light_t sun;
+    sr_3d_transform_identity(&sun.transform);
+    sun.color = graph_sun.color;
+    sr_3d_placement_t turned = over_hud_nodes[OVER_BOX].placement;
+    sr_3d_quaternion_rotation(&turned.rotation, cosa * 180, 0, SR_FIXED_1, 0);
+    sr_3d_mesh_instance_t box;
+    graph_mesh(&box, &graph_red_box, NULL, &turned, 255);
+    sr_3d_sprite_instance_t stars[2] = { { .sprite = &graph_star }, { .sprite = &graph_star } };
+    for (int32_t i = 0; i < 2; ++i) { memcpy(stars[i].position, over_hud_nodes[OVER_STAR + i].placement.position, sizeof(stars[i].position)); }
+    sr_3d_clear(backbuffer, graph_z_buffer, 0, .z_buffer_only = true);
+    sr_3d_draw_mesh(backbuffer, graph_z_buffer, &camera, &sun, box.mesh, NULL, &box.model);
+    sr_3d_draw_sprites(backbuffer, graph_z_buffer, &camera, stars, 2);
 }

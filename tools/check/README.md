@@ -6,7 +6,7 @@ band of rows at a time) and on displays resized between frames, then the Nuklear
 the mouse moved and clicked. It hashes what each frame sends to the display. It also checks
 what draws nothing (allocations failing in each function that makes something, the attribute
 steppers, the display's wait, and in `check_scene.c` `sr_3d_scene.h`'s storage, tree, world
-transforms, camera, light and drawing order), and fails the run if one goes wrong. The scripts here build it and
+transforms, camera, light, drawing order and picking), and fails the run if one goes wrong. The scripts here build it and
 use those hashes:
 
 | Script | What it does |
