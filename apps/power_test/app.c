@@ -49,7 +49,7 @@ static const phase_t phases[] =
 #define PHASE_COUNT ((uint32_t)(sizeof(phases) / sizeof(phases[0])))
 
 static sr_display_t* display;
-static const sr_font_t* font;
+static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
 static uint32_t pass;               // 1 for the first pass through the phases
 static uint32_t phase;              // the phase showing, or PHASE_COUNT once they are done
 static uint32_t phase_start_ms;
@@ -123,7 +123,6 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_8pt_7b();
     start_pass();
 }
 

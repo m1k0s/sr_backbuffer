@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-const sr_font_t* font8x8_basic(void);
+extern const sr_font_t font8x8_basic;
 
 #ifdef  __cplusplus
 }
@@ -930,7 +930,7 @@ static const sr_glyph_t font8x8_basic_glyphs[] PROGMEM = {
     {    752,    0,   8,   8,   8,    0,   -6 },   // 0x7E '~'
 };
 
-static sr_font_t font8x8_basic_ PROGMEM = {
+const sr_font_t font8x8_basic PROGMEM = {
     (sr_backbuffer_t *)&font8x8_basic_backbuffer,
     (sr_glyph_t *)font8x8_basic_glyphs,
     0x20,
@@ -939,10 +939,5 @@ static sr_font_t font8x8_basic_ PROGMEM = {
     6,
     sr_font_pixmap
 };
-
-const sr_font_t* font8x8_basic(void)
-{
-    return &font8x8_basic_;
-}
 
 #endif // FONT8X8_BASIC_IMPLEMENTATION

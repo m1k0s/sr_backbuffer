@@ -243,7 +243,7 @@ static void perf_show(sr_backbuffer_t* backbuffer, const char* name, perf_op_t o
     }
     char text[96];
     snprintf(text, sizeof(text), "pass %d: %s", (int)perf_pass, name);
-    const sr_font_t* font = proggy_clean_8pt_7b();
+    const sr_font_t* font = &proggy_clean_8pt_7b;
     int16_t w;
     int16_t h;
     sr_font_text_size(font, (uint32_t)strlen(text), text, &w, &h);
@@ -598,9 +598,9 @@ static void perf_op_pixmap(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(
 static void perf_op_text(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_text(backbuffer, perf_sina, perf_cosa, 0, 0, proggy_clean_8pt_7b());
-    test_text(backbuffer, -perf_sina, perf_cosa, 0, 0, noto_sans_mono_regular_8pt_7b());
-    test_text(backbuffer, perf_sina, -perf_cosa, 0, 0, minogram_6x10());
+    test_text(backbuffer, perf_sina, perf_cosa, 0, 0, &proggy_clean_8pt_7b);
+    test_text(backbuffer, -perf_sina, perf_cosa, 0, 0, &noto_sans_mono_regular_8pt_7b);
+    test_text(backbuffer, perf_sina, -perf_cosa, 0, 0, &minogram_6x10);
 }
 static void perf_op_tris(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_tris(backbuffer, perf_sina, perf_cosa, 0, 0); }
 static void perf_op_arcs(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_arcs(backbuffer, SR_INT32_TO_FIXED(30), 0, 0); }
@@ -2205,7 +2205,7 @@ static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
     {
         perf_nuklear = (struct nk_context*)perf_display->allocator.allocate(perf_display->allocator.data, sizeof(struct nk_context));
         assert(perf_nuklear != NULL);
-        nk_backbuffer_font(&perf_nuklear_font, proggy_clean_8pt_7b());
+        nk_backbuffer_font(&perf_nuklear_font, &proggy_clean_8pt_7b);
         const nk_bool initialised = nk_init_default(perf_nuklear, &perf_nuklear_font);
         assert(initialised);
         SR_UNUSED(initialised);

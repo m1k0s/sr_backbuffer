@@ -82,7 +82,7 @@ typedef struct
     const char* same_as;    // a scene before it that must draw the same pixels, or NULL
 } scene_t;
 
-static const sr_font_t* (*const fonts[])(void) = { noto_sans_mono_regular_8pt_7b, noto_sans_mono_regular_13pt_7b, noto_serif_regular_7pt_7b, font8x8_basic, minogram_6x10, noto_sans_regular_8pt_7b, proggy_clean_8pt_7b, noto_sans_regular_13pt_7b, noto_serif_regular_12pt_7b };
+static const sr_font_t* const fonts[] = { &noto_sans_mono_regular_8pt_7b, &noto_sans_mono_regular_13pt_7b, &noto_serif_regular_7pt_7b, &font8x8_basic, &minogram_6x10, &noto_sans_regular_8pt_7b, &proggy_clean_8pt_7b, &noto_sans_regular_13pt_7b, &noto_serif_regular_12pt_7b };
 
 // test_motion with readings that turn with the frame's angle: down going round, the screen
 // facing up and down by turns, and the ball round the walls.
@@ -106,7 +106,7 @@ static void draw_text(const frame_t* f)
 {
     for (size_t i = 0; i < sizeof(fonts) / sizeof(*fonts); ++i)
     {
-        test_text(f->bb, (i & 1) ? -f->s : f->s, (i & 2) ? -f->c : f->c, f->ox, f->oy, fonts[i]());
+        test_text(f->bb, (i & 1) ? -f->s : f->s, (i & 2) ? -f->c : f->c, f->ox, f->oy, fonts[i]);
     }
 }
 
@@ -115,7 +115,7 @@ static void draw_text_pack(const frame_t* f)
 {
     for (size_t i = 0; i < sizeof(fonts) / sizeof(*fonts); ++i)
     {
-        test_text(f->bb, (i & 1) ? -f->s : f->s, (i & 2) ? -f->c : f->c, f->ox, f->oy, test_assets_font(f->bb, fonts[i]()));
+        test_text(f->bb, (i & 1) ? -f->s : f->s, (i & 2) ? -f->c : f->c, f->ox, f->oy, test_assets_font(f->bb, fonts[i]));
     }
 }
 
@@ -695,7 +695,7 @@ static void check_replaced(sr_allocator_t a, band_meshes_t* m)
     static struct nk_context context;
     struct nk_user_font font;
     struct nk_buffer last;
-    nk_backbuffer_font(&font, proggy_clean_8pt_7b());
+    nk_backbuffer_font(&font, &proggy_clean_8pt_7b);
     nk_init_default(&context, &font);
     nk_buffer_init_default(&last);
     rewound.used = 0;
@@ -1242,7 +1242,7 @@ static void check_opaque_images(sr_allocator_t a)
     }
 
     // Text in a pixmap font: font8x8's, opaque and keyed by a colour it doesn't have.
-    const sr_font_t* font = font8x8_basic();
+    const sr_font_t* font = &font8x8_basic;
     sr_backbuffer_t font_images[2];
     sr_font_t font_copies[2];
     for (int32_t k = 0; k < 2; ++k)
@@ -3766,7 +3766,7 @@ int main(int argc, char** argv)
     // The Nuklear demo, with the mouse moved and clicked across the screen.
     sr_backbuffer_t* bb = display->backbuffer;
     sr_scissor_reset(bb);
-    test_nuklear_setup(proggy_clean_8pt_7b());
+    test_nuklear_setup(&proggy_clean_8pt_7b);
     for (int32_t frame = 0; frame < 400; ++frame)
     {
         const int32_t x = 16 + (frame * 37) % 504;

@@ -79,7 +79,7 @@ static int32_t knocked_out;
 static sr_fixed_t idle_seconds;
 static uint32_t last_ms;
 
-static const sr_font_t* font;
+static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
 static char text[48];
 static uint32_t text_length;
 static bool text_stale = true;
@@ -311,7 +311,6 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_8pt_7b();
     assets_init();
     game_init();
     resize(display->backbuffer);

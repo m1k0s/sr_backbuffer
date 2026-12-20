@@ -369,7 +369,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
     sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(40), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 16, SR_INT32_TO_FIXED(20));
 
-    font = backbuffer->height >= SMALL_HEIGHT ? noto_sans_regular_8pt_7b() : minogram_6x10();
+    font = backbuffer->height >= SMALL_HEIGHT ? &noto_sans_regular_8pt_7b : &minogram_6x10;
 
     // The names side by side, two spaces' width apart.
     int16_t space_width, height;

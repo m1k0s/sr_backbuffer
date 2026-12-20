@@ -171,7 +171,7 @@ typedef struct
 } bound_t;
 
 static sr_display_t* display;
-static const sr_font_t* font;
+static const sr_font_t* const font = &minogram_6x10;
 
 static world_type_t world_type = (world_type_t)PROCEDURAL_WORLDS_TYPE;
 static uint32_t world_number = PROCEDURAL_WORLDS_NUMBER;
@@ -1464,7 +1464,6 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = minogram_6x10();
 
     // The original's light, from across and behind the start, level; and its palette's brown
     // ground, blue-green sea and cyan sky.

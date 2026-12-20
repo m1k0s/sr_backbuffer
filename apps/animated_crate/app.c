@@ -346,7 +346,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 
-    font = backbuffer->height >= SMALL_HEIGHT ? noto_sans_regular_8pt_7b() : minogram_6x10();
+    font = backbuffer->height >= SMALL_HEIGHT ? &noto_sans_regular_8pt_7b : &minogram_6x10;
     status_line.shown = -1;
     fps_line.shown = -1;
 

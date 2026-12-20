@@ -280,8 +280,8 @@ static void render_counters_3d(sr_backbuffer_t* backbuffer, const sr_font_t* fon
 }
 #endif
 
-// The font of the overlay, the counters and the Nuklear demo (set by app_init).
-static const sr_font_t* font;
+// The font of the overlay, the counters and the Nuklear demo.
+static const sr_font_t* const font = &proggy_clean_8pt_7b;
 
 // A line of the overlay in the top right corner (SHOW_FPS, SHOW_MEMORY), formatted and measured
 // only when what it shows changes, not every frame.
@@ -426,7 +426,6 @@ void app_init(sr_display_t* app_display)
 {
     display = app_display;
     assert(display != NULL);
-    font = proggy_clean_8pt_7b();
 
     // The perf suite runs with no input, and a board would turn its panel off mid-run.
     if (TEST_PERF) { platform_keep_screen_on(true); }
@@ -977,8 +976,8 @@ static void render(const state_t* state, uint32_t delta_ms)
     test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
     test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
     test_text(backbuffer, sina, cosa, ox, oy, font);
-    test_text(backbuffer, -sina, cosa, ox, oy, noto_sans_mono_regular_8pt_7b());
-    test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
+    test_text(backbuffer, -sina, cosa, ox, oy, &noto_sans_mono_regular_8pt_7b);
+    test_text(backbuffer, sina, -cosa, ox, oy, &minogram_6x10);
     test_tris(backbuffer, sina, cosa, ox, oy);
     test_arcs(backbuffer, angle, ox, oy);
     test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);

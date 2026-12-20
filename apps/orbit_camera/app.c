@@ -76,7 +76,7 @@ static const sr_fixed_t target[3] = { 0, SR_FLOAT_TO_FIXED(1.575f), 0 };
 #define PITCH_MAX SR_INT32_TO_FIXED(80)
 
 static sr_display_t* display;
-static const sr_font_t* font;
+static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
 static int16_t text_width;
 static int16_t text_height;
 static sr_3d_light_t light;
@@ -189,7 +189,6 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_8pt_7b();
     sr_font_text_size(font, TEXT_LENGTH, text, &text_width, &text_height);
 
     // A white light from above, to the right and in front, fixed in the world as the camera
