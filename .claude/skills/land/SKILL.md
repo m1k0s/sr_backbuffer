@@ -49,8 +49,9 @@ on the same tree), and ask at step 6: the user hasn't seen the message.
 7. **Land**, on the OK:
    - `ExitWorktree` with `keep` (`land.py` removes the worktree and the branch itself). If it
      answers that there is no active session to exit, this session was launched in the worktree
-     (a forked or background one) and can't leave it: removing the folder would break it. Land
-     with `--keep`, and tell the user to run `tools/land.py TASK --drop` in the main checkout once
+     (a forked or background one). If it answers that it stays because the folder it started in
+     is gone (an earlier landing removed it), it has nowhere to go back to. Either way it can't
+     leave the worktree, and removing the folder would break it. Land with `--keep`, and tell the user to run `tools/land.py TASK --drop` in the main checkout once
      this session has ended, which cleans up a landed branch.
    - In the main checkout, in the background, unpiped, the preview's last line with each issue
      the work finishes:
@@ -74,7 +75,7 @@ on the same tree), and ask at step 6: the user hasn't seen the message.
 ## Drop
 
 Work not worth landing: commit what might be wanted later, `ExitWorktree`, then in the main
-checkout `tools/land.py TASK --drop` (the user runs it, after this session, if `ExitWorktree` has
-no session to exit, as in step 7). It prints the commit the branch was at: give it to the
+checkout `tools/land.py TASK --drop` (the user runs it, after this session, if `ExitWorktree`
+can't leave, as in step 7). It prints the commit the branch was at: give it to the
 user, who can bring it back with `git branch TASK COMMIT` until git collects it. An issue it
 was for goes back to `status/ready`, or is closed with `wontdo` and the reason.
