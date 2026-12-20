@@ -75,7 +75,7 @@ extern "C" {
 
 /**
  *  How many nodes each of a world's blocks of memory holds: a power of two, up to 32768. A world
- *  allocates this many at a time, about 5 KB on the ESP32 at the default of 32. Set it the same
+ *  allocates this many at a time, about 6 KB on the ESP32 at the default of 32. Set it the same
  *  in every file that includes this one.
  */
 #ifndef SR_3D_WORLD_CHUNK_NODES
@@ -323,6 +323,7 @@ typedef struct
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
     sr_3d_world_node_handle_t first_child;  ///< To read: its first child, or SR_3D_WORLD_NODE_NONE.
     sr_3d_world_node_handle_t next_sibling; ///< To read: its parent's next child, or SR_3D_WORLD_NODE_NONE.
+    sr_3d_placement_t placed_from;          ///< Internal: the placement that its world transform was made from, so that one that stays is kept. With a scale of 0 it is to be made anew.
     sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it. One in a subtree both hidden and not pickable keeps an older one. sr_3d_world_node_transform() gives it as it is now.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
     uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
@@ -333,6 +334,7 @@ typedef struct
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
     bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
     sr_3d_world_animator_t* animator;       ///< Internal: the animator played on it, or NULL.
+    bool moved;                             ///< Internal: whether the last draw made its world transform anew, as it then does those under it.
     uint16_t next_follower;                 ///< Internal: the index of the next node whose skin follows the same animator, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
     uint16_t held_frame;                    ///< Internal: for a skin that follows an animator, the key frame that its blend holds.
 } sr_3d_world_node_t;
@@ -978,6 +980,7 @@ static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_world_node_handle
     child->bone = (uint8_t)bone;
     child->parent = parent;
     child->next_sibling = above->first_child;
+    child->placed_from.scale[0] = 0;
     above->first_child = node;
 }
 
@@ -1397,9 +1400,21 @@ sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_wo
     return animator != NULL ? &animator->animator : NULL;
 }
 
+// Whether two placements are the same, value for value.
+static bool sr_3d_world_same_placement(const sr_3d_placement_t* a, const sr_3d_placement_t* b)
+{
+    int32_t differs = (a->position[0] ^ b->position[0]) | (a->position[1] ^ b->position[1]) | (a->position[2] ^ b->position[2]);
+    differs |= (a->rotation.x ^ b->rotation.x) | (a->rotation.y ^ b->rotation.y) | (a->rotation.z ^ b->rotation.z) | (a->rotation.w ^ b->rotation.w);
+    differs |= (a->scale[0] ^ b->scale[0]) | (a->scale[1] ^ b->scale[1]) | (a->scale[2] ^ b->scale[2]);
+    return differs == 0;
+}
+
 // Sets every node's world transform and drawn_alpha, parents first. A hidden node's alpha is 0, and
 // so its subtree's are, but a pick may want where they are. It skips the subtrees of nodes that are
 // neither visible nor pickable.
+// A transform is kept while what it was made from is the same: the node's placement and its
+// parent's transform. Comparing rather than marking what changes sees what a game writes into its
+// nodes. A node on a bone is always placed, as the pose that moves it is its parent's.
 static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 {
     // The walk of sr_3d_world_node_next(), keeping the parent at hand. Links name live nodes, so
@@ -1411,7 +1426,12 @@ static void sr_3d_world_place_nodes(sr_3d_world_t* world)
         node->placed = node->visible || node->pickable;
         if (node->placed)
         {
-            sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
+            node->moved = (parent != NULL && parent->moved) || node->bone != SR_3D_NODE_NO_BONE || !sr_3d_world_same_placement(&node->placement, &node->placed_from);
+            if (node->moved)
+            {
+                sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
+                node->placed_from = node->placement;
+            }
             const uint32_t alpha = node->visible ? node->alpha : 0;
             node->drawn_alpha = (uint8_t)(parent != NULL ? (alpha * parent->drawn_alpha + 127) / 255 : alpha);
             if (node->first_child != SR_3D_WORLD_NODE_NONE)
@@ -1420,6 +1440,11 @@ static void sr_3d_world_place_nodes(sr_3d_world_t* world)
                 node = sr_3d_world_at(world, node->first_child & 0xffff);
                 continue;
             }
+        }
+        else
+        {
+            // What is above it can move while it is skipped.
+            node->placed_from.scale[0] = 0;
         }
         while (parent != NULL && node->next_sibling == SR_3D_WORLD_NODE_NONE)
         {

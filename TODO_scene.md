@@ -355,7 +355,7 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   doubles: 4 bytes for every 32 nodes. A table rather than a chain of chunks: a chain is walked for
   every access by index.
 - **No large block is needed**, and a pool's chunks are all one size, which suits the ESP32's heap.
-  A node is about 150 bytes there, a chunk of 32 about 5 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
+  A node is about 190 bytes there, a chunk of 32 about 6 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
   of two).
 - **When it allocates:** at create, instantiate and add, when a pool is full, and never at advance
   or draw. Chunks are kept for reuse until the world is destroyed.
