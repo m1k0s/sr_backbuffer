@@ -649,6 +649,12 @@ static void check_draw(void)
     sr_3d_world_draw(world, pixmap, NULL);
     expect(world->drawn_light.color.b == 0, "a hidden light lights");
     expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 8 }, 3, "where a hidden camera is");
+    // Not pickable either, the camera isn't placed, and is still drawn through from where it is.
+    sr_3d_world_node(world, outer)->pickable = false;
+    sr_3d_world_node(world, camera)->placement.position[2] = SR_FIXED_1;
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 4 }, 3, "where a camera that isn't placed is");
+    sr_3d_world_node(world, outer)->pickable = true;
 
     // A camera of the caller's own draws every scope, so the first light is the first directional.
     sr_3d_world_node(world, outer)->visible = true;

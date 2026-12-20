@@ -1474,8 +1474,8 @@ static const sr_3d_world_node_t* sr_3d_world_choose_light(const sr_3d_world_t* w
     return NULL;
 }
 
-// Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer. Returns
-// its scope.
+// Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer, once the
+// nodes are placed. Returns its scope.
 static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_backbuffer_t* backbuffer, sr_3d_camera_t* camera)
 {
     const sr_3d_world_node_t* node = sr_3d_world_live_node(world, world->camera);
@@ -1487,7 +1487,10 @@ static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_bac
     // Its axes without their scale, or the shear of a scale above a rotation: what looks the same
     // way from the same place.
     sr_3d_transform_t placed;
-    sr_3d_world_node_transform(world, world->camera, &placed);
+    const sr_3d_world_node_t* above = node;
+    while (above->placed && above->parent != SR_3D_WORLD_NODE_NONE) { above = sr_3d_world_live_node(world, above->parent); }
+    if (above->placed) { placed = node->world; }
+    else { sr_3d_world_node_transform(world, world->camera, &placed); } // In a subtree that isn't placed.
     sr_fixed_t target[3], up[3];
     for (uint32_t i = 0; i < 3; ++i)
     {
@@ -1717,11 +1720,11 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     assert(args.camera != NULL || world->camera != SR_3D_WORLD_NODE_NONE);
     assert(world->clear <= SR_3D_SCENE_CLEAR_COLOR);
 
+    sr_3d_world_place_nodes(world);
+
     uint32_t scope = SR_3D_NODE_SCOPE_ALL;
     if (args.camera != NULL) { world->drawn_camera = *args.camera; }
     else { scope = sr_3d_world_node_camera(world, backbuffer, &world->drawn_camera); }
-
-    sr_3d_world_place_nodes(world);
 
     // A black light leaves the materials' ambient.
     sr_3d_light_t unlit;
