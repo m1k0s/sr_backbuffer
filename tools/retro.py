@@ -46,7 +46,7 @@ FLAG_RULES = (
     ('compacted', lambda s: s['compactions'] > 0),
     ('repeats', lambda s: bool(s['repeats'])),
     ('big_output', lambda s: bool(s['big']) and s['big'][0][0] > 40_000),
-    ('friction', lambda s: bool(s['friction'])),
+    ('friction', lambda s: any(not re.match(NO_FRICTION, line, re.I) for line in s['friction'])),
 )
 PENDING_DAYS = 14      # sessions older than this are neither caught up nor waiting
 MIN_TURNS = 5          # below this a session is a question, not work: never flagged
@@ -58,6 +58,7 @@ DENIED = ("doesn't want to proceed", 'was rejected', 'user denied', 'Permission 
 INTERRUPTED = '[Request interrupted by user'
 CI_BUILD = r'(^|python3\s+|[;&|]\s*)tools/ci\.py(?!\s+(-h|--board|--perf))'
 FINAL_LINE = r'\s*\**(friction|result|failed):\**\s*(.*)'
+NO_FRICTION = r'\W*(none|nothing)\b|\W*$'     # a friction line that says there was none
 
 
 def git(cwd, *args):
