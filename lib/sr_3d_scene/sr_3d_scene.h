@@ -302,39 +302,40 @@ typedef struct
 } sr_3d_world_animator_t;
 
 /**
- *  A node of a world, from sr_3d_world_node(). The fields from placement to pickable are the
- *  caller's to change, whenever it likes, but for what a clip animates, which
- *  sr_3d_world_advance() writes over. The others are to read, or the library's.
+ *  A node of a world, from sr_3d_world_node(). The fields are the caller's to change, whenever it
+ *  likes, but for what a clip animates, which sr_3d_world_advance() writes over, and for those
+ *  that say they are to read, or internal. They are in the order that a draw reads them, as a
+ *  world is often larger than a cache.
  */
 typedef struct
 {
-    sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin. The library's if the skin follows an animation.
     uint32_t id;                            ///< What it is found by, or 0 for none.
-    uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
+    uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
+    uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
+    const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
+    sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     uint8_t alpha;                          ///< How opaque it is, from 0 to 255. Its ancestors' are multiplied in.
     bool visible;                           ///< False hides it and its subtree. They can still be picked, so each draw still works out where they are: clear pickable too to save that (sr_3d_world_draw()).
     bool pickable;                          ///< False leaves it and its subtree out of picks, which what is visible has no part in.
     uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
     uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, its alpha with its ancestors' multiplied in. 0 for a hidden one, and between draws.
-    const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
+    bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
+    bool moved;                             ///< Internal: whether the last draw made its world transform anew, as it then does those under it.
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
     sr_3d_world_node_handle_t first_child;  ///< To read: its first child, or SR_3D_WORLD_NODE_NONE.
     sr_3d_world_node_handle_t next_sibling; ///< To read: its parent's next child, or SR_3D_WORLD_NODE_NONE.
     sr_3d_placement_t placed_from;          ///< Internal: the placement that its world transform was made from, so that one that stays is kept. With a scale of 0 it is to be made anew.
     sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it. One in a subtree both hidden and not pickable keeps an older one. sr_3d_world_node_transform() gives it as it is now.
-    uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
-    uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
-    uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
-    uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
     sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
     uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN. A light, which isn't drawn, keeps the next light's here.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
-    bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
     sr_3d_world_animator_t* animator;       ///< Internal: the animator played on it, or NULL.
-    bool moved;                             ///< Internal: whether the last draw made its world transform anew, as it then does those under it.
+    uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
+    uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
+    uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
     uint16_t next_follower;                 ///< Internal: the index of the next node whose skin follows the same animator, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
     uint16_t held_frame;                    ///< Internal: for a skin that follows an animator, the key frame that its blend holds.
 } sr_3d_world_node_t;
