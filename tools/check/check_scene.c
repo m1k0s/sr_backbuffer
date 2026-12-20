@@ -1,6 +1,6 @@
 // Part of the check driver (check.c): sr_3d_scene.h's storage of nodes, its tree, its nodes'
-// world transforms, the camera and light a world is drawn with, the order it is drawn in and
-// its picking, against plain models and what is drawn.
+// world transforms, the camera and light a world is drawn with, the order it is drawn in, its
+// picking and its animation, against plain models and what is drawn.
 //
 // Runs of nodes are internal to the library, so this file builds an implementation of its own to
 // reach its static functions. Its public functions take other names here, as the driver links
@@ -16,6 +16,9 @@
 #define sr_3d_world_node_find check_scene_world_node_find
 #define sr_3d_world_node_next check_scene_world_node_next
 #define sr_3d_world_node_transform check_scene_world_node_transform
+#define sr_3d_world_advance check_scene_world_advance
+#define sr_3d_world_node_play check_scene_world_node_play
+#define sr_3d_world_node_animator check_scene_world_node_animator
 #define sr_3d_world_draw_with_args check_scene_world_draw_with_args
 #define sr_3d_world_pick check_scene_world_pick
 #define sr_3d_prefab_node_find check_scene_prefab_node_find
@@ -1300,6 +1303,289 @@ static void check_picking_changes(void)
     expect(live_blocks == 0, "a destroyed world left memory allocated");
 }
 
+// Animation. Two animations: a door's, on its hinge, which changes one of each property, and the
+// body's, on the instance, which two skins follow. The skins' clips have the same times as the
+// body's but key frames elsewhere, in another order, so a skin posed by the wrong ones shows.
+enum { ANIMATED_HINGE, ANIMATED_PANEL, ANIMATED_SIGN, ANIMATED_BODY, ANIMATED_TWIN, ANIMATED_NODES };
+enum { DOOR_OPEN, DOOR_SHUT, DOOR_CLIPS };
+enum { BODY_WALK, BODY_RUN, BODY_JUMP, BODY_CLIPS };
+#define DOOR_VALUES 13
+#define DOOR_FRAMES 4
+
+static const sr_3d_node_channel_t door_channels[] =
+{
+    { ANIMATED_SIGN, SR_3D_NODE_CHANNEL_FRAME, 0 },
+    { ANIMATED_HINGE, SR_3D_NODE_CHANNEL_ROTATION, 0 },
+    { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_TRANSLATION, 0 },
+    { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_SCALE, 0 },
+    { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_ALPHA, 0 },
+    { ANIMATED_SIGN, SR_3D_NODE_CHANNEL_VISIBLE, 0 },
+};
+#define ONE SR_FIXED_1
+static const int32_t door_frames[DOOR_FRAMES * DOOR_VALUES] =
+{
+    5, 0, 0, 0, SR_3D_QUATERNION_ONE, 0, 0, 0, ONE, ONE, -ONE, 255, 1,
+    7, 0, SR_3D_QUATERNION_ONE, 0, 0, 4 * ONE, -2 * ONE, ONE, 3 * ONE, ONE, ONE, 55, 0,
+    2, 0, 0, SR_3D_QUATERNION_ONE, 0, 9 * ONE, 0, 0, ONE, 2 * ONE, ONE, 10, 1,
+    3, SR_3D_QUATERNION_ONE, 0, 0, 0, 0, 0, 5 * ONE, ONE, ONE, ONE, 0, 0,
+};
+static const sr_fixed_t door_times[2] = { 0, 2 * ONE };
+static const sr_3d_animation_clip_t door_clips[DOOR_CLIPS] =
+{
+    { .frame_times = door_times, .first_frame = 0, .frames_count = 2 },
+    { .frames_per_second = ONE, .first_frame = 2, .frames_count = 2 },
+};
+static const sr_3d_node_channel_t body_channels[1] = { { ANIMATED_BODY, SR_3D_NODE_CHANNEL_TRANSLATION, 0 } };
+static const int32_t body_frames[10 * 3] = { 0, 0, 0, 8 * ONE, 1, 2, -ONE, 3, 4, 5, 6, 7, 70, 80, 90, 0, 11, 12, 13, 14, 15, 16, 17, 18, 19 * ONE, 20, 21, 22, 23, 24 };
+static const sr_fixed_t body_times[5] = { 0, ONE / 4, ONE / 2, ONE, 3 * ONE / 2 };
+static const sr_3d_animation_clip_t body_clips[BODY_CLIPS] =
+{
+    { .frame_times = body_times, .first_frame = 0, .frames_count = 4, .loops = true },
+    { .frames_per_second = 5 * ONE, .first_frame = 4, .frames_count = 4, .loops = true },
+    { .frames_per_second = 2 * ONE, .first_frame = 8, .frames_count = 2 },
+};
+static const sr_3d_animation_clip_t skin_clips[BODY_CLIPS] =
+{
+    { .frame_times = body_times, .first_frame = 6, .frames_count = 4, .loops = true },
+    { .frames_per_second = 5 * ONE, .first_frame = 2, .frames_count = 4, .loops = true },
+    { .frames_per_second = 2 * ONE, .first_frame = 0, .frames_count = 2 },
+};
+#undef ONE
+static const sr_3d_prefab_animation_t animated_animations[2] =
+{
+    { .channels = door_channels, .frames = door_frames, .clips = door_clips, .channels_count = 6, .values_count = DOOR_VALUES, .frames_count = DOOR_FRAMES, .clips_count = DOOR_CLIPS, .node = ANIMATED_HINGE },
+    { .channels = body_channels, .frames = body_frames, .clips = body_clips, .channels_count = 1, .values_count = 3, .frames_count = 10, .clips_count = BODY_CLIPS, .node = SR_3D_PREFAB_NONE },
+};
+// Posed, but never drawn or asked for a bone.
+static const int16_t animated_skin_frames[10 * SR_3D_SKIN_BONE_SIZE] = { 0 };
+static const sr_3d_skin_t animated_skin = { .frames = animated_skin_frames, .frames_count = 10, .bones_count = 1 };
+static const sr_3d_mesh_t animated_mesh = { .skin = &animated_skin, .clips = skin_clips, .clips_count = BODY_CLIPS };
+static const sr_3d_mesh_t* const animated_meshes[1] = { &animated_mesh };
+static const sr_3d_sprite_t* const animated_sprites[1] = { &tree_sprite };
+
+static void animated_prefab(sr_3d_prefab_t* prefab, sr_3d_node_t* nodes)
+{
+    const sr_3d_node_t made[ANIMATED_NODES] =
+    {
+        CHECK_GROUP('h', SR_3D_PREFAB_NONE, 0),
+        CHECK_GROUP('p', ANIMATED_HINGE, 0),
+        CHECK_NODE('s', ANIMATED_HINGE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_SPRITE, 0, 0),
+        CHECK_NODE('b', SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, 0, 0),
+        CHECK_NODE('t', SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, 0, 0),
+    };
+    memcpy(nodes, made, sizeof(made));
+    nodes[ANIMATED_BODY].animation = 1;
+    nodes[ANIMATED_TWIN].animation = 1;
+    *prefab = (sr_3d_prefab_t) { .nodes = nodes, .meshes = animated_meshes, .sprites = animated_sprites, .animations = animated_animations,
+        .nodes_count = ANIMATED_NODES, .meshes_count = 1, .sprites_count = 1, .animations_count = 2 };
+}
+
+static bool same_pose(const sr_3d_pose_t* a, const sr_3d_pose_t* b)
+{
+    return a->frame == b->frame && a->next_frame == b->next_frame && a->blend == b->blend;
+}
+
+// A door's nodes against its key frames: its values part way from one to another, the rotation
+// apart.
+static void expect_door(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t from, uint32_t to, sr_fixed_t blend, const char* what)
+{
+    const sr_3d_world_node_t* panel = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_PANEL));
+    const sr_3d_world_node_t* sign = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_SIGN));
+    const int32_t* a = door_frames + from * DOOR_VALUES;
+    const int32_t* b = door_frames + to * DOOR_VALUES;
+    sr_fixed_t values[7];
+    sr_3d_linear_interpolate(values, a + 5, b + 5, blend, 7);
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        expect(panel->placement.position[i] == values[i], what);
+        expect(panel->placement.scale[i] == (values[3 + i] != 0 ? values[3 + i] : 1), what);
+    }
+    expect(panel->alpha == values[6] && sign->visible == (a[12] != 0) && sign->frame == a[0], what);
+}
+
+static void check_animation(void)
+{
+    sr_3d_node_t nodes[ANIMATED_NODES];
+    sr_3d_prefab_t prefab;
+    animated_prefab(&prefab, nodes);
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t a = sr_3d_world_instantiate(world, &prefab, world->root);
+    const sr_3d_world_node_handle_t b = sr_3d_world_instantiate(world, &prefab, world->root);
+    const int32_t allocations = countdown;
+    const sr_3d_world_node_handle_t hinge = sr_3d_world_instance_node(world, a, ANIMATED_HINGE);
+    const sr_3d_world_node_handle_t panel = sr_3d_world_instance_node(world, a, ANIMATED_PANEL);
+    const sr_3d_world_node_handle_t body = sr_3d_world_instance_node(world, a, ANIMATED_BODY);
+    sr_3d_animator_t* animator = sr_3d_world_node_animator(world, hinge);
+    expect(animator != NULL && sr_3d_world_node_animator(world, a) != NULL && sr_3d_world_node_animator(world, a) != animator
+        && sr_3d_world_node_animator(world, sr_3d_world_instance_node(world, b, ANIMATED_HINGE)) != animator, "an instance without animators of its own");
+    expect(sr_3d_world_node_animator(world, panel) == NULL && sr_3d_world_node_animator(world, world->root) == NULL, "an animator on a node that has none");
+    if (failed) { return; }
+
+    // A new instance is as its first clips begin. What has no channel stays the prefab's.
+    expect_door(world, a, 0, 1, 0, "a new instance's door");
+    expect(sr_3d_world_node(world, body)->pose.frame == 6 && sr_3d_world_node(world, body)->placement.position[0] == 0, "a new instance's body");
+    expect(sr_3d_world_node(world, hinge)->placement.position[0] == 'h' * SR_FIXED_1 && sr_3d_world_node(world, hinge)->alpha == 99, "a property that no channel changes");
+
+    // Half way, a mirroring scale isn't 0, and the hinge is half of its half turn.
+    sr_3d_world_advance(world, SR_FIXED_1);
+    expect_door(world, a, 0, 1, SR_FIXED_1 / 2, "a door half way");
+    expect(sr_3d_world_node(world, panel)->placement.scale[2] == 1, "a scale blended to 0");
+    const sr_3d_quaternion_t* turn = &sr_3d_world_node(world, hinge)->placement.rotation;
+    expect(abs(turn->y - 759250125) < 64 && abs(turn->w - 759250125) < 64 && turn->x == 0 && turn->z == 0, "a hinge half way");
+
+    // One instance's clip leaves the other's. It shows at once, and the caller's change until the
+    // next advance.
+    sr_3d_world_node_play(world, hinge, DOOR_SHUT, 0, SR_3D_PLAY_FROM_START);
+    expect_door(world, a, 2, 3, 0, "a clip not shown as it is played");
+    expect_door(world, b, 0, 1, SR_FIXED_1 / 2, "a clip played on another instance");
+    sr_3d_world_node(world, panel)->placement.position[0] = 123;
+    sr_3d_world_advance(world, SR_FIXED_1 / 4);
+    expect_door(world, a, 2, 3, SR_FIXED_1 / 4, "two instances at different times");
+    expect_door(world, b, 0, 1, SR_FIXED_1 * 5 / 8, "two instances at different times");
+
+    // A clip that ends says so once and holds its last frame, and another is played on that.
+    sr_3d_world_advance(world, SR_FIXED_1);
+    expect(animator->events == SR_3D_ANIMATOR_FINISHED, "a clip's end");
+    expect_door(world, a, 3, 3, 0, "a clip held at its end");
+    sr_3d_world_node_play(world, hinge, DOOR_OPEN, SR_FIXED_1 / 2, SR_3D_PLAY_FROM_START);
+    expect_door(world, a, 3, 0, 0, "a blend as it starts");
+    sr_3d_world_advance(world, SR_FIXED_1 / 8);
+    expect_door(world, a, 3, 0, SR_FIXED_1 / 4, "a blend under way");
+    sr_3d_world_advance(world, SR_FIXED_1 / 2);
+    expect(animator->events == SR_3D_ANIMATOR_BLENDED, "a blend's end");
+    expect_door(world, a, 0, 1, SR_FIXED_1 / 16, "a clip after its blend");
+
+    // Paused and moved by hand, it shows at the next advance.
+    animator->paused = true;
+    sr_3d_animator_seek(animator, SR_FIXED_1 * 3 / 2);
+    sr_3d_world_advance(world, 0);
+    expect_door(world, a, 0, 1, SR_FIXED_1 * 3 / 4, "a paused clip put at a time");
+
+    // A node that was removed isn't written, and one put elsewhere is, until the animator's goes.
+    const sr_3d_world_node_handle_t sign = sr_3d_world_instance_node(world, a, ANIMATED_SIGN);
+    const sr_3d_world_node_t* sign_place = sr_3d_world_node(world, sign);
+    sr_3d_world_node_remove(world, sign);
+    const uint16_t sign_frame = sign_place->frame;
+    sr_3d_world_node_reparent(world, panel, world->root, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_play(world, hinge, DOOR_SHUT, 0, SR_3D_PLAY_FROM_START);
+    expect(sign_place->frame == sign_frame, "a removed node animated");
+    expect(sr_3d_world_node(world, panel)->alpha == 10, "a reparented node not animated");
+    sr_3d_world_node_remove(world, a);
+    sr_3d_world_node(world, panel)->alpha = 77;
+    sr_3d_world_advance(world, SR_FIXED_1 / 2);
+    expect(sr_3d_world_node(world, panel)->alpha == 77, "a node animated after its animator's was removed");
+    expect(countdown == allocations, "an animation that allocates");
+
+    // Its animators are another's.
+    const uint32_t chunks = world->animators.chunks_count;
+    for (uint32_t i = 0; i < 100; ++i) { sr_3d_world_node_remove(world, sr_3d_world_instantiate(world, &prefab, world->root)); }
+    expect(world->animators.chunks_count == chunks, "animators not used again");
+    sr_3d_world_destroy(world);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
+// A world's body and the skins that follow it against two animators by hand, one of the body's
+// clips and one of the mesh's own, all told the same at random. One skin goes half way.
+static void check_following(uint32_t seed)
+{
+    sr_3d_node_t nodes[ANIMATED_NODES];
+    sr_3d_prefab_t prefab;
+    animated_prefab(&prefab, nodes);
+    random_state = seed;
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, &prefab, world->root);
+    const sr_3d_world_node_t* body = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_BODY));
+    const sr_3d_world_node_handle_t twin = sr_3d_world_instance_node(world, instance, ANIMATED_TWIN);
+    sr_3d_animator_t* animator = sr_3d_world_node_animator(world, instance);
+    sr_3d_animator_t own, skin;
+    sr_3d_animator_init(&own, body_clips, BODY_CLIPS, 0);
+    sr_3d_animator_init(&skin, skin_clips, BODY_CLIPS, 0);
+    enum { STEPS = 4000 };
+    for (uint32_t i = 0; i < STEPS && !failed; ++i)
+    {
+        const uint32_t action = random_below(16);
+        if (action < 3)
+        {
+            const uint32_t clip = random_below(BODY_CLIPS);
+            const sr_fixed_t blend = random_below(3) == 0 ? 0 : (sr_fixed_t)random_below(SR_FIXED_1);
+            const uint32_t flags = random_below(4);
+            sr_3d_world_node_play(world, instance, clip, blend, flags);
+            sr_3d_animator_play(&own, clip, blend, flags);
+            sr_3d_animator_play(&skin, clip, blend, flags);
+        }
+        else
+        {
+            if (action == 3) { animator->speed = own.speed = skin.speed = (sr_fixed_t)random_below(4 * SR_FIXED_1) - 2 * SR_FIXED_1; }
+            if (action == 4) { animator->paused = own.paused = skin.paused = !own.paused; }
+            const sr_fixed_t seconds = (sr_fixed_t)random_below(SR_FIXED_1 / 4);
+            sr_3d_world_advance(world, seconds);
+            sr_3d_animator_advance(&own, seconds);
+            sr_3d_animator_advance(&skin, seconds);
+        }
+        sr_3d_pose_t pose;
+        sr_3d_animator_pose(&own, &pose);
+        sr_fixed_t position[3];
+        sr_3d_linear_interpolate(position, body_frames + pose.frame * 3, body_frames + pose.next_frame * 3, pose.blend, 3);
+        expect(memcmp(position, body->placement.position, sizeof(position)) == 0 && own.events == animator->events, "an animation other than its animator's by hand");
+        sr_3d_animator_pose(&skin, &pose);
+        expect(same_pose(&pose, &body->pose), "a following skin other than its mesh's own animator");
+        if (i < STEPS / 2) { expect(same_pose(&pose, &sr_3d_world_node(world, twin)->pose), "a second following skin"); }
+        else if (i == STEPS / 2) { sr_3d_world_node_remove(world, twin); }
+    }
+    sr_3d_world_destroy(world);
+}
+
+// An instance with more animators than a block holds, each allocation failing in turn: with and
+// without animators before it, and room for its nodes or not.
+static void check_animator_failures(void)
+{
+    enum { COUNT = SR_3D_WORLD_CHUNK_ANIMATORS + 4 };
+    static sr_3d_node_t many_nodes[COUNT];
+    static sr_3d_prefab_animation_t many_animations[COUNT];
+    static const sr_3d_node_channel_t channel = { 0, SR_3D_NODE_CHANNEL_ALPHA, 0 };
+    static const int32_t alpha = 42;
+    static const sr_3d_animation_clip_t still = { .frames_per_second = SR_FIXED_1, .frames_count = 1 };
+    static sr_3d_node_channel_t many_channels[COUNT];
+    const sr_3d_prefab_t many = { .nodes = many_nodes, .animations = many_animations, .nodes_count = COUNT, .animations_count = COUNT };
+    for (uint32_t i = 0; i < COUNT; ++i)
+    {
+        many_nodes[i] = goblin_nodes[2];
+        many_channels[i] = channel;
+        many_channels[i].node = (uint16_t)i;
+        many_animations[i] = (sr_3d_prefab_animation_t) { .channels = &many_channels[i], .frames = &alpha, .clips = &still, .channels_count = 1, .values_count = 1,
+            .frames_count = 1, .clips_count = 1, .node = (uint16_t)i };
+    }
+    many_animations[3].clips_count = 0; // Nothing to play: no animator.
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    for (uint32_t round = 0; round < 3 && !failed; ++round)
+    {
+        sr_3d_world_node_handle_t made = SR_3D_WORLD_NODE_NONE;
+        int32_t failures = 0;
+        for (; made == SR_3D_WORLD_NODE_NONE && failures < 10; ++failures)
+        {
+            const int32_t blocks = live_blocks;
+            const uint32_t animator_chunks = world->animators.chunks_count;
+            const uint32_t node_chunks = world->nodes.chunks_count;
+            countdown = failures;
+            made = sr_3d_world_instantiate(world, &many, world->root);
+            countdown = INT32_MAX;
+            if (made != SR_3D_WORLD_NODE_NONE) { break; }
+            expect(blocks == live_blocks && animator_chunks == world->animators.chunks_count && node_chunks == world->nodes.chunks_count, "a failed instantiate kept memory");
+        }
+        expect(made != SR_3D_WORLD_NODE_NONE && failures > 0, "no allocation failed");
+        for (uint32_t i = 0; i < COUNT && !failed; ++i)
+        {
+            const sr_3d_world_node_handle_t node = sr_3d_world_instance_node(world, made, i);
+            expect((sr_3d_world_node_animator(world, node) != NULL) == (i != 3) && sr_3d_world_node(world, node)->alpha == (i != 3 ? 42 : 99), "animators across blocks");
+        }
+    }
+    sr_3d_world_destroy(world);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
 bool check_scene(void)
 {
     check_create();
@@ -1313,5 +1599,8 @@ bool check_scene(void)
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_order(seed); }
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_picking(seed); }
     check_picking_changes();
+    check_animation();
+    for (uint32_t seed = 1; seed <= 4; ++seed) { check_following(seed); }
+    check_animator_failures();
     return !failed;
 }

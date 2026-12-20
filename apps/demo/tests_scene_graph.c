@@ -37,6 +37,14 @@
  * world over it, a 3D HUD that clears the z-buffer alone. Its own camera is further from its things
  * than the car is from the first's, so that without its clear the car would hide them.
  *
+ * test_scene_animation: a world whose nodes its animations move, at a time from 0 to 2 seconds that
+ * goes with sina. Each frame plays it again from the start, in steps:
+ *
+ * - A door turns on its hinge and fades, and a lamp over it moves and goes out. Once it has opened,
+ *   that event plays the clip that shuts it, blended into.
+ * - Two instances of one character, whose skins follow their animations, at different speeds, each
+ *   with its sword on its arm. One blends from a walk into a kick.
+ *
  * The _by_hand functions draw the same with sr_3d's own calls, each transform multiplied out from
  * the same placements and each fade, layer and kind written down, so the two must draw the same
  * pixels: with sr_3d_draw_mesh() and sr_3d_draw_sprites(), or with bands, through a triangle list
@@ -720,4 +728,196 @@ void test_scene_over_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     sr_3d_clear(backbuffer, graph_z_buffer, 0, .z_buffer_only = true);
     sr_3d_draw_mesh(backbuffer, graph_z_buffer, &camera, &sun, box.mesh, NULL, &box.model);
     sr_3d_draw_sprites(backbuffer, graph_z_buffer, &camera, stars, 2);
+}
+
+// test_scene_animation. The door's key frames: its hinge turning about y, its panel fading, and the
+// lamp over it moving and going out.
+enum { ANIMATION_DOOR_OPENING, ANIMATION_DOOR_SHUTTING, ANIMATION_DOOR_CLIPS };
+enum { ANIMATION_DOOR_HINGE, ANIMATION_DOOR_PANEL, ANIMATION_DOOR_LAMP, ANIMATION_DOOR_COUNT };
+#define ANIMATION_DOOR_VALUES 9
+static const sr_3d_node_channel_t animation_door_channels[4] =
+{
+    { ANIMATION_DOOR_HINGE, SR_3D_NODE_CHANNEL_ROTATION, 0 },
+    { ANIMATION_DOOR_PANEL, SR_3D_NODE_CHANNEL_ALPHA, 0 },
+    { ANIMATION_DOOR_LAMP, SR_3D_NODE_CHANNEL_TRANSLATION, 0 },
+    { ANIMATION_DOOR_LAMP, SR_3D_NODE_CHANNEL_VISIBLE, 0 },
+};
+static const int32_t animation_door_frames[5][ANIMATION_DOOR_VALUES] =
+{
+    // Opening: 0, 50 then 100 degrees.
+    { 0, 0, 0, GRAPH_Q(1), 255, GRAPH_F(-0.8f), GRAPH_F(3.2f), 0, 1 },
+    { 0, GRAPH_Q(0.422618), 0, GRAPH_Q(0.906308), 255, 0, GRAPH_F(3.6f), 0, 1 },
+    { 0, GRAPH_Q(0.766044), 0, GRAPH_Q(0.642788), 110, GRAPH_F(0.8f), GRAPH_F(3.2f), 0, 0 },
+    // Shutting.
+    { 0, GRAPH_Q(0.766044), 0, GRAPH_Q(0.642788), 110, GRAPH_F(0.8f), GRAPH_F(3.2f), 0, 1 },
+    { 0, 0, 0, GRAPH_Q(1), 255, GRAPH_F(-0.8f), GRAPH_F(3.2f), 0, 1 },
+};
+static const sr_fixed_t animation_opening_times[3] = { 0, GRAPH_F(0.25f), GRAPH_F(0.75f) };
+static const sr_3d_animation_clip_t animation_door_clips[ANIMATION_DOOR_CLIPS] =
+{
+    { .frame_times = animation_opening_times, .first_frame = 0, .frames_count = 3 },
+    { .frames_per_second = GRAPH_F(1.25f), .first_frame = 3, .frames_count = 2 },
+};
+static const sr_3d_prefab_animation_t animation_door_animation = { .channels = animation_door_channels, .frames = animation_door_frames[0], .clips = animation_door_clips,
+    .channels_count = 4, .values_count = ANIMATION_DOOR_VALUES, .frames_count = 5, .clips_count = ANIMATION_DOOR_CLIPS, .node = ANIMATION_DOOR_HINGE };
+static const sr_3d_mesh_t* const animation_door_meshes[1] = { &graph_red_box };
+static const sr_3d_sprite_t* const animation_door_sprites[1] = { &graph_star };
+static const sr_3d_node_t animation_door_nodes[ANIMATION_DOOR_COUNT] =
+{
+    GRAPH_NODE(SR_3D_NODE_KIND_GROUP, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(-1.0f), 0, 0 }, GRAPH_UPRIGHT, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, ANIMATION_DOOR_HINGE, GRAPH_SCOPE_LIT, 0, 255, { { GRAPH_F(1.0f), GRAPH_F(1.4f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(1.0f), GRAPH_F(1.4f), GRAPH_F(0.08f) } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_SPRITE, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, GRAPH_IDENTITY),
+};
+static const sr_3d_prefab_t animation_door = { .nodes = animation_door_nodes, .meshes = animation_door_meshes, .sprites = animation_door_sprites,
+    .animations = &animation_door_animation, .nodes_count = ANIMATION_DOOR_COUNT, .meshes_count = 1, .sprites_count = 1, .animations_count = 1 };
+
+enum { ANIMATION_SUN, ANIMATION_CAMERA, ANIMATION_FLOOR, ANIMATION_COUNT };
+static const sr_3d_node_t animation_nodes[ANIMATION_COUNT] =
+{
+    // Turned 50 degrees down about x.
+    GRAPH_NODE(SR_3D_NODE_KIND_LIGHT, GRAPH_LIGHT_SUN, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255,
+        { { 0, 0, 0 }, { GRAPH_Q(-0.422618), 0, 0, GRAPH_Q(0.906308) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    // Turned 15 degrees down.
+    GRAPH_NODE(SR_3D_NODE_KIND_CAMERA, 0, SR_3D_PREFAB_NONE, SR_3D_NODE_SCOPE_ALL, 0, 255,
+        { { 0, GRAPH_F(3.6f), GRAPH_F(7.0f) }, { GRAPH_Q(-0.130526), 0, 0, GRAPH_Q(0.991445) }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }),
+    GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, SR_3D_PREFAB_NONE, GRAPH_SCOPE_LIT, 0, 255, { { 0, GRAPH_F(-0.1f), 0 }, GRAPH_UPRIGHT, { GRAPH_F(4.5f), GRAPH_F(0.1f), GRAPH_F(3.0f) } }),
+};
+static const sr_3d_prefab_t animation_level = { .nodes = animation_nodes, .meshes = graph_level_meshes, .cameras = graph_cameras, .lights = graph_lights,
+    .nodes_count = ANIMATION_COUNT, .meshes_count = 1, .cameras_count = 1, .lights_count = GRAPH_LIGHT_COUNT };
+static const sr_3d_scene_t animation_scene = { .environment = &animation_level, .camera = ANIMATION_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 50, 60, 90 } };
+
+// graph_walker, its character following an animation of no channels with the same clips. Made on
+// first use, as its mesh is.
+static sr_3d_node_t animation_walker_nodes[GRAPH_WALKER_COUNT];
+static sr_3d_animation_clip_t animation_walker_clips[TEST_CHARACTER_CLIP_COUNT];
+static const sr_3d_prefab_animation_t animation_walker_animation = { .clips = animation_walker_clips, .frames_count = 67, .clips_count = TEST_CHARACTER_CLIP_COUNT, .node = SR_3D_PREFAB_NONE };
+static const sr_3d_prefab_t animation_walker = { .nodes = animation_walker_nodes, .meshes = graph_walker_meshes, .animations = &animation_walker_animation,
+    .nodes_count = GRAPH_WALKER_COUNT, .meshes_count = GRAPH_WALKER_MESH_COUNT, .animations_count = 1 };
+
+#define ANIMATION_STEP GRAPH_F(0.0625f)
+#define ANIMATION_KICK_STEP 12
+
+// Where the camera and an instance are: the walkers, then the door.
+static void animation_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy, sr_3d_placement_t* camera, sr_3d_placement_t* instances)
+{
+    graph_prepare(backbuffer);
+    memcpy(animation_walker_nodes, graph_walker_nodes, sizeof(animation_walker_nodes));
+    animation_walker_nodes[GRAPH_WALKER_BODY].animation = 0;
+    memcpy(animation_walker_clips, graph_character.clips, sizeof(animation_walker_clips));
+    const sr_fixed_t pixels_per_unit = SR_INT32_TO_FIXED(backbuffer->height) / 8;
+    *camera = animation_nodes[ANIMATION_CAMERA].placement;
+    camera->position[0] -= SR_FIXED_DIV(ox, pixels_per_unit);
+    camera->position[1] += SR_FIXED_DIV(oy, pixels_per_unit);
+    static const sr_3d_placement_t identity = GRAPH_IDENTITY;
+    for (int32_t i = 0; i < 3; ++i) { instances[i] = identity; }
+    instances[0].position[0] = GRAPH_F(-2.4f);
+    instances[1].position[0] = GRAPH_F(2.4f);
+    instances[0].position[2] = instances[1].position[2] = GRAPH_F(1.0f);
+    sr_3d_quaternion_rotation(&instances[0].rotation, SR_INT32_TO_FIXED(120), 0, SR_FIXED_1, 0);
+    sr_3d_quaternion_rotation(&instances[1].rotation, SR_INT32_TO_FIXED(-150), 0, SR_FIXED_1, 0);
+    instances[2].position[2] = GRAPH_F(-1.0f);
+}
+
+void test_scene_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    static sr_3d_world_t* world;
+    static sr_3d_world_node_handle_t instances[3];
+    static sr_3d_world_node_handle_t door;  // The node that its animation is played on.
+    sr_3d_placement_t camera, placements[3];
+    animation_prepare(backbuffer, ox, oy, &camera, placements);
+    if (world == NULL)
+    {
+        world = sr_3d_world_create(&animation_scene, backbuffer->display->allocator);
+        assert(world != NULL);
+        for (int32_t i = 0; i < 3; ++i) { instances[i] = sr_3d_world_instantiate(world, i < 2 ? &animation_walker : &animation_door, world->root); }
+        door = sr_3d_world_instance_node(world, instances[2], ANIMATION_DOOR_HINGE);
+        sr_3d_world_node_animator(world, instances[1])->speed = GRAPH_F(1.5f);
+    }
+    for (int32_t i = 0; i < 3; ++i) { sr_3d_world_node(world, instances[i])->placement = placements[i]; }
+    sr_3d_world_node(world, world->camera)->placement = camera;
+
+    sr_3d_world_node_play(world, instances[0], TEST_CHARACTER_CLIP_WALK, 0, SR_3D_PLAY_FROM_START);
+    sr_3d_world_node_play(world, instances[1], TEST_CHARACTER_CLIP_WALK, 0, SR_3D_PLAY_FROM_START);
+    sr_3d_world_node_play(world, door, ANIMATION_DOOR_OPENING, 0, SR_3D_PLAY_FROM_START);
+    int32_t step = 0;
+    for (sr_fixed_t left = sina + SR_FIXED_1; left > 0; left -= ANIMATION_STEP)
+    {
+        sr_3d_world_advance(world, left < ANIMATION_STEP ? left : ANIMATION_STEP);
+        if (++step == ANIMATION_KICK_STEP) { sr_3d_world_node_play(world, instances[1], TEST_CHARACTER_CLIP_ATTACK_KICK_RIGHT, GRAPH_F(0.4f), SR_3D_PLAY_ONCE); }
+        if (sr_3d_world_node_animator(world, door)->events & SR_3D_ANIMATOR_FINISHED) { sr_3d_world_node_play(world, door, ANIMATION_DOOR_SHUTTING, GRAPH_F(0.2f), SR_3D_PLAY_FROM_START); }
+    }
+    sr_3d_world_draw(world, backbuffer, graph_z_buffer);
+}
+
+void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    sr_3d_placement_t placement, placements[3];
+    animation_prepare(backbuffer, ox, oy, &placement, placements);
+
+    // The meshes' own animators, and the door's.
+    sr_3d_animator_t walkers[2], door;
+    for (int32_t i = 0; i < 2; ++i) { sr_3d_animator_init(&walkers[i], graph_character.clips, graph_character.clips_count, TEST_CHARACTER_CLIP_WALK); }
+    walkers[1].speed = GRAPH_F(1.5f);
+    sr_3d_animator_init(&door, animation_door_clips, ANIMATION_DOOR_CLIPS, ANIMATION_DOOR_OPENING);
+    int32_t step = 0;
+    for (sr_fixed_t left = sina + SR_FIXED_1; left > 0; left -= ANIMATION_STEP)
+    {
+        const sr_fixed_t seconds = left < ANIMATION_STEP ? left : ANIMATION_STEP;
+        sr_3d_animator_advance(&walkers[0], seconds);
+        sr_3d_animator_advance(&walkers[1], seconds);
+        if (++step == ANIMATION_KICK_STEP) { sr_3d_animator_play(&walkers[1], TEST_CHARACTER_CLIP_ATTACK_KICK_RIGHT, GRAPH_F(0.4f), SR_3D_PLAY_ONCE); }
+        if (sr_3d_animator_advance(&door, seconds) & SR_3D_ANIMATOR_FINISHED) { sr_3d_animator_play(&door, ANIMATION_DOOR_SHUTTING, GRAPH_F(0.2f), SR_3D_PLAY_FROM_START); }
+    }
+
+    sr_3d_camera_t camera;
+    static const sr_3d_placement_t identity = GRAPH_IDENTITY;
+    graph_camera_by_hand(&camera, backbuffer, &identity, &placement);
+    sr_3d_light_t sun;
+    sr_3d_transform_from_placement(&sun.transform, &animation_nodes[ANIMATION_SUN].placement);
+    sun.color = graph_lights[GRAPH_LIGHT_SUN].color;
+
+    sr_3d_pose_t pose;
+    sr_3d_animator_pose(&door, &pose);
+    const int32_t* from = animation_door_frames[pose.frame];
+    const int32_t* to = animation_door_frames[pose.next_frame];
+    sr_3d_placement_t hinge = animation_door_nodes[ANIMATION_DOOR_HINGE].placement;
+    const sr_3d_quaternion_t turned_from = { from[0], from[1], from[2], from[3] };
+    const sr_3d_quaternion_t turned_to = { to[0], to[1], to[2], to[3] };
+    sr_3d_quaternion_interpolate(&hinge.rotation, &turned_from, &turned_to, pose.blend);
+    sr_fixed_t alpha;
+    sr_3d_linear_interpolate(&alpha, &from[4], &to[4], pose.blend, 1);
+    sr_3d_transform_t doorway, hinged;
+    sr_3d_transform_from_placement(&doorway, &placements[2]);
+    sr_3d_transform_from_placement(&hinged, &hinge);
+    sr_3d_transform_multiply(&hinged, &doorway, &hinged);
+    sr_3d_mesh_instance_t floor, panel, characters[2][2];
+    graph_mesh(&floor, &graph_box, NULL, &animation_nodes[ANIMATION_FLOOR].placement, 255);
+    graph_mesh(&panel, &graph_red_box, &hinged, &animation_door_nodes[ANIMATION_DOOR_PANEL].placement, alpha);
+    sr_3d_sprite_instance_t lamp = { .sprite = &graph_star };
+    sr_3d_linear_interpolate(lamp.position, &from[5], &to[5], pose.blend, 3);
+    lamp.position[2] += placements[2].position[2];
+
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        sr_3d_transform_t walker, bone;
+        sr_3d_transform_from_placement(&walker, &placements[i]);
+        graph_mesh(&characters[i][0], &graph_character, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, 255);
+        sr_3d_animator_pose(&walkers[i], &characters[i][0].pose);
+        sr_3d_skin_bone_transform(&graph_character, &characters[i][0].pose, TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
+        sr_3d_transform_multiply(&bone, &characters[i][0].model, &bone);
+        graph_mesh(&characters[i][1], &graph_sword, &bone, &graph_walker_nodes[GRAPH_WALKER_SWORD].placement, 255);
+        characters[i][0].fog = characters[i][1].fog = NULL;
+    }
+    floor.fog = panel.fog = NULL;
+
+    graph_item_t items[7];
+    uint32_t count = 0;
+    items[count++] = (graph_item_t) { .mesh = &floor, .light = &sun };
+    for (int32_t i = 0; i < 4; ++i) { items[count++] = (graph_item_t) { .mesh = &characters[i / 2][i % 2], .light = &sun }; }
+    items[count++] = (graph_item_t) { .mesh = &panel, .light = &sun, .blends = alpha != 255 };
+    if (from[8] != 0) { items[count++] = (graph_item_t) { .sprite = &lamp }; }
+    sr_3d_clear(backbuffer, graph_z_buffer, sr_pack_pixel(50, 60, 90));
+    graph_draw_items(backbuffer, NULL, &camera, NULL, items, count, 0);
 }

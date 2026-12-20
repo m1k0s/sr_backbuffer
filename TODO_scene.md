@@ -355,7 +355,7 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   doubles: 4 bytes for every 32 nodes. A table rather than a chain of chunks: a chain is walked for
   every access by index.
 - **No large block is needed**, and a pool's chunks are all one size, which suits the ESP32's heap.
-  A node is about 140 bytes there, a chunk of 32 about 4.5 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
+  A node is about 150 bytes there, a chunk of 32 about 5 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
   of two).
 - **When it allocates:** at create, instantiate and add, when a pool is full, and never at advance
   or draw. Chunks are kept for reuse until the world is destroyed.
@@ -372,8 +372,11 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
 ## Animation
 
 - **An animation is on a node**, as Unity's Animator is on a GameObject, and instantiating gives
-  that node an `sr_3d_animator_t`, unchanged: a door and a fan play apart, and so do two goblins.
-  M3G plays a whole file on one world time: one animation, on the instance's own group.
+  that node an `sr_3d_animator_t`, unchanged, playing its first clip: a door and a fan play apart,
+  and so do two goblins. M3G plays a whole file on one world time: one animation, on the instance's
+  own group.
+- **An animation's first clip is its resting one**, as it plays from the moment of instantiating: a
+  door's is shut, not opening. Importers write Unity's default state first.
 - **`sr_3d_world_advance()`** advances every animator, then writes its channels into the nodes. A
   channel no clip animates is the caller's alone. The caller writes after advancing and playing,
   and before drawing.
@@ -395,6 +398,23 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   `pose`.
 - A removed or reparented node's channels: none are written for a removed one; a reparented one's
   go on, in its new parent's space.
+
+### Writes that change nothing
+
+Advance writes every channel at every call, even of an animator that is paused or finished. Unity's
+Mecanim does the same, and it is a known cost there, more for what it invalidates than for the
+writes: a value written again unchanged still marks its transform or canvas dirty, so nothing
+downstream can be kept. Here nothing is kept between draws yet, so the writes alone are wasted.
+Before anything is (transforms of nodes that haven't moved, group bounds):
+
+- **Compare values, don't mark writes.** A node is dirty if its placement, pose or parent's
+  transform differs from what its kept one was made of, not because something wrote to it. The
+  game writes straight into nodes, so a flag would miss its changes anyway. An unchanged pose gives
+  exactly the same values again, so comparing is enough. A banded display's records compare already.
+- **Skipping the writes changes what callers see.** A game that adds to an animated position each
+  frame relies on advance to set it first: skipped, it drifts. A seek while paused must still show,
+  and so must a speed or clip changed. So skip only if step 13 shows the writes themselves cost,
+  and settle it before games rely on them.
 
 ### Bones
 
@@ -669,7 +689,8 @@ so whoever lands second brings master in. 6 to 11 are the shortest way to a game
 12. **Picking, and clears.** *Done when* picks by scope hit what is drawn at that pixel, and a world
     over another matches its golden.
 13. **Cost.** A perf suite entry: a world of the corpus's size against the same draws by hand, and
-    a camera cut with many blended parts. Needs the boards. *Done when* the numbers are in the
+    a camera cut with many blended parts. Also many finished and paused animators, advance apart from
+    the draw (Writes that change nothing). Needs the boards. *Done when* the numbers are in the
     issue, with one for anything over 2% of the frame.
 14. **An example**, `apps/` and one file: the four points of How a game uses it, its prefabs `const`
     structs, so it needs no pack. *Done when* it reads well. What doesn't is a change to this

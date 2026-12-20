@@ -29,6 +29,11 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   the sort starts from never shows.
 - A node has one link but can be drawn in several parts: each must come after the last
   (`sr_3d_world_order_t`).
+- An animator is freed as its node ends, so its instance's run, whose places its channels and
+  followers (`next_follower`) index, always outlives it. Either can be a removed node's place: `run`
+  tells.
+- A skin that follows an animator holds a key frame of its own in a blend (`held_frame`), which only
+  `sr_3d_world_node_play()` sets.
 - What allocates is all or nothing: a failure leaves the world as it was.
 - `tools/check/check_scene.c` builds an implementation of its own to reach the static functions: a
   new public function is renamed at its top, or the check driver links it twice.

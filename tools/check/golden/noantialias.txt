@@ -67,6 +67,8 @@ frame scene_order_bands3 213d913af62e7f48
 frame scene_order_bands8 213d913af62e7f48
 frame scene_over 90a02eec1153853d
 frame scene_over_by_hand 90a02eec1153853d
+frame scene_animation a862d33220eb65c5
+frame scene_animation_by_hand a862d33220eb65c5
 scissors shapes f8a769a80517b3fe
 scissors bitmap ee849e1f10a143a4
 scissors pixmap 932f11225f3f6a14
@@ -136,6 +138,8 @@ scissors scene_order_bands3 5197c9028763e9fa
 scissors scene_order_bands8 5197c9028763e9fa
 scissors scene_over 6db93693b50e8dee
 scissors scene_over_by_hand 6db93693b50e8dee
+scissors scene_animation 6af735497b70533c
+scissors scene_animation_by_hand 6af735497b70533c
 banded32 shapes f33dceee5c6e7041
 banded32 bitmap 8c7e9b41da0d4728
 banded32 pixmap 3a1943948e4130d6
@@ -186,6 +190,8 @@ banded32 scene_order ed4e64c4766491fb
 banded32 scene_order_by_hand ed4e64c4766491fb
 banded32 scene_over 3395da6412ff21e1
 banded32 scene_over_by_hand 3395da6412ff21e1
+banded32 scene_animation 5959890130c8ff3a
+banded32 scene_animation_by_hand 5959890130c8ff3a
 banded7 shapes 2ef97a98bd36ac1f
 banded7 bitmap 731bff32b562984c
 banded7 pixmap 4bd69bd1d79dbe37
@@ -236,6 +242,8 @@ banded7 scene_order 7107e002aa799e61
 banded7 scene_order_by_hand 7107e002aa799e61
 banded7 scene_over bfa6e58b9defea53
 banded7 scene_over_by_hand bfa6e58b9defea53
+banded7 scene_animation ef437d535960ddbf
+banded7 scene_animation_by_hand ef437d535960ddbf
 resized shapes 655d02ddec7d9f24
 resized bitmap 6dfc94e36d3fb33d
 resized pixmap 6dfc94e36d3fb33d
@@ -305,6 +313,8 @@ resized scene_order_bands3 358d7848e4c9ee41
 resized scene_order_bands8 358d7848e4c9ee41
 resized scene_over c227e53fc8c2e1fd
 resized scene_over_by_hand c227e53fc8c2e1fd
+resized scene_animation 3b300196705e1bdf
+resized scene_animation_by_hand 3b300196705e1bdf
 resized_banded32 shapes f0718366718562c6
 resized_banded32 bitmap 6435b947ae8d257d
 resized_banded32 pixmap 6435b947ae8d257d
@@ -355,4 +365,6 @@ resized_banded32 scene_order 63241b2db7817221
 resized_banded32 scene_order_by_hand 63241b2db7817221
 resized_banded32 scene_over 41dfd6b3731ade09
 resized_banded32 scene_over_by_hand 41dfd6b3731ade09
+resized_banded32 scene_animation 9634f303c55b10b1
+resized_banded32 scene_animation_by_hand 9634f303c55b10b1
 nuklear demo a9d68b4eecf98d96
