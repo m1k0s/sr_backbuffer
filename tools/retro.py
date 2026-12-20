@@ -62,19 +62,21 @@ NO_FRICTION = r'\W*(none|nothing)\b|\W*$'     # a friction line that says there 
 
 
 def git(cwd, *args):
-    result = subprocess.run(['git', '-C', cwd] + list(args), capture_output=True, text=True)
+    result = subprocess.run(['git'] + list(args), cwd=cwd, capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def common_dir(cwd='.'):
-    path = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+def common_dir():
+    # From this script's folder, not the session's, which landing its branch may have removed.
+    path = git(os.path.dirname(os.path.abspath(__file__)), 'rev-parse', '--path-format=absolute',
+               '--git-common-dir')
     if not path:
         sys.exit('retro.py: not in a git checkout')
     return path
 
 
-def log_path(cwd='.'):
-    return os.path.join(common_dir(cwd), 'retro.jsonl')
+def log_path():
+    return os.path.join(common_dir(), 'retro.jsonl')
 
 
 def transcripts():
@@ -410,10 +412,10 @@ def summary(s):
                 recorded=datetime.datetime.now().astimezone().isoformat())
 
 
-def record(paths, cwd='.', by='catch-up', logged=None):
+def record(paths, by='catch-up', logged=None):
     """by: the SessionEnd hook's reason, or catch-up for a session recorded at a later start.
     logged: the log's entries by session, of which those unchanged aren't recorded again."""
-    with open(log_path(cwd), 'a') as log:
+    with open(log_path(), 'a') as log:
         for path in paths:
             s = parse(path)
             before = (logged or {}).get(s['id'])
@@ -445,9 +447,8 @@ def main():
         # The SessionEnd hook: never fail the session's exit over a log line.
         try:
             hook = json.load(sys.stdin)
-            record([hook['transcript_path']], hook.get('cwd', '.'),
-                   'SessionEnd ' + hook.get('reason', '?'))
-        except Exception as error:
+            record([hook['transcript_path']], 'SessionEnd ' + hook.get('reason', '?'))
+        except (Exception, SystemExit) as error:
             print(f'retro.py record: {error}', file=sys.stderr)
         return
     if args.command == 'record':
