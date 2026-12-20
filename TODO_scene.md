@@ -355,7 +355,7 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   doubles: 4 bytes for every 32 nodes. A table rather than a chain of chunks: a chain is walked for
   every access by index.
 - **No large block is needed**, and a pool's chunks are all one size, which suits the ESP32's heap.
-  A node is about 150 bytes there, a chunk of 32 about 5 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
+  A node is about 190 bytes there, a chunk of 32 about 6 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
   of two).
 - **When it allocates:** at create, instantiate and add, when a pool is full, and never at advance
   or draw. Chunks are kept for reuse until the world is destroyed.
@@ -404,13 +404,14 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
 Advance writes every channel at every call, even of an animator that is paused or finished. Unity's
 Mecanim does the same, and it is a known cost there, more for what it invalidates than for the
 writes: a value written again unchanged still marks its transform or canvas dirty, so nothing
-downstream can be kept. Here nothing is kept between draws yet, so the writes alone are wasted.
-Before anything is (transforms of nodes that haven't moved, group bounds):
+downstream can be kept. Here a draw keeps the transforms of nodes that haven't moved, and group
+bounds may follow:
 
-- **Compare values, don't mark writes.** A node is dirty if its placement, pose or parent's
-  transform differs from what its kept one was made of, not because something wrote to it. The
-  game writes straight into nodes, so a flag would miss its changes anyway. An unchanged pose gives
-  exactly the same values again, so comparing is enough. A banded display's records compare already.
+- **Compare values, don't mark writes.** A node is dirty if its placement differs from the one its
+  kept transform was made of (`placed_from`) or its parent's transform was made anew, not because
+  something wrote to it. The game writes straight into nodes, so a flag would miss its changes
+  anyway. An unchanged pose gives exactly the same values again, so comparing is enough. A node on
+  a bone is always placed. A banded display's records compare already.
 - **The writes stay.** Skipping them changes what callers see: a game that adds to an animated
   position each frame relies on advance to set it first, and would drift. A seek, speed or clip
   changed while paused must still show. On the ESP32 they cost about 4.5 us an animator, under 1% of
@@ -719,8 +720,7 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
 
 - **Lights** (issue 360): several, omni and spot, ambient apart from materials.
 - **Level of detail** (issue 361): a group's children by resolution.
-- **Group bounds** (issue 362), to cull a subtree at once. Transforms kept for nodes that
-  haven't moved are issue 392: placing every node is 3 to 5% of a frame on the ESP32.
+- **Group bounds** (issue 362), to cull a subtree at once.
 - **Animation events** (issue 363): ids on a clip's keys.
 - **A sprite's size from its node's scale** (issue 364).
 - **Opaque parts front to back** (issue 365), and **a mesh of several parts prepared once**

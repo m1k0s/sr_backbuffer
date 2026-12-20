@@ -20,6 +20,13 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   handle names a node.
 - `drawn_alpha` is 0 between draws: the placing pass skips subtrees neither visible nor pickable,
   so what it last set there would be drawn.
+- A draw keeps a node's `world` while its placement equals `placed_from` and its parent hasn't
+  `moved`. What else can change a transform, as linking a node or skipping it does, must set
+  `placed_from.scale[0]` to 0.
+- A draw's cost is mostly cache misses: `sr_3d_world_node_t`'s fields are in the order that a draw
+  reads them, so time a change to them (`-DPERF_ONLY=graph`).
+- Lights are a list in index order, threaded through `next_drawn`, which only what is drawn uses
+  otherwise.
 - Picking goes by `pickable` alone, never `visible` or alpha: a hidden simple mesh can stand in for
   a detailed one. So a draw places hidden nodes too.
 - `sr_3d_world_pick()` reads the last draw's camera and transforms, which a node it skipped doesn't

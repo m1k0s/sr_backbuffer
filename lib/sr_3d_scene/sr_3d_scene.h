@@ -75,7 +75,7 @@ extern "C" {
 
 /**
  *  How many nodes each of a world's blocks of memory holds: a power of two, up to 32768. A world
- *  allocates this many at a time, about 5 KB on the ESP32 at the default of 32. Set it the same
+ *  allocates this many at a time, about 6 KB on the ESP32 at the default of 32. Set it the same
  *  in every file that includes this one.
  */
 #ifndef SR_3D_WORLD_CHUNK_NODES
@@ -302,37 +302,40 @@ typedef struct
 } sr_3d_world_animator_t;
 
 /**
- *  A node of a world, from sr_3d_world_node(). The fields from placement to pickable are the
- *  caller's to change, whenever it likes, but for what a clip animates, which
- *  sr_3d_world_advance() writes over. The others are to read, or the library's.
+ *  A node of a world, from sr_3d_world_node(). The fields are the caller's to change, whenever it
+ *  likes, but for what a clip animates, which sr_3d_world_advance() writes over, and for those
+ *  that say they are to read, or internal. They are in the order that a draw reads them, as a
+ *  world is often larger than a cache.
  */
 typedef struct
 {
-    sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin. The library's if the skin follows an animation.
     uint32_t id;                            ///< What it is found by, or 0 for none.
-    uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
+    uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
+    uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
+    const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
+    sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     uint8_t alpha;                          ///< How opaque it is, from 0 to 255. Its ancestors' are multiplied in.
     bool visible;                           ///< False hides it and its subtree. They can still be picked, so each draw still works out where they are: clear pickable too to save that (sr_3d_world_draw()).
     bool pickable;                          ///< False leaves it and its subtree out of picks, which what is visible has no part in.
     uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
     uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, its alpha with its ancestors' multiplied in. 0 for a hidden one, and between draws.
-    const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
+    bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
+    bool moved;                             ///< Internal: whether the last draw made its world transform anew, as it then does those under it.
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
     sr_3d_world_node_handle_t first_child;  ///< To read: its first child, or SR_3D_WORLD_NODE_NONE.
     sr_3d_world_node_handle_t next_sibling; ///< To read: its parent's next child, or SR_3D_WORLD_NODE_NONE.
+    sr_3d_placement_t placed_from;          ///< Internal: the placement that its world transform was made from, so that one that stays is kept. With a scale of 0 it is to be made anew.
     sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it. One in a subtree both hidden and not pickable keeps an older one. sr_3d_world_node_transform() gives it as it is now.
-    uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
+    sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
+    uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN. A light, which isn't drawn, keeps the next light's here.
+    uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
+    sr_3d_world_animator_t* animator;       ///< Internal: the animator played on it, or NULL.
     uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
     uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
-    sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
-    uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN.
-    uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
-    bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
-    sr_3d_world_animator_t* animator;       ///< Internal: the animator played on it, or NULL.
     uint16_t next_follower;                 ///< Internal: the index of the next node whose skin follows the same animator, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
     uint16_t held_frame;                    ///< Internal: for a skin that follows an animator, the key frame that its blend holds.
 } sr_3d_world_node_t;
@@ -365,6 +368,7 @@ typedef struct
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
     uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_WORLD_NO_RUN.
+    uint16_t first_light;                       ///< Internal: the lowest index of a light, or SR_3D_WORLD_NO_RUN.
 } sr_3d_world_t;
 
 /**
@@ -912,6 +916,12 @@ static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
         node->animator->animation = NULL;
         node->animator = NULL;
     }
+    if (node->kind == SR_3D_NODE_KIND_LIGHT)
+    {
+        uint16_t* link = &world->first_light;
+        while (*link != index) { link = &sr_3d_world_at(world, *link)->next_drawn; }
+        *link = node->next_drawn;
+    }
     const uint32_t first = node->run;
     node->run = SR_3D_WORLD_NO_RUN; // Its place can outlive it: sr_3d_world_run_node() reads this.
     sr_3d_world_node_t* run = sr_3d_world_at(world, first);
@@ -936,9 +946,11 @@ static sr_3d_world_node_t* sr_3d_world_live_node(const sr_3d_world_t* world, sr_
     return found;
 }
 
-// Sets a taken node to the defaults, linked to nothing.
-static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const void* object)
+// Sets a taken node to the defaults, with no parent. A light joins the world's list of them, which
+// is in the order of their indices.
+static void sr_3d_world_init_node(sr_3d_world_t* world, uint32_t index, uint32_t kind, const void* object)
 {
+    sr_3d_world_node_t* node = sr_3d_world_at(world, index);
     assert(kind <= SR_3D_NODE_KIND_LIGHT && (object == NULL) == (kind == SR_3D_NODE_KIND_GROUP));
     node->placement.rotation.w = SR_3D_QUATERNION_ONE;
     for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; }
@@ -950,6 +962,13 @@ static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const
     node->kind = (uint8_t)kind;
     node->object = object;
     sr_3d_transform_identity(&node->world);
+    if (kind == SR_3D_NODE_KIND_LIGHT)
+    {
+        uint16_t* link = &world->first_light;
+        while (*link < index) { link = &sr_3d_world_at(world, *link)->next_drawn; }
+        node->next_drawn = *link;
+        *link = (uint16_t)index;
+    }
 }
 
 // Puts a node that is linked to no parent first among a parent's children.
@@ -962,6 +981,7 @@ static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_world_node_handle
     child->bone = (uint8_t)bone;
     child->parent = parent;
     child->next_sibling = above->first_child;
+    child->placed_from.scale[0] = 0;
     above->first_child = node;
 }
 
@@ -1163,13 +1183,13 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
         sr_3d_world_pool_shrink(&world->animators, world->allocator, (uint32_t)animator_chunks);
         return SR_3D_WORLD_NODE_NONE;
     }
-    sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_NODE_KIND_GROUP, NULL);
+    sr_3d_world_init_node(world, group, SR_3D_NODE_KIND_GROUP, NULL);
     const uint32_t first = group + 1;
     for (uint32_t i = 0; i < nodes_count; ++i)
     {
         const sr_3d_node_t* from = &prefab->nodes[i];
         sr_3d_world_node_t* node = sr_3d_world_at(world, first + i);
-        sr_3d_world_init_node(node, from->kind, sr_3d_prefab_object(prefab, from));
+        sr_3d_world_init_node(world, first + i, from->kind, sr_3d_prefab_object(prefab, from));
         node->placement = from->placement;
         node->id = from->id;
         node->scope = from->scope;
@@ -1203,7 +1223,7 @@ sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t ki
     assert(sr_3d_world_node(world, parent) != NULL);
     const uint32_t index = sr_3d_world_take_run(world, 1);
     if (index == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NODE_NONE; }
-    sr_3d_world_init_node(sr_3d_world_at(world, index), kind, object);
+    sr_3d_world_init_node(world, index, kind, object);
     const sr_3d_world_node_handle_t node = sr_3d_world_handle(world, index);
     sr_3d_world_link(world, node, parent, SR_3D_NODE_NO_BONE);
     return node;
@@ -1292,11 +1312,10 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
 // transform can be parent's.
 static void sr_3d_world_place(const sr_3d_world_t* world, const sr_3d_world_node_t* node, const sr_3d_transform_t* parent, sr_3d_transform_t* transform)
 {
-    sr_3d_transform_t placed;
-    sr_3d_transform_from_placement(&placed, &node->placement);
+    const sr_3d_placement_t* placement = &node->placement;
     if (parent == NULL)
     {
-        *transform = placed;
+        sr_3d_transform_from_placement(transform, placement);
         return;
     }
     sr_3d_transform_t posed;
@@ -1307,6 +1326,18 @@ static void sr_3d_world_place(const sr_3d_world_t* world, const sr_3d_world_node
         sr_3d_transform_multiply(&posed, parent, &posed);
         parent = &posed;
     }
+    // Many nodes are only moved, which needs none of the products of a rotation and a scale and
+    // rounds the same.
+    const sr_3d_quaternion_t* q = &placement->rotation;
+    const sr_fixed_t* scale = placement->scale;
+    if ((q->x | q->y | q->z | (q->w ^ SR_3D_QUATERNION_ONE) | (scale[0] ^ SR_FIXED_1) | (scale[1] ^ SR_FIXED_1) | (scale[2] ^ SR_FIXED_1)) == 0)
+    {
+        *transform = *parent;
+        sr_3d_transform_translate(transform, placement->position[0], placement->position[1], placement->position[2]);
+        return;
+    }
+    sr_3d_transform_t placed;
+    sr_3d_transform_from_placement(&placed, placement);
     sr_3d_transform_multiply(transform, parent, &placed);
 }
 
@@ -1370,23 +1401,59 @@ sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_wo
     return animator != NULL ? &animator->animator : NULL;
 }
 
+// Whether two placements are the same, value for value.
+static bool sr_3d_world_same_placement(const sr_3d_placement_t* a, const sr_3d_placement_t* b)
+{
+    int32_t differs = (a->position[0] ^ b->position[0]) | (a->position[1] ^ b->position[1]) | (a->position[2] ^ b->position[2]);
+    differs |= (a->rotation.x ^ b->rotation.x) | (a->rotation.y ^ b->rotation.y) | (a->rotation.z ^ b->rotation.z) | (a->rotation.w ^ b->rotation.w);
+    differs |= (a->scale[0] ^ b->scale[0]) | (a->scale[1] ^ b->scale[1]) | (a->scale[2] ^ b->scale[2]);
+    return differs == 0;
+}
+
 // Sets every node's world transform and drawn_alpha, parents first. A hidden node's alpha is 0, and
 // so its subtree's are, but a pick may want where they are. It skips the subtrees of nodes that are
 // neither visible nor pickable.
+// A transform is kept while what it was made from is the same: the node's placement and its
+// parent's transform. Comparing rather than marking what changes sees what a game writes into its
+// nodes. A node on a bone is always placed, as the pose that moves it is its parent's.
 static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 {
-    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    // The walk of sr_3d_world_node_next(), keeping the parent at hand. Links name live nodes, so
+    // their indices will do.
+    sr_3d_world_node_t* node = sr_3d_world_live_node(world, world->root);
+    sr_3d_world_node_t* parent = NULL;
+    while (true)
     {
-        sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
         node->placed = node->visible || node->pickable;
         if (node->placed)
         {
-            const sr_3d_world_node_t* parent = n != world->root ? sr_3d_world_live_node(world, node->parent) : NULL;
-            sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
+            node->moved = (parent != NULL && parent->moved) || node->bone != SR_3D_NODE_NO_BONE || !sr_3d_world_same_placement(&node->placement, &node->placed_from);
+            if (node->moved)
+            {
+                sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
+                node->placed_from = node->placement;
+            }
             const uint32_t alpha = node->visible ? node->alpha : 0;
             node->drawn_alpha = (uint8_t)(parent != NULL ? (alpha * parent->drawn_alpha + 127) / 255 : alpha);
+            if (node->first_child != SR_3D_WORLD_NODE_NONE)
+            {
+                parent = node;
+                node = sr_3d_world_at(world, node->first_child & 0xffff);
+                continue;
+            }
         }
-        n = sr_3d_world_node_next(world, world->root, n, !node->placed);
+        else
+        {
+            // What is above it can move while it is skipped.
+            node->placed_from.scale[0] = 0;
+        }
+        while (parent != NULL && node->next_sibling == SR_3D_WORLD_NODE_NONE)
+        {
+            node = parent;
+            parent = node->parent != SR_3D_WORLD_NODE_NONE ? sr_3d_world_at(world, node->parent & 0xffff) : NULL;
+        }
+        if (parent == NULL) { return; }
+        node = sr_3d_world_at(world, node->next_sibling & 0xffff);
     }
 }
 
@@ -1394,28 +1461,21 @@ static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 // the one with the lowest index, so that the choice doesn't change as nodes are reparented. Or NULL.
 static const sr_3d_world_node_t* sr_3d_world_choose_light(const sr_3d_world_t* world, uint32_t scope)
 {
-    const sr_3d_world_node_t* chosen = NULL;
-    uint32_t chosen_index = 0;
-    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
+    const sr_3d_world_node_t* node;
+    for (uint32_t i = world->first_light; i != SR_3D_WORLD_NO_RUN; i = node->next_drawn)
     {
-        const sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
-        const uint32_t index = n & 0xffff;
-        if (node->visible && node->kind == SR_3D_NODE_KIND_LIGHT && (chosen == NULL || index < chosen_index))
-        {
-            const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
-            if (light->type == SR_3D_NODE_LIGHT_DIRECTIONAL && (light->scope & scope) != 0)
-            {
-                chosen = node;
-                chosen_index = index;
-            }
-        }
-        n = sr_3d_world_node_next(world, world->root, n, !node->visible);
+        node = sr_3d_world_at(world, i);
+        const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
+        if (light->type != SR_3D_NODE_LIGHT_DIRECTIONAL || (light->scope & scope) == 0) { continue; }
+        const sr_3d_world_node_t* above = node;
+        while (above->visible && above->parent != SR_3D_WORLD_NODE_NONE) { above = sr_3d_world_live_node(world, above->parent); }
+        if (above->visible) { return node; }
     }
-    return chosen;
+    return NULL;
 }
 
-// Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer. Returns
-// its scope.
+// Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer, once the
+// nodes are placed. Returns its scope.
 static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_backbuffer_t* backbuffer, sr_3d_camera_t* camera)
 {
     const sr_3d_world_node_t* node = sr_3d_world_live_node(world, world->camera);
@@ -1427,7 +1487,10 @@ static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_bac
     // Its axes without their scale, or the shear of a scale above a rotation: what looks the same
     // way from the same place.
     sr_3d_transform_t placed;
-    sr_3d_world_node_transform(world, world->camera, &placed);
+    const sr_3d_world_node_t* above = node;
+    while (above->placed && above->parent != SR_3D_WORLD_NODE_NONE) { above = sr_3d_world_live_node(world, above->parent); }
+    if (above->placed) { placed = node->world; }
+    else { sr_3d_world_node_transform(world, world->camera, &placed); } // In a subtree that isn't placed.
     sr_fixed_t target[3], up[3];
     for (uint32_t i = 0; i < 3; ++i)
     {
@@ -1524,8 +1587,10 @@ static uint32_t sr_3d_world_list_drawn(sr_3d_world_t* world, uint32_t scope)
     {
         sr_3d_world_node_t* node = sr_3d_world_at(world, i);
         if (node->drawn_alpha == 0) { continue; }
+        // Most nodes are groups, so what isn't drawn is told first by what is already in the cache.
         uint32_t submeshes;
-        const uint32_t rank = (node->scope & scope) != 0 ? sr_3d_world_next_part(node, 0, &submeshes) : 0;
+        const bool draws = node->kind == SR_3D_NODE_KIND_MESH || node->kind == SR_3D_NODE_KIND_SPRITE;
+        const uint32_t rank = draws && (node->scope & scope) != 0 ? sr_3d_world_next_part(node, 0, &submeshes) : 0;
         if (rank == 0)
         {
             node->drawn_alpha = 0;
@@ -1655,11 +1720,11 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     assert(args.camera != NULL || world->camera != SR_3D_WORLD_NODE_NONE);
     assert(world->clear <= SR_3D_SCENE_CLEAR_COLOR);
 
+    sr_3d_world_place_nodes(world);
+
     uint32_t scope = SR_3D_NODE_SCOPE_ALL;
     if (args.camera != NULL) { world->drawn_camera = *args.camera; }
     else { scope = sr_3d_world_node_camera(world, backbuffer, &world->drawn_camera); }
-
-    sr_3d_world_place_nodes(world);
 
     // A black light leaves the materials' ambient.
     sr_3d_light_t unlit;
@@ -1767,6 +1832,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     world->nodes.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_node_t));
     world->animators.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_ANIMATORS * sizeof(sr_3d_world_animator_t));
     world->free_run = SR_3D_WORLD_NO_RUN;
+    world->first_light = SR_3D_WORLD_NO_RUN;
     if (scene != NULL)
     {
         world->fog = scene->fog;

@@ -649,6 +649,12 @@ static void check_draw(void)
     sr_3d_world_draw(world, pixmap, NULL);
     expect(world->drawn_light.color.b == 0, "a hidden light lights");
     expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 8 }, 3, "where a hidden camera is");
+    // Not pickable either, the camera isn't placed, and is still drawn through from where it is.
+    sr_3d_world_node(world, outer)->pickable = false;
+    sr_3d_world_node(world, camera)->placement.position[2] = SR_FIXED_1;
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 4 }, 3, "where a camera that isn't placed is");
+    sr_3d_world_node(world, outer)->pickable = true;
 
     // A camera of the caller's own draws every scope, so the first light is the first directional.
     sr_3d_world_node(world, outer)->visible = true;
@@ -687,7 +693,7 @@ static void tree_take(uint32_t at, uint32_t count)
     tree_count -= count;
 }
 
-// Places a node at random. No scale is over 1, so that a deep tree's transforms stay in range.
+// Places a node at random, some without turning them, scaling them or either. No scale is over 1, so that a deep tree's transforms stay in range.
 static void place_at_random(const sr_3d_world_t* world, sr_3d_world_node_handle_t handle)
 {
     sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
@@ -702,21 +708,27 @@ static void place_at_random(const sr_3d_world_t* world, sr_3d_world_node_handle_
     }
     axis[0] += axis[0] == 0;
     sr_3d_quaternion_rotation(&node->placement.rotation, (sr_fixed_t)random_below(360 * SR_FIXED_1), axis[0], axis[1], axis[2]);
+    const uint32_t simple = random_below(8);
+    if (simple < 3) { node->placement.rotation = (sr_3d_quaternion_t) { 0, 0, 0, SR_3D_QUATERNION_ONE }; }
+    if (simple > 0 && simple < 5) { for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; } }
     node->pose.frame = (uint16_t)random_below(2);
     node->pose.next_frame = (uint16_t)random_below(2);
     node->pose.blend = (sr_fixed_t)random_below(SR_FIXED_1 + 1);
 }
 
-// Every node's transform, by the pass and by sr_3d_world_node_transform(), against its line of
-// transforms multiplied along the list.
+// Every node's transform, by the pass, which keeps those that haven't changed, and by
+// sr_3d_world_node_transform(), against its line of transforms multiplied along the list. The pass
+// leaves out subtrees that are neither visible nor pickable.
 static void compare_transforms(sr_3d_world_t* world)
 {
     static sr_3d_transform_t line[512];     // The transform at each depth above where the list is.
     sr_3d_world_place_nodes(world);
+    uint32_t skipped_depth = UINT32_MAX;    // Of the subtree left out that the list is in.
     for (uint32_t i = 0; i < tree_count && !failed; ++i)
     {
         const sr_3d_world_node_t* node = sr_3d_world_node(world, tree[i].handle);
         const uint32_t depth = tree[i].depth;
+        if (depth <= skipped_depth) { skipped_depth = node->visible || node->pickable ? UINT32_MAX : depth; }
         sr_3d_transform_t local;
         sr_3d_transform_from_placement(&local, &node->placement);
         if (depth == 0)
@@ -736,16 +748,34 @@ static void compare_transforms(sr_3d_world_t* world)
         }
         sr_3d_transform_t transform;
         sr_3d_world_node_transform(world, tree[i].handle, &transform);
-        expect(memcmp(&node->world, &line[depth], sizeof(transform)) == 0, "the pass's transform other than its line's multiplied");
+        expect(skipped_depth != UINT32_MAX || memcmp(&node->world, &line[depth], sizeof(transform)) == 0, "the pass's transform other than its line's multiplied");
         expect(memcmp(&transform, &line[depth], sizeof(transform)) == 0, "a node's transform other than its line's multiplied");
     }
 }
 
-// Instances and nodes made, moved and removed in a random order, every walk against the list, and
-// now and then every transform.
+// The light chosen against the one of the lowest index in the list that nothing above it hides.
+static void compare_light(const sr_3d_world_t* world)
+{
+    const sr_3d_world_node_t* lowest = NULL;
+    uint32_t lowest_index = UINT32_MAX;
+    for (uint32_t i = 0; i < tree_count; ++i)
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_node(world, tree[i].handle);
+        bool visible = true;
+        for (const sr_3d_world_node_t* at = node; at != NULL; at = sr_3d_world_node(world, at->parent)) { visible = visible && at->visible; }
+        if (node->kind != SR_3D_NODE_KIND_LIGHT || !visible || (tree[i].handle & 0xffff) >= lowest_index) { continue; }
+        lowest = node;
+        lowest_index = tree[i].handle & 0xffff;
+    }
+    expect(sr_3d_world_choose_light(world, 1) == lowest, "a light other than the first that shows");
+}
+
+// Instances and nodes made, moved and removed in a random order, every walk and the light against
+// the list, and now and then every transform.
 static void check_random_tree(uint32_t seed)
 {
     static walked_t moved[512];
+    static const sr_3d_node_light_t light = { .scope = 1, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
     random_state = seed;
     countdown = INT32_MAX;
     sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
@@ -767,9 +797,11 @@ static void check_random_tree(uint32_t seed)
         }
         else if (op < 5 && tree_count < 512)
         {
-            const walked_t made = { sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, tree[i].handle), depth };
+            const bool lights = random_below(2) == 0;
+            const walked_t made = { sr_3d_world_node_add(world, lights ? SR_3D_NODE_KIND_LIGHT : SR_3D_NODE_KIND_GROUP, lights ? &light : NULL, tree[i].handle), depth };
             tree_insert(i + 1, &made, 1);
             place_at_random(world, made.handle);
+            sr_3d_world_node(world, made.handle)->visible = random_below(4) != 0;
         }
         else if (op < 8 && i != 0)
         {
@@ -801,7 +833,17 @@ static void check_random_tree(uint32_t seed)
         const uint32_t any = random_below(tree_count);
         const uint32_t end = subtree_end(any);
         expect(failed || sr_3d_world_node_next(world, world->root, tree[any].handle, true) == (end < tree_count ? tree[end].handle : SR_3D_WORLD_NODE_NONE), "a walk that skips children");
-        if (step % 64 == 0 && !failed) { compare_transforms(world); }
+        if (!failed) { compare_light(world); }
+        // A few nodes change between passes: one placed again, one posed, and one shown or hidden.
+        if (step % 4 == 0)
+        {
+            place_at_random(world, tree[random_below(tree_count)].handle);
+            sr_3d_world_node(world, tree[random_below(tree_count)].handle)->pose.blend = (sr_fixed_t)random_below(SR_FIXED_1 + 1);
+            sr_3d_world_node_t* shown = sr_3d_world_node(world, tree[random_below(tree_count)].handle);
+            shown->visible = random_below(3) != 0;
+            shown->pickable = random_below(3) != 0;
+        }
+        if (step % 8 == 0 && !failed) { compare_transforms(world); }
     }
     while (tree_count > 1 && !failed)
     {
