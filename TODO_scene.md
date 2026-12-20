@@ -217,7 +217,7 @@ typedef struct
     uint32_t scope;
     uint16_t frame;                     // A sprite's.
     uint8_t alpha;
-    bool visible;                       // False hides it and its subtree.
+    bool visible;                       // False hides it and its subtree, which can still be picked.
     bool pickable;                      // False leaves it and its subtree out of picks.
     // To read.
     uint8_t kind;
@@ -292,8 +292,8 @@ sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t 
 - **`sr_3d_world_node_transform()`** walks a node's parents from their current placements and
   poses, for a node wanted before the draw, such as one a camera follows.
 - **`sr_3d_world_pick()`** meets the ray through a point of the last draw's viewport with every
-  visible, pickable mesh and sprite node whose scope shares a bit with the one given, and returns
-  the nearest. The scope says what this pick looks for, as M3G's `pick()` and Unity's layer mask
+  pickable mesh and sprite node whose scope shares a bit with the one given, and returns the
+  nearest. Hidden ones too: a hidden quad or simple mesh can be what picks a detailed one. The scope says what this pick looks for, as M3G's `pick()` and Unity's layer mask
   do; a node's `pickable` whether it can be picked at all.
 
 ### Walking the tree
@@ -403,9 +403,10 @@ placed from the hand.
 recording are unchanged:
 
 1. **World transforms**, depth first: `parent's world * placement`, or for a node on a bone
-   `parent's world * bone * placement`. A hidden subtree is skipped. A node is drawn when its scope
-   meets the camera's and its alpha, its ancestors' multiplied in, isn't 0. sr_3d culls each mesh
-   by its bounding box.
+   `parent's world * bone * placement`. A subtree neither visible nor pickable is skipped. One that
+   is hidden alone is placed, for picks. A node is drawn when it is visible, its scope meets the
+   camera's and its alpha, its ancestors' multiplied in, isn't 0. sr_3d culls each mesh by its
+   bounding box.
 2. **The camera**: `.camera`, the game's own, or the world's camera node, its transform less its
    scale and its projection at the viewport's aspect. One or the other (asserted).
 3. **The light**: the first directional light whose scope meets the camera's, or black, which

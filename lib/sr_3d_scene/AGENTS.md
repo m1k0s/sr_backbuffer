@@ -16,11 +16,12 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   freeing allocates nothing and can't fail.
 - A generation is never 0, so neither `SR_3D_WORLD_NODE_NONE` nor a prefab's index passed as a
   handle names a node.
-- `drawn_alpha` is 0 between draws: the placing pass skips hidden subtrees, so what it last set
-  there would be drawn.
-- `sr_3d_world_pick()` reads the last draw's camera and transforms, which a node that wasn't shown
-  then doesn't have: `shown` tells. It skips whole subtrees, as what is under a hidden node keeps an
-  old `shown`.
+- `drawn_alpha` is 0 between draws: the placing pass skips subtrees neither visible nor pickable,
+  so what it last set there would be drawn.
+- Picking goes by `pickable` alone, never `visible` or alpha: a hidden simple mesh can stand in for
+  a detailed one. So a draw places hidden nodes too.
+- `sr_3d_world_pick()` reads the last draw's camera and transforms, which a node it skipped doesn't
+  have: `placed` tells. A pick skips whole subtrees, as `placed` is out of date under such a node.
 - The order to draw in is made anew each draw, from links in the nodes, so it keeps nothing between
   draws and allocates nothing. No two nodes compare equal (`sr_3d_world_drawn_before`), so where
   the sort starts from never shows.

@@ -43,8 +43,9 @@ to the pixels drawn is listed under Changed.
   materials differ in layer or kind is drawn in parts, so that a tree behind a car is seen through
   its windows. The demo's `test_scene_order` shows it.
 - Picking in a scene graph's world: `sr_3d_world_pick()` gives the nearest mesh or sprite node at a
-  point of the last draw's viewport, among those that are visible and pickable and whose scope
-  meets the one given.
+  point of the last draw's viewport, among those that are pickable and whose scope meets the one
+  given. Hidden ones can be picked, so that a simple mesh can stand in for a detailed one. A draw
+  therefore places hidden nodes too: clear `pickable` as well as `visible` to have it skip them.
 - A scene graph's background image, stretched to the backbuffer, and `SR_3D_SCENE_CLEAR_Z_BUFFER`,
   which draws a world over what is drawn already, such as a weapon or a 3D HUD over another world.
   The demo's `test_scene_over` shows both.

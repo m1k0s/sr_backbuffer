@@ -103,7 +103,7 @@ extern "C" {
 /** sr_3d_node_t::kind: a light. Its object is a const sr_3d_node_light_t*. */
 #define SR_3D_NODE_KIND_LIGHT 4
 
-/** sr_3d_node_t::flags: the node starts hidden, and its subtree with it. */
+/** sr_3d_node_t::flags: the node starts hidden, and its subtree with it. It can still be picked, and costs each draw its placing, unless it is SR_3D_NODE_UNPICKABLE too. */
 #define SR_3D_NODE_HIDDEN 1
 
 /** sr_3d_node_t::flags: neither the node nor its subtree is picked. */
@@ -272,8 +272,8 @@ typedef struct
     uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
     uint8_t alpha;                          ///< How opaque it is, from 0 to 255. Its ancestors' are multiplied in.
-    bool visible;                           ///< False hides it and its subtree.
-    bool pickable;                          ///< False leaves it and its subtree out of picks.
+    bool visible;                           ///< False hides it and its subtree. They can still be picked, so each draw still works out where they are: clear pickable too to save that (sr_3d_world_draw()).
+    bool pickable;                          ///< False leaves it and its subtree out of picks, which what is visible has no part in.
     uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
     uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, its alpha with its ancestors' multiplied in. 0 for a hidden one, and between draws.
@@ -281,7 +281,7 @@ typedef struct
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
     sr_3d_world_node_handle_t first_child;  ///< To read: its first child, or SR_3D_WORLD_NODE_NONE.
     sr_3d_world_node_handle_t next_sibling; ///< To read: its parent's next child, or SR_3D_WORLD_NODE_NONE.
-    sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it. One that was hidden keeps an older one. sr_3d_world_node_transform() gives it as it is now.
+    sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it. One in a subtree both hidden and not pickable keeps an older one. sr_3d_world_node_transform() gives it as it is now.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
     uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
@@ -289,7 +289,7 @@ typedef struct
     sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
     uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
-    bool shown;                             ///< Internal: whether the last draw placed it, with an alpha of its own and its ancestors' over 0, whatever the camera's scope. Out of date under a node that is hidden.
+    bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
 } sr_3d_world_node_t;
 
 /** Items in blocks that never move, found through a table of pointers to them. Internal. */
@@ -495,6 +495,15 @@ typedef struct
  *  - **What is drawn**: nodes that are visible, with every ancestor visible, whose scope shares a
  *    bit with the camera's. A node fades out by its alpha with its ancestors' multiplied in. At 0 it
  *    isn't drawn. A hidden camera can still be drawn through.
+ *  - **What hiding saves**: a hidden node isn't drawn, but it can be picked (sr_3d_world_pick()), so
+ *    each draw still works out its transform and its subtree's, and the bones that nodes hang from.
+ *    Nodes are pickable to begin with, so a pool of hidden enemies costs this every frame. Clear
+ *    sr_3d_world_node_t::pickable as well on the top node of what is out of use, and the draw skips
+ *    its whole subtree:
+ *  @code
+ *  node->visible = false;      // not drawn, but placed at each draw
+ *  node->pickable = false;     // nor placed, with its subtree: next to free
+ *  @endcode
  *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
  *    ancestors', doesn't change what it sees but for where it puts the camera.
  *  - **The light**: the first visible directional light whose scope shares a bit with the camera's.
@@ -554,13 +563,20 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *  const sr_3d_world_node_handle_t picked = sr_3d_world_pick(world, SCOPE_ENEMIES, SR_INT32_TO_FIXED(touch->x), SR_INT32_TO_FIXED(touch->y), &hit);
  *  if (picked != SR_3D_WORLD_NODE_NONE) { shoot(picked, hit.point); }
  *  @endcode
- *  - **What is picked**: nodes that are visible and pickable, with every ancestor so too, whose
- *    scope shares a bit with the one given. What is behind any others is picked through them. A
- *    node that the camera's scope left out can be picked too, such as a larger, unseen box around a
- *    small thing. Give the camera's scope to pick only what it draws.
- *  - **Where**: as the last draw saw them, through sr_3d_world_t::drawn_camera. Nodes moved since
- *    are picked where they were. A node added since, or that the draw didn't show as it was hidden or
- *    its alpha was 0, isn't picked until the next draw. Poses and sprites' frames are read as they
+ *  - **What is picked**: nodes that are pickable, with every ancestor so too, whose scope shares a
+ *    bit with the one given. What is behind any others is picked through them.
+ *  - **Whether it is seen doesn't count**: a hidden node is picked, as is one of alpha 0 or that the
+ *    camera's scope leaves out. So a detailed mesh can have a simple one to be picked by:
+ *  @code
+ *  group                     placed and moved
+ *    detailed mesh           visible, not pickable
+ *    box or quad             hidden, pickable
+ *  @endcode
+ *    To take a thing out of the game without removing it, clear both. Hidden alone, it is still
+ *    picked, and still costs each draw its placing (sr_3d_world_draw()).
+ *  - **Where**: as the last draw placed them, through sr_3d_world_t::drawn_camera. Nodes moved since
+ *    are picked where they were. A node added since, or that was neither visible nor pickable, isn't
+ *    picked until the next draw. Poses and sprites' frames are read as they
  *    are now, so pick before changing them for the next frame.
  *  - **The nearest** is by depth alone: layers and materials that don't test depth don't count.
  *    What blends is picked as what is opaque is.
@@ -1017,21 +1033,23 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
     }
 }
 
-// Sets every node's world transform, drawn_alpha and shown, parents first, but for hidden subtrees, which
-// it skips.
+// Sets every node's world transform and drawn_alpha, parents first. A hidden node's alpha is 0, and
+// so its subtree's are, but a pick may want where they are. It skips the subtrees of nodes that are
+// neither visible nor pickable.
 static void sr_3d_world_place_nodes(sr_3d_world_t* world)
 {
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
     {
         sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
-        if (node->visible)
+        node->placed = node->visible || node->pickable;
+        if (node->placed)
         {
             const sr_3d_world_node_t* parent = n != world->root ? sr_3d_world_live_node(world, node->parent) : NULL;
             sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
-            node->drawn_alpha = parent != NULL ? (uint8_t)(((uint32_t)node->alpha * parent->drawn_alpha + 127) / 255) : node->alpha;
+            const uint32_t alpha = node->visible ? node->alpha : 0;
+            node->drawn_alpha = (uint8_t)(parent != NULL ? (alpha * parent->drawn_alpha + 127) / 255 : alpha);
         }
-        node->shown = node->visible && node->drawn_alpha != 0;
-        n = sr_3d_world_node_next(world, world->root, n, !node->visible);
+        n = sr_3d_world_node_next(world, world->root, n, !node->placed);
     }
 }
 
@@ -1369,7 +1387,7 @@ sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t 
 {
     assert(world != NULL);
     // Before the first draw there is no camera to make a ray of.
-    if (!sr_3d_world_live_node(world, world->root)->shown) { return SR_3D_WORLD_NODE_NONE; }
+    if (!sr_3d_world_live_node(world, world->root)->placed) { return SR_3D_WORLD_NODE_NONE; }
     sr_3d_ray_t ray;
     sr_3d_camera_ray(&ray, &world->drawn_camera, x, y);
     sr_3d_hit_t own;
@@ -1382,7 +1400,7 @@ sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t 
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE;)
     {
         const sr_3d_world_node_t* node = sr_3d_world_live_node(world, n);
-        const bool skipped = !node->shown || !node->visible || !node->pickable;
+        const bool skipped = !node->placed || !node->pickable;
         if (!skipped && (node->scope & scope) != 0)
         {
             if (node->kind == SR_3D_NODE_KIND_MESH)

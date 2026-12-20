@@ -551,16 +551,21 @@ static void check_transforms(void)
     static const float sheared[3][4] = { { -0.70711f, -1.41421f, 0, 9 }, { 1.41421f, -2.82843f, 0, 2 }, { 0, 0, 3, 7 } };
     expect_transform(world, inner, sheared, "a transform under a rotation and a non-uniform scale");
 
-    // The pass leaves a hidden subtree as it was. Asked for, its nodes' are as they are now.
+    // The pass leaves a subtree neither visible nor pickable as it was. Asked for, its nodes' are as
+    // they are now. One hidden but pickable is placed, at alpha 0.
     sr_3d_world_node(world, outer)->visible = false;
+    sr_3d_world_node(world, outer)->pickable = false;
     sr_3d_world_node(world, root)->placement.position[2] = 0;
     sr_3d_world_node(world, inner)->placement.position[0] = 0;
     const sr_3d_transform_t before = sr_3d_world_node(world, inner)->world;
     sr_3d_world_place_nodes(world);
-    expect(memcmp(&before, &sr_3d_world_node(world, inner)->world, sizeof(before)) == 0 && sr_3d_world_node(world, root)->world.t[2] == 0, "the pass went into a hidden subtree");
+    expect(memcmp(&before, &sr_3d_world_node(world, inner)->world, sizeof(before)) == 0 && sr_3d_world_node(world, root)->world.t[2] == 0, "the pass went into a subtree neither visible nor pickable");
     sr_3d_transform_t hidden;
     sr_3d_world_node_transform(world, inner, &hidden);
     expect(hidden.t[2] == 0 && hidden.t[0] == before.t[0] && hidden.t[1] == 0, "a hidden node's transform");
+    sr_3d_world_node(world, outer)->pickable = true;
+    sr_3d_world_place_nodes(world);
+    expect(memcmp(&hidden, &sr_3d_world_node(world, inner)->world, sizeof(hidden)) == 0 && sr_3d_world_node(world, inner)->drawn_alpha == 0, "the pass left out a hidden subtree that is pickable");
 
     // A sword in a hand, on a bone of a body whose scale isn't uniform, in each of two poses, then
     // with the hand off the bone.
@@ -1060,7 +1065,7 @@ static void check_order(uint32_t seed)
 
 // Picks, at every pixel, against what is drawn there. Each mesh and sprite has a colour of its own,
 // unlit, so that a pixel says which is there. What a scope's picks should hit is what is drawn once
-// the scopes of all that it shouldn't reach are 0.
+// everything is visible and opaque and the scopes of all that it shouldn't reach are 0.
 #define PICK_OBJECTS 40
 static sr_pixel_t pick_color(uint32_t object)
 {
@@ -1207,6 +1212,11 @@ static void check_picking(uint32_t seed)
             for (sr_3d_world_node_handle_t n = nodes[i]; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node(world, n)->parent) { reached = reached && sr_3d_world_node(world, n)->pickable; }
             sr_3d_world_node(world, nodes[i])->scope = reached ? lens.scope : 0;
         }
+        for (uint32_t i = 0; i < PICK_OBJECTS; ++i)
+        {
+            sr_3d_world_node(world, nodes[i])->visible = true;
+            sr_3d_world_node(world, nodes[i])->alpha = 255;
+        }
         sr_3d_world_draw(world, pixmap, z_buffer);
         for (int32_t y = 0; y < HEIGHT; ++y)
         {
@@ -1260,12 +1270,22 @@ static void check_picking_changes(void)
     sr_3d_world_node(world, group)->placement.position[0] = 0;
     sr_3d_world_draw(world, pixmap, NULL);
     sr_3d_world_node(world, group)->visible = false;
-    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked once hidden");
+    expect(PICK_MIDDLE(1) == box, "a node not picked once hidden");
+    sr_3d_world_node(world, group)->placement.position[0] = 50 * SR_FIXED_1;
     sr_3d_world_draw(world, pixmap, NULL);
-    sr_3d_world_node(world, group)->visible = true;
-    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked that was hidden when drawn");
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a hidden node picked where it was before");
+    sr_3d_world_node(world, group)->placement.position[0] = 0;
     sr_3d_world_draw(world, pixmap, NULL);
-    expect(PICK_MIDDLE(1) == box, "a node not picked once drawn again");
+    expect(PICK_MIDDLE(1) == box, "a hidden node not picked where it is");
+
+    // Neither visible nor pickable, it isn't placed, so it is picked again only once drawn.
+    sr_3d_world_node(world, group)->pickable = false;
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked that isn't pickable");
+    sr_3d_world_draw(world, pixmap, NULL);
+    sr_3d_world_node(world, group)->pickable = true;
+    expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked that wasn't placed");
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect(PICK_MIDDLE(1) == box, "a node not picked once placed again");
 
     sr_3d_world_node_remove(world, group);
     expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a removed node picked");
