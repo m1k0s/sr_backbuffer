@@ -34,14 +34,14 @@ extern "C" {
  *    as many times as needed. Nodes are added, removed, moved to other parents, walked and found.
  *  - **Places**: each node is placed in its parent's space, or on a bone of its parent's skin, to
  *    follow a hand. sr_3d_world_node_transform() gives where that puts it in the world.
- *
+ *  - **Animation**: an instance's nodes have animators of their own, which play the clips of its
+ *    prefab's animations. sr_3d_world_advance() moves them all on and writes what they animate into
+ *    the nodes, before the game's own changes. A skin can follow an animation too.
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
  *    of its cameras sees them, lit, fogged and faded. It orders them by layer, with what blends
  *    after what is opaque and from back to front. It clears to a colour or an image first, or
  *    draws over what is drawn.
  *  - **Picking**: sr_3d_world_pick() finds the node at a point of the last draw.
- *
- *  It is being built in steps. Nothing plays a world's animations yet.
  *
  *  It needs sr_backbuffer.h and sr_3d.h. Define SR_3D_SCENE_IMPLEMENTATION before including it in
  *  exactly one file. A world's life:
@@ -55,7 +55,10 @@ extern "C" {
  *  const sr_3d_world_node_handle_t hand = sr_3d_world_instance_node(world, goblin, hand_slot);
  *  const sr_3d_world_node_handle_t sword = sr_3d_world_instantiate(world, &sword_prefab, hand);
  *
- *  // Each frame.
+ *  sr_3d_world_node_play(world, goblin, GOBLIN_CLIP_RUN, 0, SR_3D_PLAY_FROM_START);
+ *
+ *  // Each frame: the animations, then the game, then the draw.
+ *  sr_3d_world_advance(world, seconds);
  *  sr_3d_world_node(world, goblin)->placement.position[0] += step;
  *  sr_3d_world_draw(world, display->backbuffer, z_buffer);
  *  sr_display_wait(display);
@@ -72,7 +75,7 @@ extern "C" {
 
 /**
  *  How many nodes each of a world's blocks of memory holds: a power of two, up to 32768. A world
- *  allocates this many at a time, about 4.5 KB on the ESP32 at the default of 32. Set it the same
+ *  allocates this many at a time, about 5 KB on the ESP32 at the default of 32. Set it the same
  *  in every file that includes this one.
  */
 #ifndef SR_3D_WORLD_CHUNK_NODES
@@ -125,7 +128,7 @@ typedef struct
     uint16_t object;                ///< What it holds: an index in the prefab's meshes, sprites, cameras or lights, as its kind says. Ignored for a group.
     uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or SR_3D_PREFAB_NONE for a root.
     uint16_t frame;                 ///< A sprite's frame of its sheet.
-    uint16_t animation;             ///< For a mesh with a skin, the prefab's animation that the skin follows. SR_3D_PREFAB_NONE for none.
+    uint16_t animation;             ///< For a mesh with a skin, the prefab's animation that the skin follows (sr_3d_world_advance()). Its mesh has at least as many clips as the animation. SR_3D_PREFAB_NONE for none.
     uint8_t bone;                   ///< The bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
     uint8_t kind;                   ///< What it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t flags;                  ///< SR_3D_NODE_HIDDEN and SR_3D_NODE_UNPICKABLE, or 0.
@@ -206,7 +209,8 @@ typedef struct
  *  An animation of a prefab's nodes: channels that share their key frames, and clips that are runs
  *  of those frames, as a mesh's clips are of its skin's. A key frame holds every channel's values,
  *  one channel after another. One animation can change many nodes: the node that it is played on is
- *  where its clips are started from, not all that it changes.
+ *  where its clips are started from, not all that it changes. No two animations of a prefab should
+ *  change the same property of a node.
  *  @code
  *  channels:  node 3 translation | node 3 rotation | node 5 alpha
  *  frame 0:   x y z              | x y z w         | a              values_count = 8
@@ -288,14 +292,24 @@ typedef uint32_t sr_3d_world_node_handle_t;
 /** A handle that names no node. It is 0, so a zeroed handle is none. */
 #define SR_3D_WORLD_NODE_NONE 0
 
+/** What plays one animation of an instance. Internal: sr_3d_world_node_animator() gives its animator. */
+typedef struct
+{
+    sr_3d_animator_t animator;                  ///< Its clips are the animation's.
+    const sr_3d_prefab_animation_t* animation;  ///< What it plays, or NULL for one that is free.
+    uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes follow.
+    uint16_t first_follower;                    ///< The index of the first node whose skin follows it, or SR_3D_WORLD_NO_RUN.
+} sr_3d_world_animator_t;
+
 /**
  *  A node of a world, from sr_3d_world_node(). The fields from placement to pickable are the
- *  caller's to change, whenever it likes. The others are to read, or the library's.
+ *  caller's to change, whenever it likes, but for what a clip animates, which
+ *  sr_3d_world_advance() writes over. The others are to read, or the library's.
  */
 typedef struct
 {
     sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
-    sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin.
+    sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin. The library's if the skin follows an animation.
     uint32_t id;                            ///< What it is found by, or 0 for none.
     uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
@@ -318,6 +332,9 @@ typedef struct
     uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
     bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
+    sr_3d_world_animator_t* animator;       ///< Internal: the animator played on it, or NULL.
+    uint16_t next_follower;                 ///< Internal: the index of the next node whose skin follows the same animator, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
+    uint16_t held_frame;                    ///< Internal: for a skin that follows an animator, the key frame that its blend holds.
 } sr_3d_world_node_t;
 
 /** Items in blocks that never move, found through a table of pointers to them. Internal. */
@@ -346,6 +363,7 @@ typedef struct
     sr_3d_light_t drawn_light;                  ///< To read: the light that the last draw lit with.
     sr_allocator_t allocator;                   ///< Internal: where its memory comes from.
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
+    sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
     uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_WORLD_NO_RUN.
 } sr_3d_world_t;
 
@@ -357,15 +375,15 @@ typedef struct
  *                      root with nothing under it. NULL also gives no camera, fog or background,
  *                      with nothing cleared.
  *  @param allocator    the allocator for the world: a small block for itself, then blocks of
- *                      SR_3D_WORLD_CHUNK_NODES nodes and a table of them, as it needs them. It
- *                      keeps them all until it is destroyed.
+ *                      SR_3D_WORLD_CHUNK_NODES nodes and smaller ones of animators, with a
+ *                      table of each, as it needs them. It keeps them all until it is destroyed.
  *  @return the world, or NULL if an allocation fails, which leaves nothing allocated.
  */
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator);
 
 /**
- *  Destroys a world and frees its memory. Its handles and the pointers to its nodes can't be used
- *  after it.
+ *  Destroys a world and frees its memory. Its handles and the pointers to its nodes and
+ *  animators can't be used after it.
  *  @param world    the world, or NULL to do nothing.
  */
 void sr_3d_world_destroy(sr_3d_world_t* world);
@@ -389,8 +407,10 @@ sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_nod
  *                                           hand
  *                                         shadow
  *  @endcode
+ *  Each of the prefab's animations that has clips gets an animator, on its node or on the group,
+ *  which plays its first clip from the start. The nodes begin as that clip's first frame has them.
  *  It allocates only when the world has no run of free nodes long enough for the prefab's and one
- *  more.
+ *  more, or too few free animators.
  *  @param world    the world.
  *  @param prefab   the prefab, which must stay valid while the world has nodes of it.
  *  @param parent   the node to put the instance under, as its first child.
@@ -505,6 +525,62 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
  *  @param transform    its transform from its own space to world space, set.
  */
 void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform);
+
+/**
+ *  Moves every animator of a world on (sr_3d_animator_advance()), then writes the values its clip
+ *  has at its time into the nodes that it animates. Call it once a frame, before the game's own
+ *  changes to nodes.
+ *  @code
+ *  sr_3d_world_advance(world, seconds);
+ *  const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, door);
+ *  if (animator->events & SR_3D_ANIMATOR_FINISHED)
+ *  {
+ *      sr_3d_world_node_play(world, door, DOOR_CLIP_IDLE, 0, SR_3D_PLAY_FROM_START);
+ *  }
+ *  @endcode
+ *  - **What is written**: the properties that the animation has channels for, at every call, whether
+ *    or not the animator is paused or has finished. A node's other properties are the caller's
+ *    alone.
+ *  - **Between key frames** positions, rotations, scales and alphas are blended. Visibility and
+ *    sprites' frames are held until the next key frame. While one clip blends into another they
+ *    keep what they had until the blend ends.
+ *  - **A skin that follows the animation** (sr_3d_node_t::animation) is posed by its mesh's clip of
+ *    the same index at the animator's time, and blends from clip to clip as its animator does.
+ *  - **Nodes that were removed** are left out. Reparented ones are still animated, in their new
+ *    parent's space, for as long as the node that the animation is played on is there.
+ *
+ *  It allocates nothing.
+ *  @param world    the world.
+ *  @param seconds  the time since the last call, such as a frame's. 0 writes the nodes again, such
+ *                  as after sr_3d_animator_seek().
+ */
+void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds);
+
+/**
+ *  Plays a clip on a node's animator, as sr_3d_animator_play() does, and writes it into the nodes at
+ *  once, so that a clip played after sr_3d_world_advance() shows in the same frame.
+ *  @param world            the world.
+ *  @param node             the node that the animation is played on: sr_3d_prefab_animation_t::node,
+ *                          or the instance.
+ *  @param clip             the clip, an index into the animation's.
+ *  @param blend_seconds    how long the blend into it takes, 0 or more: 0 changes at once.
+ *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_IN_STEP, with SR_3D_PLAY_ONCE or
+ *                          not.
+ */
+void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
+
+/**
+ *  Gives a node's animator, to read its events, clip and time, to set its speed or pause it, or
+ *  for sr_3d_animator_passed(), sr_3d_animator_finished() and sr_3d_animator_seek(). What it
+ *  changes shows from the next sr_3d_world_advance(). Play clips with sr_3d_world_node_play(), not
+ *  sr_3d_animator_play(), which the skins that follow would not blend with. The pointer stays valid
+ *  until the node is removed or the world is destroyed.
+ *  @param world    the world.
+ *  @param node     the node that the animation is played on: sr_3d_prefab_animation_t::node, or the
+ *                  instance.
+ *  @return the animator, or NULL if no animation is played on the node.
+ */
+sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_world_node_handle_t node);
 
 /**
  *  sr_3d_world_draw()'s last argument and the optional ones after it, given by name. Those left out
@@ -652,6 +728,9 @@ sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t 
 // The most blocks of nodes a world can have: an index is 16 bits, and SR_3D_WORLD_NO_RUN is none.
 #define SR_3D_WORLD_MAX_CHUNKS (SR_3D_WORLD_NO_RUN / SR_3D_WORLD_CHUNK_NODES)
 
+// How many animators each of a world's blocks of them holds.
+#define SR_3D_WORLD_CHUNK_ANIMATORS 16
+
 // Adds count blocks, zeroed, to a pool. If one can't be allocated the pool is as it was and
 // nothing is kept.
 static bool sr_3d_world_pool_grow(sr_3d_world_pool_t* pool, sr_allocator_t allocator, uint32_t count)
@@ -685,11 +764,22 @@ static bool sr_3d_world_pool_grow(sr_3d_world_pool_t* pool, sr_allocator_t alloc
     return true;
 }
 
+// Frees a pool's last count blocks, which nothing may be using.
+static void sr_3d_world_pool_shrink(sr_3d_world_pool_t* pool, sr_allocator_t allocator, uint32_t count)
+{
+    assert(count <= pool->chunks_count);
+    for (uint32_t i = 0; i < count; ++i) { allocator.free(allocator.data, pool->chunks[--pool->chunks_count]); }
+    if (pool->chunks_count == 0 && pool->chunks != NULL)
+    {
+        allocator.free(allocator.data, pool->chunks);
+        pool->chunks = NULL;
+        pool->chunks_capacity = 0;
+    }
+}
+
 static void sr_3d_world_pool_free(sr_3d_world_pool_t* pool, sr_allocator_t allocator)
 {
-    for (uint32_t i = 0; i < pool->chunks_count; ++i) { allocator.free(allocator.data, pool->chunks[i]); }
-    if (pool->chunks != NULL) { allocator.free(allocator.data, pool->chunks); }
-    memset(pool, 0, sizeof(*pool));
+    sr_3d_world_pool_shrink(pool, allocator, pool->chunks_count);
 }
 
 // The node at an index, which must be in the pool, removed or not.
@@ -811,12 +901,17 @@ static uint32_t sr_3d_world_take_run(sr_3d_world_t* world, uint32_t count)
     return first;
 }
 
-// Ends a node: its handle names nothing from here on. Its run is freed with its last node, so
+// Ends a node: its handle names nothing from here on, and its animator is free. Its run is freed with its last node, so
 // until then no other node takes its place. Unlinking it from the tree is the caller's.
 static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
 {
     sr_3d_world_node_t* node = sr_3d_world_at(world, index);
     node->generation = node->generation == UINT16_MAX ? 1 : (uint16_t)(node->generation + 1);
+    if (node->animator != NULL)
+    {
+        node->animator->animation = NULL;
+        node->animator = NULL;
+    }
     const uint32_t first = node->run;
     node->run = SR_3D_WORLD_NO_RUN; // Its place can outlive it: sr_3d_world_run_node() reads this.
     sr_3d_world_node_t* run = sr_3d_world_at(world, first);
@@ -892,13 +987,182 @@ static const void* sr_3d_prefab_object(const sr_3d_prefab_t* prefab, const sr_3d
     }
 }
 
-// Makes an instance, or a group alone with no prefab, linked to no parent. Taking its run is all
-// that can fail.
+// An instance's node by its prefab's index, or NULL if it was removed. Its place is still the
+// instance's while any node of the instance is there.
+static sr_3d_world_node_t* sr_3d_world_run_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index)
+{
+    sr_3d_world_node_t* node = sr_3d_world_at(world, (instance & 0xffff) + 1 + index);
+    return node->run != SR_3D_WORLD_NO_RUN ? node : NULL;
+}
+
+// The animator at an index, which must be in the pool, free or not.
+static sr_3d_world_animator_t* sr_3d_world_animator_at(const sr_3d_world_t* world, uint32_t index)
+{
+    assert(index / SR_3D_WORLD_CHUNK_ANIMATORS < world->animators.chunks_count);
+    return (sr_3d_world_animator_t*)world->animators.chunks[index / SR_3D_WORLD_CHUNK_ANIMATORS] + index % SR_3D_WORLD_CHUNK_ANIMATORS;
+}
+
+// Writes an animation's values in a pose into an instance's nodes, given by its group's index.
+static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_prefab_animation_t* animation, uint32_t group, const sr_3d_pose_t* pose)
+{
+    if (animation->channels_count == 0) { return; } // Only skins follow it: it needs no frames.
+    assert(pose->frame < animation->frames_count && pose->next_frame < animation->frames_count);
+    const int32_t* from = animation->frames + (size_t)pose->frame * animation->values_count;
+    const int32_t* to = animation->frames + (size_t)pose->next_frame * animation->values_count;
+    for (uint32_t i = 0; i < animation->channels_count; ++i)
+    {
+        const sr_3d_node_channel_t* channel = &animation->channels[i];
+        sr_3d_world_node_t* node = sr_3d_world_run_node(world, group, channel->node);
+        uint32_t count = 1;
+        switch (channel->property)
+        {
+        case SR_3D_NODE_CHANNEL_TRANSLATION:
+            count = 3;
+            if (node != NULL) { sr_3d_linear_interpolate(node->placement.position, from, to, pose->blend, 3); }
+            break;
+        case SR_3D_NODE_CHANNEL_ROTATION:
+            count = 4;
+            if (node != NULL)
+            {
+                const sr_3d_quaternion_t a = { from[0], from[1], from[2], from[3] };
+                const sr_3d_quaternion_t b = { to[0], to[1], to[2], to[3] };
+                sr_3d_quaternion_interpolate(&node->placement.rotation, &a, &b, pose->blend);
+            }
+            break;
+        case SR_3D_NODE_CHANNEL_SCALE:
+            count = 3;
+            if (node != NULL)
+            {
+                sr_fixed_t* scale = node->placement.scale;
+                sr_3d_linear_interpolate(scale, from, to, pose->blend, 3);
+                // No key frame's is 0, which a placement can't have, but a blend into a mirrored one
+                // can pass through it.
+                for (uint32_t k = 0; k < 3; ++k) { if (scale[k] == 0) { scale[k] = 1; } }
+            }
+            break;
+        case SR_3D_NODE_CHANNEL_VISIBLE:
+            if (node != NULL) { node->visible = from[0] != 0; }
+            break;
+        case SR_3D_NODE_CHANNEL_ALPHA:
+            if (node != NULL)
+            {
+                sr_fixed_t alpha;
+                sr_3d_linear_interpolate(&alpha, from, to, pose->blend, 1);
+                node->alpha = (uint8_t)alpha;
+            }
+            break;
+        case SR_3D_NODE_CHANNEL_FRAME:
+            if (node != NULL) { node->frame = (uint16_t)from[0]; }
+            break;
+        default:
+            assert(false);
+            break;
+        }
+        from += count;
+        to += count;
+    }
+}
+
+// Gives the animator that a following skin's mesh would have of its own: the one that it follows,
+// with the mesh's clips and key frames.
+static sr_3d_animator_t sr_3d_world_follower_animator(const sr_3d_world_animator_t* animator, const sr_3d_world_node_t* node)
+{
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+    sr_3d_animator_t own = animator->animator;
+    own.clips = mesh->clips;
+    own.clips_count = mesh->clips_count;
+    own.blend_frame = node->held_frame;
+    return own;
+}
+
+// Writes what an animator's clip has at its time into its instance's nodes and the skins that
+// follow it.
+static void sr_3d_world_write_animator(const sr_3d_world_t* world, const sr_3d_world_animator_t* animator)
+{
+    sr_3d_pose_t pose;
+    sr_3d_animator_pose(&animator->animator, &pose);
+    sr_3d_world_write_channels(world, animator->animation, animator->group, &pose);
+    for (uint32_t i = animator->first_follower; i != SR_3D_WORLD_NO_RUN;)
+    {
+        sr_3d_world_node_t* node = sr_3d_world_at(world, i);
+        if (node->run != SR_3D_WORLD_NO_RUN)
+        {
+            const sr_3d_animator_t own = sr_3d_world_follower_animator(animator, node);
+            sr_3d_animator_pose(&own, &node->pose);
+        }
+        i = node->next_follower;
+    }
+}
+
+// Adds blocks of animators until at least count are free. Returns how many blocks, or -1 with
+// the pool as it was if one can't be allocated.
+static int32_t sr_3d_world_reserve_animators(sr_3d_world_t* world, uint32_t count)
+{
+    const uint32_t animators_count = world->animators.chunks_count * SR_3D_WORLD_CHUNK_ANIMATORS;
+    for (uint32_t i = 0; i < animators_count && count > 0; ++i)
+    {
+        if (sr_3d_world_animator_at(world, i)->animation == NULL) { --count; }
+    }
+    const uint32_t chunks = (count + SR_3D_WORLD_CHUNK_ANIMATORS - 1) / SR_3D_WORLD_CHUNK_ANIMATORS;
+    if (chunks != 0 && !sr_3d_world_pool_grow(&world->animators, world->allocator, chunks)) { return -1; }
+    return (int32_t)chunks;
+}
+
+// Gives a new instance its animators, which are reserved, and starts them.
+static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, uint32_t group)
+{
+    uint32_t next = 0;
+    for (uint32_t i = 0; i < prefab->animations_count; ++i)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
+        if (animation->clips_count == 0) { continue; }
+        while (sr_3d_world_animator_at(world, next)->animation != NULL) { ++next; }
+        sr_3d_world_animator_t* animator = sr_3d_world_animator_at(world, next);
+        sr_3d_animator_init(&animator->animator, animation->clips, animation->clips_count, 0);
+        animator->animation = animation;
+        animator->group = (uint16_t)group;
+        animator->first_follower = SR_3D_WORLD_NO_RUN;
+        assert(animation->node == SR_3D_PREFAB_NONE || animation->node < prefab->nodes_count);
+        sr_3d_world_node_t* node = animation->node == SR_3D_PREFAB_NONE ? sr_3d_world_at(world, group) : sr_3d_world_run_node(world, group, animation->node);
+        assert(node->animator == NULL);
+        node->animator = animator;
+    }
+    for (uint32_t i = 0; i < prefab->nodes_count; ++i)
+    {
+        const sr_3d_node_t* from = &prefab->nodes[i];
+        if (from->kind != SR_3D_NODE_KIND_MESH || from->animation == SR_3D_PREFAB_NONE || prefab->meshes[from->object]->skin == NULL) { continue; }
+        assert(from->animation < prefab->animations_count);
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[from->animation];
+        if (animation->clips_count == 0) { continue; }
+        assert(prefab->meshes[from->object]->clips_count >= animation->clips_count);
+        const sr_3d_world_node_t* on = animation->node == SR_3D_PREFAB_NONE ? sr_3d_world_at(world, group) : sr_3d_world_run_node(world, group, animation->node);
+        sr_3d_world_run_node(world, group, i)->next_follower = on->animator->first_follower;
+        on->animator->first_follower = (uint16_t)(group + 1 + i);
+    }
+    // Once every one has its followers.
+    for (uint32_t i = 0; i < prefab->animations_count; ++i)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
+        const sr_3d_world_node_t* on = animation->node == SR_3D_PREFAB_NONE ? sr_3d_world_at(world, group) : sr_3d_world_run_node(world, group, animation->node);
+        if (animation->clips_count != 0) { sr_3d_world_write_animator(world, on->animator); }
+    }
+}
+
+// Makes an instance, or a group alone with no prefab, linked to no parent. Reserving its animators
+// and taking its run are all that can fail.
 static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3d_prefab_t* prefab)
 {
     const uint32_t nodes_count = prefab != NULL ? prefab->nodes_count : 0;
+    uint32_t animators_count = 0;
+    for (uint32_t i = 0; prefab != NULL && i < prefab->animations_count; ++i) { animators_count += prefab->animations[i].clips_count != 0 ? 1 : 0; }
+    const int32_t animator_chunks = sr_3d_world_reserve_animators(world, animators_count);
+    if (animator_chunks < 0) { return SR_3D_WORLD_NODE_NONE; }
     const uint32_t group = sr_3d_world_take_run(world, 1 + nodes_count);
-    if (group == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NODE_NONE; }
+    if (group == SR_3D_WORLD_NO_RUN)
+    {
+        sr_3d_world_pool_shrink(&world->animators, world->allocator, (uint32_t)animator_chunks);
+        return SR_3D_WORLD_NODE_NONE;
+    }
     sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_NODE_KIND_GROUP, NULL);
     const uint32_t first = group + 1;
     for (uint32_t i = 0; i < nodes_count; ++i)
@@ -922,6 +1186,7 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
         const uint32_t parent = from->parent == SR_3D_PREFAB_NONE ? group : first + from->parent;
         sr_3d_world_link(world, sr_3d_world_handle(world, first + i), sr_3d_world_handle(world, parent), from->bone);
     }
+    if (animators_count != 0) { sr_3d_world_start_animators(world, prefab, group); }
     return sr_3d_world_handle(world, group);
 }
 
@@ -985,14 +1250,6 @@ uint32_t sr_3d_prefab_node_find(const sr_3d_prefab_t* prefab, uint32_t id)
         if (prefab->nodes[i].id == id) { return i; }
     }
     return SR_3D_PREFAB_NONE;
-}
-
-// An instance's node by its prefab's index, or NULL if it was removed. Its place is still the
-// instance's, as the group is there.
-static sr_3d_world_node_t* sr_3d_world_run_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index)
-{
-    sr_3d_world_node_t* node = sr_3d_world_at(world, (instance & 0xffff) + 1 + index);
-    return node->run != SR_3D_WORLD_NO_RUN ? node : NULL;
 }
 
 sr_3d_world_node_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index)
@@ -1072,6 +1329,45 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
         sr_3d_world_place(world, at, placed != SR_3D_WORLD_NODE_NONE ? transform : NULL, transform);
         placed = next;
     }
+}
+
+void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds)
+{
+    assert(world != NULL);
+    const uint32_t animators_count = world->animators.chunks_count * SR_3D_WORLD_CHUNK_ANIMATORS;
+    for (uint32_t i = 0; i < animators_count; ++i)
+    {
+        sr_3d_world_animator_t* animator = sr_3d_world_animator_at(world, i);
+        if (animator->animation == NULL) { continue; }
+        sr_3d_animator_advance(&animator->animator, seconds);
+        sr_3d_world_write_animator(world, animator);
+    }
+}
+
+void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags)
+{
+    sr_3d_world_animator_t* animator = sr_3d_world_live_node(world, node)->animator;
+    assert(animator != NULL);
+    // A skin's key frames are its own, so it holds the one that it is nearest itself.
+    for (uint32_t i = animator->first_follower; i != SR_3D_WORLD_NO_RUN;)
+    {
+        sr_3d_world_node_t* follower = sr_3d_world_at(world, i);
+        if (follower->run != SR_3D_WORLD_NO_RUN)
+        {
+            sr_3d_animator_t own = sr_3d_world_follower_animator(animator, follower);
+            sr_3d_animator_play(&own, clip, blend_seconds, flags);
+            follower->held_frame = own.blend_frame;
+        }
+        i = follower->next_follower;
+    }
+    sr_3d_animator_play(&animator->animator, clip, blend_seconds, flags);
+    sr_3d_world_write_animator(world, animator);
+}
+
+sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_world_node_handle_t node)
+{
+    sr_3d_world_animator_t* animator = sr_3d_world_live_node(world, node)->animator;
+    return animator != NULL ? &animator->animator : NULL;
 }
 
 // Sets every node's world transform and drawn_alpha, parents first. A hidden node's alpha is 0, and
@@ -1469,6 +1765,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     memset(world, 0, sizeof(*world));
     world->allocator = allocator;
     world->nodes.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_node_t));
+    world->animators.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_ANIMATORS * sizeof(sr_3d_world_animator_t));
     world->free_run = SR_3D_WORLD_NO_RUN;
     if (scene != NULL)
     {
@@ -1497,6 +1794,7 @@ void sr_3d_world_destroy(sr_3d_world_t* world)
     if (world == NULL) { return; }
     const sr_allocator_t allocator = world->allocator;
     sr_3d_world_pool_free(&world->nodes, allocator);
+    sr_3d_world_pool_free(&world->animators, allocator);
     allocator.free(allocator.data, world);
 }
 

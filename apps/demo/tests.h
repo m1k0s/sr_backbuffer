@@ -190,6 +190,10 @@ void test_scene_order_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
 // its own camera, over the car whatever its depth. A box turning with the angle, and stars.
 void test_scene_over(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 void test_scene_over_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// A third world, animated: a door that opens, then shuts, and two characters with clips of their own,
+// at a time that goes from 0 to 2 seconds as sina goes from -1 to 1.
+void test_scene_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy);
+void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy);
 // What test_motion shows: a ball, where it is, and the motion sensors' readings
 // (platform_motion_t's, along the backbuffer's axes).
 typedef struct

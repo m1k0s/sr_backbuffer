@@ -355,7 +355,7 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   doubles: 4 bytes for every 32 nodes. A table rather than a chain of chunks: a chain is walked for
   every access by index.
 - **No large block is needed**, and a pool's chunks are all one size, which suits the ESP32's heap.
-  A node is about 140 bytes there, a chunk of 32 about 4.5 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
+  A node is about 150 bytes there, a chunk of 32 about 5 KB (`SR_3D_WORLD_CHUNK_NODES`, a power
   of two).
 - **When it allocates:** at create, instantiate and add, when a pool is full, and never at advance
   or draw. Chunks are kept for reuse until the world is destroyed.
@@ -372,7 +372,8 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
 ## Animation
 
 - **An animation is on a node**, as Unity's Animator is on a GameObject, and instantiating gives
-  that node an `sr_3d_animator_t`, unchanged: a door and a fan play apart, and so do two goblins.
+  that node an `sr_3d_animator_t`, unchanged, playing its first clip: a door and a fan play apart,
+  and so do two goblins.
   M3G plays a whole file on one world time: one animation, on the instance's own group.
 - **`sr_3d_world_advance()`** advances every animator, then writes its channels into the nodes. A
   channel no clip animates is the caller's alone. The caller writes after advancing and playing,
