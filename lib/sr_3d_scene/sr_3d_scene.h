@@ -1308,11 +1308,10 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
 // transform can be parent's.
 static void sr_3d_world_place(const sr_3d_world_t* world, const sr_3d_world_node_t* node, const sr_3d_transform_t* parent, sr_3d_transform_t* transform)
 {
-    sr_3d_transform_t placed;
-    sr_3d_transform_from_placement(&placed, &node->placement);
+    const sr_3d_placement_t* placement = &node->placement;
     if (parent == NULL)
     {
-        *transform = placed;
+        sr_3d_transform_from_placement(transform, placement);
         return;
     }
     sr_3d_transform_t posed;
@@ -1323,6 +1322,18 @@ static void sr_3d_world_place(const sr_3d_world_t* world, const sr_3d_world_node
         sr_3d_transform_multiply(&posed, parent, &posed);
         parent = &posed;
     }
+    // Many nodes are only moved, which needs none of the products of a rotation and a scale and
+    // rounds the same.
+    const sr_3d_quaternion_t* q = &placement->rotation;
+    const sr_fixed_t* scale = placement->scale;
+    if ((q->x | q->y | q->z | (q->w ^ SR_3D_QUATERNION_ONE) | (scale[0] ^ SR_FIXED_1) | (scale[1] ^ SR_FIXED_1) | (scale[2] ^ SR_FIXED_1)) == 0)
+    {
+        *transform = *parent;
+        sr_3d_transform_translate(transform, placement->position[0], placement->position[1], placement->position[2]);
+        return;
+    }
+    sr_3d_transform_t placed;
+    sr_3d_transform_from_placement(&placed, placement);
     sr_3d_transform_multiply(transform, parent, &placed);
 }
 
