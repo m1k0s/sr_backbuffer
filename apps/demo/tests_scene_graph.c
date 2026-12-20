@@ -70,11 +70,10 @@
 #define GRAPH_NODE(kind_, object_, parent_, scope_, flags_, fade_, ...) \
     { .placement = __VA_ARGS__, .object = (object_), .scope = (scope_), .parent = (parent_), .kind = (kind_), .flags = (flags_), .fade = (fade_) }
 
-// The meshes are made from others on first use, so that the nodes can be constant.
+// The boxes are made from the cube on first use, so that the nodes can be constant.
 static sr_3d_mesh_t graph_box;
 static sr_3d_mesh_t graph_red_box;
 static sr_3d_mesh_t graph_sword;
-static sr_3d_mesh_t graph_character;
 static sr_sprite_sheet_t graph_star_sheet;
 static const sr_3d_sprite_t graph_star = { .sheet = &graph_star_sheet, .size = { GRAPH_F(0.8f), GRAPH_F(0.8f) }, .color = SR_PIXEL_YELLOW };
 static uint8_t graph_star_bits[8] = { 0x18, 0x18, 0xff, 0x7e, 0x3c, 0x7e, 0xe7, 0xc3 };
@@ -95,7 +94,7 @@ static const sr_3d_node_light_t graph_lights[GRAPH_LIGHT_COUNT] =
 // What the nodes of each prefab below hold, by index.
 static const sr_3d_mesh_t* const graph_level_meshes[1] = { &graph_box };
 enum { GRAPH_WALKER_MESH_CHARACTER, GRAPH_WALKER_MESH_SWORD, GRAPH_WALKER_MESH_COUNT };
-static const sr_3d_mesh_t* const graph_walker_meshes[GRAPH_WALKER_MESH_COUNT] = { &graph_character, &graph_sword };
+static const sr_3d_mesh_t* const graph_walker_meshes[GRAPH_WALKER_MESH_COUNT] = { &test_character_mesh_data, &graph_sword };
 
 enum
 {
@@ -184,7 +183,6 @@ static void graph_prepare(sr_backbuffer_t* backbuffer)
         graph_red_box.color[0] = 230; graph_red_box.color[1] = 60; graph_red_box.color[2] = 50;
         graph_sword = graph_box;
         graph_sword.color[0] = 225; graph_sword.color[1] = 230; graph_sword.color[2] = 240;
-        graph_character = *test_character_mesh();
         graph_star_sheet.image = sr_bitmap_create(8, 8, graph_star_bits, allocator, allocator);
         assert(graph_star_sheet.image != NULL);
     }
@@ -219,7 +217,7 @@ static void graph_move(graph_frame_t* frame, const sr_backbuffer_t* backbuffer, 
         frame->stars[i].position[1] = GRAPH_F(2.6f) + SR_FIXED_MUL(sina, s) / 2;
         frame->stars[i].position[2] = 4 * c;
     }
-    const sr_3d_animation_clip_t* walk = &graph_character.clips[TEST_CHARACTER_CLIP_WALK];
+    const sr_3d_animation_clip_t* walk = &test_character_clips[TEST_CHARACTER_CLIP_WALK];
     for (int32_t i = 0; i < 2; ++i)
     {
         frame->walkers[i] = identity;
@@ -468,9 +466,9 @@ void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
     {
         sr_3d_transform_t walker, bone;
         sr_3d_transform_from_placement(&walker, &frame.walkers[i]);
-        graph_mesh(&walkers[i][0], &graph_character, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, alphas[i][0]);
+        graph_mesh(&walkers[i][0], &test_character_mesh_data, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, alphas[i][0]);
         walkers[i][0].pose = frame.poses[i];
-        sr_3d_skin_bone_transform(&graph_character, &frame.poses[i], TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
+        sr_3d_skin_bone_transform(&test_character_mesh_data, &frame.poses[i], TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
         sr_3d_transform_multiply(&bone, &walkers[i][0].model, &bone);
         graph_mesh(&walkers[i][1], &graph_sword, &bone, &graph_walker_nodes[GRAPH_WALKER_SWORD].placement, alphas[i][1]);
     }
@@ -803,7 +801,7 @@ static void animation_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fix
     graph_prepare(backbuffer);
     memcpy(animation_walker_nodes, graph_walker_nodes, sizeof(animation_walker_nodes));
     animation_walker_nodes[GRAPH_WALKER_BODY].flags = SR_3D_NODE_FOLLOWS_ANIMATION;
-    memcpy(animation_walker_clips, graph_character.clips, sizeof(animation_walker_clips));
+    memcpy(animation_walker_clips, test_character_clips, sizeof(animation_walker_clips));
     const sr_fixed_t pixels_per_unit = SR_INT32_TO_FIXED(backbuffer->height) / 8;
     *camera = animation_nodes[ANIMATION_CAMERA].placement;
     camera->position[0] -= SR_FIXED_DIV(ox, pixels_per_unit);
@@ -858,7 +856,7 @@ void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, 
 
     // The meshes' own animators, and the door's.
     sr_3d_animator_t walkers[2], door;
-    for (int32_t i = 0; i < 2; ++i) { sr_3d_animator_init(&walkers[i], graph_character.clips, graph_character.clips_count, TEST_CHARACTER_CLIP_WALK); }
+    for (int32_t i = 0; i < 2; ++i) { sr_3d_animator_init(&walkers[i], test_character_clips, TEST_CHARACTER_CLIP_COUNT, TEST_CHARACTER_CLIP_WALK); }
     walkers[1].speed = GRAPH_F(1.5f);
     sr_3d_animator_init(&door, animation_door_clips, ANIMATION_DOOR_CLIPS, ANIMATION_DOOR_OPENING);
     int32_t step = 0;
@@ -903,9 +901,9 @@ void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, 
     {
         sr_3d_transform_t walker, bone;
         sr_3d_transform_from_placement(&walker, &placements[i]);
-        graph_mesh(&characters[i][0], &graph_character, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, 255);
+        graph_mesh(&characters[i][0], &test_character_mesh_data, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, 255);
         sr_3d_animator_pose(&walkers[i], &characters[i][0].pose);
-        sr_3d_skin_bone_transform(&graph_character, &characters[i][0].pose, TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
+        sr_3d_skin_bone_transform(&test_character_mesh_data, &characters[i][0].pose, TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
         sr_3d_transform_multiply(&bone, &characters[i][0].model, &bone);
         graph_mesh(&characters[i][1], &graph_sword, &bone, &graph_walker_nodes[GRAPH_WALKER_SWORD].placement, 255);
         characters[i][0].fog = characters[i][1].fog = NULL;

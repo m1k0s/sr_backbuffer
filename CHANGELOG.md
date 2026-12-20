@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A mesh's header, from `MeshExporter.cs` or `m3g_to_header.py`, declares the mesh as a constant,
+  `cube_mesh_data`, beside the function `cube_mesh()`, so that constant data such as a prefab's can
+  point at it. An animated mesh's clips are one too, `character_male_g_clips`, and an M3G file's
+  sprites, `<sprite>_sprite_data`.
 - Drawing some of a mesh's submeshes in sr_3d: `sr_3d_draw_mesh_args_t::submeshes`, a bit each,
   0 for all, with the same field in `sr_3d_mesh_instance_t` for lists, so that a mesh's blended
   submeshes can be drawn after everything opaque. Code that fills in an `sr_3d_mesh_instance_t`
