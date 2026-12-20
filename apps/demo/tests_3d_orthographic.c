@@ -89,7 +89,7 @@ static void orthographic_scene_create(sr_backbuffer_t* backbuffer)
     orthographic_scene_t* scene = (orthographic_scene_t*)allocator->allocate(allocator->data, sizeof(orthographic_scene_t));
     assert(scene != NULL);
     memset(scene, 0, sizeof(*scene));
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
 
     scene->floor_material = *cube->submeshes[0].material;
     assert(scene->floor_material.perspective == SR_3D_PERSPECTIVE_CORRECT);
@@ -230,11 +230,11 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
             sr_3d_transform_scale(&model, ORTHOGRAPHIC_CUBE_SIZE, height, ORTHOGRAPHIC_CUBE_SIZE);
             switch (cell % 3)
             {
-            case 0: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, cube_mesh(), NULL, &model, .fog = fog); break;
+            case 0: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &cube_mesh, NULL, &model, .fog = fog); break;
             case 1: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->glossy, .fog = fog); break;
             default: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->flat, .fog = fog); break;
             }
-            orthographic_drawn_add(cell % 3 == 0 ? cube_mesh() : &scene->plain, &model);
+            orthographic_drawn_add(cell % 3 == 0 ? &cube_mesh : &scene->plain, &model);
         }
     }
 

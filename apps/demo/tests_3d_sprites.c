@@ -120,7 +120,7 @@ static void sprites_scene(sprites_scene_t* scene, sr_backbuffer_t* backbuffer, s
     static sr_sprite_sheet_t sheets[4];
     static sr_3d_sprite_t sprites[4];
     static sr_3d_sprite_t selected[4];
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
     if (floor_mesh.submeshes == NULL)
     {
         floor_material = *cube->submeshes[0].material;

@@ -47,7 +47,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     static sr_3d_submesh_t bright_submeshes[2];
     static sr_3d_mesh_t bright_cubes[2];
 
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
     if (list == NULL)
     {
         list = sr_3d_triangle_list_create(backbuffer->display->allocator, 1);

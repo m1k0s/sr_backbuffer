@@ -36,14 +36,13 @@
 // ---------------------------------------------------------------------------------------
 // The prefabs, as an exporter would write them
 
-// The meshes: boxes 2 units across, a colour each, and the raider. They are set up from the
-// shared ones in meshes_init(), so that the prefabs can be constant.
+// The meshes: boxes 2 units across, a colour each, and the raider. The boxes are set up from the
+// shared cube in boxes_init(), so that the prefabs can be constant.
 enum { BOX_FLOOR, BOX_STONE, BOX_WOOD, BOX_GOLD, BOX_STEEL, BOX_COUNT };
 static const uint8_t box_colors[BOX_COUNT][3] = { { 104, 132, 88 }, { 150, 146, 140 }, { 134, 88, 50 }, { 240, 190, 60 }, { 214, 222, 232 } };
 static sr_3d_mesh_t boxes[BOX_COUNT];
-static sr_3d_mesh_t raider_mesh;
 enum { MESH_RAIDER = BOX_COUNT, MESH_COUNT };
-static const sr_3d_mesh_t* const meshes[MESH_COUNT] = { &boxes[BOX_FLOOR], &boxes[BOX_STONE], &boxes[BOX_WOOD], &boxes[BOX_GOLD], &boxes[BOX_STEEL], &raider_mesh };
+static const sr_3d_mesh_t* const meshes[MESH_COUNT] = { &boxes[BOX_FLOOR], &boxes[BOX_STONE], &boxes[BOX_WOOD], &boxes[BOX_GOLD], &boxes[BOX_STEEL], &character_male_g_mesh };
 
 // What a game finds nodes by, and what it picks: the boxes round the raiders alone.
 enum { ID_GATE = 1 };
@@ -133,20 +132,19 @@ static const sr_3d_node_t sword_nodes[SWORD_COUNT] =
 };
 static const sr_3d_prefab_t sword_prefab = { .nodes = sword_nodes, .meshes = meshes, .nodes_count = SWORD_COUNT, .meshes_count = MESH_COUNT };
 
-static void meshes_init(void)
+static void boxes_init(void)
 {
     static const sr_3d_material_t matte = { .ambient = { F(0.4f), F(0.4f), F(0.4f) }, .diffuse = { F(0.6f), F(0.6f), F(0.6f) } };
     static sr_3d_submesh_t submesh;
-    submesh = cube_mesh()->submeshes[0];
+    submesh = cube_mesh.submeshes[0];
     submesh.material = &matte;
     for (int32_t i = 0; i < BOX_COUNT; ++i)
     {
-        boxes[i] = *cube_mesh();
+        boxes[i] = cube_mesh;
         boxes[i].submeshes = &submesh;
         boxes[i].vertex_colors = NULL;
         memcpy(boxes[i].color, box_colors[i], sizeof(box_colors[i]));
     }
-    raider_mesh = *character_male_g_mesh();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -396,7 +394,7 @@ void app_init(sr_display_t* app_display)
 {
     display = app_display;
     font = noto_sans_regular_8pt_7b();
-    meshes_init();
+    boxes_init();
     game_init();
     resize(display->backbuffer);
     last_ms = platform_millis();

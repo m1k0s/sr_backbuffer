@@ -742,6 +742,10 @@ to the pixels drawn is listed under Changed.
 - The meshes in `apps/content/meshes` are single headers, as the fonts are: an app includes
   `cube.h` and defines `CUBE_IMPLEMENTATION` in one file, rather than building `cube.c` and
   declaring `cube_mesh()` itself. `MeshExporter.cs` writes them.
+- A mesh's header declares the mesh as a constant, `cube_mesh`, not a function that returns it, so
+  that constant data such as a prefab's can point at it: write `&cube_mesh` for `cube_mesh()`.
+  `m3g_to_header.py`'s meshes and sprites, `<sprite>_sprite`, are the same. Headers exported before
+  need exporting again.
 - `sr_3d_draw_mesh()` and `sr_3d_prepare_mesh()` take a pose after the mesh, `NULL` for a mesh
   that isn't animated, and `sr_3d_mesh_instance_t` has a `pose`, zeroed for one.
 - `sr_3d_mesh_t` stores positions in 16 bits a coordinate and normals in 8: `positions` is

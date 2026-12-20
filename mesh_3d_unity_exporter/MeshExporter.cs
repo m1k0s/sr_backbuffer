@@ -1127,7 +1127,7 @@ namespace Editor
 
 		private static string ExtentsText(long[] extents)
 		{
-			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
+			return $"    .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
 		}
 
 		// A skin's bounding box: as ExtentsText, over every vertex posed in every key frame as
@@ -1184,31 +1184,31 @@ namespace Editor
 		// A skin's arrays and its sr_3d_skin_t: each vertex's bones and weight, then each key
 		// frame's bones, a rotation in 14 bits, a translation in the positions' steps and a scale
 		// in 12 bits.
-		private static string SkinText(MeshExporter.SimpleMesh mesh, StoredPositions stored, List<MeshExporter.SimpleMesh.Submesh.Vertex> vertices, List<int> weights, int rigidCount)
+		private static string SkinText(string baseName, MeshExporter.SimpleMesh mesh, StoredPositions stored, List<MeshExporter.SimpleMesh.Submesh.Vertex> vertices, List<int> weights, int rigidCount)
 		{
 			var sb = new StringBuilder();
-			sb.Append("    static const sr_3d_skin_vertex_t skin_vertices[] PROGMEM = {\n");
+			sb.Append($"static const sr_3d_skin_vertex_t {baseName}_skin_vertices[] PROGMEM = {{\n");
 			for (int i = 0; i < vertices.Count; ++i)
 			{
 				var (b0, b1, weight) = SkinVertex(mesh, vertices[i], weights[i]);
-				sb.Append($"        {{ {{ {b0}, {b1} }}, {weight} }},\n");
+				sb.Append($"    {{ {{ {b0}, {b1} }}, {weight} }},\n");
 			}
-			sb.Append("    };\n");
-			sb.Append("    static const int16_t skin_frames[] PROGMEM = {\n");
+			sb.Append("};\n");
+			sb.Append($"static const int16_t {baseName}_skin_frames[] PROGMEM = {{\n");
 			for (int f = 0; f < mesh.FramesCount; ++f)
 			{
-				sb.Append($"        // key frame {f}\n");
+				sb.Append($"    // key frame {f}\n");
 				for (int b = 0; b < mesh.BoneNames.Count; ++b)
 				{
 					var k = SkinBone(mesh, stored, f, b);
-					sb.Append($"        {k[0],6}, {k[1],6}, {k[2],6}, {k[3],6}, {k[4],6}, {k[5],6}, {k[6],6}, {k[7],5},\n");
+					sb.Append($"    {k[0],6}, {k[1],6}, {k[2],6}, {k[3],6}, {k[4],6}, {k[5],6}, {k[6],6}, {k[7],5},\n");
 				}
 			}
-			sb.Append("    };\n");
-			sb.Append("    static const sr_3d_skin_t skin PROGMEM = {\n");
-			sb.Append($"        .vertices = skin_vertices, .rigid_count = {rigidCount},\n");
-			sb.Append($"        .frames = skin_frames, .frames_count = {mesh.FramesCount}, .bones_count = {mesh.BoneNames.Count},\n");
-			sb.Append("    };\n");
+			sb.Append("};\n");
+			sb.Append($"static const sr_3d_skin_t {baseName}_skin PROGMEM = {{\n");
+			sb.Append($"    .vertices = {baseName}_skin_vertices, .rigid_count = {rigidCount},\n");
+			sb.Append($"    .frames = {baseName}_skin_frames, .frames_count = {mesh.FramesCount}, .bones_count = {mesh.BoneNames.Count},\n");
+			sb.Append("};\n");
 			return sb.ToString();
 		}
 
@@ -1290,10 +1290,10 @@ namespace Editor
 
 		// The header's declarations, in the fonts' single-header pattern (apps/content/fonts): for an
 		// animated mesh, an enum of its clips' indices in sr_3d_mesh_t::clips and their names; and
-		// the function that returns the mesh, which <NAME>_IMPLEMENTATION defines (DefinitionHead).
-		private static string DeclarationsText(string prefix, string functionName, MeshExporter.SimpleMesh mesh, List<string> clipNames, List<string> boneNames)
+		// the mesh, which <NAME>_IMPLEMENTATION defines.
+		private static string DeclarationsText(string baseName, MeshExporter.SimpleMesh mesh, List<string> clipNames, List<string> boneNames)
 		{
-			var baseName = prefix.ToLower();
+			var prefix = baseName.ToUpper();
 			var sb = new StringBuilder();
 			sb.Append($"#ifndef {prefix}_H_\n");
 			sb.Append($"#define {prefix}_H_\n");
@@ -1306,7 +1306,7 @@ namespace Editor
 			sb.Append("\n");
 			if (mesh.Clips.Count > 0)
 			{
-				sb.Append($"// The clips of {functionName}(), as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append($"// The clips of {baseName}_mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
 				sb.Append("// indices into its sr_3d_mesh_t::clips.\n");
 				sb.Append("typedef enum\n");
 				sb.Append("{\n");
@@ -1329,7 +1329,7 @@ namespace Editor
 			}
 			if (mesh.Skinned)
 			{
-				sb.Append($"// The bones of {functionName}()'s skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append($"// The bones of {baseName}_mesh's skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
 				sb.Append("// for sr_3d_skin_bone_transform().\n");
 				sb.Append("typedef enum\n");
 				sb.Append("{\n");
@@ -1339,7 +1339,7 @@ namespace Editor
 				sb.Append("\n");
 			}
 			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
-			sb.Append($"const sr_3d_mesh_t* {functionName}(void);\n");
+			sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh;\n");
 			sb.Append("\n");
 			sb.Append("#ifdef  __cplusplus\n");
 			sb.Append("}\n");
@@ -2128,20 +2128,17 @@ namespace Editor
 			var source = EditorPrefs.GetString("ExporterSync.Source", "");
 			var mesh = MeshExporter.CreateSimpleMesh(root);
 
-			// The whole file: a single header, as the fonts are. It declares one function,
-			// <file name>_mesh(), which returns the mesh, with all of its data static inside it,
-			// and defines it where <FILE NAME>_IMPLEMENTATION is defined. Callers draw it with
-			// sr_3d_draw_mesh().
+			// The whole file: a single header, as the fonts are. It declares the mesh,
+			// <file name>_mesh, and defines it where <FILE NAME>_IMPLEMENTATION is defined. The
+			// rest of the data is static there, every name after the file's, as one source file
+			// can define several meshes. Callers draw it with sr_3d_draw_mesh().
 			var baseName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
 			var prefix = baseName.ToUpper();
-			var functionName = baseName + "_mesh";
 			var clipNames = ClipNames(mesh);
 			var boneNames = UniqueIdentifiers(mesh.BoneNames);
 
 			var sb = new StringBuilder();
-			sb.Append(DeclarationsText(prefix, functionName, mesh, clipNames, boneNames));
-			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
-			sb.Append("{\n");
+			sb.Append(DeclarationsText(baseName, mesh, clipNames, boneNames));
 		
 			var positionTracks = mesh.PositionTracks;
 			var normalTracks = mesh.NormalTracks;
@@ -2151,32 +2148,32 @@ namespace Editor
 			var skinWeights = order.SkinWeights;
 			var rigidCount = order.RigidCount;
 			var stored = order.Stored;
-			sb.Append("    static const int16_t positions[] PROGMEM = {\n");
+			sb.Append($"static const int16_t {baseName}_positions[] PROGMEM = {{\n");
 			for (int i = 0; i < stored.Values.Count; i += 3)
 			{
-				sb.Append($"        {stored.Values[i],6}, {stored.Values[i + 1],6}, {stored.Values[i + 2],6},\n");
+				sb.Append($"    {stored.Values[i],6}, {stored.Values[i + 1],6}, {stored.Values[i + 2],6},\n");
 			}
-			sb.Append("    };\n");
+			sb.Append("};\n");
 
-			sb.Append("    static const int8_t normals[] PROGMEM = {\n");
+			sb.Append($"static const int8_t {baseName}_normals[] PROGMEM = {{\n");
 			var restNormals = new List<Vector3>();
 			foreach (var v in vertices) { restNormals.Add(normalTracks[v.normal].Frames[0]); }
 			foreach (var v in restNormals)
 			{
-				sb.Append($"        {StoredNormal(v.x),4}, {StoredNormal(v.y),4}, {StoredNormal(v.z),4},\n");
+				sb.Append($"    {StoredNormal(v.x),4}, {StoredNormal(v.y),4}, {StoredNormal(v.z),4},\n");
 			}
-			sb.Append("    };\n");
+			sb.Append("};\n");
 		
 			if (mesh.HasTexCoords)
 			{
 				var texCoords = mesh.TexCoords;
-				sb.Append("    static const uint16_t texcoords[] PROGMEM = {\n");
+				sb.Append($"static const uint16_t {baseName}_texcoords[] PROGMEM = {{\n");
 				foreach (var v in vertices)
 				{
 					var t = texCoords[v.texCoord];
-					sb.Append($"        SR_3D_FLOAT_TO_TEXCOORD({t.x}), SR_3D_FLOAT_TO_TEXCOORD({t.y}),\n");
+					sb.Append($"    SR_3D_FLOAT_TO_TEXCOORD({t.x}), SR_3D_FLOAT_TO_TEXCOORD({t.y}),\n");
 				}
-				sb.Append("    };\n");
+				sb.Append("};\n");
 			}
 
 			// A palette, unless the mesh has one colour, and an index into it for each vertex if
@@ -2188,22 +2185,22 @@ namespace Editor
 				{
 					Debug.LogError($"'{mesh.Name}' has more colours than sr_3d_mesh_t's 8-bit colour indices reach.");
 				}
-				sb.Append("    static const uint8_t colors[] PROGMEM = {\n");
+				sb.Append($"static const uint8_t {baseName}_colors[] PROGMEM = {{\n");
 				foreach (var c in colors)
 				{
-					sb.Append($"        {c.r}, {c.g}, {c.b}, {c.a},\n");
+					sb.Append($"    {c.r}, {c.g}, {c.b}, {c.a},\n");
 				}
-				sb.Append("    };\n");
+				sb.Append("};\n");
 				if (mesh.HasVertexColors)
 				{
-					sb.Append("    static const uint8_t vertex_colors[] PROGMEM = {\n");
+					sb.Append($"static const uint8_t {baseName}_vertex_colors[] PROGMEM = {{\n");
 					for (int i = 0; i < vertices.Count; i += 16)
 					{
-						sb.Append("       ");
+						sb.Append("   ");
 						for (int k = i; k < i + 16 && k < vertices.Count; ++k) sb.Append($" {System.Math.Max(vertices[k].color, 0)},");
 						sb.Append("\n");
 					}
-					sb.Append("    };\n");
+					sb.Append("};\n");
 				}
 			}
 		
@@ -2221,56 +2218,56 @@ namespace Editor
 					seenTextures.Add(material.DiffuseMap);
 				}
 			
-				var name = submesh.Material.Name;
+				var name = $"{baseName}_{submesh.Material.Name}";
 			
-				sb.Append($"    static const uint16_t {name}_strips[] PROGMEM = {{\n");
+				sb.Append($"static const uint16_t {name}_strips[] PROGMEM = {{\n");
 				for (int i = 0, j = 0; i < submesh.Strips.Count;)
 				{
 					// One strip per line, wrapped every 16 vertices
 					var length = submesh.StripLengths[j];
 					for (int k = 0; k < length; ++k)
 					{
-						if (k % 16 == 0) sb.Append(k == 0 ? "       " : "\n       ");
+						if (k % 16 == 0) sb.Append(k == 0 ? "   " : "\n   ");
 						sb.Append($" {remap[submesh.Strips[i + k]]},");
 					}
 					sb.Append("\n");
 					i += length;
 					++j;
 				}
-				sb.Append("    };\n");
+				sb.Append("};\n");
 
-				sb.Append($"    static const uint16_t {name}_strip_lengths[] PROGMEM = {{\n");
+				sb.Append($"static const uint16_t {name}_strip_lengths[] PROGMEM = {{\n");
 				foreach (var length in submesh.StripLengths)
 				{
-					sb.Append($"        {length},\n");
+					sb.Append($"    {length},\n");
 				}
-				sb.Append("    };\n");
+				sb.Append("};\n");
 
 				if (submesh.TriangleColors != null)
 				{
-					sb.Append($"    static const uint8_t {name}_triangle_colors[] PROGMEM = {{\n");
+					sb.Append($"static const uint8_t {name}_triangle_colors[] PROGMEM = {{\n");
 					for (int i = 0; i < submesh.TriangleColors.Count; i += 16)
 					{
-						sb.Append("       ");
+						sb.Append("   ");
 						for (int k = i; k < i + 16 && k < submesh.TriangleColors.Count; ++k) sb.Append($" {submesh.TriangleColors[k]},");
 						sb.Append("\n");
 					}
-					sb.Append("    };\n");
+					sb.Append("};\n");
 				}
 			}
 		
 			foreach (var texture in seenTextures)
 			{
-				var name = texture.Name;
+				var name = $"{baseName}_{texture.Name}";
 				var w = texture.Width;
 				var h =texture .Height;
 				var p =texture .Pixels;
-				sb.Append($"    #define {name}_pixmap_width {w}\n");
-				sb.Append($"    #define {name}_pixmap_height {h}\n");
-				sb.Append($"    static const sr_pixel_t {name}_pixmap[] PROGMEM = {{\n");
+				sb.Append($"#define {name}_pixmap_width {w}\n");
+				sb.Append($"#define {name}_pixmap_height {h}\n");
+				sb.Append($"static const sr_pixel_t {name}_pixmap[] PROGMEM = {{\n");
 				for (int y = 0; y < h; ++y)
 				{
-					sb.Append("       ");
+					sb.Append("   ");
 					for (int x = 0; x < w; ++x)
 					{
 						Color32 c = p[y * w + x];
@@ -2280,31 +2277,31 @@ namespace Editor
 					}
 					sb.Append("\n");
 				}
-				sb.Append("    };\n");
+				sb.Append("};\n");
 					
 				// Designated initialisers throughout, so that a field added to a structure breaks
 				// no exported mesh. The backbuffer's other fields (its allocators and the
 				// library's own) stay zero.
-				sb.Append($"    static const sr_backbuffer_t {name}_backbuffer PROGMEM = {{\n");
-				sb.Append($"        .buffer = (uint8_t *){name}_pixmap,\n");
-				sb.Append($"        .width = {name}_pixmap_width,\n");
-				sb.Append($"        .height = {name}_pixmap_height,\n");
-				sb.Append($"        .pitch = {name}_pixmap_width * sizeof(*{name}_pixmap),\n");
-				sb.Append("        .scissor_x0 = 0,\n");
-				sb.Append("        .scissor_y0 = 0,\n");
-				sb.Append($"        .scissor_x1 = {name}_pixmap_width - 1,\n");
-				sb.Append($"        .scissor_y1 = {name}_pixmap_height - 1,\n");
+				sb.Append($"static const sr_backbuffer_t {name}_backbuffer PROGMEM = {{\n");
+				sb.Append($"    .buffer = (uint8_t *){name}_pixmap,\n");
+				sb.Append($"    .width = {name}_pixmap_width,\n");
+				sb.Append($"    .height = {name}_pixmap_height,\n");
+				sb.Append($"    .pitch = {name}_pixmap_width * sizeof(*{name}_pixmap),\n");
+				sb.Append("    .scissor_x0 = 0,\n");
+				sb.Append("    .scissor_y0 = 0,\n");
+				sb.Append($"    .scissor_x1 = {name}_pixmap_width - 1,\n");
+				sb.Append($"    .scissor_y1 = {name}_pixmap_height - 1,\n");
 				// Keyed only with pixels that aren't opaque, which are the key: as the pack's texture.
 				if (Keyed(texture))
 				{
-					sb.Append("        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external | sr_backbuffer_type_keyed),\n");
-					sb.Append("        .key = SR_PIXEL_MAGENTA,\n");
+					sb.Append("    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external | sr_backbuffer_type_keyed),\n");
+					sb.Append("    .key = SR_PIXEL_MAGENTA,\n");
 				}
 				else
 				{
-					sb.Append("        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
+					sb.Append("    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
 				}
-				sb.Append("    };\n");
+				sb.Append("};\n");
 			}
 
 			foreach (var material in seenMaterials)
@@ -2312,43 +2309,43 @@ namespace Editor
 				var a = material.Ambient;
 				var d = material.Diffuse;
 				var s = material.Specular;
-				var textureName = material.DiffuseMap != null ?  $"&{material.DiffuseMap.Name}_backbuffer" : "NULL";
-				sb.Append($"    static const sr_3d_material_t {material.Name} PROGMEM = {{\n");
-				sb.Append($"        .ambient = {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
-				sb.Append($"        .diffuse = {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
-				sb.Append($"        .specular = {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
-				sb.Append($"        .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");
-				sb.Append($"        .diffuse_map = {textureName},\n");
+				var textureName = material.DiffuseMap != null ?  $"&{baseName}_{material.DiffuseMap.Name}_backbuffer" : "NULL";
+				sb.Append($"static const sr_3d_material_t {baseName}_{material.Name} PROGMEM = {{\n");
+				sb.Append($"    .ambient = {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
+				sb.Append($"    .diffuse = {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
+				sb.Append($"    .specular = {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
+				sb.Append($"    .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");
+				sb.Append($"    .diffuse_map = {textureName},\n");
 				// Depth test and write, colour write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF / SR_3D_COLOR_WRITE_OFF to change it by hand)
-				sb.Append("        .compositing = 0,\n");
+				sb.Append("    .compositing = 0,\n");
 				// SR_3D_TEXTURE_REPLACE to change it by hand
-				sb.Append("        .texture_blend = SR_3D_TEXTURE_MODULATE,\n");
+				sb.Append("    .texture_blend = SR_3D_TEXTURE_MODULATE,\n");
 				// Clamp both axes (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)
-				sb.Append("        .texture_wrap = 0,\n");
+				sb.Append("    .texture_wrap = 0,\n");
 				// Lit per vertex (SR_3D_SHADE_FLAT to change it by hand)
-				sb.Append("        .shading = SR_3D_SHADE_SMOOTH,\n");
+				sb.Append("    .shading = SR_3D_SHADE_SMOOTH,\n");
 				// Front faces only (SR_3D_CULL_FRONT / SR_3D_CULL_NONE to change it by hand)
-				sb.Append("        .culling = SR_3D_CULL_BACK,\n");
+				sb.Append("    .culling = SR_3D_CULL_BACK,\n");
 				// Corrected, unless the material's name is tagged AffineTexturesTag
-				sb.Append(material.AffineTextures ? "        .perspective = SR_3D_PERSPECTIVE_AFFINE,\n" : "        .perspective = SR_3D_PERSPECTIVE_CORRECT,\n");
-				sb.Append("    };\n");
+				sb.Append(material.AffineTextures ? "    .perspective = SR_3D_PERSPECTIVE_AFFINE,\n" : "    .perspective = SR_3D_PERSPECTIVE_CORRECT,\n");
+				sb.Append("};\n");
 			}
 
-			sb.Append("    static const sr_3d_submesh_t submeshes[] PROGMEM = {\n");
+			sb.Append($"static const sr_3d_submesh_t {baseName}_submeshes[] PROGMEM = {{\n");
 			foreach (var submesh in mesh.Submeshes)
 			{
 				var material = submesh.Material;
 				if (material == null) continue;
 			
-				var name = submesh.Material.Name;
-				sb.Append("        {\n");
-				sb.Append($"            .strips = {name}_strips, .strips_count = sizeof({name}_strips) / sizeof(*{name}_strips),\n");
-				sb.Append($"            .strip_lengths = {name}_strip_lengths, .strip_lengths_count = sizeof({name}_strip_lengths) / sizeof(*{name}_strip_lengths),\n");
-				if (submesh.TriangleColors != null) sb.Append($"            .triangle_colors = {name}_triangle_colors,\n");
-				sb.Append($"            .material = &{name},\n");
-				sb.Append("        },\n");
+				var name = $"{baseName}_{submesh.Material.Name}";
+				sb.Append("    {\n");
+				sb.Append($"        .strips = {name}_strips, .strips_count = sizeof({name}_strips) / sizeof(*{name}_strips),\n");
+				sb.Append($"        .strip_lengths = {name}_strip_lengths, .strip_lengths_count = sizeof({name}_strip_lengths) / sizeof(*{name}_strip_lengths),\n");
+				if (submesh.TriangleColors != null) sb.Append($"        .triangle_colors = {name}_triangle_colors,\n");
+				sb.Append($"        .material = &{name},\n");
+				sb.Append("    },\n");
 			}
-			sb.Append("    };\n");
+			sb.Append("};\n");
 		
 			var animated = mesh.Clips.Count > 0;
 			if (animated)
@@ -2357,52 +2354,50 @@ namespace Editor
 				{
 					var clip = mesh.Clips[c];
 					if (clip.EvenlySpaced) continue;
-					sb.Append($"    static const sr_fixed_t {clipNames[c]}_frame_times[] PROGMEM = {{\n       ");
+					sb.Append($"static const sr_fixed_t {baseName}_{clipNames[c]}_frame_times[] PROGMEM = {{\n   ");
 					foreach (var time in clip.FrameTimes) { sb.Append($" {FixedText(FixedFromFloat(time))},"); }
 					if (clip.Loops) { sb.Append($" {FixedText(FixedFromFloat(clip.Duration))},"); }
-					sb.Append("\n    };\n");
+					sb.Append("\n};\n");
 				}
 
-				sb.Append(SkinText(mesh, stored, vertices, skinWeights, rigidCount));
-				sb.Append("    static const sr_3d_animation_clip_t clips[] PROGMEM = {\n");
+				sb.Append(SkinText(baseName, mesh, stored, vertices, skinWeights, rigidCount));
+				sb.Append($"static const sr_3d_animation_clip_t {baseName}_clips[] PROGMEM = {{\n");
 				for (int c = 0; c < mesh.Clips.Count; ++c)
 				{
 					var clip = mesh.Clips[c];
-					var times = clip.EvenlySpaced ? "NULL" : $"{clipNames[c]}_frame_times";
+					var times = clip.EvenlySpaced ? "NULL" : $"{baseName}_{clipNames[c]}_frame_times";
 					var rate = clip.EvenlySpaced ? FixedText(FixedFromFloat(clip.FramesPerSecond)) : "0";
-					sb.Append($"        // {clip.Name}: {clip.Duration.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} s, {clip.FrameTimes.Count} of {clip.SampledCount} key frames{(clip.Loops ? ", looping" : "")}\n");
-					sb.Append($"        {{ .frame_times = {times}, .frames_per_second = {rate}, .first_frame = {clip.FirstFrame}, .frames_count = {clip.FrameTimes.Count}, .loops = {(clip.Loops ? "true" : "false")} }},\n");
+					sb.Append($"    // {clip.Name}: {clip.Duration.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} s, {clip.FrameTimes.Count} of {clip.SampledCount} key frames{(clip.Loops ? ", looping" : "")}\n");
+					sb.Append($"    {{ .frame_times = {times}, .frames_per_second = {rate}, .first_frame = {clip.FirstFrame}, .frames_count = {clip.FrameTimes.Count}, .loops = {(clip.Loops ? "true" : "false")} }},\n");
 				}
-				sb.Append("    };\n");
+				sb.Append("};\n");
 			}
 
-			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
-			sb.Append("        .positions = positions, .vertices_count = sizeof(positions) / sizeof(*positions) / 3,\n");
-			sb.Append($"        .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
+			sb.Append($"const sr_3d_mesh_t {baseName}_mesh PROGMEM = {{\n");
+			sb.Append($"    .positions = {baseName}_positions, .vertices_count = sizeof({baseName}_positions) / sizeof(*{baseName}_positions) / 3,\n");
+			sb.Append($"    .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
 			sb.Append(ExtentsText(mesh.Skinned ? SkinExtents(mesh, stored, vertices, positionTracks) : Extents(stored)));
-			sb.Append("        .normals = normals,\n");
-			if (mesh.Skinned) { sb.Append("        .skin = &skin,\n"); }
-			if (animated) { sb.Append("        .clips = clips, .clips_count = sizeof(clips) / sizeof(*clips),\n"); }
+			sb.Append($"    .normals = {baseName}_normals,\n");
+			if (mesh.Skinned) { sb.Append($"    .skin = &{baseName}_skin,\n"); }
+			if (animated) { sb.Append($"    .clips = {baseName}_clips, .clips_count = sizeof({baseName}_clips) / sizeof(*{baseName}_clips),\n"); }
 			if (mesh.HasTexCoords)
 			{
-				sb.Append("        .texcoords0 = texcoords,\n");
+				sb.Append($"    .texcoords0 = {baseName}_texcoords,\n");
 				// The texture coordinates span 0 to 1
-				sb.Append("        .texcoords0_scale = SR_FIXED_1,\n");
+				sb.Append("    .texcoords0_scale = SR_FIXED_1,\n");
 			}
 			if (mesh.MeshColor >= 0)
 			{
 				var c = colors[mesh.MeshColor];
-				sb.Append($"        .color = {{ {c.r}, {c.g}, {c.b}, {c.a} }},\n");
+				sb.Append($"    .color = {{ {c.r}, {c.g}, {c.b}, {c.a} }},\n");
 			}
 			else
 			{
-				sb.Append("        .colors = colors, .colors_count = sizeof(colors) / sizeof(*colors) / 4,\n");
-				if (mesh.HasVertexColors) sb.Append("        .vertex_colors = vertex_colors,\n");
+				sb.Append($"    .colors = {baseName}_colors, .colors_count = sizeof({baseName}_colors) / sizeof(*{baseName}_colors) / 4,\n");
+				if (mesh.HasVertexColors) sb.Append($"    .vertex_colors = {baseName}_vertex_colors,\n");
 			}
-			sb.Append("        .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(*submeshes),\n");
-			sb.Append("    };\n");
-			sb.Append($"    return &{mesh.Name};\n");
-			sb.Append("}\n");
+			sb.Append($"    .submeshes = {baseName}_submeshes, .submeshes_count = sizeof({baseName}_submeshes) / sizeof(*{baseName}_submeshes),\n");
+			sb.Append("};\n");
 			sb.Append("\n");
 			sb.Append($"#endif // {prefix}_IMPLEMENTATION\n");
  

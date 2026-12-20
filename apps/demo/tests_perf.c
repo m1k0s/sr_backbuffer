@@ -1575,7 +1575,7 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
         for (int32_t column = 0; column < PERF_CRATES; ++column)
         {
             sr_3d_mesh_instance_t* instance = &perf_crates[row * PERF_CRATES + column];
-            instance->mesh = cube_mesh();
+            instance->mesh = &cube_mesh;
             instance->material = NULL;
             instance->fog = NULL;
             instance->fade = 0;
@@ -1690,7 +1690,7 @@ static bool perf_graph_create(sr_allocator_t allocator, uint32_t clusters_count)
 {
     perf_graph_crates_count = clusters_count * PERF_GRAPH_CLUSTER;
     assert(perf_graph_crates_count <= PERF_GRAPH_MAX_CRATES);
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
     perf_graph_crate = *cube;
     perf_graph_crate.submeshes = perf_graph_submeshes;
     perf_graph_crate.submeshes_count = 2;

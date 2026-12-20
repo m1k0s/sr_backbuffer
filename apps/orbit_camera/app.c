@@ -290,7 +290,7 @@ void app_frame(void)
     sr_3d_transform_identity(&model);
     sr_3d_clear(target_backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
     sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model);
-    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, utah_teapot_mesh(), NULL, &model);
+    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, &utah_teapot_mesh, NULL, &model);
     sr_display_wait(display);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, fps_length, fps_text, (int16_t)(fps_right - fps_width), (int16_t)fps_y, 0, 0, font, SR_PIXEL_WHITE);

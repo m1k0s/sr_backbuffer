@@ -793,7 +793,7 @@ static void check_defaults(void)
         { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL },
         { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .scope = SR_3D_NODE_SCOPE_ALL, .type = SR_3D_NODE_LIGHT_DIRECTIONAL },
     };
-    const sr_3d_mesh_t* const meshes[2] = { &tree_mesh, cube_mesh() };
+    const sr_3d_mesh_t* const meshes[2] = { &tree_mesh, &cube_mesh };
     countdown = INT32_MAX;
     sr_3d_world_t* worlds[2];
     sr_backbuffer_t* pixmaps[2];
@@ -1198,10 +1198,10 @@ static void check_order(uint32_t seed)
     enum { WIDTH = 48, HEIGHT = 32, NODES = 160 };
     static sr_3d_world_node_handle_t nodes[NODES];
     static const sr_3d_node_camera_t lens = { .fovy = 70 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
-    const sr_3d_submesh_t* strips = &cube_mesh()->submeshes[0];
+    const sr_3d_submesh_t* strips = &cube_mesh.submeshes[0];
     for (uint32_t m = 0; m < ORDER_MESHES; ++m)
     {
-        order_meshes[m] = *cube_mesh();
+        order_meshes[m] = cube_mesh;
         order_meshes[m].submeshes = order_submeshes[m];
         order_meshes[m].submeshes_count = 0;
         for (uint32_t i = 0; i < ORDER_SUBMESHES && order_mesh_materials[m][i] != -2; ++i)
@@ -1369,7 +1369,7 @@ static void check_picking(uint32_t seed)
     static sr_3d_sprite_t sprites[PICK_OBJECTS];
     static int32_t picked[HEIGHT][WIDTH];
     static int32_t drawn[HEIGHT][WIDTH];
-    sr_3d_submesh_t strips = cube_mesh()->submeshes[0];
+    sr_3d_submesh_t strips = cube_mesh.submeshes[0];
     strips.material = &unlit;
 
     random_state = seed;
@@ -1388,7 +1388,7 @@ static void check_picking(uint32_t seed)
     sr_3d_world_node_handle_t nodes[PICK_OBJECTS];
     for (uint32_t i = 0; i < PICK_OBJECTS; ++i)
     {
-        meshes[i] = *cube_mesh();
+        meshes[i] = cube_mesh;
         meshes[i].submeshes = &strips;
         meshes[i].submeshes_count = 1;
         meshes[i].vertex_colors = NULL;
@@ -1485,7 +1485,7 @@ static void check_picking_changes(void)
     sr_3d_world_draw(world, pixmap, NULL);
 
     const sr_3d_world_node_handle_t group = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root);
-    const sr_3d_world_node_handle_t box = sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, cube_mesh(), group);
+    const sr_3d_world_node_handle_t box = sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &cube_mesh, group);
 #define PICK_MIDDLE(scope_) sr_3d_world_pick(world, scope_, middle, middle, NULL)
     expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked before it was drawn");
     sr_3d_world_draw(world, pixmap, NULL);
@@ -1517,7 +1517,7 @@ static void check_picking_changes(void)
 
     sr_3d_world_node_remove(world, group);
     expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a removed node picked");
-    sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, cube_mesh(), world->root);
+    sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &cube_mesh, world->root);
     expect(PICK_MIDDLE(1) == SR_3D_WORLD_NODE_NONE, "a node picked for the one drawn in its place");
 #undef PICK_MIDDLE
     sr_3d_world_destroy(world);

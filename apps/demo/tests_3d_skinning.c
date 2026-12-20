@@ -225,7 +225,7 @@ static void skinning_draw_cube(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
     sr_3d_transform_multiply(&cube_model, model, &top);
     sr_3d_transform_translate(&cube_model, 0, SKINNING_SEGMENT * (SKINNING_RINGS - 1) + SR_FLOAT_TO_FIXED(0.3f), 0);
     sr_3d_transform_scale(&cube_model, SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f));
-    sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, cube_mesh(), NULL, &cube_model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, &cube_mesh, NULL, &cube_model);
 }
 
 void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)

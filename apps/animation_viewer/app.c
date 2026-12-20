@@ -420,7 +420,7 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    character = character_male_g_mesh();
+    character = &character_male_g_mesh;
     sr_3d_animator_init(&animator, character->clips, character->clips_count, FIRST_CLIP);
     assert(character->clips_count == CHARACTER_MALE_G_CLIP_COUNT);
 

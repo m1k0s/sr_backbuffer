@@ -8,14 +8,14 @@
 Each FILE.m3g becomes <name>.h, <name> its file name as an identifier in lower case. The scene
 is flattened: every Mesh the file's root objects reach, rendering enabled or animated, becomes an
 sr_3d mesh in the root's space, its nodes' transforms baked into its positions and normals. The
-header lists them in <NAME>_MESHES(X), X(<mesh>) each, and declares const sr_3d_mesh_t*
-<mesh>_mesh(void) for each, defined where <NAME>_IMPLEMENTATION is. A mesh is named
+header lists them in <NAME>_MESHES(X), X(<mesh>) each, and declares const sr_3d_mesh_t
+<mesh>_mesh for each, defined where <NAME>_IMPLEMENTATION is. A mesh is named
 <name>_id<userID> when its userID is non-zero and no other mesh's, else <name>_n<its object
 index>. Meshes share the file's textures and materials, so a pack holds each once.
 
 Sprites: each Sprite3D the root objects reach, with an appearance and a crop that isn't empty,
 becomes an sr_3d_sprite_t, those alike shared, the header listing them in <NAME>_SPRITES(X) by
-layer, those that blend last in each, and declaring const sr_3d_sprite_t* <sprite>_sprite(void),
+layer, those that blend last in each, and declaring const sr_3d_sprite_t <sprite>_sprite,
 named as a mesh is after the first node it draws for. Its image is a texture as a mesh's is, by
 its CompositingMode's blending and alpha threshold, the node's alpha factor as stored multiplying
 its alpha where it blends; its crop is a sheet of that texture, or where the crop reaches past
@@ -1827,26 +1827,26 @@ class Converter:
                     fixed_colors[mode] = min(range(len(palette)), key=lambda k: sum((palette[k][c] - entry[c]) ** 2 for c in range(3)))
 
         name = f"{self.name}_{mesh_name}"
-        lines = [f"const sr_3d_mesh_t* {name}_mesh(void)", "{"]
-        lines.append("    static const int16_t positions[] PROGMEM = {")
-        lines += [f"        {v[0]}, {v[1]}, {v[2]}," for v in stored]
-        lines.append("    };")
+        lines = []
+        lines.append(f"static const int16_t {name}_positions[] PROGMEM = {{")
+        lines += [f"    {v[0]}, {v[1]}, {v[2]}," for v in stored]
+        lines.append("};")
         if normals is not None:
-            lines.append("    static const int8_t normals[] PROGMEM = {")
-            lines += [f"        {n[0]}, {n[1]}, {n[2]}," for n in normals]
-            lines.append("    };")
+            lines.append(f"static const int8_t {name}_normals[] PROGMEM = {{")
+            lines += [f"    {n[0]}, {n[1]}, {n[2]}," for n in normals]
+            lines.append("};")
         if uvs is not None:
-            lines.append("    static const uint16_t texcoords0[] PROGMEM = {")
-            lines += [f"        {t[0]}, {t[1]}," for t in uvs]
-            lines.append("    };")
+            lines.append(f"static const uint16_t {name}_texcoords0[] PROGMEM = {{")
+            lines += [f"    {t[0]}, {t[1]}," for t in uvs]
+            lines.append("};")
         if palette:
-            lines.append("    static const uint8_t colors[] PROGMEM = {")
-            lines += [f"        {c[0]}, {c[1]}, {c[2]}, {c[3]}," for c in palette]
-            lines.append("    };")
+            lines.append(f"static const uint8_t {name}_colors[] PROGMEM = {{")
+            lines += [f"    {c[0]}, {c[1]}, {c[2]}, {c[3]}," for c in palette]
+            lines.append("};")
         if vertex_colors is not None:
-            lines.append("    static const uint8_t vertex_colors[] PROGMEM = {")
-            lines += ["        " + ", ".join(str(v) for v in vertex_colors[k:k + 32]) + "," for k in range(0, len(vertex_colors), 32)]
-            lines.append("    };")
+            lines.append(f"static const uint8_t {name}_vertex_colors[] PROGMEM = {{")
+            lines += ["    " + ", ".join(str(v) for v in vertex_colors[k:k + 32]) + "," for k in range(0, len(vertex_colors), 32)]
+            lines.append("};")
         submesh_lines = []
         part = 0
         for material, mode, _, strips in submeshes:
@@ -1864,76 +1864,74 @@ class Converter:
                 groups.append(current)
             for group in groups:
                 indices = [i for s in group for i in s]
-                lines.append(f"    static const uint16_t strips{part}[] PROGMEM = {{")
-                lines += ["        " + ", ".join(str(v) for v in indices[k:k + 16]) + "," for k in range(0, len(indices), 16)]
-                lines.append("    };")
-                lines.append(f"    static const uint16_t strip_lengths{part}[] PROGMEM = {{")
+                lines.append(f"static const uint16_t {name}_strips{part}[] PROGMEM = {{")
+                lines += ["    " + ", ".join(str(v) for v in indices[k:k + 16]) + "," for k in range(0, len(indices), 16)]
+                lines.append("};")
+                lines.append(f"static const uint16_t {name}_strip_lengths{part}[] PROGMEM = {{")
                 lengths = [len(s) for s in group]
-                lines += ["        " + ", ".join(str(v) for v in lengths[k:k + 16]) + "," for k in range(0, len(lengths), 16)]
-                lines.append("    };")
+                lines += ["    " + ", ".join(str(v) for v in lengths[k:k + 16]) + "," for k in range(0, len(lengths), 16)]
+                lines.append("};")
                 entry = [
-                    f"            .strips = strips{part}, .strips_count = {len(indices)},",
-                    f"            .strip_lengths = strip_lengths{part}, .strip_lengths_count = {len(lengths)},",
+                    f"        .strips = {name}_strips{part}, .strips_count = {len(indices)},",
+                    f"        .strip_lengths = {name}_strip_lengths{part}, .strip_lengths_count = {len(lengths)},",
                 ]
                 if mode != "vertex" and mode in fixed_colors:
                     triangles = len(indices) - 2 * len(lengths)
-                    lines.append(f"    static const uint8_t triangle_colors{part}[{triangles}] PROGMEM = {{")
+                    lines.append(f"static const uint8_t {name}_triangle_colors{part}[{triangles}] PROGMEM = {{")
                     value = fixed_colors[mode]
-                    lines += ["        " + ", ".join([str(value)] * min(32, triangles - k)) + "," for k in range(0, triangles, 32)]
-                    lines.append("    };")
-                    entry.append(f"            .triangle_colors = triangle_colors{part},")
-                entry.append(f"            .material = {'&' + material if material else 'NULL'},")
-                submesh_lines.append("        {\n" + "\n".join(entry) + "\n        },")
+                    lines += ["    " + ", ".join([str(value)] * min(32, triangles - k)) + "," for k in range(0, triangles, 32)]
+                    lines.append("};")
+                    entry.append(f"        .triangle_colors = {name}_triangle_colors{part},")
+                entry.append(f"        .material = {'&' + material if material else 'NULL'},")
+                submesh_lines.append("    {\n" + "\n".join(entry) + "\n    },")
                 part += 1
         if part > 32:
             raise M3GError(f"a mesh with {part} submeshes: sr_3d draws at most 32 (SR_3D_MESH_MAX_SUBMESHES)")
-        lines.append("    static const sr_3d_submesh_t submeshes[] PROGMEM = {")
+        lines.append(f"static const sr_3d_submesh_t {name}_submeshes[] PROGMEM = {{")
         lines += submesh_lines
-        lines.append("    };")
+        lines.append("};")
         if skin is not None:
             frames, frame_times, duration = skin
             bones_count = len(frames[0])
             rigid = sum(1 for _, _, w in skin_vertices if w == 0)
-            lines.append("    static const sr_3d_skin_vertex_t skin_vertices[] PROGMEM = {")
-            lines += ["        " + " ".join(f"{{ {{ {b0}, {b1} }}, {w} }}," for b0, b1, w in skin_vertices[k:k + 8]) for k in range(0, len(skin_vertices), 8)]
-            lines.append("    };")
-            lines.append("    static const int16_t skin_frames[] PROGMEM = {")
+            lines.append(f"static const sr_3d_skin_vertex_t {name}_skin_vertices[] PROGMEM = {{")
+            lines += ["    " + " ".join(f"{{ {{ {b0}, {b1} }}, {w} }}," for b0, b1, w in skin_vertices[k:k + 8]) for k in range(0, len(skin_vertices), 8)]
+            lines.append("};")
+            lines.append(f"static const int16_t {name}_skin_frames[] PROGMEM = {{")
             for frame in frames:
-                lines.append("        " + " ".join(", ".join(str(v) for v in bone) + "," for bone in frame))
-            lines.append("    };")
-            lines.append("    static const sr_3d_skin_t skin PROGMEM = {")
-            lines.append(f"        .vertices = skin_vertices, .rigid_count = {rigid},")
-            lines.append(f"        .frames = skin_frames, .frames_count = {len(frames)}, .bones_count = {bones_count},")
-            lines.append("    };")
+                lines.append("    " + " ".join(", ".join(str(v) for v in bone) + "," for bone in frame))
+            lines.append("};")
+            lines.append(f"static const sr_3d_skin_t {name}_skin PROGMEM = {{")
+            lines.append(f"    .vertices = {name}_skin_vertices, .rigid_count = {rigid},")
+            lines.append(f"    .frames = {name}_skin_frames, .frames_count = {len(frames)}, .bones_count = {bones_count},")
+            lines.append("};")
             # One clip: the scene's world time from 0, which it plays in step with the file's other meshes.
             entries = [fixed(t / 1000.0) for t in frame_times] + ([fixed(duration / 1000.0)] if duration is not None else [])
-            lines.append("    static const sr_fixed_t frame_times[] PROGMEM = {")
-            lines += ["        " + ", ".join(fixed_text(k) for k in entries[j:j + 4]) + "," for j in range(0, len(entries), 4)]
-            lines.append("    };")
-            lines.append("    static const sr_3d_animation_clip_t clips[] PROGMEM = {")
-            lines.append(f"        {{ .frame_times = frame_times, .frames_per_second = 0, .first_frame = 0, .frames_count = {len(frames)}, .loops = {'true' if duration is not None else 'false'} }},")
-            lines.append("    };")
-        lines.append(f"    static const sr_3d_mesh_t mesh PROGMEM = {{")
-        lines.append(f"        .positions = positions, .vertices_count = {len(vertices)},")
-        lines.append(f"        .positions_range_log2 = {range_log2}, .positions_center = {{ {', '.join(fixed_text(c) for c in center)} }},")
-        lines.append(f"        .positions_extents = {{ {', '.join(fixed_text(e) for e in extents)} }},")
+            lines.append(f"static const sr_fixed_t {name}_frame_times[] PROGMEM = {{")
+            lines += ["    " + ", ".join(fixed_text(k) for k in entries[j:j + 4]) + "," for j in range(0, len(entries), 4)]
+            lines.append("};")
+            lines.append(f"static const sr_3d_animation_clip_t {name}_clips[] PROGMEM = {{")
+            lines.append(f"    {{ .frame_times = {name}_frame_times, .frames_per_second = 0, .first_frame = 0, .frames_count = {len(frames)}, .loops = {'true' if duration is not None else 'false'} }},")
+            lines.append("};")
+        lines.append(f"const sr_3d_mesh_t {name}_mesh PROGMEM = {{")
+        lines.append(f"    .positions = {name}_positions, .vertices_count = {len(vertices)},")
+        lines.append(f"    .positions_range_log2 = {range_log2}, .positions_center = {{ {', '.join(fixed_text(c) for c in center)} }},")
+        lines.append(f"    .positions_extents = {{ {', '.join(fixed_text(e) for e in extents)} }},")
         if normals is not None:
-            lines.append("        .normals = normals,")
+            lines.append(f"    .normals = {name}_normals,")
         if skin is not None:
-            lines.append("        .skin = &skin,")
-            lines.append("        .clips = clips, .clips_count = 1,")
+            lines.append(f"    .skin = &{name}_skin,")
+            lines.append(f"    .clips = {name}_clips, .clips_count = 1,")
         if uvs is not None:
-            lines.append("        .texcoords0 = texcoords0,")
-            lines.append(f"        .texcoords0_scale = {fixed_text(uv_scale)},")
+            lines.append(f"    .texcoords0 = {name}_texcoords0,")
+            lines.append(f"    .texcoords0_scale = {fixed_text(uv_scale)},")
         if palette:
-            lines.append(f"        .colors = colors, .colors_count = {len(palette)},")
+            lines.append(f"    .colors = {name}_colors, .colors_count = {len(palette)},")
         if vertex_colors is not None:
-            lines.append("        .vertex_colors = vertex_colors,")
-        lines.append(f"        .color = {{ {', '.join(str(c) for c in default_color)} }},")
-        lines.append(f"        .submeshes = submeshes, .submeshes_count = {part},")
-        lines.append("    };")
-        lines.append("    return &mesh;")
-        lines.append("}")
+            lines.append(f"    .vertex_colors = {name}_vertex_colors,")
+        lines.append(f"    .color = {{ {', '.join(str(c) for c in default_color)} }},")
+        lines.append(f"    .submeshes = {name}_submeshes, .submeshes_count = {part},")
+        lines.append("};")
         self.mesh_text.append("\n".join(lines))
         self.mesh_names.append(name)
         return True
@@ -2077,13 +2075,9 @@ class Converter:
             self.sprites[fields] = name
             self.sprite_names.append(name)
             self.sprite_text.append("\n".join([
-                f"const sr_3d_sprite_t* {name}_sprite(void)",
-                "{",
-                "    static const sr_3d_sprite_t sprite PROGMEM = {",
-            ] + [f"        {field}" for field in fields] + [
-                "    };",
-                "    return &sprite;",
-                "}",
+                f"const sr_3d_sprite_t {name}_sprite PROGMEM = {{",
+            ] + [f"    {field}" for field in fields] + [
+                "};",
             ]))
 
     def convert(self, scale=1.0):
@@ -2134,8 +2128,8 @@ class Converter:
         upper = self.name.upper()
         meshes = " ".join(f"X({n})" for n in self.mesh_names)
         sprites = " ".join(f"X({n})" for n in self.sprite_names)
-        declarations = "\n".join([f"const sr_3d_mesh_t* {n}_mesh(void);" for n in self.mesh_names] +
-                                 [f"const sr_3d_sprite_t* {n}_sprite(void);" for n in self.sprite_names])
+        declarations = "\n".join([f"extern const sr_3d_mesh_t {n}_mesh;" for n in self.mesh_names] +
+                                 [f"extern const sr_3d_sprite_t {n}_sprite;" for n in self.sprite_names])
         return f"""#ifndef {upper}_H_
 #define {upper}_H_
 
@@ -2146,12 +2140,12 @@ extern "C" {{
 #endif
 
 // The meshes of {os.path.basename(self.path)}, as tools/assets/m3g_to_header.py converts it: each
-// X(<mesh>), whose <mesh>_mesh() returns it. An animated mesh has a skin and one clip, which
-// plays the scene from its start: play every mesh's clip at the same time to keep them in step.
+// X(<mesh>) is <mesh>_mesh. An animated mesh has a skin and one clip, which plays the scene from
+// its start: play every mesh's clip at the same time to keep them in step.
 #define {upper}_MESHES(X) {meshes}
 
-// Its sprites: each X(<sprite>), whose <sprite>_sprite() returns it, in the order M3G draws them:
-// by layer, those that blend after those that don't in each. Nothing places them yet.
+// Its sprites: each X(<sprite>) is <sprite>_sprite, in the order M3G draws them: by layer, those
+// that blend after those that don't in each. Nothing places them yet.
 #define {upper}_SPRITES(X) {sprites}
 
 {declarations}

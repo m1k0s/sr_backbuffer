@@ -59,7 +59,7 @@ static void depth_offset_scene_create(const sr_allocator_t* allocator)
 {
     depth_offset_scene_t* scene = (depth_offset_scene_t*)allocator->allocate(allocator->data, sizeof(depth_offset_scene_t));
     assert(scene != NULL);
-    scene->cube = *cube_mesh();
+    scene->cube = cube_mesh;
     scene->cube.vertex_colors = NULL;
     for (uint32_t c = 0; c < 4; ++c) { scene->cube.color[c] = 255; }
     static const sr_3d_material_t wall = {

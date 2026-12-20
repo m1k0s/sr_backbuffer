@@ -120,7 +120,7 @@ static void materials_scene_create(const sr_allocator_t* allocator)
 {
     materials_scene_t* scene = (materials_scene_t*)allocator->allocate(allocator->data, sizeof(materials_scene_t));
     assert(scene != NULL);
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
     assert(cube->submeshes_count == 1);
     assert(cube->submeshes[0].triangle_colors == NULL);
     const sr_backbuffer_t* checkerboard = cube->submeshes[0].material->diffuse_map;
