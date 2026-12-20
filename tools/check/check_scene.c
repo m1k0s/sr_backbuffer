@@ -1708,12 +1708,15 @@ static void check_animation(void)
 }
 
 // A world's body and the skins that follow it against two animators by hand, one of the body's
-// clips and one of the mesh's own, all told the same at random. One skin goes half way.
-static void check_following(uint32_t seed)
+// clips and one of the mesh's own, all told the same at random. One skin goes half way. With
+// mesh_clips the body's animation has no clips and no channels, so it plays the mesh's.
+static void check_following(uint32_t seed, bool mesh_clips)
 {
     sr_3d_node_t nodes[ANIMATED_NODES];
     sr_3d_prefab_t prefab;
     animated_prefab(&prefab, nodes);
+    const sr_3d_prefab_animation_t bare[2] = { animated_animations[0], { .node = ANIMATED_GROUP } };
+    if (mesh_clips) { prefab.animations = bare; }
     random_state = seed;
     countdown = INT32_MAX;
     sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
@@ -1750,12 +1753,55 @@ static void check_following(uint32_t seed)
         sr_3d_animator_pose(&own, &pose);
         sr_fixed_t position[3];
         sr_3d_linear_interpolate(position, body_frames + pose.frame * 3, body_frames + pose.next_frame * 3, pose.blend, 3);
-        expect(memcmp(position, body->placement.position, sizeof(position)) == 0 && own.events == animator->events, "an animation other than its animator's by hand");
+        expect((mesh_clips || memcmp(position, body->placement.position, sizeof(position)) == 0) && own.events == animator->events, "an animation other than its animator's by hand");
         sr_3d_animator_pose(&skin, &pose);
         expect(same_pose(&pose, &body->pose), "a following skin other than its mesh's own animator");
         if (i < STEPS / 2) { expect(same_pose(&pose, &sr_3d_world_node(world, twin)->pose), "a second following skin"); }
         else if (i == STEPS / 2) { sr_3d_world_node_remove(world, twin); }
     }
+    sr_3d_world_destroy(world);
+}
+
+// Which clips an animation with none of its own plays.
+static void check_mesh_clips(void)
+{
+    static const sr_3d_mesh_t still_mesh = { .skin = &animated_skin };
+    static const sr_3d_mesh_t short_mesh = { .skin = &animated_skin, .clips = skin_clips + 1, .clips_count = BODY_CLIPS - 1 };
+    const sr_3d_mesh_t* meshes[2] = { &short_mesh, &animated_mesh };
+    sr_3d_prefab_animation_t animations[2] = { animated_animations[0], { .node = ANIMATED_GROUP } };
+    sr_3d_node_t nodes[ANIMATED_NODES];
+    sr_3d_prefab_t prefab;
+    animated_prefab(&prefab, nodes);
+    prefab.meshes = meshes;
+    prefab.meshes_count = 2;
+    prefab.animations = animations;
+    nodes[ANIMATED_TWIN].object = 1;
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+
+    // The first skin's, though the second has more. Each is posed by its own.
+    sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, &prefab, world->root);
+    const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, instance);
+    expect(animator != NULL && animator->clips == short_mesh.clips && animator->clips_count == BODY_CLIPS - 1, "an animation without the first following mesh's clips");
+    expect(sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_BODY))->pose.frame == 2 &&
+        sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_TWIN))->pose.frame == 6, "skins not posed by their own clips");
+
+    // None to play: a mesh without clips, channels without clips, and no skin that follows.
+    meshes[0] = &still_mesh;
+    instance = sr_3d_world_instantiate(world, &prefab, world->root);
+    expect(sr_3d_world_node_animator(world, instance) == NULL, "an animator of a mesh's with no clips");
+    meshes[0] = &short_mesh;
+    animations[1] = animated_animations[1];
+    animations[1].clips = NULL;
+    animations[1].clips_count = 0;
+    instance = sr_3d_world_instantiate(world, &prefab, world->root);
+    expect(sr_3d_world_node_animator(world, instance) == NULL, "an animator of channels with no clips");
+    animations[1] = (sr_3d_prefab_animation_t) { .node = ANIMATED_GROUP };
+    nodes[ANIMATED_BODY].flags = nodes[ANIMATED_TWIN].flags = 0;
+    nodes[ANIMATED_BODY].animation = nodes[ANIMATED_TWIN].animation = 0;
+    instance = sr_3d_world_instantiate(world, &prefab, world->root);
+    expect(sr_3d_world_node_animator(world, instance) == NULL, "an animator of an animation that nothing follows");
+    sr_3d_world_advance(world, SR_FIXED_1);
     sr_3d_world_destroy(world);
 }
 
@@ -1824,7 +1870,8 @@ bool check_scene(void)
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_picking(seed); }
     check_picking_changes();
     check_animation();
-    for (uint32_t seed = 1; seed <= 4; ++seed) { check_following(seed); }
+    for (uint32_t seed = 1; seed <= 4; ++seed) { check_following(seed, seed > 2); }
+    check_mesh_clips();
     check_animator_failures();
     return !failed;
 }

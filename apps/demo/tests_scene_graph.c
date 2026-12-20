@@ -217,7 +217,7 @@ static void graph_move(graph_frame_t* frame, const sr_backbuffer_t* backbuffer, 
         frame->stars[i].position[1] = GRAPH_F(2.6f) + SR_FIXED_MUL(sina, s) / 2;
         frame->stars[i].position[2] = 4 * c;
     }
-    const sr_3d_animation_clip_t* walk = &test_character_clips[TEST_CHARACTER_CLIP_WALK];
+    const sr_3d_animation_clip_t* walk = &test_character_mesh.clips[TEST_CHARACTER_CLIP_WALK];
     for (int32_t i = 0; i < 2; ++i)
     {
         frame->walkers[i] = identity;
@@ -784,11 +784,9 @@ static const sr_3d_prefab_t animation_level = { .nodes = animation_nodes, .meshe
     .nodes_count = ANIMATION_COUNT, .meshes_count = 1, .cameras_count = 1, .lights_count = GRAPH_LIGHT_COUNT };
 static const sr_3d_scene_t animation_scene = { .environment = &animation_level, .camera = ANIMATION_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 50, 60, 90 } };
 
-// graph_walker, its character following an animation of no channels with the same clips. Made on
-// first use, as its mesh is.
+// graph_walker, its character following an animation that plays its mesh's clips.
 static sr_3d_node_t animation_walker_nodes[GRAPH_WALKER_COUNT];
-static sr_3d_animation_clip_t animation_walker_clips[TEST_CHARACTER_CLIP_COUNT];
-static const sr_3d_prefab_animation_t animation_walker_animation = { .clips = animation_walker_clips, .frames_count = 67, .clips_count = TEST_CHARACTER_CLIP_COUNT, .node = GRAPH_WALKER_GROUP };
+static const sr_3d_prefab_animation_t animation_walker_animation = { .node = GRAPH_WALKER_GROUP };
 static const sr_3d_prefab_t animation_walker = { .nodes = animation_walker_nodes, .meshes = graph_walker_meshes, .animations = &animation_walker_animation,
     .nodes_count = GRAPH_WALKER_COUNT, .meshes_count = GRAPH_WALKER_MESH_COUNT, .animations_count = 1 };
 
@@ -801,7 +799,6 @@ static void animation_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fix
     graph_prepare(backbuffer);
     memcpy(animation_walker_nodes, graph_walker_nodes, sizeof(animation_walker_nodes));
     animation_walker_nodes[GRAPH_WALKER_BODY].flags = SR_3D_NODE_FOLLOWS_ANIMATION;
-    memcpy(animation_walker_clips, test_character_clips, sizeof(animation_walker_clips));
     const sr_fixed_t pixels_per_unit = SR_INT32_TO_FIXED(backbuffer->height) / 8;
     *camera = animation_nodes[ANIMATION_CAMERA].placement;
     camera->position[0] -= SR_FIXED_DIV(ox, pixels_per_unit);
@@ -856,7 +853,7 @@ void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, 
 
     // The meshes' own animators, and the door's.
     sr_3d_animator_t walkers[2], door;
-    for (int32_t i = 0; i < 2; ++i) { sr_3d_animator_init(&walkers[i], test_character_clips, TEST_CHARACTER_CLIP_COUNT, TEST_CHARACTER_CLIP_WALK); }
+    for (int32_t i = 0; i < 2; ++i) { sr_3d_animator_init(&walkers[i], test_character_mesh.clips, test_character_mesh.clips_count, TEST_CHARACTER_CLIP_WALK); }
     walkers[1].speed = GRAPH_F(1.5f);
     sr_3d_animator_init(&door, animation_door_clips, ANIMATION_DOOR_CLIPS, ANIMATION_DOOR_OPENING);
     int32_t step = 0;

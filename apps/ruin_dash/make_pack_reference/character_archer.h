@@ -40,9 +40,8 @@ typedef enum
     CHARACTER_ARCHER_BONE_COUNT
 } character_archer_bone_t;
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs, and its clips.
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
 extern const sr_3d_mesh_t character_archer_mesh;
-extern const sr_3d_animation_clip_t character_archer_clips[CHARACTER_ARCHER_CLIP_COUNT];
 
 #ifdef  __cplusplus
 }
@@ -2893,7 +2892,7 @@ static const sr_3d_skin_t character_archer_skin PROGMEM = {
     .vertices = character_archer_skin_vertices, .rigid_count = 740,
     .frames = character_archer_skin_frames, .frames_count = 28, .bones_count = 7,
 };
-const sr_3d_animation_clip_t character_archer_clips[CHARACTER_ARCHER_CLIP_COUNT] PROGMEM = {
+static const sr_3d_animation_clip_t character_archer_clips[] PROGMEM = {
     // idle: 1.333 s, 14 of 20 key frames, looping
     { .frame_times = character_archer_idle_frame_times, .frames_per_second = 0, .first_frame = 0, .frames_count = 14, .loops = true },
     // holding-right: 0.167 s, 1 of 2 key frames, looping

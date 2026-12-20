@@ -66,6 +66,9 @@ to the pixels drawn is listed under Changed.
   animate into the nodes, `sr_3d_world_node_play()` plays a clip, shown at once, and
   `sr_3d_world_node_animator()` gives a node's animator, for its events and speed. A mesh's skin can
   follow an animation. The demo's `test_scene_animation` shows it.
+- A prefab's animation with no channels and no clips plays those of the mesh whose skin follows it,
+  the first if several do, so a character's can be a constant that gives its node alone, in a
+  header or a pack. Such an animation had no animator.
 - The perf suite times a scene graph's worlds of 103 and 353 nodes against the same draws by hand,
   placing their nodes alone, and advancing animators that play, have finished or are paused.
 - Prefabs and scenes in asset packs, `SR_ASSETS_TYPE_PREFAB` and `SR_ASSETS_TYPE_SCENE`: a scene
@@ -740,9 +743,9 @@ to the pixels drawn is listed under Changed.
   `cube.h` and defines `CUBE_IMPLEMENTATION` in one file, rather than building `cube.c` and
   declaring `cube_mesh()` itself. `MeshExporter.cs` writes them.
 - A mesh's header declares the mesh as a constant, `cube_mesh`, not a function that returns it, so
-  that constant data such as a prefab's can point at it: write `&cube_mesh` for `cube_mesh()`. An
-  animated mesh's clips are a constant too, `character_male_g_clips`. `m3g_to_header.py`'s meshes
-  and sprites, `<sprite>_sprite`, are the same. Headers exported before need exporting again.
+  that constant data such as a prefab's can point at it: write `&cube_mesh` for `cube_mesh()`.
+  `m3g_to_header.py`'s meshes and sprites, `<sprite>_sprite`, are the same. Headers exported before
+  need exporting again.
 - `sr_3d_draw_mesh()` and `sr_3d_prepare_mesh()` take a pose after the mesh, `NULL` for a mesh
   that isn't animated, and `sr_3d_mesh_instance_t` has a `pose`, zeroed for one.
 - `sr_3d_mesh_t` stores positions in 16 bits a coordinate and normals in 8: `positions` is

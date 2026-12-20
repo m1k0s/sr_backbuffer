@@ -50,9 +50,8 @@ typedef enum
     CHARACTER_MALE_G_BONE_COUNT
 } character_male_g_bone_t;
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs, and its clips.
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
 extern const sr_3d_mesh_t character_male_g_mesh;
-extern const sr_3d_animation_clip_t character_male_g_clips[CHARACTER_MALE_G_CLIP_COUNT];
 
 #ifdef  __cplusplus
 }
@@ -3812,7 +3811,7 @@ static const sr_3d_skin_t character_male_g_skin PROGMEM = {
     .vertices = character_male_g_skin_vertices, .rigid_count = 903,
     .frames = character_male_g_skin_frames, .frames_count = 67, .bones_count = 7,
 };
-const sr_3d_animation_clip_t character_male_g_clips[CHARACTER_MALE_G_CLIP_COUNT] PROGMEM = {
+static const sr_3d_animation_clip_t character_male_g_clips[] PROGMEM = {
     // idle: 1.333 s, 13 of 20 key frames, looping
     { .frame_times = character_male_g_idle_frame_times, .frames_per_second = 0, .first_frame = 0, .frames_count = 13, .loops = true },
     // sprint: 0.5 s, 8 of 8 key frames, looping

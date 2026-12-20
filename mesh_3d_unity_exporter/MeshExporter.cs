@@ -1290,7 +1290,7 @@ namespace Editor
 
 		// The header's declarations, in the fonts' single-header pattern (apps/content/fonts): for an
 		// animated mesh, an enum of its clips' indices in sr_3d_mesh_t::clips and their names; and
-		// the mesh and its clips, which <NAME>_IMPLEMENTATION defines.
+		// the mesh, which <NAME>_IMPLEMENTATION defines.
 		private static string DeclarationsText(string baseName, MeshExporter.SimpleMesh mesh, List<string> clipNames, List<string> boneNames)
 		{
 			var prefix = baseName.ToUpper();
@@ -1338,17 +1338,8 @@ namespace Editor
 				sb.Append($"}} {baseName}_bone_t;\n");
 				sb.Append("\n");
 			}
-			if (mesh.Clips.Count > 0)
-			{
-				sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs, and its clips.\n");
-				sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh;\n");
-				sb.Append($"extern const sr_3d_animation_clip_t {baseName}_clips[{prefix}_CLIP_COUNT];\n");
-			}
-			else
-			{
-				sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
-				sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh;\n");
-			}
+			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
+			sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh;\n");
 			sb.Append("\n");
 			sb.Append("#ifdef  __cplusplus\n");
 			sb.Append("}\n");
@@ -2138,10 +2129,9 @@ namespace Editor
 			var mesh = MeshExporter.CreateSimpleMesh(root);
 
 			// The whole file: a single header, as the fonts are. It declares the mesh,
-			// <file name>_mesh, and an animated one's clips, <file name>_clips, and defines them
-			// where <FILE NAME>_IMPLEMENTATION is defined. The rest of the data is static there,
-			// every name after the file's, as one source file can define several meshes. Callers
-			// draw it with sr_3d_draw_mesh().
+			// <file name>_mesh, and defines it where <FILE NAME>_IMPLEMENTATION is defined. The
+			// rest of the data is static there, every name after the file's, as one source file
+			// can define several meshes. Callers draw it with sr_3d_draw_mesh().
 			var baseName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
 			var prefix = baseName.ToUpper();
 			var clipNames = ClipNames(mesh);
@@ -2371,7 +2361,7 @@ namespace Editor
 				}
 
 				sb.Append(SkinText(baseName, mesh, stored, vertices, skinWeights, rigidCount));
-				sb.Append($"const sr_3d_animation_clip_t {baseName}_clips[{prefix}_CLIP_COUNT] PROGMEM = {{\n");
+				sb.Append($"static const sr_3d_animation_clip_t {baseName}_clips[] PROGMEM = {{\n");
 				for (int c = 0; c < mesh.Clips.Count; ++c)
 				{
 					var clip = mesh.Clips[c];

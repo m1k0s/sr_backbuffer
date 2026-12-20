@@ -68,6 +68,7 @@ static const sr_sprite_sheet_t star_sheet = { .image = &star_image, .w = 2, .h =
 static const sr_3d_sprite_t star = { .sheet = &star_sheet, .size = { SR_FIXED_1, SR_FIXED_1 } };
 static sr_3d_mesh_t box;    // With no skin.
 static sr_3d_mesh_t body;   // With a skin and one clip.
+static sr_3d_mesh_t runner; // With a skin and two clips.
 
 enum { CAMERA_PERSPECTIVE, CAMERA_ORTHOGRAPHIC, CAMERAS_COUNT };
 static const sr_3d_node_camera_t cameras[CAMERAS_COUNT] =
@@ -121,6 +122,18 @@ static const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .sprite
     .nodes_count = NODES_COUNT, .meshes_count = MESHES_COUNT, .sprites_count = 1, .cameras_count = CAMERAS_COUNT, .lights_count = 1, .animations_count = 2 };
 static const sr_3d_fog_t fog = { { 10, 20, 30 }, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(20) };
 static const sr_3d_scene_t scene = { .environment = &prefab, .background_image = &sky_image, .fog = &fog, .camera = NODE_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 1, 2, 3 } };
+// Two skins that follow an animation with no clips, so it plays those of the first, which are fewer.
+enum { FOLLOWED_INSTANCE, FOLLOWED_BODY, FOLLOWED_RUNNER, FOLLOWED_COUNT };
+static const sr_3d_node_t followed_nodes[FOLLOWED_COUNT] =
+{
+    [FOLLOWED_BODY] = { .object = 0, .kind = SR_3D_NODE_KIND_MESH, .flags = SR_3D_NODE_FOLLOWS_ANIMATION },
+    [FOLLOWED_RUNNER] = { .object = 1, .kind = SR_3D_NODE_KIND_MESH, .flags = SR_3D_NODE_FOLLOWS_ANIMATION },
+};
+static const sr_3d_mesh_t* const followed_meshes[2] = { &body, &runner };
+static const sr_3d_prefab_animation_t followed_animation = { .node = FOLLOWED_INSTANCE };
+static const sr_3d_prefab_t followed_prefab = { .nodes = followed_nodes, .meshes = followed_meshes, .animations = &followed_animation,
+    .nodes_count = FOLLOWED_COUNT, .meshes_count = 2, .animations_count = 1 };
+static const sr_3d_scene_t followed_scene = { .environment = &followed_prefab };
 static const sr_3d_scene_t empty_scene = { .clear = SR_3D_SCENE_CLEAR_Z_BUFFER };
 
 // The scenes by name, and the prefab, its clips and all it holds through them.
@@ -128,8 +141,10 @@ static const sr_assets_entry_t entries[] =
 {
     { SR_ASSETS_TYPE_SCENE, "scene", &scene },
     { SR_ASSETS_TYPE_SCENE, "empty", &empty_scene },
+    { SR_ASSETS_TYPE_SCENE, "followed", &followed_scene },
 };
-enum { SCENE, EMPTY_SCENE, ENTRIES_COUNT };
+enum { SCENE, EMPTY_SCENE, FOLLOWED_SCENE, ENTRIES_COUNT };
+enum { PREFAB, FOLLOWED_PREFAB, PREFABS_COUNT };    // In the pack, by the scenes' order.
 
 static uint8_t* pack;
 static uint32_t pack_size;
@@ -179,6 +194,16 @@ static void check_loaded(const sr_assets_t* assets)
     }
     expect(memcmp(environment->animations[0].channels, channels, sizeof(channels)) == 0, "an animation's channels");
     expect(memcmp(environment->animations[0].frames, frames, sizeof(frames)) == 0, "an animation's key frames");
+
+    // An animation with no clips stays so, and plays the first mesh's.
+    const sr_3d_scene_t* followed = (const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, sr_assets_hash("followed"));
+    const bool bare = followed != NULL && followed->environment != NULL && followed->environment->animations_count == 1 && followed->environment->animations[0].clips_count == 0;
+    expect(bare, "an animation with no clips");
+    if (!bare) { return; }
+    sr_3d_world_t* world = sr_3d_world_create(NULL, assets_allocator);
+    const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, sr_3d_world_instantiate(world, followed->environment, world->root));
+    expect(animator != NULL && animator->clips == followed->environment->meshes[0]->clips && animator->clips_count == 1, "an animation that doesn't play its mesh's clips");
+    sr_3d_world_destroy(world);
 }
 
 // Loads the pack with a field of it changed, then changes it back: it must load, or not.
@@ -231,7 +256,7 @@ static void check_damaged(void)
     const uint32_t sprites_count = pack_section(SR_ASSETS_TYPE_SPRITE)->count;
     const uint32_t textures_count = pack_section(SR_ASSETS_TYPE_TEXTURE)->count;
     const uint32_t clips_count = pack_section(SR_ASSETS_TYPE_CLIP)->count;
-    expect(pack_section(SR_ASSETS_TYPE_PREFAB)->count == 1, "a prefab of one scene written other than once");
+    expect(pack_section(SR_ASSETS_TYPE_PREFAB)->count == PREFABS_COUNT, "a scene's prefab written other than once");
 
     // A pack from before there were prefabs.
     LOADED(header->sections_count, uint32_t, SR_ASSETS_TYPE_PREFAB);
@@ -303,6 +328,13 @@ static void check_damaged(void)
     REFUSED(node[NODE_BOX].flags, uint8_t, SR_3D_NODE_FOLLOWS_ANIMATION);
     REFUSED(node[NODE_LIGHT].flags, uint8_t, SR_3D_NODE_FOLLOWS_ANIMATION);
 
+    // The same of an animation that plays the first mesh's: its clips, where the second has fewer.
+    uint32_t* followed = (uint32_t*)pack_at(file[FOLLOWED_PREFAB].meshes_offset);
+    const uint32_t swapped[2] = { followed[1], followed[0] };
+    expect_load(false, followed, swapped, sizeof(swapped), "a second following mesh of fewer clips than the first");
+    LOADED(followed[1], uint32_t, followed[0]);
+    LOADED(animation[1].clips_count, uint16_t, 0);
+
     // Cameras and lights.
     REFUSED(camera[0].type, uint8_t, SR_3D_PROJECTION_ORTHOGRAPHIC + 1);
     REFUSED(camera[0].fovy, int32_t, 0);
@@ -348,7 +380,7 @@ static void check_damaged(void)
 
     // Scenes. The sprite's image is a bitmap, which can't be a background.
     const sr_assets_file_sheet_t* sheet = (const sr_assets_file_sheet_t*)pack_at(pack_section(SR_ASSETS_TYPE_SHEET)->records_offset);
-    REFUSED(scenes[SCENE].environment, uint32_t, 1);
+    REFUSED(scenes[SCENE].environment, uint32_t, PREFABS_COUNT);
     REFUSED(scenes[SCENE].environment, uint32_t, SR_ASSETS_NONE);
     REFUSED(scenes[SCENE].background_texture, uint32_t, textures_count);
     REFUSED(scenes[SCENE].background_texture, uint32_t, sheet->texture);
@@ -364,7 +396,7 @@ static void check_damaged(void)
 
 // Every byte of some records changed in turn: what loads makes a world, with nothing asserted or,
 // under the sanitizers, read out of bounds.
-static void check_bytes(uint32_t offset, size_t size)
+static void check_bytes(const char* scene_name, uint32_t offset, size_t size)
 {
     static const uint8_t flips[] = { 0x01, 0x80, 0xff };
     for (size_t i = 0; i < size * sizeof(flips); ++i)
@@ -375,7 +407,7 @@ static void check_bytes(uint32_t offset, size_t size)
         sr_assets_t* assets = sr_assets_load(pack, pack_size, assets_allocator);
         if (assets != NULL)
         {
-            sr_3d_world_destroy(sr_3d_world_create((const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, sr_assets_hash("scene")), assets_allocator));
+            sr_3d_world_destroy(sr_3d_world_create((const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, sr_assets_hash(scene_name)), assets_allocator));
             sr_assets_unload(assets);
         }
         *byte = before;
@@ -398,6 +430,8 @@ bool check_assets(void)
     box = cube_mesh;
     body = test_character_mesh;
     body.clips_count = 1;
+    runner = test_character_mesh;
+    runner.clips_count = 2;
 
     // Each allocation of the write failing in turn, then none, and the same of the load.
     void* written = NULL;
@@ -427,13 +461,17 @@ bool check_assets(void)
 
         const sr_assets_file_section_t* prefabs = pack_section(SR_ASSETS_TYPE_PREFAB);
         const sr_assets_file_prefab_t file = *(const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset);
-        check_bytes(prefabs->records_offset, sizeof(file));
-        check_bytes(file.nodes_offset, file.nodes_count * sizeof(sr_3d_node_t));
-        check_bytes(file.meshes_offset, file.meshes_count * sizeof(uint32_t));
-        check_bytes(file.cameras_offset, file.cameras_count * sizeof(sr_3d_node_camera_t));
-        check_bytes(file.animations_offset, file.animations_count * sizeof(sr_assets_file_animation_t));
-        check_bytes(((const sr_assets_file_animation_t*)pack_at(file.animations_offset))->channels_offset, sizeof(channels));
-        check_bytes(pack_section(SR_ASSETS_TYPE_SCENE)->records_offset, ENTRIES_COUNT * sizeof(sr_assets_file_scene_t));
+        check_bytes("scene", prefabs->records_offset, sizeof(file));
+        check_bytes("scene", file.nodes_offset, file.nodes_count * sizeof(sr_3d_node_t));
+        check_bytes("scene", file.meshes_offset, file.meshes_count * sizeof(uint32_t));
+        check_bytes("scene", file.cameras_offset, file.cameras_count * sizeof(sr_3d_node_camera_t));
+        check_bytes("scene", file.animations_offset, file.animations_count * sizeof(sr_assets_file_animation_t));
+        check_bytes("scene", ((const sr_assets_file_animation_t*)pack_at(file.animations_offset))->channels_offset, sizeof(channels));
+        const sr_assets_file_prefab_t followed = ((const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset))[FOLLOWED_PREFAB];
+        check_bytes("followed", followed.nodes_offset, followed.nodes_count * sizeof(sr_3d_node_t));
+        check_bytes("followed", followed.meshes_offset, followed.meshes_count * sizeof(uint32_t));
+        check_bytes("followed", followed.animations_offset, followed.animations_count * sizeof(sr_assets_file_animation_t));
+        check_bytes("scene", pack_section(SR_ASSETS_TYPE_SCENE)->records_offset, ENTRIES_COUNT * sizeof(sr_assets_file_scene_t));
     }
     assets_free((sr_handle_t){ NULL }, pack);
     expect(live_blocks == 0, "memory left allocated");

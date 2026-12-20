@@ -163,6 +163,7 @@ typedef struct
     const sr_3d_node_channel_t* channels;
     const int32_t* frames;              // frames_count * values_count values.
     const sr_3d_animation_clip_t* clips;// Runs of the frames, as a mesh's clips are of its skin's.
+                                        // With none and no channels, a following mesh's.
     uint16_t channels_count;            // 0 for an animation that only skins follow.
     uint16_t values_count;
     uint16_t frames_count;
@@ -404,6 +405,9 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   same index, at the animator's time. Its key frames are its own, so as a blend starts it holds the
   one it was nearest, as the animator does. Without the flag the caller sets the node's
   `pose`.
+- **An animation with no channels and no clips plays its mesh's**: those of the first skin that
+  follows it, in the prefab's order. So a character's clips are stated once, in its mesh, and
+  importers and `make_pack.py` write none for it.
 - A removed or reparented node's channels: none are written for a removed one; a reparented one's
   go on, in its new parent's space.
 
@@ -595,7 +599,7 @@ typedef struct
   but for all three; a node 0 all 0; no bone or animation without its flag;
   a channel's node and property, and their values summing to `values_count`; clips within the
   frames, key frames within the pack; one animation a node at most; a following skin's mesh with as
-  many clips as its animation, or more; a scene's camera a camera node; a camera's angle and planes;
+  many clips as its animation plays, or more; a scene's camera a camera node; a camera's angle and planes;
   rotations of length 1; key frames' values as their nodes' fields.
 - **The writer** takes `sr_3d_prefab_t` and `sr_3d_scene_t` entries, and writes what they point to
   once, as for meshes, with nodes, cameras, lights and fog as they are in memory.

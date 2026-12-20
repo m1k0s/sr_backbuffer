@@ -118,8 +118,8 @@ static const sr_3d_node_t raider_nodes[RAIDER_COUNT] =
     [RAIDER_TARGET] = { .placement = AT(0, 0.9f, 0, 0.8f, 1.0f, 0.8f), .object = BOX_STONE, .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_TARGET,
         .flags = SR_3D_NODE_HIDDEN },
 };
-// It has no channels: its clips are the mesh's.
-static const sr_3d_prefab_animation_t raider_animation = { .clips = character_male_g_clips, .clips_count = CHARACTER_MALE_G_CLIP_COUNT, .node = RAIDER };
+// With no channels and no clips, it plays those of the mesh that follows it.
+static const sr_3d_prefab_animation_t raider_animation = { .node = RAIDER };
 static const sr_3d_prefab_t raider_prefab = { .nodes = raider_nodes, .meshes = meshes, .animations = &raider_animation,
     .nodes_count = RAIDER_COUNT, .meshes_count = MESH_COUNT, .animations_count = 1 };
 
