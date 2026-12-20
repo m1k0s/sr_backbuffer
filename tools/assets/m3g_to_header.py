@@ -1,17 +1,51 @@
 #!/usr/bin/env python3
-"""Converts M3G (JSR 184) files to headers of meshes and sprites, which tools/assets/make_pack.py packs.
+"""Converts M3G (JSR 184) files to headers of a scene or a prefab, with its meshes and sprites, which
+tools/assets/make_pack.py packs.
 
-    tools/assets/m3g_to_header.py [--ambient R,G,B] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
+    tools/assets/m3g_to_header.py [--flatten | --fold] [--ambient R,G,B] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
     tools/assets/m3g_to_header.py --out build/m3g ~/content/sphere.m3g
     tools/assets/make_pack.py SPHERE build/m3g/sphere.srpack build/m3g/sphere_assets.h build/m3g/sphere.h
 
-Each FILE.m3g becomes <name>.h, <name> its file name as an identifier in lower case. The scene
-is flattened: every Mesh the file's root objects reach, rendering enabled or animated, becomes an
-sr_3d mesh in the root's space, its nodes' transforms baked into its positions and normals. The
-header lists them in <NAME>_MESHES(X), X(<mesh>) each, and declares const sr_3d_mesh_t
-<mesh>_mesh for each, defined where <NAME>_IMPLEMENTATION is. A mesh is named
-<name>_id<userID> when its userID is non-zero and no other mesh's, else <name>_n<its object
-index>. Meshes share the file's textures and materials, so a pack holds each once.
+Each FILE.m3g becomes <name>.h, <name> its file name as an identifier in lower case. Its node tree,
+from every root object, becomes an sr_3d_prefab_t: with a World, the environment of an
+sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_prefab, which
+<NAME>_PREFABS(X) lists. Both are defined where <NAME>_IMPLEMENTATION is.
+
+- Nodes: Group, World, the meshes, Camera and Light, one sr_3d_node_t each, their translation,
+  orientation and scale its placement. A node whose general matrix leaves a shear, which no
+  placement holds, is two: its transform's singular value decomposition, the outer node turned
+  and scaled, the inner turned, holding its object and children. Rendering and picking turned off
+  hide it and make it unpickable, and its alpha factor is its fade. Its scope is its scope, -1
+  being 0, and one of 0 hides it and makes it unpickable, as no camera, light or pick reaches it.
+- Groups that nothing finds, changes or hangs from are folded away, their transforms multiplied
+  into their children's, as each node costs a draw its placing: one without a userID, with
+  default alpha, rendering, picking and scope, not animated, aligned, a bone or in a skeleton, and
+  with children whose placements the product still holds. --fold folds those with userIDs too,
+  but for a group without children, a placeholder.
+- Ids: a userID's name, from the Swerve Author name table in the header object's authoring
+  string, or else id<userID>; its sr_assets_hash() is the node's id, and <NAME>_NODE_NAMES lists
+  the names for make_pack.py. Names whose defines there would be the same, as names that differ
+  in case alone, are renamed <name>_2 and on.
+- Meshes, in their node's space: a mesh the same as one before is that one. <NAME>_MESHES(X)
+  lists them, X(<mesh>) each, and declares const sr_3d_mesh_t <mesh>_mesh. A SkinnedMesh is its
+  pose as stored, its skeleton nodes below it.
+- Cameras: perspective and parallel, the World's active one the scene's camera. The aspect is the
+  viewport's.
+- Lights: every one, its colour times its intensity. Ambient ones still light materials too (below).
+- The World's Background: the scene's clear and colour, and its image cropped as M3G crops it,
+  repeated or the colour outside the image, the image's alpha over the colour.
+- Fog: the scene's is the one most submeshes use; exponential fog becomes linear.
+- Layers: an Appearance's is its material's and its sprite's.
+- Animation is dropped, said once a file: --flatten keeps it, as skins.
+
+--flatten flattens the scene instead, as for a caller without scenes: every Mesh the file's root
+objects reach, rendering enabled or animated, becomes an sr_3d mesh in the root's space, its nodes'
+transforms baked into its positions and normals, and alpha factors into materials and sprites.
+The header lists them in <NAME>_MESHES(X) and holds no scene or prefab. The rest of this text
+holds for both, but where it says flattened.
+
+A mesh is named <name>_id<userID> when its userID is non-zero and no other mesh's, else
+<name>_n<its object index>. Meshes share the file's textures and materials, so a pack holds each once.
 
 Sprites: each Sprite3D the root objects reach, with an appearance and a crop that isn't empty,
 becomes an sr_3d_sprite_t, those alike shared, the header listing them in <NAME>_SPRITES(X) by
@@ -20,7 +54,7 @@ named as a mesh is after the first node it draws for. Its image is a texture as 
 its CompositingMode's blending and alpha threshold, the node's alpha factor as stored multiplying
 its alpha where it blends; its crop is a sheet of that texture, or where the crop reaches past
 the image or is mirrored, an image of the crop, cut out outside the image as M3G does. A scaled
-sprite's size is its node's x and y axes' lengths, an unscaled one's { 0, 0 }; it is anchored at
+sprite's size is its node's x and y axes' lengths in the root's space, an unscaled one's { 0, 0 }; it is anchored at
 its centre, and its depth test and write and BLEND_ALPHA_ADD are its compositing. Nothing places
 sprites: their nodes' positions and animation are dropped.
 
@@ -36,12 +70,12 @@ table). Graded alpha on an appearance that blends makes an alpha pixmap, its col
 and error-diffused for 565; 0 and 255 alone a key, which needs no read of what is behind; and
 alpha on one that doesn't blend is keyed at the alpha threshold, or ignored without one, as M3G
 does. A blending appearance's constant alpha (the Material's diffuse alpha, or without lighting
-or with colour tracking the alpha the vertex colours share), times the node's alpha factor and
-its ancestors', becomes the material's transparency, unless a replacing texture's own alpha takes
+or with colour tracking the alpha the vertex colours share), flattened times the node's alpha
+factor and its ancestors', becomes the material's transparency, unless a replacing texture's own alpha takes
 its place. BLEND_ALPHA_ADD becomes SR_3D_BLEND_ADD. A mesh's submeshes are drawn by layer, its
 opaque ones before its blended ones in each. tools/assets/check_m3g.py checks these choices.
 
-Animation: a mesh that a node's animated translation, orientation, scale or visibility moves,
+Animation, flattened: a mesh that a node's animated translation, orientation, scale or visibility moves,
 or a SkinnedMesh whose bones move, gets a skin (sr_3d_skin_t) and one clip, the scene's world
 time from 0 as M3G's animate() plays it: every AnimationController, each track's weight, its
 KeyframeSequence's repeat mode and interpolation. A clip loops if every track does, over the
@@ -60,12 +94,13 @@ alpha under the threshold, or 128, becomes the chroma key), vertex colours' alph
 varies, the decal, blend and add texture functions (modulate), further texture units,
 non-uniform scales in animation (uniform), animation of anything but nodes' transforms and
 visibility (nodes' alpha factors, which keep their values as stored, morph weights, materials,
-cameras, lights, textures, sprites' crops), fog, cameras, lights other than ambient,
-backgrounds, sprites' places and sprites that write no colour. A node scaled to nothing however
-it is animated is skipped.
+cameras, lights, textures, sprites' crops), sprites' places and sprites that write no colour;
+node alignment, and in a scene fogs but one. Flattened, fog, cameras, lights other than ambient
+and backgrounds are dropped too, and a node scaled to nothing however it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
-across each mesh). --ambient sets the ambient light in place of the file's ambient lights.
+across each mesh); in a scene, the world is scaled whole: translations, cameras' planes and
+heights, fog and attenuation too. --ambient sets the ambient light in place of the file's ambient lights.
 
 Python's standard library only. External references are followed: M3G files (their first root
 object) and 8-bit PNGs.
@@ -94,7 +129,10 @@ WINDING_CW = 169
 FUNC_ADD, FUNC_BLEND, FUNC_DECAL, FUNC_MODULATE, FUNC_REPLACE = 224, 225, 226, 227, 228
 WRAP_REPEAT = 241
 IMAGE_ALPHA, IMAGE_LUMINANCE, IMAGE_LUMINANCE_ALPHA, IMAGE_RGB, IMAGE_RGBA = 96, 97, 98, 99, 100
-LIGHT_AMBIENT = 128
+LIGHT_AMBIENT, LIGHT_DIRECTIONAL, LIGHT_OMNI, LIGHT_SPOT = 128, 129, 130, 131
+PROJECTION_GENERIC, PROJECTION_PARALLEL, PROJECTION_PERSPECTIVE = 48, 49, 50
+FOG_EXPONENTIAL, FOG_LINEAR = 80, 81
+IMAGE_BORDER, IMAGE_REPEAT = 32, 33
 INTERPOLATE_LINEAR, INTERPOLATE_SLERP, INTERPOLATE_SPLINE, INTERPOLATE_SQUAD, INTERPOLATE_STEP = 176, 177, 178, 179, 180
 REPEAT_LOOP = 193
 PROPERTY_ALPHA = 256
@@ -190,9 +228,10 @@ def read_object3d(r, o):
     o["user_id"] = r.one("I")
     o["tracks"] = [i for i in r.array("I") if i]
     o["refs"] = list(o["tracks"])
+    o["parameters"] = {}
     for _ in range(r.one("I")):
-        r.one("I")
-        r.bytes(r.one("I"))
+        key = r.one("I")
+        o["parameters"][key] = r.bytes(r.one("I"))
 
 
 def read_transformable(r, o):
@@ -219,8 +258,9 @@ def read_transformable(r, o):
 
 def read_node(r, o):
     read_transformable(r, o)
-    o["rendering"], _, o["alpha_factor"], o["scope"] = r.take("BBBI")
-    if r.one("B"):
+    o["rendering"], o["picking"], o["alpha_factor"], o["scope"] = r.take("BBBI")
+    o["aligned"] = bool(r.one("B"))
+    if o["aligned"]:
         _, _, z_ref, y_ref = r.take("BBII")
         o["refs"] += [z_ref, y_ref]
 
@@ -238,6 +278,8 @@ def parse_object(kind, data):
     if kind == HEADER:
         o["version"] = r.take("BB")
         o["has_external_references"] = r.one("B")
+        r.take("II")
+        o["authoring"] = r.data[r.at:].split(b"\0")[0]
     elif kind == EXTERNAL_REFERENCE:
         o["uri"] = r.string()
     elif kind in (GROUP, WORLD):
@@ -249,12 +291,18 @@ def parse_object(kind, data):
             o["refs"] += [o["camera"], o["background"]]
     elif kind == CAMERA:
         read_node(r, o)
+        o["projection"] = r.one("B")
+        if o["projection"] == PROJECTION_GENERIC:
+            o["projection_matrix"] = r.floats(16)
+        else:
+            o["fovy"], o["aspect"], o["near"], o["far"] = r.take("ffff")
     elif kind == LIGHT:
         read_node(r, o)
-        r.take("fff")
+        o["attenuation"] = r.take("fff")
         o["color"] = r.take("BBB")
         o["mode"] = r.one("B")
         o["intensity"] = r.one("f")
+        o["spot_angle"], o["spot_exponent"] = r.take("ff")
     elif kind == MESH:
         read_mesh(r, o)
     elif kind == SKINNED_MESH:
@@ -370,11 +418,22 @@ def parse_object(kind, data):
                 time = r.one("i")
                 keys.append((time, tuple(bias[c] + scale[c] * v / top for c, v in enumerate(r.take(f"{components}{fmt}")))))
         o["keys"] = keys
-    elif kind in (FOG, BACKGROUND):
+    elif kind == FOG:
         read_object3d(r, o)
-        if kind == BACKGROUND:
-            r.take("BBBB")
-            o["refs"].append(r.one("I"))
+        o["color"] = r.take("BBB")
+        o["mode"] = r.one("B")
+        if o["mode"] == FOG_EXPONENTIAL:
+            o["density"] = r.one("f")
+        else:
+            o["near"], o["far"] = r.take("ff")
+    elif kind == BACKGROUND:
+        read_object3d(r, o)
+        o["color"] = r.take("BBBB")
+        o["image"] = r.one("I")
+        o["refs"].append(o["image"])
+        o["repeat_x"], o["repeat_y"] = (mode == IMAGE_REPEAT for mode in r.take("BB"))
+        o["crop"] = r.take("iiii")
+        o["depth_clear"], o["color_clear"] = (bool(b) for b in r.take("BB"))
     else:
         o["unknown"] = True
     o["refs"] = [i for i in o["refs"] if i]
@@ -869,11 +928,181 @@ def ambient_light(objects):
     return [min(max(c, 0.0), 1.0) for c in total]
 
 
+# --- Scenes -----------------------------------------------------------------------------------
+
+NODE_KINDS = (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH, SPRITE3D, CAMERA, LIGHT)
+QUATERNION_ONE = 1 << 30  # SR_3D_QUATERNION_ONE
+FIXED_LIMIT = (2 ** 31 - 1) / FIXED_ONE  # The largest sr_fixed_t.
+
+
+def assets_hash(name):
+    """sr_assets_hash() of a name's bytes: the 32-bit FNV-1a hash."""
+    h = 0x811c9dc5
+    for b in name:
+        h = ((h ^ b) * 0x01000193) & 0xffffffff
+    return h
+
+
+def name_table(objects):
+    """The names of userIDs, from the header object's authoring string, as Swerve Author writes it:
+    a line "<userID> <name>" each, between <SwerveAuthor2NameTable> and its end tag. The names are
+    bytes, as they are hashed."""
+    header = objects[1] if len(objects) > 1 and objects[1] is not None and objects[1]["kind"] == HEADER else None
+    table = re.search(rb"<SwerveAuthor2NameTable>\r?\n(.*?)</SwerveAuthor2NameTable>", header.get("authoring", b"") if header else b"", re.S)
+    names = {}
+    for line in table.group(1).splitlines() if table else ():
+        key, _, name = line.partition(b" ")
+        if key.isdigit() and name:
+            names[int(key)] = name.rstrip(b"\r")
+    return names
+
+
+def c_string(name):
+    """A name's bytes as a C string literal: printable ASCII as it is, the rest in octal."""
+    out = []
+    for b in name:
+        if b in (0x22, 0x5c):
+            out.append("\\" + chr(b))
+        elif 0x20 <= b < 0x7f:
+            out.append(chr(b))
+        else:
+            out.append(f"\\{b:03o}")
+    return '"' + "".join(out) + '"'
+
+
+def matrix_quaternion(r):
+    """A 3x3 rotation, row-major, as a unit quaternion (x, y, z, w), w not negative."""
+    trace = r[0] + r[4] + r[8]
+    if trace > 0:
+        k = math.sqrt(trace + 1.0) * 2
+        q = ((r[7] - r[5]) / k, (r[2] - r[6]) / k, (r[3] - r[1]) / k, k / 4)
+    elif r[0] > r[4] and r[0] > r[8]:
+        k = math.sqrt(1.0 + r[0] - r[4] - r[8]) * 2
+        q = (k / 4, (r[1] + r[3]) / k, (r[2] + r[6]) / k, (r[7] - r[5]) / k)
+    elif r[4] > r[8]:
+        k = math.sqrt(1.0 + r[4] - r[0] - r[8]) * 2
+        q = ((r[1] + r[3]) / k, k / 4, (r[5] + r[7]) / k, (r[2] - r[6]) / k)
+    else:
+        k = math.sqrt(1.0 + r[8] - r[0] - r[4]) * 2
+        q = ((r[2] + r[6]) / k, (r[5] + r[7]) / k, k / 4, (r[3] - r[1]) / k)
+    length = math.sqrt(sum(c * c for c in q))
+    q = tuple(c / length for c in q)
+    return tuple(-c for c in q) if q[3] < 0 else q
+
+
+def determinant3(a):
+    return (a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]))
+
+
+def svd3(a):
+    """A 3x3 matrix, row-major, as U, s, V with a = U diag(s) V^T: U and V rotations, row-major, and
+    s the scales, the last negative where a mirrors. From the eigenvectors of a^T a (Jacobi)."""
+    b = [sum(a[k * 3 + i] * a[k * 3 + j] for k in range(3)) for i in range(3) for j in range(3)]
+    v = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    for _ in range(50):
+        off = abs(b[1]) + abs(b[2]) + abs(b[5])
+        if off < 1e-30 * max(1e-300, b[0] + b[4] + b[8]):
+            break
+        for p, q in ((0, 1), (0, 2), (1, 2)):
+            if b[p * 3 + q] == 0.0:
+                continue
+            theta = (b[q * 3 + q] - b[p * 3 + p]) / (2.0 * b[p * 3 + q])
+            t = (1.0 if theta >= 0 else -1.0) / (abs(theta) + math.sqrt(theta * theta + 1.0))
+            c = 1.0 / math.sqrt(t * t + 1.0)
+            s = t * c
+            # b = J^T b J, v = v J, J the rotation in the plane of p and q.
+            for k in range(3):
+                bkp, bkq = b[k * 3 + p], b[k * 3 + q]
+                b[k * 3 + p], b[k * 3 + q] = c * bkp - s * bkq, s * bkp + c * bkq
+            for k in range(3):
+                bpk, bqk = b[p * 3 + k], b[q * 3 + k]
+                b[p * 3 + k], b[q * 3 + k] = c * bpk - s * bqk, s * bpk + c * bqk
+            for k in range(3):
+                vkp, vkq = v[k * 3 + p], v[k * 3 + q]
+                v[k * 3 + p], v[k * 3 + q] = c * vkp - s * vkq, s * vkp + c * vkq
+    order = sorted(range(3), key=lambda i: -b[i * 3 + i])
+    v = [v[r * 3 + order[c]] for r in range(3) for c in range(3)]
+    sigma = [math.sqrt(max(b[i * 3 + i], 0.0)) for i in order]
+    if determinant3(v) < 0:
+        for r in range(3):
+            v[r * 3 + 2] = -v[r * 3 + 2]
+    # U's columns: a v_i / s_i, the last the cross product of the first two, so that U is a
+    # rotation, and s's last takes a's mirroring.
+    u = [0.0] * 9
+    for c in range(2):
+        col = [sum(a[r * 3 + k] * v[k * 3 + c] for k in range(3)) for r in range(3)]
+        length = math.sqrt(sum(x * x for x in col))
+        if length < 1e-30:
+            col, length = [1.0 if r == c else 0.0 for r in range(3)], 1.0
+        for r in range(3):
+            u[r * 3 + c] = col[r] / length
+    # Gram-Schmidt the second against the first, for a singular a.
+    dot = sum(u[r * 3] * u[r * 3 + 1] for r in range(3))
+    col = [u[r * 3 + 1] - dot * u[r * 3] for r in range(3)]
+    length = math.sqrt(sum(x * x for x in col)) or 1.0
+    for r in range(3):
+        u[r * 3 + 1] = col[r] / length
+    cross = (u[3] * u[7] - u[6] * u[4], u[6] * u[1] - u[0] * u[7], u[0] * u[4] - u[3] * u[1])
+    for r in range(3):
+        u[r * 3 + 2] = cross[r]
+    third = [sum(a[r * 3 + k] * v[k * 3 + 2] for k in range(3)) for r in range(3)]
+    sigma[2] = sum(third[r] * u[r * 3 + 2] for r in range(3))
+    return u, sigma, v
+
+
+def placements(m):
+    """An affine transform as placements, each (translation, rotation, scale): one, its rotation
+    from m's columns, where they are at right angles; else two, U s and then V^T of m's singular
+    value decomposition, as no one placement holds a shear. The rotation is 3x3, row-major."""
+    a = [m[r * 4 + c] for r in range(3) for c in range(3)]
+    t = (m[3], m[7], m[11])
+    lengths = [math.sqrt(sum(a[r * 3 + c] ** 2 for r in range(3))) for c in range(3)]
+    largest = max(lengths)
+    kept = [c for c in range(3) if lengths[c] > 1e-9 * largest] if largest > 0 else []
+    cosines = [abs(sum(a[r * 3 + i] * a[r * 3 + j] for r in range(3))) / (lengths[i] * lengths[j]) for i in kept for j in kept if i < j]
+    if max(cosines, default=0.0) < 1e-5:
+        # A scale of 0 along an axis leaves its column 0: the rotation's is made from the others.
+        columns = [[a[r * 3 + c] / lengths[c] for r in range(3)] if c in kept else None for c in range(3)]
+        mirrored = len(kept) == 3 and determinant3(a) < 0
+        if len(kept) < 3:
+            lengths = [lengths[c] if c in kept else 0.0 for c in range(3)]
+            if not kept:
+                columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], None]
+            elif len(kept) == 1:
+                k = kept[0]
+                x = columns[k]
+                other = [0.0, 0.0, 1.0] if abs(x[2]) < 0.9 else [1.0, 0.0, 0.0]
+                y = [x[1] * other[2] - x[2] * other[1], x[2] * other[0] - x[0] * other[2], x[0] * other[1] - x[1] * other[0]]
+                n = math.sqrt(sum(v * v for v in y))
+                columns[(k + 1) % 3] = [v / n for v in y]
+            missing = next(c for c in range(3) if columns[c] is None)
+            u, v = columns[(missing + 1) % 3], columns[(missing + 2) % 3]
+            columns[missing] = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        if mirrored:
+            lengths[2] = -lengths[2]
+            columns[2] = [-v for v in columns[2]]
+        r = [columns[c][i] for i in range(3) for c in range(3)]
+        return [(t, r, tuple(lengths))]
+    u, sigma, v = svd3(a)
+    v_transposed = [v[c * 3 + r] for r in range(3) for c in range(3)]
+    return [(t, u, tuple(sigma)), ((0.0, 0.0, 0.0), v_transposed, (1.0, 1.0, 1.0))]
+
+
+def node_light_type(mode):
+    return {LIGHT_AMBIENT: "SR_3D_NODE_LIGHT_AMBIENT", LIGHT_DIRECTIONAL: "SR_3D_NODE_LIGHT_DIRECTIONAL",
+            LIGHT_OMNI: "SR_3D_NODE_LIGHT_OMNI", LIGHT_SPOT: "SR_3D_NODE_LIGHT_SPOT"}.get(mode)
+
+
 # --- Conversion -----------------------------------------------------------------------------
 
 def identifier(name):
     name = re.sub(r"[^0-9A-Za-z]", "_", name).lower()
     return "m" + name if name[:1].isdigit() else name
+
+
+def layer(appearance):
+    """An Appearance's layer, -63 to 63, as sr_3d_material_t and sr_3d_sprite_t take it."""
+    return appearance["layer"] - 256 if appearance["layer"] >= 128 else appearance["layer"]
 
 
 def fixed(value):
@@ -1143,6 +1372,7 @@ class Converter:
         self.sprites = {}    # its fields -> C name
         self.sprite_text = []
         self.sprite_names = []
+        self.scene = False   # Whether nodes place meshes and carry alpha factors, rather than a flattened scene.
 
     # Textures.
 
@@ -1278,7 +1508,7 @@ class Converter:
             if texture is not None and not textured:
                 self.warn("a texture on a mesh without texture coordinates dropped")
                 texture = None
-        if get(objects, appearance["fog"]) is not None:
+        if get(objects, appearance["fog"]) is not None and not self.scene:
             self.warn("fog dropped")
 
         blending, threshold, blends, flags = self.compositing(compositing)
@@ -1371,7 +1601,7 @@ class Converter:
             f"    .perspective = {'SR_3D_PERSPECTIVE_CORRECT' if perspective else 'SR_3D_PERSPECTIVE_AFFINE'},",
             f"    .depth_offset_factor = {fixed_text(offset[0])},",
             f"    .depth_offset_units = {fixed_text(offset[1])},",
-        )
+        ) + ((f"    .layer = {layer(appearance)},",) if layer(appearance) else ())
         if fields not in self.materials:
             name = f"{self.name}_material{len(self.materials)}"
             self.materials[fields] = name
@@ -1659,7 +1889,6 @@ class Converter:
                 continue
             mode_hint = "vertex" if colors is not None else default_color[:3]
             material, mode, size, blended = self.material(objects, appearance, texcoords is not None, mode_hint, vertex_alpha, alpha_factor)
-            layer = appearance["layer"] - 256 if appearance["layer"] >= 128 else appearance["layer"]
             texture = None
             if size is not None:
                 texture = get(objects, appearance["textures"][0])
@@ -1683,7 +1912,7 @@ class Converter:
                         vertices.append((i, transform))
                     mapped.append(vertex_of[key])
                 out_strips.append(mapped)
-            submeshes.append(((layer, blended), (material, mode, size, out_strips)))
+            submeshes.append(((layer(appearance), blended), (material, mode, size, out_strips)))
         submeshes = [submesh for _, submesh in sorted(submeshes, key=lambda s: s[0])]
         if not submeshes or len(vertices) == 0:
             return False
@@ -2002,7 +2231,7 @@ class Converter:
         if "SR_3D_COLOR_WRITE_OFF" in flags:
             self.warn("sprites that write no colour dropped")
             return None
-        if get(objects, appearance["fog"]) is not None:
+        if get(objects, appearance["fog"]) is not None and not self.scene:
             self.warn("fog dropped")
 
         # The alpha factor its node and its ancestors multiply, as stored, which only blending sees.
@@ -2046,9 +2275,8 @@ class Converter:
             f".size = {{ {fixed_text(size[0])}, {fixed_text(size[1])} }},",
             ".anchor = SR_3D_SPRITE_CENTER,",
             f".compositing = {' | '.join(flags) or '0'},",
-        )
-        layer = appearance["layer"] - 256 if appearance["layer"] >= 128 else appearance["layer"]
-        return layer, kind == "alpha" or blending == BLEND_ALPHA_ADD, fields
+        ) + ((f".layer = {layer(appearance)},",) if layer(appearance) else ())
+        return layer(appearance), kind == "alpha" or blending == BLEND_ALPHA_ADD, fields
 
     def convert_sprites(self, sprites):
         """Each sprite that differs from those before it, ordered as M3G draws them: by layer,
@@ -2124,6 +2352,483 @@ class Converter:
         if not self.mesh_names and not self.sprite_names:
             raise M3GError("no meshes or sprites to draw")
 
+    # Scenes.
+
+    def placement_text(self, translation, rotation, scale):
+        """A placement's C, its fields left 0 where they are the identity's; and whether a scale
+        too small for sr_fixed_t hides it. The translation is scaled by --scale."""
+        hidden = False
+        fields = []
+        t = []
+        for c in translation:
+            v = c * self.scale
+            if abs(v) > FIXED_LIMIT:
+                self.warn("translations beyond sr_fixed_t's range clamped: try --scale")
+                v = math.copysign(FIXED_LIMIT, v)
+            t.append(fixed(v))
+        if any(t):
+            fields.append(".position = { " + ", ".join(fixed_text(k) for k in t) + " }")
+        q = matrix_quaternion(rotation)
+        k = [int(round(c * QUATERNION_ONE)) for c in q]
+        if k != [0, 0, 0, QUATERNION_ONE]:
+            fields.append(".rotation = { " + ", ".join(f"{self.upper}_Q({c / QUATERNION_ONE!r})" for c in k) + " }")
+        s = []
+        for c in scale:
+            v = fixed(c)
+            if v == 0:
+                hidden = True
+                v = 1 if c >= 0 else -1
+            elif abs(c) > FIXED_LIMIT:
+                v = int(math.copysign(2 ** 31 - 1, c))
+            s.append(v)
+        if hidden:
+            self.warn("nodes scaled to nothing (under sr_fixed_t's step) hidden")
+        if s != [FIXED_ONE] * 3:
+            fields.append(".scale = { " + ", ".join(fixed_text(k) for k in s) + " }")
+        return ("{ " + ", ".join(fields) + " }") if fields else None, hidden
+
+    def foldable(self, o, objects, chain, local):
+        """Whether a group can go, its transform, local, multiplied into its children's: one that
+        nothing can find, change or hang from. A named one goes only with --fold, and an empty one
+        never, as it is a placeholder. A group whose fold would shear a child, or that is above an
+        animated one without a uniform scale, stays, as no one placement holds the product."""
+        if o["kind"] not in (GROUP, WORLD) or (o["user_id"] and not self.fold) or not o.get("children"):
+            return False
+        if (o["tracks"] or o["alpha_factor"] != 255 or not o["rendering"] or not o["picking"] or o["scope"] != 0xffffffff
+                or o.get("aligned") or id(o) in self.bones or any(c["kind"] == SKINNED_MESH for c, _ in chain[:-1])):
+            return False
+        parts = placements(local)
+        if len(parts) > 1:
+            return False
+        uniform = max(abs(c) for c in parts[0][2]) - min(abs(c) for c in parts[0][2]) <= 1e-6 * max(abs(c) for c in parts[0][2])
+        for index in o["children"]:
+            child = get(objects, index)
+            if child is None or "transform" not in child:
+                continue
+            if child.get("tracks") and not uniform:
+                return False
+            if child["kind"] != SPRITE3D and len(placements(child["transform"])) == 1 and len(placements(multiply(local, child["transform"]))) > 1:
+                return False
+        return True
+
+    def add_node(self, index, objects, parent, chain, folded=None):
+        """A node and its subtree, parents first, into self.nodes: each the C of its fields. Its
+        Sprite3Ds go into self.sprite_nodes, unplaced. A node whose transform shears becomes two,
+        the outer one holding its id and translation, the inner its object and its children.
+        folded is the transform of the groups folded away above it, which its own is placed after."""
+        o = get(objects, index)
+        if o is None or id(o) in self.seen:
+            return
+        self.seen.add(id(o))
+        if "external" in o:
+            objects = o["external"]
+        kind = o["kind"]
+        if kind not in NODE_KINDS:
+            return
+        chain = chain + [(o, objects)]
+        if kind == SPRITE3D:
+            self.sprite_nodes.append((o, objects, chain))
+            return
+        if o["tracks"]:
+            self.animated_nodes += 1
+        if o.get("aligned"):
+            self.warn("node alignment dropped")
+        if o["matrix"] is not None and o["matrix"][12:16] != [0.0, 0.0, 0.0, 1.0]:
+            self.warn("projective node transforms taken as affine")
+        local = o["transform"] if folded is None else multiply(folded, o["transform"])
+        if self.foldable(o, objects, chain, local):
+            self.folded += 1
+            self.node_of[id(o)] = parent
+            for child in o["children"]:
+                self.add_node(child, objects, parent, chain, local)
+            return
+        if folded is not None:
+            parts = placements(local)
+            if len(parts) > 1:
+                self.sheared += 1
+        elif o["matrix"] is None:
+            # T R S as stored, exactly.
+            angle_axis = o["orientation"]
+            r = rotation(*angle_axis) if angle_axis is not None else identity()
+            parts = [(o["translation"], [r[i * 4 + c] for i in range(3) for c in range(3)], tuple(o["scale"]))]
+        else:
+            parts = placements(o["transform"])
+            if len(parts) > 1:
+                self.sheared += 1
+
+        uid = o["user_id"]
+        name = None
+        if uid:
+            name = self.unique_name(self.names.get(uid, f"id{uid}".encode()))
+        flags = []
+        if not o["rendering"]:
+            flags.append("SR_3D_NODE_HIDDEN")
+        if not o["picking"]:
+            flags.append("SR_3D_NODE_UNPICKABLE")
+        scope = o["scope"]
+        if scope == 0:
+            # M3G's scope 0 meets no camera, light or pick; sr_3d_node_t's 0 is all of them.
+            flags = ["SR_3D_NODE_HIDDEN", "SR_3D_NODE_UNPICKABLE"]
+        scope = 0 if scope in (0, 0xffffffff) else scope
+
+        # What it holds.
+        held, held_kind = None, "SR_3D_NODE_KIND_GROUP"
+        if kind in (MESH, SKINNED_MESH, MORPHING_MESH):
+            held = self.scene_mesh(o, objects)
+            held_kind = "SR_3D_NODE_KIND_MESH" if held is not None else held_kind
+        elif kind == CAMERA:
+            held = self.scene_camera(o, scope)
+            held_kind = "SR_3D_NODE_KIND_CAMERA" if held is not None else held_kind
+        elif kind == LIGHT:
+            held = self.scene_light(o, scope)
+            held_kind = "SR_3D_NODE_KIND_LIGHT" if held is not None else held_kind
+
+        for k, (translation, r, scale) in enumerate(parts):
+            inner = k == len(parts) - 1
+            placement, hidden = self.placement_text(translation, r, scale)
+            fields = []
+            if placement is not None:
+                fields.append(f".placement = {placement}")
+            if name is not None and k == 0:
+                fields.append(f".id = 0x{self.node_names[name]:08x}u")
+            if scope:
+                fields.append(f".scope = 0x{scope:08x}u")
+            if inner and held is not None:
+                fields.append(f".object = {held}")
+            if parent:
+                fields.append(f".parent = {parent}")
+            if inner and held is not None:
+                fields.append(f".kind = {held_kind}")
+            node_flags = list(flags) if k == 0 else []
+            if hidden:
+                node_flags = ["SR_3D_NODE_HIDDEN", "SR_3D_NODE_UNPICKABLE"]
+            if node_flags:
+                fields.append(f".flags = {' | '.join(dict.fromkeys(node_flags))}")
+            if k == 0 and o["alpha_factor"] != 255:
+                fields.append(f".fade = {255 - o['alpha_factor']}")
+            self.nodes.append("{ " + ", ".join(fields or [".kind = SR_3D_NODE_KIND_GROUP"]) + " },")
+            parent = len(self.nodes) - 1
+        self.node_of[id(o)] = parent
+        if len(self.nodes) > 65535:
+            raise M3GError("more than 65535 nodes")
+        for child in o.get("children", ()):
+            self.add_node(child, objects, parent, chain)
+        if kind == SKINNED_MESH:
+            self.add_node(o["skeleton"], objects, parent, chain)
+
+    def unique_name(self, name):
+        """A node's name, entered in self.node_names: as it is, unless make_pack.py's define for it,
+        <PREFIX>_NODE_<NAME> in capitals, is another name's, as for names that differ in case
+        alone. Then it is renamed <name>_2 and on, and its id is that name's."""
+        renamed, n = name, 1
+        while True:
+            key = re.sub(r"[^0-9A-Za-z]", "_", renamed.decode("latin-1")).upper()
+            if self.node_defines.setdefault(key, renamed) == renamed:
+                break
+            n += 1
+            renamed = name + f"_{n}".encode()
+        if renamed != name:
+            self.warn("node names that differ in case or punctuation alone renamed <name>_2 and on, their ids with them")
+        self.node_names.setdefault(renamed, assets_hash(renamed))
+        return renamed
+
+    def scene_mesh(self, mesh, objects):
+        """A mesh node's mesh, in its node's space, as its index in self.scene_meshes, or None if
+        there is nothing to draw. Meshes the same as one before are that one."""
+        for _, appearance_index in mesh["submeshes"]:
+            appearance = get(objects, appearance_index)
+            fog = get(objects, appearance["fog"]) if appearance is not None else None
+            if fog is not None:
+                self.fogs[id(fog)] = self.fogs.get(id(fog), (fog, 0))[0], self.fogs.get(id(fog), (fog, 0))[1] + 1
+        index = next((i for i, o in enumerate(objects) if o is mesh), 0)
+        uid = mesh["user_id"]
+        mesh_name = f"id{uid}" if uid and self.mesh_ids.get(uid) == 1 else f"n{index}"
+        if objects is not self.objects:
+            mesh_name = f"x{len(self.scene_meshes)}_{mesh_name}"
+        placeholder = "__m3g_mesh__"
+        if not self.convert_mesh(mesh, objects, [], placeholder, animated=False):
+            return None
+        text = self.mesh_text.pop()
+        self.mesh_names.pop()
+        prefix = f"{self.name}_{placeholder}"
+        if text in self.mesh_of_text:
+            return self.mesh_of_text[text]
+        name = f"{self.name}_{mesh_name}"
+        self.mesh_text.append(text.replace(prefix, name))
+        self.mesh_names.append(name)
+        self.mesh_of_text[text] = len(self.scene_meshes)
+        self.scene_meshes.append(name)
+        return self.mesh_of_text[text]
+
+    def scene_camera(self, camera, scope):
+        """A camera's index in self.cameras, or None for one with a generic projection."""
+        if camera["projection"] == PROJECTION_GENERIC:
+            self.warn("cameras with generic projections dropped")
+            return None
+        # What sr_3d's projections take, as asset packs check it: a perspective camera's near plane
+        # 1/128 away at least, an orthographic one's height and depth 1/64 at least.
+        near, far = camera["near"] * self.scale, camera["far"] * self.scale
+        perspective = camera["projection"] == PROJECTION_PERSPECTIVE
+        fovy = camera["fovy"] if perspective else camera["fovy"] * self.scale
+        if perspective and near < 1.0 / 128:
+            self.warn("perspective cameras' near planes moved out to 1/128, sr_3d's nearest: try --scale")
+            near = 1.0 / 128
+        if not perspective:
+            near = max(near, 0.0)
+            if fovy < 1.0 / 64:
+                self.warn("orthographic cameras' heights raised to 1/64, sr_3d's least: try --scale")
+                fovy = 1.0 / 64
+        if far - near < 1.0 / 64:
+            self.warn("cameras' far planes moved past their near ones")
+            far = near + 1.0 / 64
+        fields = [f".fovy = {fixed_text(fixed(fovy))}", f".near = {fixed_text(fixed(near))}", f".far = {fixed_text(fixed(far))}"]
+        if scope:
+            fields.append(f".scope = 0x{scope:08x}u")
+        if not perspective:
+            fields.append(".type = SR_3D_PROJECTION_ORTHOGRAPHIC")
+        self.cameras.append("{ " + ", ".join(fields) + " },")
+        return len(self.cameras) - 1
+
+    def scene_light(self, light, scope):
+        """A light's index in self.lights. Its colour takes its intensity, and its attenuation
+        --scale."""
+        kind = node_light_type(light["mode"])
+        if kind is None:
+            self.warn("lights of an unknown mode dropped")
+            return None
+        color = [min(max(c / 255.0 * light["intensity"], -FIXED_LIMIT), FIXED_LIMIT) for c in light["color"]]
+        fields = [".color = { " + ", ".join(fixed_text(fixed(c)) for c in color) + " }"]
+        if light["mode"] in (LIGHT_OMNI, LIGHT_SPOT):
+            constant, linear, quadratic = light["attenuation"]
+            attenuation = (constant, linear / self.scale, quadratic / (self.scale * self.scale))
+            fields.append(".attenuation = { " + ", ".join(fixed_text(fixed(min(c, FIXED_LIMIT))) for c in attenuation) + " }")
+        if light["mode"] == LIGHT_SPOT:
+            fields.append(f".spot_angle = {fixed_text(fixed(light['spot_angle']))}")
+            fields.append(f".spot_exponent = {fixed_text(fixed(light['spot_exponent']))}")
+        if scope:
+            fields.append(f".scope = 0x{scope:08x}u")
+        fields.append(f".type = {kind}")
+        self.lights.append("{ " + ", ".join(fields) + " },")
+        return len(self.lights) - 1
+
+    def background(self, background):
+        """A World's Background as the scene's clear, colour and image: its crop as an image of its
+        own, repeated or showing the colour outside the image, the image over the colour, so it is
+        opaque."""
+        if background is None:
+            # M3G clears to black without a Background.
+            return "SR_3D_SCENE_CLEAR_COLOR", (0, 0, 0), None
+        color = tuple(background["color"][:3])
+        clear = ("SR_3D_SCENE_CLEAR_COLOR" if background["color_clear"] else
+                 "SR_3D_SCENE_CLEAR_Z_BUFFER" if background["depth_clear"] else "SR_3D_SCENE_CLEAR_NONE")
+        if not background["color_clear"] and not background["depth_clear"]:
+            self.warn("a background that clears neither colour nor depth: the scene clears nothing")
+        elif not background["depth_clear"]:
+            self.warn("a background that keeps the depth buffer clears it")
+        image = get(self.objects, background["image"])
+        x, y, w, h = background["crop"]
+        if image is None or image.get("kind") != IMAGE2D or image.get("pixels") is None or w <= 0 or h <= 0:
+            if background["image"]:
+                self.warn("background images without readable pixels dropped")
+            return clear, color, None
+        if not background["color_clear"]:
+            self.warn("a background image that clears no colour dropped")
+            return clear, color, None
+        texels = self.image_rgba(image)
+        width, height = image["width"], image["height"]
+        pixels = bytearray()
+        for row in range(h):
+            sy = y + row
+            sy = sy % height if background["repeat_y"] else sy
+            for column in range(w):
+                sx = x + column
+                sx = sx % width if background["repeat_x"] else sx
+                if 0 <= sx < width and 0 <= sy < height:
+                    r, g, b, a = texels[sy * width + sx]
+                    pixels += bytes(((r * a + color[0] * (255 - a) + 127) // 255, (g * a + color[1] * (255 - a) + 127) // 255,
+                                     (b * a + color[2] * (255 - a) + 127) // 255, 255))
+                else:
+                    pixels += bytes(color + (255,))
+        crop = {"kind": IMAGE2D, "refs": [], "user_id": 0, "format": IMAGE_RGB, "width": w, "height": h, "palette": b"",
+                "pixels": bytes(p for i, p in enumerate(pixels) if i % 4 != 3)}
+        name, _, _, _ = self.texture(crop, 0, (255, 255, 255), False)
+        return clear, color, name
+
+    def fog(self):
+        """The scene's fog: the one most submeshes use, linear, or None."""
+        if not self.fogs:
+            return None
+        fog, _ = max(self.fogs.values(), key=lambda f: f[1])
+        if len(self.fogs) > 1:
+            self.warn("fogs other than the one most submeshes use dropped")
+        if fog["mode"] == FOG_EXPONENTIAL:
+            self.warn("exponential fog drawn linear, to where it is 95% thick")
+            near, far = 0.0, 3.0 / fog["density"] if fog["density"] > 0 else FIXED_LIMIT
+        else:
+            near, far = fog["near"], fog["far"]
+        near, far = max(0.0, near * self.scale), min(far * self.scale, FIXED_LIMIT)
+        if fixed(far) <= fixed(near):
+            far = near + 1.0 / FIXED_ONE
+        return ("{ .color = { " + ", ".join(str(c) for c in fog["color"]) + " }, " +
+                f".near_distance = {fixed_text(fixed(near))}, .far_distance = {fixed_text(fixed(far))} }}")
+
+    def convert_scene(self, scale=1.0, fold=False):
+        """The file's node tree as a prefab, each Mesh in its node's space, and with a World a
+        scene of it. Sprites are converted as convert() converts them, unplaced."""
+        self.scene = True
+        self.scale = scale
+        self.fold = fold
+        self.top = identity()
+        self.top[0] = self.top[5] = self.top[10] = scale
+        self.upper = self.name.upper()
+        self.names = name_table(self.objects)
+        self.nodes = ["{ .kind = SR_3D_NODE_KIND_GROUP },"]
+        self.node_names = {}
+        self.node_defines = {}
+        self.node_of = {}
+        self.seen = set()
+        self.sprite_nodes = []
+        self.scene_meshes = []
+        self.mesh_of_text = {}
+        self.cameras, self.lights = [], []
+        self.fogs = {}
+        self.animated_nodes = 0
+        self.sheared = 0
+        self.folded = 0
+        self.bones = set()
+        for o in self.objects[1:]:
+            if o is not None and o["kind"] == SKINNED_MESH:
+                self.bones.update(id(get(self.objects, b[0])) for b in o["bones"])
+        self.mesh_ids = {}
+        for o in self.objects[1:]:
+            if o is not None and o["kind"] in (MESH, SKINNED_MESH, MORPHING_MESH) and o["user_id"]:
+                self.mesh_ids[o["user_id"]] = self.mesh_ids.get(o["user_id"], 0) + 1
+        roots = root_indices(self.objects)
+        world = next((self.objects[i] for i in roots if self.objects[i]["kind"] == WORLD), None)
+        for root in roots:
+            self.add_node(root, self.objects, 0, [])
+        if self.animated_nodes:
+            self.warn("animation of nodes dropped: --flatten keeps it, as skins")
+        for o in self.objects[1:]:
+            if o is None:
+                continue
+            for track in node_tracks(o, self.objects):
+                if track["property"] in PROPERTY_NAMES and track["property"] != PROPERTY_ALPHA:
+                    self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
+                elif o["kind"] not in NODE_KINDS:
+                    self.warn("animation of cameras, lights and textures dropped")
+        self.convert_sprites(self.sprite_nodes)
+        if self.sprite_names:
+            self.warn("sprites unplaced: their nodes' positions and animation dropped")
+        if len(self.nodes) == 1 and not self.sprite_names:
+            raise M3GError("no nodes or sprites")
+        self.world = world
+        if world is not None:
+            camera = get(self.objects, world["camera"])
+            self.camera_node = self.node_of.get(id(camera), 0) if camera is not None else 0
+            if camera is None:
+                self.warn("a World without an active camera: the scene has none")
+            self.clear, self.background_color, self.background_image = self.background(get(self.objects, world["background"]))
+        self.fog_text = self.fog()
+        if self.fog_text is not None and world is None:
+            self.warn("fog dropped, as there is no World for a scene")
+
+    def scene_header(self):
+        upper, name = self.upper, self.name
+        meshes = " ".join(f"X({n})" for n in self.mesh_names)
+        sprites = " ".join(f"X({n})" for n in self.sprite_names)
+        names = ", ".join(c_string(n) for n in self.node_names)
+        if self.world is not None:
+            listing = f"#define {upper}_SCENES(X) X({name})"
+            declaration = f"extern const sr_3d_scene_t {name}_scene;"
+            what = f"a scene, {name}_scene, whose environment holds"
+        else:
+            listing = f"#define {upper}_PREFABS(X) X({name})"
+            declaration = f"extern const sr_3d_prefab_t {name}_prefab;"
+            what = f"a prefab, {name}_prefab, which holds"
+        declarations = "\n".join([f"extern const sr_3d_mesh_t {n}_mesh;" for n in self.mesh_names] +
+                                 [f"extern const sr_3d_sprite_t {n}_sprite;" for n in self.sprite_names] + [declaration])
+        tables = []
+        prefab = [f".nodes = {name}_nodes", f".nodes_count = {len(self.nodes)}"]
+        tables.append(f"static const sr_3d_node_t {name}_nodes[{len(self.nodes)}] =\n{{\n" + "\n".join("    " + n for n in self.nodes) + "\n};")
+        if self.scene_meshes:
+            tables.append(f"static const sr_3d_mesh_t* const {name}_meshes[{len(self.scene_meshes)}] =\n{{\n" +
+                          "\n".join(f"    &{n}_mesh," for n in self.scene_meshes) + "\n};")
+            prefab += [f".meshes = {name}_meshes", f".meshes_count = {len(self.scene_meshes)}"]
+        if self.cameras:
+            tables.append(f"static const sr_3d_node_camera_t {name}_cameras[{len(self.cameras)}] =\n{{\n" + "\n".join("    " + c for c in self.cameras) + "\n};")
+            prefab += [f".cameras = {name}_cameras", f".cameras_count = {len(self.cameras)}"]
+        if self.lights:
+            tables.append(f"static const sr_3d_node_light_t {name}_lights[{len(self.lights)}] =\n{{\n" + "\n".join("    " + c for c in self.lights) + "\n};")
+            prefab += [f".lights = {name}_lights", f".lights_count = {len(self.lights)}"]
+        prefab_text = "{ " + ", ".join(prefab) + " };"
+        if self.world is not None:
+            tables.append(f"static const sr_3d_prefab_t {name}_environment = {prefab_text}")
+            scene = [f".environment = &{name}_environment"]
+            if self.background_image is not None:
+                scene.append(f".background_image = &{self.background_image}")
+            if self.fog_text is not None:
+                tables.append(f"static const sr_3d_fog_t {name}_fog = {self.fog_text};")
+                scene.append(f".fog = &{name}_fog")
+            if self.camera_node:
+                scene.append(f".camera = {self.camera_node}")
+            scene.append(f".clear = {self.clear}")
+            scene.append(".background_color = { " + ", ".join(str(c) for c in self.background_color) + " }")
+            tables.append(f"const sr_3d_scene_t {name}_scene = {{ " + ", ".join(scene) + " };")
+        else:
+            tables.append(f"const sr_3d_prefab_t {name}_prefab = {prefab_text}")
+        names_line = f"#define {upper}_NODE_NAMES {names}" if names else "// None: no node has one."
+        return f"""#ifndef {upper}_H_
+#define {upper}_H_
+
+#include "sr_3d.h"
+#include "sr_3d_scene.h"
+
+#ifdef  __cplusplus
+extern "C" {{
+#endif
+
+// {os.path.basename(self.path)}, as tools/assets/m3g_to_header.py converts it: {what} its node tree,
+// each mesh in its node's space. Each X(<mesh>) is <mesh>_mesh, and each X(<sprite>) <sprite>_sprite,
+// in the order M3G draws them; nothing places the sprites yet.
+#define {upper}_MESHES(X) {meshes}
+#define {upper}_SPRITES(X) {sprites}
+{listing}
+
+// The names whose sr_assets_hash() the nodes' ids are: M3G's userIDs, named by the authoring
+// tool's table, or id<userID> where it has none.
+{names_line}
+
+{declarations}
+
+#ifdef  __cplusplus
+}}
+#endif
+
+#endif // {upper}_H_
+
+// Compiled once in the file that defines {upper}_IMPLEMENTATION,
+// however many of its includes reach this header.
+#if defined({upper}_IMPLEMENTATION) && !defined({upper}_IMPLEMENTED_)
+#define {upper}_IMPLEMENTED_
+
+#define {upper}_Q(f) ((int32_t)((f) * SR_3D_QUATERNION_ONE))
+
+{chr(10).join(self.texture_text)}
+
+{chr(10).join(self.material_text)}
+
+{chr(10).join(self.sheet_text)}
+
+{(chr(10) + chr(10)).join(self.mesh_text + self.sprite_text)}
+
+{(chr(10) + chr(10)).join(tables)}
+
+#undef {upper}_Q
+
+#endif // {upper}_IMPLEMENTATION
+"""
+
     def header(self):
         upper = self.name.upper()
         meshes = " ".join(f"X({n})" for n in self.mesh_names)
@@ -2178,10 +2883,16 @@ def main():
     out = "."
     ambient = None
     scale = 1.0
+    flatten = False
+    fold = False
     files = []
     while args:
         a = args.pop(0)
-        if a == "--out":
+        if a == "--flatten":
+            flatten = True
+        elif a == "--fold":
+            fold = True
+        elif a == "--out":
             out = args.pop(0)
         elif a == "--scale":
             scale = float(args.pop(0))
@@ -2206,15 +2917,22 @@ def main():
 
         try:
             converter = Converter(path, ambient, warn)
-            converter.convert(scale)
+            if flatten:
+                converter.convert(scale)
+            else:
+                converter.convert_scene(scale, fold)
         except (OSError, M3GError, struct.error, zlib.error, KeyError, ValueError) as e:
             print(f"{path}: not converted: {e}", file=sys.stderr)
             failed += 1
             continue
         target = os.path.join(out, converter.name + ".h")
         with open(target, "w") as f:
-            f.write(converter.header())
-        print(f"{target}: {len(converter.mesh_names)} meshes, {len(converter.sprite_names)} sprites, {len(converter.textures)} textures, {len(converter.materials)} materials")
+            f.write(converter.header() if flatten else converter.scene_header())
+        summary = f"{len(converter.mesh_names)} meshes, {len(converter.sprite_names)} sprites, {len(converter.textures)} textures, {len(converter.materials)} materials"
+        if not flatten:
+            summary = (f"{'a scene' if converter.world is not None else 'a prefab'} of {len(converter.nodes)} nodes "
+                       f"({converter.folded} groups folded, {converter.sheared} split for shear), {len(converter.cameras)} cameras, {len(converter.lights)} lights, " + summary)
+        print(f"{target}: {summary}")
         for message, count in sorted(notes.items()):
             print(f"    {message}" + (f" ({count}x)" if count > 1 else ""))
     sys.exit(1 if failed else 0)

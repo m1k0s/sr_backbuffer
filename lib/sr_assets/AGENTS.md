@@ -34,8 +34,9 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   until then). A pack holding an OFL font ships the OFL beside it. `--view PACK PNG [IDS]`
   draws a pack to look at; its programs build with the desktop warnings as errors, which checks
   generated headers.
-- `tools/assets/m3g_to_header.py` turns M3G files into headers of several meshes
-  (`<NAME>_MESHES`) and sprites (`<NAME>_SPRITES`) that share their textures, materials and
+- `tools/assets/m3g_to_header.py` turns M3G files into headers of a scene or a prefab, several
+  meshes (`<NAME>_MESHES`) and sprites (`<NAME>_SPRITES`) that share their textures, materials and
   sheets, which make_pack.py packs: the writer shares one only between assets pointing at the
-  same struct.
-  `check_m3g.py` checks its blending choices (opaque, keyed or alpha; transparency, add).
+  same struct. `--flatten` writes meshes alone, in the root's space; compare it with master's
+  output when changing what both share. `check_m3g.py` checks its choices (blending, sprites,
+  nodes' placements and shears, names, the background).

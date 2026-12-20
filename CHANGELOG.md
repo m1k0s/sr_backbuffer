@@ -99,6 +99,15 @@ to the pixels drawn is listed under Changed.
   sprite's size is its node's scale, an unscaled one's its crop's. A file of sprites alone
   converts. Nothing places them yet: their nodes' positions and animation, the crop's included,
   are reported, as dropped.
+- `tools/assets/m3g_to_header.py` converts an M3G file to a scene (`sr_3d_scene.h`) when it holds
+  a World, and to a prefab when it doesn't, rather than flattening it: its nodes with their
+  placements, each mesh in its node's space and written once, cameras, every light, the
+  Background as the scene's clear, colour and image, the fog most submeshes use, layers on
+  materials and sprites, and alpha factors as nodes' fades. A node's id is the hash of its name
+  from the authoring tool's table, which `<NAME>_NODE_NAMES` lists for `make_pack.py`. A node
+  whose transform shears is split in two. Groups without a userID that nothing changes are folded
+  into their children, and with `--fold` named ones too, as each node costs a draw its placing.
+  Animation is dropped until nodes play it; `--flatten` converts as before, animation included. `make_pack.py --view` draws the scene.
 - A desktop snapshot or recording takes `--snap-size WxH`, which keeps the backbuffer at that
   size for the whole run, whatever the window and the display it is on, so that an app that
   follows the window makes the same frames on every display.
