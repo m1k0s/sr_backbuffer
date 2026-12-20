@@ -3,3 +3,4 @@
 # and tools/check.
 apps/shared/sr_backbuffer_implementation.c
 apps/shared/sr_3d_implementation.c
+apps/shared/sr_assets_implementation.c
