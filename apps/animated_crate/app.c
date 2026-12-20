@@ -176,7 +176,7 @@ static sr_3d_mesh_t crate_mesh;
 // The cube with the crate's material, white in place of its vertex colours.
 static void crate_create(void)
 {
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
     assert(cube->submeshes_count == 1 && cube->submeshes[0].triangle_colors == NULL);
     crate_submesh = cube->submeshes[0];
     crate_submesh.material = &crate_material;

@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t rocks_high_mesh_data;
-const sr_3d_mesh_t* rocks_high_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t rocks_high_mesh;
 
 #ifdef  __cplusplus
 }
@@ -1306,7 +1304,7 @@ static const sr_3d_submesh_t rocks_high_submeshes[] PROGMEM = {
         .material = &rocks_high_colormap,
     },
 };
-const sr_3d_mesh_t rocks_high_mesh_data PROGMEM = {
+const sr_3d_mesh_t rocks_high_mesh PROGMEM = {
     .positions = rocks_high_positions, .vertices_count = sizeof(rocks_high_positions) / sizeof(*rocks_high_positions) / 3,
     .positions_range_log2 = 0, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.5) },
@@ -1314,10 +1312,5 @@ const sr_3d_mesh_t rocks_high_mesh_data PROGMEM = {
     .colors = rocks_high_colors, .colors_count = sizeof(rocks_high_colors) / sizeof(*rocks_high_colors) / 4,
     .submeshes = rocks_high_submeshes, .submeshes_count = sizeof(rocks_high_submeshes) / sizeof(*rocks_high_submeshes),
 };
-
-const sr_3d_mesh_t* rocks_high_mesh(void)
-{
-    return &rocks_high_mesh_data;
-}
 
 #endif // ROCKS_HIGH_IMPLEMENTATION

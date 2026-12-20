@@ -61,7 +61,7 @@ static void assets_make(sr_backbuffer_t* backbuffer)
     if (assets_structs.cube != NULL) { return; }
     const sr_allocator_t allocator = backbuffer->display->allocator;
 
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
     const sr_backbuffer_t* checkerboard = cube->submeshes[0].material->diffuse_map;
     // Textured, so tinted by their ambient colours: a textured material has no diffuse one.
     red = *cube->submeshes[0].material;
@@ -122,8 +122,8 @@ static void assets_make(sr_backbuffer_t* backbuffer)
     sprites[2] = (sr_3d_sprite_t){ .sheet = &sheets[2], .size = { SR_FIXED_1, SR_FIXED_1 } };
     sprites[3] = (sr_3d_sprite_t){ .sheet = &sheets[3], .size = { SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(2) } };
 
-    const sr_3d_mesh_t* character = test_character_mesh();
-    assets_structs = (assets_set_t){ .cube = cube, .teapot = utah_teapot_mesh(), .character = character, .split = &split,
+    const sr_3d_mesh_t* character = &test_character_mesh;
+    assets_structs = (assets_set_t){ .cube = cube, .teapot = &utah_teapot_mesh, .character = character, .split = &split,
         .walk = &character->clips[TEST_CHARACTER_CLIP_WALK], .sheet_sprite = &sprites[0], .star_sprite = &sprites[1], .checkerboard_sprite = &sprites[2], .glow_sprite = &sprites[3] };
 
     // The pack: the meshes, one clip and the sprites by name; their materials, the sheets and

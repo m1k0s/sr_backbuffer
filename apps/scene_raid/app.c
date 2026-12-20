@@ -42,7 +42,7 @@ enum { BOX_FLOOR, BOX_STONE, BOX_WOOD, BOX_GOLD, BOX_STEEL, BOX_COUNT };
 static const uint8_t box_colors[BOX_COUNT][3] = { { 104, 132, 88 }, { 150, 146, 140 }, { 134, 88, 50 }, { 240, 190, 60 }, { 214, 222, 232 } };
 static sr_3d_mesh_t boxes[BOX_COUNT];
 enum { MESH_RAIDER = BOX_COUNT, MESH_COUNT };
-static const sr_3d_mesh_t* const meshes[MESH_COUNT] = { &boxes[BOX_FLOOR], &boxes[BOX_STONE], &boxes[BOX_WOOD], &boxes[BOX_GOLD], &boxes[BOX_STEEL], &character_male_g_mesh_data };
+static const sr_3d_mesh_t* const meshes[MESH_COUNT] = { &boxes[BOX_FLOOR], &boxes[BOX_STONE], &boxes[BOX_WOOD], &boxes[BOX_GOLD], &boxes[BOX_STEEL], &character_male_g_mesh };
 
 // What a game finds nodes by, and what it picks: the boxes round the raiders alone.
 enum { ID_GATE = 1 };
@@ -136,11 +136,11 @@ static void boxes_init(void)
 {
     static const sr_3d_material_t matte = { .ambient = { F(0.4f), F(0.4f), F(0.4f) }, .diffuse = { F(0.6f), F(0.6f), F(0.6f) } };
     static sr_3d_submesh_t submesh;
-    submesh = cube_mesh()->submeshes[0];
+    submesh = cube_mesh.submeshes[0];
     submesh.material = &matte;
     for (int32_t i = 0; i < BOX_COUNT; ++i)
     {
-        boxes[i] = *cube_mesh();
+        boxes[i] = cube_mesh;
         boxes[i].submeshes = &submesh;
         boxes[i].vertex_colors = NULL;
         memcpy(boxes[i].color, box_colors[i], sizeof(box_colors[i]));

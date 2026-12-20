@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t tent_mesh_data;
-const sr_3d_mesh_t* tent_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t tent_mesh;
 
 #ifdef  __cplusplus
 }
@@ -1668,7 +1666,7 @@ static const sr_3d_submesh_t tent_submeshes[] PROGMEM = {
         .material = &tent_colormap,
     },
 };
-const sr_3d_mesh_t tent_mesh_data PROGMEM = {
+const sr_3d_mesh_t tent_mesh PROGMEM = {
     .positions = tent_positions, .vertices_count = sizeof(tent_positions) / sizeof(*tent_positions) / 3,
     .positions_range_log2 = 0, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.631103515625), SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.53759765625) },
@@ -1676,10 +1674,5 @@ const sr_3d_mesh_t tent_mesh_data PROGMEM = {
     .colors = tent_colors, .colors_count = sizeof(tent_colors) / sizeof(*tent_colors) / 4,
     .submeshes = tent_submeshes, .submeshes_count = sizeof(tent_submeshes) / sizeof(*tent_submeshes),
 };
-
-const sr_3d_mesh_t* tent_mesh(void)
-{
-    return &tent_mesh_data;
-}
 
 #endif // TENT_IMPLEMENTATION

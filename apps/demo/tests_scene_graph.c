@@ -94,7 +94,7 @@ static const sr_3d_node_light_t graph_lights[GRAPH_LIGHT_COUNT] =
 // What the nodes of each prefab below hold, by index.
 static const sr_3d_mesh_t* const graph_level_meshes[1] = { &graph_box };
 enum { GRAPH_WALKER_MESH_CHARACTER, GRAPH_WALKER_MESH_SWORD, GRAPH_WALKER_MESH_COUNT };
-static const sr_3d_mesh_t* const graph_walker_meshes[GRAPH_WALKER_MESH_COUNT] = { &test_character_mesh_data, &graph_sword };
+static const sr_3d_mesh_t* const graph_walker_meshes[GRAPH_WALKER_MESH_COUNT] = { &test_character_mesh, &graph_sword };
 
 enum
 {
@@ -172,7 +172,7 @@ static void graph_prepare(sr_backbuffer_t* backbuffer)
     const sr_allocator_t allocator = backbuffer->display->allocator;
     if (graph_box.submeshes == NULL)
     {
-        const sr_3d_mesh_t* cube = cube_mesh();
+        const sr_3d_mesh_t* cube = &cube_mesh;
         submesh = cube->submeshes[0];
         submesh.material = &matte;
         graph_box = *cube;
@@ -466,9 +466,9 @@ void test_scene_graph_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
     {
         sr_3d_transform_t walker, bone;
         sr_3d_transform_from_placement(&walker, &frame.walkers[i]);
-        graph_mesh(&walkers[i][0], &test_character_mesh_data, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, alphas[i][0]);
+        graph_mesh(&walkers[i][0], &test_character_mesh, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, alphas[i][0]);
         walkers[i][0].pose = frame.poses[i];
-        sr_3d_skin_bone_transform(&test_character_mesh_data, &frame.poses[i], TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
+        sr_3d_skin_bone_transform(&test_character_mesh, &frame.poses[i], TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
         sr_3d_transform_multiply(&bone, &walkers[i][0].model, &bone);
         graph_mesh(&walkers[i][1], &graph_sword, &bone, &graph_walker_nodes[GRAPH_WALKER_SWORD].placement, alphas[i][1]);
     }
@@ -901,9 +901,9 @@ void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, 
     {
         sr_3d_transform_t walker, bone;
         sr_3d_transform_from_placement(&walker, &placements[i]);
-        graph_mesh(&characters[i][0], &test_character_mesh_data, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, 255);
+        graph_mesh(&characters[i][0], &test_character_mesh, &walker, &graph_walker_nodes[GRAPH_WALKER_BODY].placement, 255);
         sr_3d_animator_pose(&walkers[i], &characters[i][0].pose);
-        sr_3d_skin_bone_transform(&test_character_mesh_data, &characters[i][0].pose, TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
+        sr_3d_skin_bone_transform(&test_character_mesh, &characters[i][0].pose, TEST_CHARACTER_BONE_ARM_RIGHT, &bone);
         sr_3d_transform_multiply(&bone, &characters[i][0].model, &bone);
         graph_mesh(&characters[i][1], &graph_sword, &bone, &graph_walker_nodes[GRAPH_WALKER_SWORD].placement, 255);
         characters[i][0].fog = characters[i][1].fog = NULL;

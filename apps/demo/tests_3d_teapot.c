@@ -64,7 +64,7 @@ static const sr_3d_mesh_t* teapot_glazed_mesh(void)
 {
     if (teapot_mesh.submeshes == NULL)
     {
-        const sr_3d_mesh_t* mesh = utah_teapot_mesh();
+        const sr_3d_mesh_t* mesh = &utah_teapot_mesh;
         assert(mesh->submeshes_count == 1);
         teapot_mesh = *mesh;
         teapot_submesh = mesh->submeshes[0];

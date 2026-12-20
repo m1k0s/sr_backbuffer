@@ -68,12 +68,12 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, SR_FIXED_1 * 3, 0, 0);
     sr_3d_transform_rotate_y(&model, -sina, cosa);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, buckyball_mesh(), NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &buckyball_mesh, NULL, &model);
 
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, -SR_FIXED_1 * 3, 0, 0);
     sr_3d_transform_rotate_y(&model, -sina, cosa);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube_mesh, NULL, &model);
 
     // The character faces -z, the others +z: half a turn more, so that it starts facing the
     // camera. Scaled from 0.67 tall to 1.7. Its NULL pose is its first key frame, idle's first.
@@ -81,5 +81,5 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     sr_3d_transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
     sr_3d_transform_rotate_y(&model, sina, -cosa);
     sr_3d_transform_scale(&model, CHARACTER_SCALE, CHARACTER_SCALE, CHARACTER_SCALE);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, test_character_mesh(), NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &test_character_mesh, NULL, &model);
 }

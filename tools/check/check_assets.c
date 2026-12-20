@@ -395,8 +395,8 @@ bool check_assets(void)
     sky_pixels[1] = SR_PIXEL_GREEN;
     sky_pixels[2] = SR_PIXEL_BLUE;
     sky_pixels[3] = SR_PIXEL_WHITE;
-    box = *cube_mesh();
-    body = *test_character_mesh();
+    box = cube_mesh;
+    body = test_character_mesh;
     body.clips_count = 1;
 
     // Each allocation of the write failing in turn, then none, and the same of the load.

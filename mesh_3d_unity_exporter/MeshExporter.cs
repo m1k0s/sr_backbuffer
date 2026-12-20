@@ -1290,11 +1290,10 @@ namespace Editor
 
 		// The header's declarations, in the fonts' single-header pattern (apps/content/fonts): for an
 		// animated mesh, an enum of its clips' indices in sr_3d_mesh_t::clips and their names; and
-		// the mesh, its clips and the function that returns it, which <NAME>_IMPLEMENTATION defines.
+		// the mesh and its clips, which <NAME>_IMPLEMENTATION defines.
 		private static string DeclarationsText(string baseName, MeshExporter.SimpleMesh mesh, List<string> clipNames, List<string> boneNames)
 		{
 			var prefix = baseName.ToUpper();
-			var functionName = baseName + "_mesh";
 			var sb = new StringBuilder();
 			sb.Append($"#ifndef {prefix}_H_\n");
 			sb.Append($"#define {prefix}_H_\n");
@@ -1307,7 +1306,7 @@ namespace Editor
 			sb.Append("\n");
 			if (mesh.Clips.Count > 0)
 			{
-				sb.Append($"// The clips of {functionName}(), as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append($"// The clips of {baseName}_mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
 				sb.Append("// indices into its sr_3d_mesh_t::clips.\n");
 				sb.Append("typedef enum\n");
 				sb.Append("{\n");
@@ -1330,7 +1329,7 @@ namespace Editor
 			}
 			if (mesh.Skinned)
 			{
-				sb.Append($"// The bones of {functionName}()'s skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append($"// The bones of {baseName}_mesh's skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
 				sb.Append("// for sr_3d_skin_bone_transform().\n");
 				sb.Append("typedef enum\n");
 				sb.Append("{\n");
@@ -1341,18 +1340,15 @@ namespace Editor
 			}
 			if (mesh.Clips.Count > 0)
 			{
-				sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: constants to point at from\n");
-				sb.Append("// constant data, such as a prefab's, and a function that returns the mesh.\n");
-				sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh_data;\n");
+				sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs, and its clips.\n");
+				sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh;\n");
 				sb.Append($"extern const sr_3d_animation_clip_t {baseName}_clips[{prefix}_CLIP_COUNT];\n");
 			}
 			else
 			{
-				sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at\n");
-				sb.Append("// from constant data, such as a prefab's, and a function that returns it.\n");
-				sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh_data;\n");
+				sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
+				sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh;\n");
 			}
-			sb.Append($"const sr_3d_mesh_t* {functionName}(void);\n");
 			sb.Append("\n");
 			sb.Append("#ifdef  __cplusplus\n");
 			sb.Append("}\n");
@@ -2142,14 +2138,12 @@ namespace Editor
 			var mesh = MeshExporter.CreateSimpleMesh(root);
 
 			// The whole file: a single header, as the fonts are. It declares the mesh,
-			// <file name>_mesh_data, an animated one's clips, <file name>_clips, and
-			// <file name>_mesh(), which returns the mesh, and defines them where
-			// <FILE NAME>_IMPLEMENTATION is defined. The rest of the data is static there, every
-			// name after the file's, as one source file can define several meshes. Callers draw
-			// it with sr_3d_draw_mesh().
+			// <file name>_mesh, and an animated one's clips, <file name>_clips, and defines them
+			// where <FILE NAME>_IMPLEMENTATION is defined. The rest of the data is static there,
+			// every name after the file's, as one source file can define several meshes. Callers
+			// draw it with sr_3d_draw_mesh().
 			var baseName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
 			var prefix = baseName.ToUpper();
-			var functionName = baseName + "_mesh";
 			var clipNames = ClipNames(mesh);
 			var boneNames = UniqueIdentifiers(mesh.BoneNames);
 
@@ -2389,7 +2383,7 @@ namespace Editor
 				sb.Append("};\n");
 			}
 
-			sb.Append($"const sr_3d_mesh_t {baseName}_mesh_data PROGMEM = {{\n");
+			sb.Append($"const sr_3d_mesh_t {baseName}_mesh PROGMEM = {{\n");
 			sb.Append($"    .positions = {baseName}_positions, .vertices_count = sizeof({baseName}_positions) / sizeof(*{baseName}_positions) / 3,\n");
 			sb.Append($"    .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
 			sb.Append(ExtentsText(mesh.Skinned ? SkinExtents(mesh, stored, vertices, positionTracks) : Extents(stored)));
@@ -2414,11 +2408,6 @@ namespace Editor
 			}
 			sb.Append($"    .submeshes = {baseName}_submeshes, .submeshes_count = sizeof({baseName}_submeshes) / sizeof(*{baseName}_submeshes),\n");
 			sb.Append("};\n");
-			sb.Append("\n");
-			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
-			sb.Append("{\n");
-			sb.Append($"    return &{baseName}_mesh_data;\n");
-			sb.Append("}\n");
 			sb.Append("\n");
 			sb.Append($"#endif // {prefix}_IMPLEMENTATION\n");
  

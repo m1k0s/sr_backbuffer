@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-// The clips of character_archer_mesh(), as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The clips of character_archer_mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
 // indices into its sr_3d_mesh_t::clips.
 typedef enum
 {
@@ -26,7 +26,7 @@ typedef enum
     "holding-right-shoot", \
     "emote-yes"
 
-// The bones of character_archer_mesh()'s skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The bones of character_archer_mesh's skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
 // for sr_3d_skin_bone_transform().
 typedef enum
 {
@@ -40,11 +40,9 @@ typedef enum
     CHARACTER_ARCHER_BONE_COUNT
 } character_archer_bone_t;
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: constants to point at from
-// constant data, such as a prefab's, and a function that returns the mesh.
-extern const sr_3d_mesh_t character_archer_mesh_data;
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs, and its clips.
+extern const sr_3d_mesh_t character_archer_mesh;
 extern const sr_3d_animation_clip_t character_archer_clips[CHARACTER_ARCHER_CLIP_COUNT];
-const sr_3d_mesh_t* character_archer_mesh(void);
 
 #ifdef  __cplusplus
 }
@@ -2905,7 +2903,7 @@ const sr_3d_animation_clip_t character_archer_clips[CHARACTER_ARCHER_CLIP_COUNT]
     // emote-yes: 0.667 s, 10 of 10 key frames, looping
     { .frame_times = NULL, .frames_per_second = SR_FLOAT_TO_FIXED(15), .first_frame = 18, .frames_count = 10, .loops = true },
 };
-const sr_3d_mesh_t character_archer_mesh_data PROGMEM = {
+const sr_3d_mesh_t character_archer_mesh PROGMEM = {
     .positions = character_archer_positions, .vertices_count = sizeof(character_archer_positions) / sizeof(*character_archer_positions) / 3,
     .positions_range_log2 = -1, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.410400390625), SR_FLOAT_TO_FIXED(-0.0126953125) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.380126953125), SR_FLOAT_TO_FIXED(0.42919921875), SR_FLOAT_TO_FIXED(0.351318359375) },
@@ -2915,10 +2913,5 @@ const sr_3d_mesh_t character_archer_mesh_data PROGMEM = {
     .colors = character_archer_colors, .colors_count = sizeof(character_archer_colors) / sizeof(*character_archer_colors) / 4,
     .submeshes = character_archer_submeshes, .submeshes_count = sizeof(character_archer_submeshes) / sizeof(*character_archer_submeshes),
 };
-
-const sr_3d_mesh_t* character_archer_mesh(void)
-{
-    return &character_archer_mesh_data;
-}
 
 #endif // CHARACTER_ARCHER_IMPLEMENTATION

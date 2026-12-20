@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-// The clips of test_character_mesh(), as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The clips of test_character_mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
 // indices into its sr_3d_mesh_t::clips.
 typedef enum
 {
@@ -40,7 +40,7 @@ typedef enum
     "die", \
     "emote-yes"
 
-// The bones of test_character_mesh()'s skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The bones of test_character_mesh's skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
 // for sr_3d_skin_bone_transform().
 typedef enum
 {
@@ -54,11 +54,9 @@ typedef enum
     TEST_CHARACTER_BONE_COUNT
 } test_character_bone_t;
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: constants to point at from
-// constant data, such as a prefab's, and a function that returns the mesh.
-extern const sr_3d_mesh_t test_character_mesh_data;
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs, and its clips.
+extern const sr_3d_mesh_t test_character_mesh;
 extern const sr_3d_animation_clip_t test_character_clips[TEST_CHARACTER_CLIP_COUNT];
-const sr_3d_mesh_t* test_character_mesh(void);
 
 #ifdef  __cplusplus
 }
@@ -3838,7 +3836,7 @@ const sr_3d_animation_clip_t test_character_clips[TEST_CHARACTER_CLIP_COUNT] PRO
     // emote-yes: 0.667 s, 10 of 10 key frames, looping
     { .frame_times = NULL, .frames_per_second = SR_FLOAT_TO_FIXED(15), .first_frame = 57, .frames_count = 10, .loops = true },
 };
-const sr_3d_mesh_t test_character_mesh_data PROGMEM = {
+const sr_3d_mesh_t test_character_mesh PROGMEM = {
     .positions = test_character_positions, .vertices_count = sizeof(test_character_positions) / sizeof(*test_character_positions) / 3,
     .positions_range_log2 = 0, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.335693359375), SR_FLOAT_TO_FIXED(-0.027099609375) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.44482421875), SR_FLOAT_TO_FIXED(0.5859375), SR_FLOAT_TO_FIXED(0.75634765625) },
@@ -3848,10 +3846,5 @@ const sr_3d_mesh_t test_character_mesh_data PROGMEM = {
     .colors = test_character_colors, .colors_count = sizeof(test_character_colors) / sizeof(*test_character_colors) / 4,
     .submeshes = test_character_submeshes, .submeshes_count = sizeof(test_character_submeshes) / sizeof(*test_character_submeshes),
 };
-
-const sr_3d_mesh_t* test_character_mesh(void)
-{
-    return &test_character_mesh_data;
-}
 
 #endif // TEST_CHARACTER_IMPLEMENTATION

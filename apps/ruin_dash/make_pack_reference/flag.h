@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t flag_mesh_data;
-const sr_3d_mesh_t* flag_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t flag_mesh;
 
 #ifdef  __cplusplus
 }
@@ -524,7 +522,7 @@ static const sr_3d_submesh_t flag_submeshes[] PROGMEM = {
         .material = &flag_colormap,
     },
 };
-const sr_3d_mesh_t flag_mesh_data PROGMEM = {
+const sr_3d_mesh_t flag_mesh PROGMEM = {
     .positions = flag_positions, .vertices_count = sizeof(flag_positions) / sizeof(*flag_positions) / 3,
     .positions_range_log2 = -1, .positions_center = { SR_FLOAT_TO_FIXED(-0.137939453125), SR_FLOAT_TO_FIXED(0.375), SR_FLOAT_TO_FIXED(0) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.21630859375), SR_FLOAT_TO_FIXED(0.375), SR_FLOAT_TO_FIXED(0.078369140625) },
@@ -532,10 +530,5 @@ const sr_3d_mesh_t flag_mesh_data PROGMEM = {
     .colors = flag_colors, .colors_count = sizeof(flag_colors) / sizeof(*flag_colors) / 4,
     .submeshes = flag_submeshes, .submeshes_count = sizeof(flag_submeshes) / sizeof(*flag_submeshes),
 };
-
-const sr_3d_mesh_t* flag_mesh(void)
-{
-    return &flag_mesh_data;
-}
 
 #endif // FLAG_IMPLEMENTATION

@@ -160,7 +160,7 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
     static sr_3d_material_t blended_materials[BLENDING_MESHES];
     static sr_3d_submesh_t blended_submeshes[BLENDING_MESHES];
     static sr_3d_mesh_t blended_meshes[BLENDING_MESHES];
-    const sr_3d_mesh_t* cube = cube_mesh();
+    const sr_3d_mesh_t* cube = &cube_mesh;
     if (floor_mesh.submeshes == NULL)
     {
         floor_material = *cube->submeshes[0].material;
@@ -345,7 +345,7 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
         { 0, SR_FLOAT_TO_FIXED(1.3f), SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(0.6f) },
         { 0, SR_FLOAT_TO_FIXED(1.3f), SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(0.35f) },
     };
-    const sr_3d_mesh_t* teapot = utah_teapot_mesh();
+    const sr_3d_mesh_t* teapot = &utah_teapot_mesh;
     memset(scene->blended, 0, sizeof(scene->blended));
     for (int32_t i = 0; i < BLENDING_MESHES; ++i)
     {

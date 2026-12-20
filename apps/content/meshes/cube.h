@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t cube_mesh_data;
-const sr_3d_mesh_t* cube_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t cube_mesh;
 
 #ifdef  __cplusplus
 }
@@ -162,7 +160,7 @@ static const sr_3d_submesh_t cube_submeshes[] PROGMEM = {
         .material = &cube_checkerboard_texture,
     },
 };
-const sr_3d_mesh_t cube_mesh_data PROGMEM = {
+const sr_3d_mesh_t cube_mesh PROGMEM = {
     .positions = cube_positions, .vertices_count = sizeof(cube_positions) / sizeof(*cube_positions) / 3,
     .positions_range_log2 = 1, .positions_center = { 0, 0, 0 },
     .positions_extents = { SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(1.0) },
@@ -173,10 +171,5 @@ const sr_3d_mesh_t cube_mesh_data PROGMEM = {
     .vertex_colors = cube_vertex_colors,
     .submeshes = cube_submeshes, .submeshes_count = sizeof(cube_submeshes) / sizeof(cube_submeshes[0]),
 };
-
-const sr_3d_mesh_t* cube_mesh(void)
-{
-    return &cube_mesh_data;
-}
 
 #endif // CUBE_IMPLEMENTATION

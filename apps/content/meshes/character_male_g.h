@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-// The clips of character_male_g_mesh(), as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The clips of character_male_g_mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
 // indices into its sr_3d_mesh_t::clips.
 typedef enum
 {
@@ -36,7 +36,7 @@ typedef enum
     "die", \
     "emote-yes"
 
-// The bones of character_male_g_mesh()'s skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The bones of character_male_g_mesh's skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
 // for sr_3d_skin_bone_transform().
 typedef enum
 {
@@ -50,11 +50,9 @@ typedef enum
     CHARACTER_MALE_G_BONE_COUNT
 } character_male_g_bone_t;
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: constants to point at from
-// constant data, such as a prefab's, and a function that returns the mesh.
-extern const sr_3d_mesh_t character_male_g_mesh_data;
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs, and its clips.
+extern const sr_3d_mesh_t character_male_g_mesh;
 extern const sr_3d_animation_clip_t character_male_g_clips[CHARACTER_MALE_G_CLIP_COUNT];
-const sr_3d_mesh_t* character_male_g_mesh(void);
 
 #ifdef  __cplusplus
 }
@@ -3834,7 +3832,7 @@ const sr_3d_animation_clip_t character_male_g_clips[CHARACTER_MALE_G_CLIP_COUNT]
     // emote-yes: 0.667 s, 10 of 10 key frames, looping
     { .frame_times = NULL, .frames_per_second = SR_FLOAT_TO_FIXED(15), .first_frame = 57, .frames_count = 10, .loops = true },
 };
-const sr_3d_mesh_t character_male_g_mesh_data PROGMEM = {
+const sr_3d_mesh_t character_male_g_mesh PROGMEM = {
     .positions = character_male_g_positions, .vertices_count = sizeof(character_male_g_positions) / sizeof(*character_male_g_positions) / 3,
     .positions_range_log2 = 0, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.335693359375), SR_FLOAT_TO_FIXED(-0.027099609375) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.44482421875), SR_FLOAT_TO_FIXED(0.5859375), SR_FLOAT_TO_FIXED(0.75634765625) },
@@ -3844,10 +3842,5 @@ const sr_3d_mesh_t character_male_g_mesh_data PROGMEM = {
     .colors = character_male_g_colors, .colors_count = sizeof(character_male_g_colors) / sizeof(*character_male_g_colors) / 4,
     .submeshes = character_male_g_submeshes, .submeshes_count = sizeof(character_male_g_submeshes) / sizeof(*character_male_g_submeshes),
 };
-
-const sr_3d_mesh_t* character_male_g_mesh(void)
-{
-    return &character_male_g_mesh_data;
-}
 
 #endif // CHARACTER_MALE_G_IMPLEMENTATION

@@ -108,7 +108,7 @@ extern "C" {
  *  sr_3d_transform_identity(&model);
  *  sr_3d_transform_rotate_y(&model, sina, cosa);
  *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube_mesh, NULL, &model);
  *  sr_display_wait(display);       // prepares the cube while the last frame is sent
  *  // 2D drawn here goes over the cube.
  *  sr_display_present(display);

@@ -564,14 +564,14 @@ static uint32_t mesh_frame(const band_meshes_t* m, int32_t angle, const sr_3d_ma
     sr_3d_transform_t model;
     sr_3d_transform_from_placement(&model, &place);
     sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK, .depth = m->depth);
-    sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, cube_mesh(), NULL, &model, .material = material);
+    sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, &cube_mesh, NULL, &model, .material = material);
     if (sprite != NULL)
     {
         const sr_3d_sprite_instance_t instance = { sprite, { 0, 0, 0 }, 0, 0 };
         sr_3d_draw_sprites(bb, m->z_buffer, &m->camera, &instance, 1);
         place.position[1] = -SR_FLOAT_TO_FIXED(1.6f);
         sr_3d_transform_from_placement(&model, &place);
-        sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, cube_mesh(), NULL, &model);
+        sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, &cube_mesh, NULL, &model);
     }
     sr_display_wait(m->display);
     return present_counting_sends(m->display);
@@ -589,7 +589,7 @@ static uint32_t two_cameras_frame(const band_meshes_t* m, const sr_3d_camera_t* 
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_t model;
         sr_3d_transform_from_placement(&model, &place);
-        sr_3d_draw_mesh(bb, m->z_buffer, &cameras[i], &lights[i], cube_mesh(), NULL, &model);
+        sr_3d_draw_mesh(bb, m->z_buffer, &cameras[i], &lights[i], &cube_mesh, NULL, &model);
     }
     sr_display_wait(m->display);
     return present_counting_sends(m->display);
@@ -684,7 +684,7 @@ static void check_replaced(sr_allocator_t a, band_meshes_t* m)
     const sr_3d_placement_t place = { { 0, SR_FIXED_1, SR_FIXED_1 }, { 0, 0, 0, SR_FIXED_1 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
     sr_3d_transform_t model;
     sr_3d_transform_from_placement(&model, &place);
-    sr_3d_draw_mesh(NULL, nearer, &m->camera, NULL, cube_mesh(), NULL, &model);
+    sr_3d_draw_mesh(NULL, nearer, &m->camera, NULL, &cube_mesh, NULL, &model);
     nearer->version = version;
     m->depth = nearer;
     expect_any_sends("a staged depth where another was", mesh_frame(m, 0, NULL, NULL));
@@ -943,7 +943,7 @@ static bool allocation_failed(void)
 // triangle's vertices'; and 0 without coordinates.
 static void check_hit_texcoords(void)
 {
-    sr_3d_mesh_t mesh = *cube_mesh();
+    sr_3d_mesh_t mesh = cube_mesh;
     mesh.texcoords0_scale = SR_FLOAT_TO_FIXED(2.5f);
     bool right = true;
     for (uint16_t v = 0; v < 3 && v < mesh.vertices_count; ++v)
@@ -1612,7 +1612,7 @@ static void check_depth_only(sr_allocator_t a)
     sr_3d_material_t pulled = { .depth_offset_factor = -SR_FIXED_1, .depth_offset_units = -SR_FIXED_1 };
     sr_3d_mesh_instance_t meshes[4];
     memset(meshes, 0, sizeof(meshes));
-    const sr_3d_mesh_t* sources[4] = { cube_mesh(), utah_teapot_mesh(), cube_mesh(), utah_teapot_mesh() };
+    const sr_3d_mesh_t* sources[4] = { &cube_mesh, &utah_teapot_mesh, &cube_mesh, &utah_teapot_mesh };
     const sr_3d_material_t* materials[4] = { NULL, NULL, &both, &pulled };
     // Each mesh's place (x, y, z) and height.
     const sr_fixed_t places[4][4] = {
@@ -1799,12 +1799,12 @@ static void check_staged_clear(sr_allocator_t a)
 
     const sr_3d_material_t both = { .culling = SR_3D_CULL_NONE };
     const sr_3d_material_t test_only = { .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
-    place_mesh(&s.still[0], cube_mesh(), NULL, SR_FLOAT_TO_FIXED(-1.0f), SR_FLOAT_TO_FIXED(0.3f), 0, SR_FLOAT_TO_FIXED(1.2f));
-    place_mesh(&s.still[1], utah_teapot_mesh(), NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(1.6f));
-    place_mesh(&s.still[2], cube_mesh(), &both, SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.9f));
-    place_mesh(&s.hidden, cube_mesh(), NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(1.4f), SR_FLOAT_TO_FIXED(0.5f));
-    s.moving[0].mesh = cube_mesh();
-    s.moving[1].mesh = utah_teapot_mesh();
+    place_mesh(&s.still[0], &cube_mesh, NULL, SR_FLOAT_TO_FIXED(-1.0f), SR_FLOAT_TO_FIXED(0.3f), 0, SR_FLOAT_TO_FIXED(1.2f));
+    place_mesh(&s.still[1], &utah_teapot_mesh, NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(1.6f));
+    place_mesh(&s.still[2], &cube_mesh, &both, SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.9f));
+    place_mesh(&s.hidden, &cube_mesh, NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(1.4f), SR_FLOAT_TO_FIXED(0.5f));
+    s.moving[0].mesh = &cube_mesh;
+    s.moving[1].mesh = &utah_teapot_mesh;
     s.moving[1].material = &test_only;
 
     // A 9 by 7 sprite image, a third of its texels keyed out.
@@ -1912,7 +1912,7 @@ static const sr_3d_material_t parted_materials[4] = {
 
 static void part_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submeshes)
 {
-    *mesh = *utah_teapot_mesh();
+    *mesh = utah_teapot_mesh;
     const sr_3d_submesh_t* whole = &mesh->submeshes[0];
     assert(mesh->submeshes_count == 1 && whole->triangle_colors == NULL && whole->strip_lengths_count >= PARTED_SUBMESHES);
     uint32_t vertex = 0;
@@ -1993,7 +1993,7 @@ static void check_submeshes(sr_allocator_t a)
     sr_3d_transform_translate(&p.camera.transform, 0, 0, SR_INT32_TO_FIXED(4));
     sr_3d_transform_identity(&p.light.transform);
     p.light.color.r = p.light.color.g = p.light.color.b = SR_FIXED_1;
-    place_mesh(&p.cube, cube_mesh(), NULL, 0, 0, 0, SR_FLOAT_TO_FIXED(1.0f));
+    place_mesh(&p.cube, &cube_mesh, NULL, 0, 0, 0, SR_FLOAT_TO_FIXED(1.0f));
 
     const sr_3d_material_t pulled = { .ambient = { SR_FIXED_1 / 2, 0, SR_FIXED_1 / 2 }, .depth_offset_units = -SR_FIXED_1 };
     const struct
@@ -2272,9 +2272,9 @@ static void check_clear_image(sr_allocator_t a)
     sr_3d_transform_translate(&s.camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
     sr_3d_transform_identity(&s.light.transform);
     s.light.color.r = s.light.color.g = s.light.color.b = SR_FIXED_1;
-    place_mesh(&s.still[0], cube_mesh(), NULL, 0, 0, 0, SR_INT32_TO_FIXED(1));
+    place_mesh(&s.still[0], &cube_mesh, NULL, 0, 0, 0, SR_INT32_TO_FIXED(1));
     // In the staged depth alone, before part of the cube.
-    place_mesh(&s.hidden, cube_mesh(), NULL, SR_FIXED_1 / 2, 0, SR_INT32_TO_FIXED(1), SR_FIXED_1 / 2);
+    place_mesh(&s.hidden, &cube_mesh, NULL, SR_FIXED_1 / 2, 0, SR_INT32_TO_FIXED(1), SR_FIXED_1 / 2);
     sr_3d_z_buffer_clear(depth);
     draw_staged_part(list, NULL, depth, &s, NULL, &s.hidden, 1, NULL, 0, &sr_run_serial);
 
@@ -3014,7 +3014,7 @@ static void mesh_checks(sr_allocator_t a)
     sr_3d_transform_identity(&m.light.transform);
     for (int32_t i = 0; i < 3; ++i)
     {
-        m.instances[i].mesh = cube_mesh();
+        m.instances[i].mesh = &cube_mesh;
         m.instances[i].material = NULL;
         m.instances[i].fog = NULL;
         m.instances[i].fade = 0;
@@ -3047,7 +3047,7 @@ static void mesh_checks(sr_allocator_t a)
     // does: nothing a failed grow left behind is used.
     for (int32_t i = 0; i < 2; ++i)
     {
-        m.teapots[i].mesh = utah_teapot_mesh();
+        m.teapots[i].mesh = &utah_teapot_mesh;
         m.teapots[i].material = NULL;
         m.teapots[i].fog = NULL;
         m.teapots[i].fade = 0;

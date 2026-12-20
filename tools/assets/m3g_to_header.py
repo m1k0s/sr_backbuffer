@@ -8,16 +8,15 @@
 Each FILE.m3g becomes <name>.h, <name> its file name as an identifier in lower case. The scene
 is flattened: every Mesh the file's root objects reach, rendering enabled or animated, becomes an
 sr_3d mesh in the root's space, its nodes' transforms baked into its positions and normals. The
-header lists them in <NAME>_MESHES(X), X(<mesh>) each, and declares for each the constant
-<mesh>_mesh_data and const sr_3d_mesh_t* <mesh>_mesh(void), which returns it, defined where
-<NAME>_IMPLEMENTATION is. A mesh is named <name>_id<userID> when its userID is non-zero and no
-other mesh's, else <name>_n<its object index>. Meshes share the file's textures and materials, so
-a pack holds each once.
+header lists them in <NAME>_MESHES(X), X(<mesh>) each, and declares const sr_3d_mesh_t
+<mesh>_mesh for each, defined where <NAME>_IMPLEMENTATION is. A mesh is named
+<name>_id<userID> when its userID is non-zero and no other mesh's, else <name>_n<its object
+index>. Meshes share the file's textures and materials, so a pack holds each once.
 
 Sprites: each Sprite3D the root objects reach, with an appearance and a crop that isn't empty,
 becomes an sr_3d_sprite_t, those alike shared, the header listing them in <NAME>_SPRITES(X) by
-layer, those that blend last in each, and declaring <sprite>_sprite_data and const
-sr_3d_sprite_t* <sprite>_sprite(void), named as a mesh is after the first node it draws for. Its image is a texture as a mesh's is, by
+layer, those that blend last in each, and declaring const sr_3d_sprite_t <sprite>_sprite,
+named as a mesh is after the first node it draws for. Its image is a texture as a mesh's is, by
 its CompositingMode's blending and alpha threshold, the node's alpha factor as stored multiplying
 its alpha where it blends; its crop is a sheet of that texture, or where the crop reaches past
 the image or is mirrored, an image of the crop, cut out outside the image as M3G does. A scaled
@@ -1914,7 +1913,7 @@ class Converter:
             lines.append(f"static const sr_3d_animation_clip_t {name}_clips[] PROGMEM = {{")
             lines.append(f"    {{ .frame_times = {name}_frame_times, .frames_per_second = 0, .first_frame = 0, .frames_count = {len(frames)}, .loops = {'true' if duration is not None else 'false'} }},")
             lines.append("};")
-        lines.append(f"const sr_3d_mesh_t {name}_mesh_data PROGMEM = {{")
+        lines.append(f"const sr_3d_mesh_t {name}_mesh PROGMEM = {{")
         lines.append(f"    .positions = {name}_positions, .vertices_count = {len(vertices)},")
         lines.append(f"    .positions_range_log2 = {range_log2}, .positions_center = {{ {', '.join(fixed_text(c) for c in center)} }},")
         lines.append(f"    .positions_extents = {{ {', '.join(fixed_text(e) for e in extents)} }},")
@@ -1933,7 +1932,6 @@ class Converter:
         lines.append(f"    .color = {{ {', '.join(str(c) for c in default_color)} }},")
         lines.append(f"    .submeshes = {name}_submeshes, .submeshes_count = {part},")
         lines.append("};")
-        lines += ["", f"const sr_3d_mesh_t* {name}_mesh(void)", "{", f"    return &{name}_mesh_data;", "}"]
         self.mesh_text.append("\n".join(lines))
         self.mesh_names.append(name)
         return True
@@ -2077,14 +2075,9 @@ class Converter:
             self.sprites[fields] = name
             self.sprite_names.append(name)
             self.sprite_text.append("\n".join([
-                f"const sr_3d_sprite_t {name}_sprite_data PROGMEM = {{",
+                f"const sr_3d_sprite_t {name}_sprite PROGMEM = {{",
             ] + [f"    {field}" for field in fields] + [
                 "};",
-                "",
-                f"const sr_3d_sprite_t* {name}_sprite(void)",
-                "{",
-                f"    return &{name}_sprite_data;",
-                "}",
             ]))
 
     def convert(self, scale=1.0):
@@ -2135,8 +2128,8 @@ class Converter:
         upper = self.name.upper()
         meshes = " ".join(f"X({n})" for n in self.mesh_names)
         sprites = " ".join(f"X({n})" for n in self.sprite_names)
-        declarations = "\n".join([f"extern const sr_3d_mesh_t {n}_mesh_data;\nconst sr_3d_mesh_t* {n}_mesh(void);" for n in self.mesh_names] +
-                                 [f"extern const sr_3d_sprite_t {n}_sprite_data;\nconst sr_3d_sprite_t* {n}_sprite(void);" for n in self.sprite_names])
+        declarations = "\n".join([f"extern const sr_3d_mesh_t {n}_mesh;" for n in self.mesh_names] +
+                                 [f"extern const sr_3d_sprite_t {n}_sprite;" for n in self.sprite_names])
         return f"""#ifndef {upper}_H_
 #define {upper}_H_
 
@@ -2147,14 +2140,12 @@ extern "C" {{
 #endif
 
 // The meshes of {os.path.basename(self.path)}, as tools/assets/m3g_to_header.py converts it: each
-// X(<mesh>), whose <mesh>_mesh() returns it and <mesh>_mesh_data is it, to point at from constant
-// data. An animated mesh has a skin and one clip, which plays the scene from its start: play every
-// mesh's clip at the same time to keep them in step.
+// X(<mesh>) is <mesh>_mesh. An animated mesh has a skin and one clip, which plays the scene from
+// its start: play every mesh's clip at the same time to keep them in step.
 #define {upper}_MESHES(X) {meshes}
 
-// Its sprites: each X(<sprite>), whose <sprite>_sprite() returns it and <sprite>_sprite_data is it,
-// in the order M3G draws them: by layer, those that blend after those that don't in each. Nothing
-// places them yet.
+// Its sprites: each X(<sprite>) is <sprite>_sprite, in the order M3G draws them: by layer, those
+// that blend after those that don't in each. Nothing places them yet.
 #define {upper}_SPRITES(X) {sprites}
 
 {declarations}

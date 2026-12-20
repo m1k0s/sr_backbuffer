@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t target_mesh_data;
-const sr_3d_mesh_t* target_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t target_mesh;
 
 #ifdef  __cplusplus
 }
@@ -636,7 +634,7 @@ static const sr_3d_submesh_t target_submeshes[] PROGMEM = {
         .material = &target_colormap,
     },
 };
-const sr_3d_mesh_t target_mesh_data PROGMEM = {
+const sr_3d_mesh_t target_mesh PROGMEM = {
     .positions = target_positions, .vertices_count = sizeof(target_positions) / sizeof(*target_positions) / 3,
     .positions_range_log2 = -1, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.290283203125), SR_FLOAT_TO_FIXED(0.048583984375) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.275146484375), SR_FLOAT_TO_FIXED(0.29052734375), SR_FLOAT_TO_FIXED(0.23583984375) },
@@ -644,10 +642,5 @@ const sr_3d_mesh_t target_mesh_data PROGMEM = {
     .colors = target_colors, .colors_count = sizeof(target_colors) / sizeof(*target_colors) / 4,
     .submeshes = target_submeshes, .submeshes_count = sizeof(target_submeshes) / sizeof(*target_submeshes),
 };
-
-const sr_3d_mesh_t* target_mesh(void)
-{
-    return &target_mesh_data;
-}
 
 #endif // TARGET_IMPLEMENTATION

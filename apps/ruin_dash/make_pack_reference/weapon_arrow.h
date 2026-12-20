@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t weapon_arrow_mesh_data;
-const sr_3d_mesh_t* weapon_arrow_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t weapon_arrow_mesh;
 
 #ifdef  __cplusplus
 }
@@ -264,7 +262,7 @@ static const sr_3d_submesh_t weapon_arrow_submeshes[] PROGMEM = {
         .material = &weapon_arrow_colormap,
     },
 };
-const sr_3d_mesh_t weapon_arrow_mesh_data PROGMEM = {
+const sr_3d_mesh_t weapon_arrow_mesh PROGMEM = {
     .positions = weapon_arrow_positions, .vertices_count = sizeof(weapon_arrow_positions) / sizeof(*weapon_arrow_positions) / 3,
     .positions_range_log2 = -2, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.0595703125), SR_FLOAT_TO_FIXED(0.0595703125), SR_FLOAT_TO_FIXED(0.22802734375) },
@@ -272,10 +270,5 @@ const sr_3d_mesh_t weapon_arrow_mesh_data PROGMEM = {
     .colors = weapon_arrow_colors, .colors_count = sizeof(weapon_arrow_colors) / sizeof(*weapon_arrow_colors) / 4,
     .submeshes = weapon_arrow_submeshes, .submeshes_count = sizeof(weapon_arrow_submeshes) / sizeof(*weapon_arrow_submeshes),
 };
-
-const sr_3d_mesh_t* weapon_arrow_mesh(void)
-{
-    return &weapon_arrow_mesh_data;
-}
 
 #endif // WEAPON_ARROW_IMPLEMENTATION

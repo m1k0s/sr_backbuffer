@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t plant_mesh_data;
-const sr_3d_mesh_t* plant_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t plant_mesh;
 
 #ifdef  __cplusplus
 }
@@ -440,7 +438,7 @@ static const sr_3d_submesh_t plant_submeshes[] PROGMEM = {
         .material = &plant_colormap,
     },
 };
-const sr_3d_mesh_t plant_mesh_data PROGMEM = {
+const sr_3d_mesh_t plant_mesh PROGMEM = {
     .positions = plant_positions, .vertices_count = sizeof(plant_positions) / sizeof(*plant_positions) / 3,
     .positions_range_log2 = -2, .positions_center = { SR_FLOAT_TO_FIXED(-0.05029296875), SR_FLOAT_TO_FIXED(0.0791015625), SR_FLOAT_TO_FIXED(0) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.1982421875), SR_FLOAT_TO_FIXED(0.09619140625), SR_FLOAT_TO_FIXED(0.21533203125) },
@@ -448,10 +446,5 @@ const sr_3d_mesh_t plant_mesh_data PROGMEM = {
     .colors = plant_colors, .colors_count = sizeof(plant_colors) / sizeof(*plant_colors) / 4,
     .submeshes = plant_submeshes, .submeshes_count = sizeof(plant_submeshes) / sizeof(*plant_submeshes),
 };
-
-const sr_3d_mesh_t* plant_mesh(void)
-{
-    return &plant_mesh_data;
-}
 
 #endif // PLANT_IMPLEMENTATION

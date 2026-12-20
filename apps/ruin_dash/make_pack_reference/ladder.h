@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t ladder_mesh_data;
-const sr_3d_mesh_t* ladder_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t ladder_mesh;
 
 #ifdef  __cplusplus
 }
@@ -562,7 +560,7 @@ static const sr_3d_submesh_t ladder_submeshes[] PROGMEM = {
         .material = &ladder_colormap,
     },
 };
-const sr_3d_mesh_t ladder_mesh_data PROGMEM = {
+const sr_3d_mesh_t ladder_mesh PROGMEM = {
     .positions = ladder_positions, .vertices_count = sizeof(ladder_positions) / sizeof(*ladder_positions) / 3,
     .positions_range_log2 = 0, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(-0.018798828125) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.25244140625), SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.06884765625) },
@@ -570,10 +568,5 @@ const sr_3d_mesh_t ladder_mesh_data PROGMEM = {
     .colors = ladder_colors, .colors_count = sizeof(ladder_colors) / sizeof(*ladder_colors) / 4,
     .submeshes = ladder_submeshes, .submeshes_count = sizeof(ladder_submeshes) / sizeof(*ladder_submeshes),
 };
-
-const sr_3d_mesh_t* ladder_mesh(void)
-{
-    return &ladder_mesh_data;
-}
 
 #endif // LADDER_IMPLEMENTATION

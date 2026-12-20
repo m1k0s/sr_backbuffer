@@ -7,10 +7,8 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs: a constant to point at
-// from constant data, such as a prefab's, and a function that returns it.
-extern const sr_3d_mesh_t fence_mesh_data;
-const sr_3d_mesh_t* fence_mesh(void);
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+extern const sr_3d_mesh_t fence_mesh;
 
 #ifdef  __cplusplus
 }
@@ -698,7 +696,7 @@ static const sr_3d_submesh_t fence_submeshes[] PROGMEM = {
         .material = &fence_colormap,
     },
 };
-const sr_3d_mesh_t fence_mesh_data PROGMEM = {
+const sr_3d_mesh_t fence_mesh PROGMEM = {
     .positions = fence_positions, .vertices_count = sizeof(fence_positions) / sizeof(*fence_positions) / 3,
     .positions_range_log2 = 0, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.199951171875), SR_FLOAT_TO_FIXED(0) },
     .positions_extents = { SR_FLOAT_TO_FIXED(0.548095703125), SR_FLOAT_TO_FIXED(0.2001953125), SR_FLOAT_TO_FIXED(0.123046875) },
@@ -706,10 +704,5 @@ const sr_3d_mesh_t fence_mesh_data PROGMEM = {
     .colors = fence_colors, .colors_count = sizeof(fence_colors) / sizeof(*fence_colors) / 4,
     .submeshes = fence_submeshes, .submeshes_count = sizeof(fence_submeshes) / sizeof(*fence_submeshes),
 };
-
-const sr_3d_mesh_t* fence_mesh(void)
-{
-    return &fence_mesh_data;
-}
 
 #endif // FENCE_IMPLEMENTATION

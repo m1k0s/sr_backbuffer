@@ -965,7 +965,7 @@ static void scene_add_instances(sr_fixed_t sina, sr_fixed_t cosa, bool dense)
     if (!dense)
     {
         scene_player_index = scene_instance_count;
-        scene_add(test_character_mesh(), &model);
+        scene_add(&test_character_mesh, &model);
     }
     // The jungle has its own few crates, and its middle clear.
     scene_crates_first = scene_instance_count;
@@ -992,7 +992,7 @@ static void scene_add_instances(sr_fixed_t sina, sr_fixed_t cosa, bool dense)
     {
         scene_add_placed(&pillar, scene_dense_pillars, scene_dense_counts[SCENE_DENSE_PILLARS]);
         scene_player_index = scene_instance_count;
-        scene_add(test_character_mesh(), &model);
+        scene_add(&test_character_mesh, &model);
     }
 }
 

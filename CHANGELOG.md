@@ -10,10 +10,6 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
-- A mesh's header, from `MeshExporter.cs` or `m3g_to_header.py`, declares the mesh as a constant,
-  `cube_mesh_data`, beside the function `cube_mesh()`, so that constant data such as a prefab's can
-  point at it. An animated mesh's clips are one too, `character_male_g_clips`, and an M3G file's
-  sprites, `<sprite>_sprite_data`.
 - Drawing some of a mesh's submeshes in sr_3d: `sr_3d_draw_mesh_args_t::submeshes`, a bit each,
   0 for all, with the same field in `sr_3d_mesh_instance_t` for lists, so that a mesh's blended
   submeshes can be drawn after everything opaque. Code that fills in an `sr_3d_mesh_instance_t`
@@ -743,6 +739,10 @@ to the pixels drawn is listed under Changed.
 - The meshes in `apps/content/meshes` are single headers, as the fonts are: an app includes
   `cube.h` and defines `CUBE_IMPLEMENTATION` in one file, rather than building `cube.c` and
   declaring `cube_mesh()` itself. `MeshExporter.cs` writes them.
+- A mesh's header declares the mesh as a constant, `cube_mesh`, not a function that returns it, so
+  that constant data such as a prefab's can point at it: write `&cube_mesh` for `cube_mesh()`. An
+  animated mesh's clips are a constant too, `character_male_g_clips`. `m3g_to_header.py`'s meshes
+  and sprites, `<sprite>_sprite`, are the same. Headers exported before need exporting again.
 - `sr_3d_draw_mesh()` and `sr_3d_prepare_mesh()` take a pose after the mesh, `NULL` for a mesh
   that isn't animated, and `sr_3d_mesh_instance_t` has a `pose`, zeroed for one.
 - `sr_3d_mesh_t` stores positions in 16 bits a coordinate and normals in 8: `positions` is

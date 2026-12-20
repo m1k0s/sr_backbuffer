@@ -8,10 +8,10 @@
         apps/ruin_dash/ruin_dash_fonts.h apps/content/fonts/minogram_6x10.h \\
         apps/content/fonts/noto_sans_mono_regular_13pt_7b.h apps/content/fonts/font8x8_basic.h
 
-Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh() defined where
+Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh defined where
 <NAME>_IMPLEMENTATION is; or several meshes, as tools/assets/m3g_to_header.py writes them, which
-<NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh(),
-and with them the sprites <NAME>_SPRITES(X) lists, each <sprite> named after its <sprite>_sprite(),
+<NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh,
+and with them the sprites <NAME>_SPRITES(X) lists, each <sprite> named after its <sprite>_sprite,
 their sheets and images unnamed; or a font as tools/fonts/make_fonts.py writes it, declaring
 const sr_font_t* <name>(void). The pack names each mesh and font <name>, and each of a mesh's
 clips <name>/<clip> (<NAME>_CLIP_NAMES), in the clips' order, so that the header's clip and bone
@@ -145,19 +145,19 @@ def program(prefix, pack, ids, headers):
         lines += [
             "    {",
             f"#if defined({upper}_MESHES)",
-            "#define MAKE_PACK_MESH(mesh) add_mesh(#mesh, mesh##_mesh(), NULL, 0);",
+            "#define MAKE_PACK_MESH(mesh) add_mesh(#mesh, &mesh##_mesh, NULL, 0);",
             f"        {upper}_MESHES(MAKE_PACK_MESH)",
             "#undef MAKE_PACK_MESH",
             f"#if defined({upper}_SPRITES)",
-            "#define MAKE_PACK_SPRITE(sprite) entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_SPRITE, #sprite, sprite##_sprite() }; define(\"SPRITE\", #sprite);",
+            "#define MAKE_PACK_SPRITE(sprite) entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_SPRITE, #sprite, &sprite##_sprite }; define(\"SPRITE\", #sprite);",
             f"        {upper}_SPRITES(MAKE_PACK_SPRITE)",
             "#undef MAKE_PACK_SPRITE",
             "#endif",
             f"#elif defined({upper}_CLIP_NAMES)",
             f"        static const char* const clip_names[] = {{ {upper}_CLIP_NAMES }};",
-            f'        add_mesh("{name}", {name}_mesh(), clip_names, sizeof(clip_names) / sizeof(*clip_names));',
+            f'        add_mesh("{name}", &{name}_mesh, clip_names, sizeof(clip_names) / sizeof(*clip_names));',
             "#else",
-            f'        add_mesh("{name}", {name}_mesh(), NULL, 0);',
+            f'        add_mesh("{name}", &{name}_mesh, NULL, 0);',
             "#endif",
             "    }",
         ]
@@ -311,14 +311,14 @@ def compare_program(pack, headers):
             source += "    }\n"
             continue
         source += f"#if defined({name.upper()}_MESHES)\n"
-        source += "#define MAKE_PACK_MESH(mesh) compare_named(assets, #mesh, mesh##_mesh());\n"
+        source += "#define MAKE_PACK_MESH(mesh) compare_named(assets, #mesh, &mesh##_mesh);\n"
         source += f"    {name.upper()}_MESHES(MAKE_PACK_MESH)\n"
         source += "#undef MAKE_PACK_MESH\n"
         source += f"#if defined({name.upper()}_SPRITES)\n"
-        source += "#define MAKE_PACK_SPRITE(sprite) compare_sprite(assets, #sprite, sprite##_sprite());\n"
+        source += "#define MAKE_PACK_SPRITE(sprite) compare_sprite(assets, #sprite, &sprite##_sprite);\n"
         source += f"    {name.upper()}_SPRITES(MAKE_PACK_SPRITE)\n"
         source += "#undef MAKE_PACK_SPRITE\n#endif\n#else\n"
-        source += f'    compare_named(assets, "{name}", {name}_mesh());\n'
+        source += f'    compare_named(assets, "{name}", &{name}_mesh);\n'
         source += "#endif\n"
     source += '    printf(differences == 0 ? "the pack matches the headers\\n" : "%u differences\\n", (unsigned)differences);\n'
     source += "    sr_assets_unload(assets);\n    return differences != 0;\n}\n"

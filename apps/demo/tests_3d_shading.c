@@ -87,7 +87,7 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     // The teapot with each material in place of the exported one.
     if (shading_meshes[0].submeshes == NULL)
     {
-        const sr_3d_mesh_t* mesh = utah_teapot_mesh();
+        const sr_3d_mesh_t* mesh = &utah_teapot_mesh;
         assert(mesh->submeshes_count == 1);
         for (int32_t i = 0; i < 3; ++i)
         {
