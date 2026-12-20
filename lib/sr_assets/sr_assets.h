@@ -398,7 +398,7 @@ typedef struct
     uint16_t channels_count;        // sr_3d_prefab_animation_t::channels_count.
     uint16_t values_count;          // sr_3d_prefab_animation_t::values_count.
     uint16_t frames_count;          // sr_3d_prefab_animation_t::frames_count.
-    uint16_t clips_count;           // sr_3d_prefab_animation_t::clips_count: they follow one another from first_clip.
+    uint16_t clips_count;           // sr_3d_prefab_animation_t::clips_count: they follow one another from first_clip. 0 with no channels for a following mesh's.
     uint16_t node;                  // sr_3d_prefab_animation_t::node.
     uint16_t reserved;              // 0.
 } sr_assets_file_animation_t;
@@ -1049,7 +1049,8 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
         if (!sr_assets_load_animation(pack, assets, (const sr_assets_file_animation_t*)animation_records + i, prefab, &animations[i])) { return false; }
         for (uint32_t j = 0; j < i; ++j) { if (animations[j].node == animations[i].node) { return false; } }
     }
-    // A skin that follows an animation plays its mesh's clip of the same index.
+    // A skin that follows an animation plays its mesh's clip of the same index. An animation with
+    // neither clips nor channels has those of the first mesh that follows it.
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
     {
         const sr_3d_node_t* node = &prefab->nodes[i];
@@ -1060,7 +1061,16 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
         }
         if (node->animation >= prefab->animations_count || node->kind != SR_3D_NODE_KIND_MESH) { return false; }
         const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
-        if (mesh->skin == NULL || mesh->clips_count < animations[node->animation].clips_count) { return false; }
+        const sr_3d_prefab_animation_t* animation = &animations[node->animation];
+        uint32_t clips_count = animation->clips_count;
+        if (clips_count == 0 && animation->channels_count == 0)
+        {
+            // This node at the latest, and those before it are checked.
+            const sr_3d_node_t* first = prefab->nodes;
+            while ((first->flags & SR_3D_NODE_FOLLOWS_ANIMATION) == 0 || first->animation != node->animation) { ++first; }
+            clips_count = prefab->meshes[first->object]->clips_count;
+        }
+        if (mesh->skin == NULL || mesh->clips_count < clips_count) { return false; }
     }
     return true;
 }

@@ -66,6 +66,9 @@ to the pixels drawn is listed under Changed.
   animate into the nodes, `sr_3d_world_node_play()` plays a clip, shown at once, and
   `sr_3d_world_node_animator()` gives a node's animator, for its events and speed. A mesh's skin can
   follow an animation. The demo's `test_scene_animation` shows it.
+- A prefab's animation with no channels and no clips plays those of the mesh whose skin follows it,
+  the first if several do, so a character's can be a constant that gives its node alone, in a
+  header or a pack. Such an animation had no animator.
 - The perf suite times a scene graph's worlds of 103 and 353 nodes against the same draws by hand,
   placing their nodes alone, and advancing animators that play, have finished or are paused.
 - Prefabs and scenes in asset packs, `SR_ASSETS_TYPE_PREFAB` and `SR_ASSETS_TYPE_SCENE`: a scene

@@ -786,11 +786,9 @@ static const sr_3d_prefab_t animation_level = { .nodes = animation_nodes, .meshe
     .nodes_count = ANIMATION_COUNT, .meshes_count = 1, .cameras_count = 1, .lights_count = GRAPH_LIGHT_COUNT };
 static const sr_3d_scene_t animation_scene = { .environment = &animation_level, .camera = ANIMATION_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 50, 60, 90 } };
 
-// graph_walker, its character following an animation of no channels with the same clips. Made on
-// first use, as its mesh is.
+// graph_walker, its character following an animation that plays its mesh's clips.
 static sr_3d_node_t animation_walker_nodes[GRAPH_WALKER_COUNT];
-static sr_3d_animation_clip_t animation_walker_clips[TEST_CHARACTER_CLIP_COUNT];
-static const sr_3d_prefab_animation_t animation_walker_animation = { .clips = animation_walker_clips, .frames_count = 67, .clips_count = TEST_CHARACTER_CLIP_COUNT, .node = GRAPH_WALKER_GROUP };
+static const sr_3d_prefab_animation_t animation_walker_animation = { .node = GRAPH_WALKER_GROUP };
 static const sr_3d_prefab_t animation_walker = { .nodes = animation_walker_nodes, .meshes = graph_walker_meshes, .animations = &animation_walker_animation,
     .nodes_count = GRAPH_WALKER_COUNT, .meshes_count = GRAPH_WALKER_MESH_COUNT, .animations_count = 1 };
 
@@ -803,7 +801,6 @@ static void animation_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fix
     graph_prepare(backbuffer);
     memcpy(animation_walker_nodes, graph_walker_nodes, sizeof(animation_walker_nodes));
     animation_walker_nodes[GRAPH_WALKER_BODY].flags = SR_3D_NODE_FOLLOWS_ANIMATION;
-    memcpy(animation_walker_clips, graph_character.clips, sizeof(animation_walker_clips));
     const sr_fixed_t pixels_per_unit = SR_INT32_TO_FIXED(backbuffer->height) / 8;
     *camera = animation_nodes[ANIMATION_CAMERA].placement;
     camera->position[0] -= SR_FIXED_DIV(ox, pixels_per_unit);
