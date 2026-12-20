@@ -255,7 +255,9 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
 - **Work in a worktree of your own, always**, made by `/start` before the first edit or build:
   the main checkout may hold another agent's uncommitted work. Reading it is fine.
 - **`/land`** lands finished work after the user's OK, or drops it (`--drop`); `/sync` brings
-  master in. A session lands or drops its work, or says it kept it.
+  master in. Start `/land` yourself when work is finished: the report that CI passed shows the
+  merge message, so that one "land it" lands it. A session lands or drops its work, or says it
+  kept it.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
   (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
   the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`

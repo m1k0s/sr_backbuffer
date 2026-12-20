@@ -1,6 +1,6 @@
 ---
 name: land
-description: Land a task's branch on master, or with --drop throw it away (the maintainer's setup). Use when the user types /land or /land --drop, says "land it", "merge it", "drop it" or "throw it away", or when finished work in a worktree is ready for master. Never lands without the user's OK on the preview and the merge message. Bringing master in is /sync.
+description: Land a task's branch on master, or with --drop throw it away (the maintainer's setup). Use when the user types /land or /land --drop, says "land it", "merge it", "drop it" or "throw it away", and without being asked once work in a worktree is finished, before running CI on it or reporting it ready: its report shows the merge message, so that the user's "land it" is the OK. Never lands a message the user hasn't seen. Bringing master in is /sync.
 argument-hint: "[--drop]"
 ---
 
@@ -10,6 +10,12 @@ argument-hint: "[--drop]"
 With `--drop`, skip to Drop.
 
 ## Land
+
+The user says OK once. Finished work goes through steps 1 to 6 without being asked, so the
+report that CI passed is step 6's, never "ready for `/land`". A `/land` or "land it" that
+answers that report is the OK: go straight to step 7, showing and asking nothing again, if the
+branch's tip is the one reported. Otherwise start at step 1, skipping what is done already (CI
+on the same tree), and ask at step 6: the user hasn't seen the message.
 
 1. **Commit everything**, `tools/precommit.sh` passing: landing refuses a worktree with
    changes. A fix found along the way is a commit of its own.
@@ -34,9 +40,10 @@ With `--drop`, skip to Drop.
    the job's `tmp/` folder, or the session's scratch folder. Its subject is `Merge TASK: ` then
    what changed and why, as in `git log --merges`; a body only when the subject can't carry it.
 6. **Ask.** Report CI's result, summarise the preview (commits, files, CI status) and show the
-   message whole, then ask for the OK in a paragraph of its own. Wait for it, with no timer: a
-   change to the message means a new preview. If master moved during CI, say so, and that syncing
-   means running CI again: the OK lands it as it is.
+   message whole, then ask for the OK in a paragraph of its own, naming the issues landing will
+   close. Wait for it, with no timer: a message changed since is shown again, unless the user
+   gave its exact words. If master moved during CI, say so, and that syncing means running CI
+   again: the OK lands it as it is.
 7. **Land**, on the OK:
    - Count again as in step 3, with the same exception: others land while the user reads. If
      master has commits the user wasn't told of in step 6, ask step 3's question again, timer
