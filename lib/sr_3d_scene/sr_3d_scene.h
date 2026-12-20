@@ -82,13 +82,7 @@ extern "C" {
 #define SR_3D_WORLD_CHUNK_NODES 32
 #endif
 
-/** An index of a prefab's that names nothing: a root's parent, no animation, no camera. */
-#define SR_3D_PREFAB_NONE 0xffff
-
-/** sr_3d_node_t::bone of a node that hangs from its parent, not from a bone. */
-#define SR_3D_NODE_NO_BONE 0xff
-
-/** A scope with every bit set, so that it meets every scope but 0: the one to use by default. */
+/** A scope with every bit set, so that it meets every scope but a live node's of 0. A stored scope of 0 is this one. */
 #define SR_3D_NODE_SCOPE_ALL 0xffffffffu
 
 /** sr_3d_node_t::kind: a group, which only places its children. It holds nothing. */
@@ -112,27 +106,36 @@ extern "C" {
 /** sr_3d_node_t::flags: neither the node nor its subtree is picked. */
 #define SR_3D_NODE_UNPICKABLE 2
 
+/** sr_3d_node_t::flags: the node hangs from a bone of its parent's skin, sr_3d_node_t::bone. */
+#define SR_3D_NODE_ON_BONE 4
+
+/** sr_3d_node_t::flags: the node's skin follows one of the prefab's animations, sr_3d_node_t::animation. */
+#define SR_3D_NODE_FOLLOWS_ANIMATION 8
+
 /**
  *  A node of a prefab: where it is in its parent's space, and at most one thing that it holds.
  *  What would hold two, such as a lamp's mesh and its light, is two nodes, one the other's child.
  *  It is read-only, as its prefab is: a world's nodes are sr_3d_world_node_t.
+ *
+ *  A field left 0 is its default, so a node sets only what it needs: one with a kind and an object
+ *  alone is drawn where its instance is, opaque and in every scope.
  *
  *  It has no pointers, so that an asset pack's nodes are read in place: what it holds is an index.
  *  Its layout is the packs' format (sr_assets.h).
  */
 typedef struct
 {
-    sr_3d_placement_t placement;    ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
+    sr_3d_placement_t placement;    ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest. A scale of all 0 is 1, and a rotation of all 0 is none.
     uint32_t id;                    ///< What a game finds it by, such as a hash of its name, or 0 for none. Ids needn't be unique.
-    uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. SR_3D_NODE_SCOPE_ALL for all.
+    uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. 0 for all (SR_3D_NODE_SCOPE_ALL).
     uint16_t object;                ///< What it holds: an index in the prefab's meshes, sprites, cameras or lights, as its kind says. Ignored for a group.
-    uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or SR_3D_PREFAB_NONE for a root.
+    uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or 0 for the instance's group.
     uint16_t frame;                 ///< A sprite's frame of its sheet.
-    uint16_t animation;             ///< For a mesh with a skin, the prefab's animation that the skin follows (sr_3d_world_advance()). Its mesh has at least as many clips as the animation. SR_3D_PREFAB_NONE for none.
-    uint8_t bone;                   ///< The bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
+    uint16_t animation;             ///< With SR_3D_NODE_FOLLOWS_ANIMATION, for a mesh with a skin: the prefab's animation that the skin follows (sr_3d_world_advance()). Its mesh has at least as many clips as the animation. 0 without the flag.
+    uint8_t bone;                   ///< With SR_3D_NODE_ON_BONE, the bone of its parent's skin that it hangs from. 0 without the flag.
     uint8_t kind;                   ///< What it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
-    uint8_t flags;                  ///< SR_3D_NODE_HIDDEN and SR_3D_NODE_UNPICKABLE, or 0.
-    uint8_t alpha;                  ///< How opaque it is, from 0 for invisible to 255 for opaque. Its ancestors' are multiplied in.
+    uint8_t flags;                  ///< SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE, SR_3D_NODE_ON_BONE and SR_3D_NODE_FOLLOWS_ANIMATION, or 0.
+    uint8_t fade;                   ///< How far it is faded out, from 0 for opaque to 255 for invisible. Its ancestors fade it too: what each leaves of it is multiplied.
     uint32_t reserved;              ///< 0.
 } sr_3d_node_t;
 
@@ -146,7 +149,7 @@ typedef struct
     sr_fixed_t fovy;    ///< Perspective: the vertical field of view in degrees. Orthographic: the height it sees in world units.
     sr_fixed_t near;    ///< The distance to the near plane, more than 0 for a perspective projection.
     sr_fixed_t far;     ///< The distance to the far plane, more than near.
-    uint32_t scope;     ///< It draws the nodes whose scope shares a bit with this.
+    uint32_t scope;     ///< It draws the nodes whose scope shares a bit with this. 0 for all.
     uint8_t type;       ///< SR_3D_PROJECTION_PERSPECTIVE (0) or SR_3D_PROJECTION_ORTHOGRAPHIC.
     uint8_t reserved[3];///< 0.
 } sr_3d_node_camera_t;
@@ -174,7 +177,7 @@ typedef struct
     sr_fixed_t attenuation[3];      ///< Omni and spot: the constant, linear and quadratic attenuation, as M3G's.
     sr_fixed_t spot_angle;          ///< Spot: half its cone's angle in degrees.
     sr_fixed_t spot_exponent;       ///< Spot: how fast it falls off towards the cone's edge.
-    uint32_t scope;                 ///< It lights the nodes whose scope shares a bit with this.
+    uint32_t scope;                 ///< It lights the nodes whose scope shares a bit with this. 0 for all.
     uint8_t type;                   ///< SR_3D_NODE_LIGHT_AMBIENT (0) to SR_3D_NODE_LIGHT_SPOT.
     uint8_t reserved[3];            ///< 0.
 } sr_3d_node_light_t;
@@ -191,8 +194,8 @@ typedef struct
 /** sr_3d_node_channel_t::property: whether a node is visible. 1 value, 0 to hide it, held between key frames rather than blended. */
 #define SR_3D_NODE_CHANNEL_VISIBLE 3
 
-/** sr_3d_node_channel_t::property: a node's alpha. 1 value from 0 to 255, blended. */
-#define SR_3D_NODE_CHANNEL_ALPHA 4
+/** sr_3d_node_channel_t::property: a node's fade. 1 value from 0 to 255, blended. */
+#define SR_3D_NODE_CHANNEL_FADE 4
 
 /** sr_3d_node_channel_t::property: a sprite's frame. 1 value, held between key frames rather than blended. */
 #define SR_3D_NODE_CHANNEL_FRAME 5
@@ -200,7 +203,7 @@ typedef struct
 /** What one channel of an animation changes: a property of a node. */
 typedef struct
 {
-    uint16_t node;      ///< The node, by its index in the prefab.
+    uint16_t node;      ///< The node, by its index in the prefab, not 0: the instance's group is the game's to place.
     uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_FRAME.
     uint8_t reserved;   ///< 0.
 } sr_3d_node_channel_t;
@@ -212,7 +215,7 @@ typedef struct
  *  where its clips are started from, not all that it changes. No two animations of a prefab should
  *  change the same property of a node.
  *  @code
- *  channels:  node 3 translation | node 3 rotation | node 5 alpha
+ *  channels:  node 3 translation | node 3 rotation | node 5 fade
  *  frame 0:   x y z              | x y z w         | a              values_count = 8
  *  frame 1:   x y z              | x y z w         | a
  *  @endcode
@@ -226,7 +229,7 @@ typedef struct
     uint16_t values_count;                  ///< How many values a key frame has: the sum of its channels'.
     uint16_t frames_count;                  ///< How many key frames there are.
     uint16_t clips_count;                   ///< How many clips there are.
-    uint16_t node;                          ///< The node that it is played on, at most one animation a node, or SR_3D_PREFAB_NONE for the group that holds the instance.
+    uint16_t node;                          ///< The node that it is played on, at most one animation a node, or 0 for the instance's group.
 } sr_3d_prefab_animation_t;
 
 /**
@@ -235,27 +238,30 @@ typedef struct
  *  instance. A prefab is read-only: a const struct in a header, or one a pack holds. It must stay
  *  valid while any world has nodes of it.
  *
- *  Nodes index what they hold in the prefab's tables, and several can hold the same:
+ *  Node 0 stands for the group that holds the instance, which is the game's to place: it is left all
+ *  0. So where an index of 0 can be given, it means the group or no node. Nodes index what they hold
+ *  in the prefab's tables, and several can hold the same:
  *  @code
- *  enum { MESH_CRATE, MESH_LID };
- *  static const sr_3d_mesh_t* const meshes[] = { &crate_mesh, &lid_mesh };
- *  static const sr_3d_node_t nodes[] =
+ *  enum { MESH_CRATE, MESH_LID, MESHES_COUNT };
+ *  static const sr_3d_mesh_t* const meshes[MESHES_COUNT] = { &crate_mesh, &lid_mesh };
+ *  enum { CRATE_GROUP, CRATE_BOX, CRATE_LID, CRATE_COUNT };
+ *  static const sr_3d_node_t nodes[CRATE_COUNT] =
  *  {
- *      { .kind = SR_3D_NODE_KIND_MESH, .object = MESH_CRATE, .parent = SR_3D_PREFAB_NONE, ... },
- *      { .kind = SR_3D_NODE_KIND_MESH, .object = MESH_LID, .parent = 0, ... },
+ *      [CRATE_BOX] = { .object = MESH_CRATE, .kind = SR_3D_NODE_KIND_MESH },
+ *      [CRATE_LID] = { .placement.position[1] = SR_FIXED_1, .object = MESH_LID, .parent = CRATE_BOX, .kind = SR_3D_NODE_KIND_MESH },
  *  };
- *  static const sr_3d_prefab_t crate = { .nodes = nodes, .meshes = meshes, .nodes_count = 2, .meshes_count = 2 };
+ *  static const sr_3d_prefab_t crate = { .nodes = nodes, .meshes = meshes, .nodes_count = CRATE_COUNT, .meshes_count = MESHES_COUNT };
  *  @endcode
  */
 typedef struct
 {
-    const sr_3d_node_t* nodes;                  ///< The nodes, parents before their children.
+    const sr_3d_node_t* nodes;                  ///< The nodes, parents before their children. The first is left all 0, for the instance's group.
     const sr_3d_mesh_t* const* meshes;          ///< The meshes that nodes hold, or NULL for none.
     const sr_3d_sprite_t* const* sprites;       ///< The sprites that nodes hold, or NULL for none.
     const sr_3d_node_camera_t* cameras;         ///< The cameras that nodes hold, or NULL for none.
     const sr_3d_node_light_t* lights;           ///< The lights that nodes hold, or NULL for none.
     const sr_3d_prefab_animation_t* animations; ///< The animations, or NULL for none.
-    uint16_t nodes_count;                       ///< How many nodes there are.
+    uint16_t nodes_count;                       ///< How many nodes there are, the first included. 0 for an empty prefab.
     uint16_t meshes_count;                      ///< How many meshes there are.
     uint16_t sprites_count;                     ///< How many sprites there are.
     uint16_t cameras_count;                     ///< How many cameras there are.
@@ -278,7 +284,7 @@ typedef struct
     const sr_3d_prefab_t* environment;          ///< The environment, or NULL for an empty one.
     const sr_backbuffer_t* background_image;    ///< Drawn behind everything, or NULL for none.
     const sr_3d_fog_t* fog;                     ///< Every mesh's and sprite's fog, or NULL for none.
-    uint16_t camera;                            ///< The environment's camera node, by its index, or SR_3D_PREFAB_NONE.
+    uint16_t camera;                            ///< The environment's camera node, by its index, or 0 for none.
     uint8_t clear;                              ///< What a frame clears first: SR_3D_SCENE_CLEAR_NONE (0) to SR_3D_SCENE_CLEAR_COLOR.
     uint8_t background_color[3];                ///< The background's red, green and blue, each 0 to 255.
 } sr_3d_scene_t;
@@ -291,6 +297,9 @@ typedef uint32_t sr_3d_world_node_handle_t;
 
 /** A handle that names no node. It is 0, so a zeroed handle is none. */
 #define SR_3D_WORLD_NODE_NONE 0
+
+/** sr_3d_world_node_t::bone of a node that hangs from its parent, not from a bone. */
+#define SR_3D_WORLD_NODE_NO_BONE 0xff
 
 /** What plays one animation of an instance. Internal: sr_3d_world_node_animator() gives its animator. */
 typedef struct
@@ -313,15 +322,15 @@ typedef struct
     uint32_t id;                            ///< What it is found by, or 0 for none.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
-    uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
+    uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. 0 for none.
     const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
     sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
-    uint8_t alpha;                          ///< How opaque it is, from 0 to 255. Its ancestors' are multiplied in.
+    uint8_t fade;                           ///< How far it is faded out, from 0 for opaque to 255 for invisible. Its ancestors fade it too: what each leaves of it is multiplied.
     bool visible;                           ///< False hides it and its subtree. They can still be picked, so each draw still works out where they are: clear pickable too to save that (sr_3d_world_draw()).
     bool pickable;                          ///< False leaves it and its subtree out of picks, which what is visible has no part in.
     uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
-    uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
-    uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, its alpha with its ancestors' multiplied in. 0 for a hidden one, and between draws.
+    uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_WORLD_NODE_NO_BONE.
+    uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, how opaque its fade and its ancestors' leave it, to 255. 0 for a hidden one, and between draws.
     bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
     bool moved;                             ///< Internal: whether the last draw made its world transform anew, as it then does those under it.
     sr_3d_world_node_handle_t parent;       ///< To read: its parent, or SR_3D_WORLD_NODE_NONE for the world's root alone.
@@ -459,7 +468,7 @@ typedef struct
 /**
  *  Puts a node and its subtree under another parent, as its first child. It stays a node of the
  *  instance it was made in, for sr_3d_world_instance_node() and sr_3d_world_node_find(). It takes
- *  its new parent's visibility, alpha and bone's pose, and leaves its old one's. A clip that
+ *  its new parent's visibility, fade and bone's pose, and leaves its old one's. A clip that
  *  animates it goes on, in the new parent's space.
  *  - **By default** the node keeps its placement, which is then in the new parent's space, so it
  *    moves in the world: a sword at the identity goes into the hand it is put under.
@@ -525,8 +534,7 @@ void sr_3d_world_node_reparent_to_bone_with_args(sr_3d_world_t* world, sr_3d_wor
  *  sr_3d_world_instance_node() gives an instance's node from it with no search.
  *  @param prefab   the prefab.
  *  @param id       the id.
- *  @return the index of the first node with the id, or SR_3D_PREFAB_NONE if there is none or the id
- *          is 0.
+ *  @return the index of the first node with the id, or 0 if there is none or the id is 0.
  */
 uint32_t sr_3d_prefab_node_find(const sr_3d_prefab_t* prefab, uint32_t id);
 
@@ -538,7 +546,7 @@ uint32_t sr_3d_prefab_node_find(const sr_3d_prefab_t* prefab, uint32_t id);
  *                  environment's.
  *  @param index    the node's index in the instance's prefab, as sr_3d_prefab_node_find() gives it.
  *  @return the node's handle, or SR_3D_WORLD_NODE_NONE if it was removed or the index is
- *          SR_3D_PREFAB_NONE.
+ *          0, which is no node's: the instance's group is the instance itself.
  */
 sr_3d_world_node_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index);
 
@@ -607,7 +615,7 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
  *  - **What is written**: the properties that the animation has channels for, at every call, whether
  *    or not the animator is paused or has finished. A node's other properties are the caller's
  *    alone.
- *  - **Between key frames** positions, rotations, scales and alphas are blended. Visibility and
+ *  - **Between key frames** positions, rotations, scales and fades are blended. Visibility and
  *    sprites' frames are held until the next key frame. While one clip blends into another they
  *    keep what they had until the blend ends.
  *  - **A skin that follows the animation** (sr_3d_node_t::animation) is posed by its mesh's clip of
@@ -663,7 +671,7 @@ typedef struct
  *  Draws a world: works out where its nodes are, clears as sr_3d_world_t::clear says, then draws
  *  its meshes and sprites as sr_3d_draw_mesh() and sr_3d_draw_sprites() do, in its fog.
  *  - **What is drawn**: nodes that are visible, with every ancestor visible, whose scope shares a
- *    bit with the camera's. A node fades out by its alpha with its ancestors' multiplied in. At 0 it
+ *    bit with the camera's. A node fades out by its fade and its ancestors'. At 255 it
  *    isn't drawn. A hidden camera can still be drawn through.
  *  - **What hiding saves**: a hidden node isn't drawn, but it can be picked (sr_3d_world_pick()), so
  *    each draw still works out its transform and its subtree's, and the bones that nodes hang from.
@@ -735,7 +743,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *  @endcode
  *  - **What is picked**: nodes that are pickable, with every ancestor so too, whose scope shares a
  *    bit with the one given. What is behind any others is picked through them.
- *  - **Whether it is seen doesn't count**: a hidden node is picked, as is one of alpha 0 or that the
+ *  - **Whether it is seen doesn't count**: a hidden node is picked, as is one faded out or that the
  *    camera's scope leaves out. So a detailed mesh can have a simple one to be picked by:
  *  @code
  *  group                     placed and moved
@@ -753,7 +761,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *
  *  It works through every node, and allocates nothing.
  *  @param world    the world. If it has never been drawn nothing is picked.
- *  @param scope    which nodes to pick. SR_3D_NODE_SCOPE_ALL for those of any scope but 0.
+ *  @param scope    which nodes to pick. SR_3D_NODE_SCOPE_ALL for those of any scope but 0, and 0 for none.
  *  @param x        the column in the last draw's viewport, in pixels. A whole number is a pixel's
  *                  centre.
  *  @param y        the row, in pixels from 0 at the top.
@@ -1017,10 +1025,9 @@ static void sr_3d_world_init_node(sr_3d_world_t* world, uint32_t index, uint32_t
     node->placement.rotation.w = SR_3D_QUATERNION_ONE;
     for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; }
     node->scope = SR_3D_NODE_SCOPE_ALL;
-    node->alpha = 255;
     node->visible = true;
     node->pickable = true;
-    node->bone = SR_3D_NODE_NO_BONE;
+    node->bone = SR_3D_WORLD_NODE_NO_BONE;
     node->kind = (uint8_t)kind;
     node->object = object;
     sr_3d_transform_identity(&node->world);
@@ -1038,7 +1045,7 @@ static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_world_node_handle
 {
     sr_3d_world_node_t* child = sr_3d_world_live_node(world, node);
     sr_3d_world_node_t* above = sr_3d_world_live_node(world, parent);
-    assert(bone == SR_3D_NODE_NO_BONE || (above->kind == SR_3D_NODE_KIND_MESH && ((const sr_3d_mesh_t*)above->object)->skin != NULL
+    assert(bone == SR_3D_WORLD_NODE_NO_BONE || (above->kind == SR_3D_NODE_KIND_MESH && ((const sr_3d_mesh_t*)above->object)->skin != NULL
         && bone < ((const sr_3d_mesh_t*)above->object)->skin->bones_count));
     child->bone = (uint8_t)bone;
     child->parent = parent;
@@ -1056,6 +1063,12 @@ static void sr_3d_world_unlink(const sr_3d_world_t* world, sr_3d_world_node_hand
     *link = child->next_sibling;
 }
 
+// The scope that a node, a camera or a light is stored with: 0 is all.
+static uint32_t sr_3d_node_scope(uint32_t scope)
+{
+    return scope != 0 ? scope : SR_3D_NODE_SCOPE_ALL;
+}
+
 // What a prefab's node holds, by its kind, or NULL for a group.
 static const void* sr_3d_prefab_object(const sr_3d_prefab_t* prefab, const sr_3d_node_t* node)
 {
@@ -1069,11 +1082,11 @@ static const void* sr_3d_prefab_object(const sr_3d_prefab_t* prefab, const sr_3d
     }
 }
 
-// An instance's node by its prefab's index, or NULL if it was removed. Its place is still the
-// instance's while any node of the instance is there.
+// An instance's node by its prefab's index, 0 its group, or NULL if it was removed. Its place is
+// still the instance's while any node of the instance is there.
 static sr_3d_world_node_t* sr_3d_world_run_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index)
 {
-    sr_3d_world_node_t* node = sr_3d_world_at(world, (instance & 0xffff) + 1 + index);
+    sr_3d_world_node_t* node = sr_3d_world_at(world, (instance & 0xffff) + index);
     return node->run != SR_3D_WORLD_NO_RUN ? node : NULL;
 }
 
@@ -1094,6 +1107,7 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
     for (uint32_t i = 0; i < animation->channels_count; ++i)
     {
         const sr_3d_node_channel_t* channel = &animation->channels[i];
+        assert(channel->node != 0);
         sr_3d_world_node_t* node = sr_3d_world_run_node(world, group, channel->node);
         uint32_t count = 1;
         switch (channel->property)
@@ -1125,12 +1139,12 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
         case SR_3D_NODE_CHANNEL_VISIBLE:
             if (node != NULL) { node->visible = from[0] != 0; }
             break;
-        case SR_3D_NODE_CHANNEL_ALPHA:
+        case SR_3D_NODE_CHANNEL_FADE:
             if (node != NULL)
             {
-                sr_fixed_t alpha;
-                sr_3d_linear_interpolate(&alpha, from, to, pose->blend, 1);
-                node->alpha = (uint8_t)alpha;
+                sr_fixed_t fade;
+                sr_3d_linear_interpolate(&fade, from, to, pose->blend, 1);
+                node->fade = (uint8_t)fade;
             }
             break;
         case SR_3D_NODE_CHANNEL_FRAME:
@@ -1204,28 +1218,27 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
         animator->animation = animation;
         animator->group = (uint16_t)group;
         animator->first_follower = SR_3D_WORLD_NO_RUN;
-        assert(animation->node == SR_3D_PREFAB_NONE || animation->node < prefab->nodes_count);
-        sr_3d_world_node_t* node = animation->node == SR_3D_PREFAB_NONE ? sr_3d_world_at(world, group) : sr_3d_world_run_node(world, group, animation->node);
+        assert(animation->node == 0 || animation->node < prefab->nodes_count);
+        sr_3d_world_node_t* node = sr_3d_world_run_node(world, group, animation->node);
         assert(node->animator == NULL);
         node->animator = animator;
     }
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
     {
         const sr_3d_node_t* from = &prefab->nodes[i];
-        if (from->kind != SR_3D_NODE_KIND_MESH || from->animation == SR_3D_PREFAB_NONE || prefab->meshes[from->object]->skin == NULL) { continue; }
-        assert(from->animation < prefab->animations_count);
+        if ((from->flags & SR_3D_NODE_FOLLOWS_ANIMATION) == 0) { continue; }
         const sr_3d_prefab_animation_t* animation = &prefab->animations[from->animation];
         if (animation->clips_count == 0) { continue; }
         assert(prefab->meshes[from->object]->clips_count >= animation->clips_count);
-        const sr_3d_world_node_t* on = animation->node == SR_3D_PREFAB_NONE ? sr_3d_world_at(world, group) : sr_3d_world_run_node(world, group, animation->node);
+        const sr_3d_world_node_t* on = sr_3d_world_run_node(world, group, animation->node);
         sr_3d_world_run_node(world, group, i)->next_follower = on->animator->first_follower;
-        on->animator->first_follower = (uint16_t)(group + 1 + i);
+        on->animator->first_follower = (uint16_t)(group + i);
     }
     // Once every one has its followers.
     for (uint32_t i = 0; i < prefab->animations_count; ++i)
     {
         const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
-        const sr_3d_world_node_t* on = animation->node == SR_3D_PREFAB_NONE ? sr_3d_world_at(world, group) : sr_3d_world_run_node(world, group, animation->node);
+        const sr_3d_world_node_t* on = sr_3d_world_run_node(world, group, animation->node);
         if (animation->clips_count != 0) { sr_3d_world_write_animator(world, on->animator); }
     }
 }
@@ -1234,39 +1247,51 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
 // and taking its run are all that can fail.
 static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3d_prefab_t* prefab)
 {
-    const uint32_t nodes_count = prefab != NULL ? prefab->nodes_count : 0;
+    // The group takes the place of the prefab's node 0.
+    static const sr_3d_node_t unset = { { { 0 } } };
+    const uint32_t nodes_count = prefab != NULL && prefab->nodes_count != 0 ? prefab->nodes_count : 1;
+    assert(nodes_count == 1 || memcmp(&prefab->nodes[0], &unset, sizeof(unset)) == 0);
+    SR_UNUSED(unset);
     uint32_t animators_count = 0;
     for (uint32_t i = 0; prefab != NULL && i < prefab->animations_count; ++i) { animators_count += prefab->animations[i].clips_count != 0 ? 1 : 0; }
     const int32_t animator_chunks = sr_3d_world_reserve_animators(world, animators_count);
     if (animator_chunks < 0) { return SR_3D_WORLD_NODE_NONE; }
-    const uint32_t group = sr_3d_world_take_run(world, 1 + nodes_count);
+    const uint32_t group = sr_3d_world_take_run(world, nodes_count);
     if (group == SR_3D_WORLD_NO_RUN)
     {
         sr_3d_world_pool_shrink(&world->animators, world->allocator, (uint32_t)animator_chunks);
         return SR_3D_WORLD_NODE_NONE;
     }
     sr_3d_world_init_node(world, group, SR_3D_NODE_KIND_GROUP, NULL);
-    const uint32_t first = group + 1;
-    for (uint32_t i = 0; i < nodes_count; ++i)
+    for (uint32_t i = 1; i < nodes_count; ++i)
     {
         const sr_3d_node_t* from = &prefab->nodes[i];
-        sr_3d_world_node_t* node = sr_3d_world_at(world, first + i);
-        sr_3d_world_init_node(world, first + i, from->kind, sr_3d_prefab_object(prefab, from));
-        node->placement = from->placement;
+        sr_3d_world_node_t* node = sr_3d_world_at(world, group + i);
+        sr_3d_world_init_node(world, group + i, from->kind, sr_3d_prefab_object(prefab, from));
+        // Without its flag a bone or an animation isn't read, so one that is set has lost its flag.
+        assert((from->flags & SR_3D_NODE_ON_BONE) != 0 ? from->bone != SR_3D_WORLD_NODE_NO_BONE : from->bone == 0);
+        assert((from->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0
+            ? from->animation < prefab->animations_count && from->kind == SR_3D_NODE_KIND_MESH && prefab->meshes[from->object]->skin != NULL : from->animation == 0);
+        // A rotation or a scale of all 0 leaves the identity's.
+        const sr_3d_quaternion_t* rotation = &from->placement.rotation;
+        const sr_fixed_t* scale = from->placement.scale;
+        memcpy(node->placement.position, from->placement.position, sizeof(node->placement.position));
+        if ((rotation->x | rotation->y | rotation->z | rotation->w) != 0) { node->placement.rotation = *rotation; }
+        if ((scale[0] | scale[1] | scale[2]) != 0) { memcpy(node->placement.scale, scale, sizeof(node->placement.scale)); }
         node->id = from->id;
-        node->scope = from->scope;
+        node->scope = sr_3d_node_scope(from->scope);
         node->frame = from->frame;
-        node->alpha = from->alpha;
+        node->fade = from->fade;
         node->visible = (from->flags & SR_3D_NODE_HIDDEN) == 0;
         node->pickable = (from->flags & SR_3D_NODE_UNPICKABLE) == 0;
     }
     // Each is linked first among its siblings, so the last goes first to keep the prefab's order.
-    for (uint32_t i = nodes_count; i-- > 0;)
+    for (uint32_t i = nodes_count; --i > 0;)
     {
         const sr_3d_node_t* from = &prefab->nodes[i];
-        assert(from->parent == SR_3D_PREFAB_NONE || from->parent < i);
-        const uint32_t parent = from->parent == SR_3D_PREFAB_NONE ? group : first + from->parent;
-        sr_3d_world_link(world, sr_3d_world_handle(world, first + i), sr_3d_world_handle(world, parent), from->bone);
+        assert(from->parent < i);
+        const uint32_t bone = (from->flags & SR_3D_NODE_ON_BONE) != 0 ? from->bone : SR_3D_WORLD_NODE_NO_BONE;
+        sr_3d_world_link(world, sr_3d_world_handle(world, group + i), sr_3d_world_handle(world, group + from->parent), bone);
     }
     if (animators_count != 0) { sr_3d_world_start_animators(world, prefab, group); }
     return sr_3d_world_handle(world, group);
@@ -1276,7 +1301,7 @@ sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr
 {
     assert(prefab != NULL && sr_3d_world_node(world, parent) != NULL);
     const sr_3d_world_node_handle_t instance = sr_3d_world_make_instance(world, prefab);
-    if (instance != SR_3D_WORLD_NODE_NONE) { sr_3d_world_link(world, instance, parent, SR_3D_NODE_NO_BONE); }
+    if (instance != SR_3D_WORLD_NODE_NONE) { sr_3d_world_link(world, instance, parent, SR_3D_WORLD_NODE_NO_BONE); }
     return instance;
 }
 
@@ -1287,7 +1312,7 @@ sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t ki
     if (index == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NODE_NONE; }
     sr_3d_world_init_node(world, index, kind, object);
     const sr_3d_world_node_handle_t node = sr_3d_world_handle(world, index);
-    sr_3d_world_link(world, node, parent, SR_3D_NODE_NO_BONE);
+    sr_3d_world_link(world, node, parent, SR_3D_WORLD_NODE_NO_BONE);
     return node;
 }
 
@@ -1318,22 +1343,22 @@ void sr_3d_world_node_remove(sr_3d_world_t* world, sr_3d_world_node_handle_t nod
 uint32_t sr_3d_prefab_node_find(const sr_3d_prefab_t* prefab, uint32_t id)
 {
     assert(prefab != NULL);
-    if (id == 0) { return SR_3D_PREFAB_NONE; }
-    for (uint32_t i = 0; i < prefab->nodes_count; ++i)
+    if (id == 0) { return 0; }
+    for (uint32_t i = 1; i < prefab->nodes_count; ++i)
     {
         if (prefab->nodes[i].id == id) { return i; }
     }
-    return SR_3D_PREFAB_NONE;
+    return 0;
 }
 
 sr_3d_world_node_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t index)
 {
     const sr_3d_world_node_t* group = sr_3d_world_live_node(world, instance);
-    if (index == SR_3D_PREFAB_NONE) { return SR_3D_WORLD_NODE_NONE; }
-    assert(group->run == (instance & 0xffff) && index + 1 < group->run_count);
+    if (index == 0) { return SR_3D_WORLD_NODE_NONE; }
+    assert(group->run == (instance & 0xffff) && index < group->run_count);
     SR_UNUSED(group);
     if (sr_3d_world_run_node(world, instance, index) == NULL) { return SR_3D_WORLD_NODE_NONE; }
-    return sr_3d_world_handle(world, (instance & 0xffff) + 1 + index);
+    return sr_3d_world_handle(world, (instance & 0xffff) + index);
 }
 
 sr_3d_world_node_handle_t sr_3d_world_node_find(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t id)
@@ -1341,7 +1366,7 @@ sr_3d_world_node_handle_t sr_3d_world_node_find(const sr_3d_world_t* world, sr_3
     const sr_3d_world_node_t* group = sr_3d_world_live_node(world, instance);
     assert(group->run == (instance & 0xffff));
     if (id == 0) { return SR_3D_WORLD_NODE_NONE; }
-    for (uint32_t i = 0; i + 1 < group->run_count; ++i)
+    for (uint32_t i = 1; i < group->run_count; ++i)
     {
         const sr_3d_world_node_t* node = sr_3d_world_run_node(world, instance, i);
         if (node != NULL && node->id == id) { return sr_3d_world_instance_node(world, instance, i); }
@@ -1373,7 +1398,7 @@ static void sr_3d_world_place(const sr_3d_world_t* world, const sr_3d_world_node
         return;
     }
     sr_3d_transform_t posed;
-    if (node->bone != SR_3D_NODE_NO_BONE)
+    if (node->bone != SR_3D_WORLD_NODE_NO_BONE)
     {
         const sr_3d_world_node_t* above = sr_3d_world_live_node(world, node->parent);
         sr_3d_skin_bone_transform((const sr_3d_mesh_t*)above->object, &above->pose, node->bone, &posed);
@@ -1556,7 +1581,7 @@ static void sr_3d_world_place_between(sr_3d_placement_t* placement, const sr_3d_
 static void sr_3d_world_space_under(const sr_3d_world_t* world, sr_3d_world_node_handle_t parent, uint32_t bone, sr_3d_transform_t* transform)
 {
     sr_3d_world_node_transform(world, parent, transform);
-    if (bone == SR_3D_NODE_NO_BONE) { return; }
+    if (bone == SR_3D_WORLD_NODE_NO_BONE) { return; }
     const sr_3d_world_node_t* above = sr_3d_world_live_node(world, parent);
     sr_3d_transform_t posed;
     sr_3d_skin_bone_transform((const sr_3d_mesh_t*)above->object, &above->pose, bone, &posed);
@@ -1582,12 +1607,12 @@ static void sr_3d_world_move_node(sr_3d_world_t* world, sr_3d_world_node_handle_
 
 void sr_3d_world_node_reparent_with_args(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_reparent_args_t args)
 {
-    sr_3d_world_move_node(world, node, args.parent, SR_3D_NODE_NO_BONE, args.in_place);
+    sr_3d_world_move_node(world, node, args.parent, SR_3D_WORLD_NODE_NO_BONE, args.in_place);
 }
 
 void sr_3d_world_node_reparent_to_bone_with_args(sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_world_node_handle_t parent, sr_3d_world_node_reparent_to_bone_args_t args)
 {
-    assert(args.bone != SR_3D_NODE_NO_BONE);
+    assert(args.bone != SR_3D_WORLD_NODE_NO_BONE);
     sr_3d_world_move_node(world, node, parent, args.bone, args.in_place);
 }
 
@@ -1639,7 +1664,7 @@ static bool sr_3d_world_same_placement(const sr_3d_placement_t* a, const sr_3d_p
     return differs == 0;
 }
 
-// Sets every node's world transform and drawn_alpha, parents first. A hidden node's alpha is 0, and
+// Sets every node's world transform and drawn_alpha, parents first. A hidden node's is 0, and
 // so its subtree's are, but a pick may want where they are. It skips the subtrees of nodes that are
 // neither visible nor pickable.
 // A transform is kept while what it was made from is the same: the node's placement and its
@@ -1656,13 +1681,13 @@ static void sr_3d_world_place_nodes(sr_3d_world_t* world)
         node->placed = node->visible || node->pickable;
         if (node->placed)
         {
-            node->moved = (parent != NULL && parent->moved) || node->bone != SR_3D_NODE_NO_BONE || !sr_3d_world_same_placement(&node->placement, &node->placed_from);
+            node->moved = (parent != NULL && parent->moved) || node->bone != SR_3D_WORLD_NODE_NO_BONE || !sr_3d_world_same_placement(&node->placement, &node->placed_from);
             if (node->moved)
             {
                 sr_3d_world_place(world, node, parent != NULL ? &parent->world : NULL, &node->world);
                 node->placed_from = node->placement;
             }
-            const uint32_t alpha = node->visible ? node->alpha : 0;
+            const uint32_t alpha = node->visible ? 255u - node->fade : 0;
             node->drawn_alpha = (uint8_t)(parent != NULL ? (alpha * parent->drawn_alpha + 127) / 255 : alpha);
             if (node->first_child != SR_3D_WORLD_NODE_NONE)
             {
@@ -1695,7 +1720,7 @@ static const sr_3d_world_node_t* sr_3d_world_choose_light(const sr_3d_world_t* w
     {
         node = sr_3d_world_at(world, i);
         const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
-        if (light->type != SR_3D_NODE_LIGHT_DIRECTIONAL || (light->scope & scope) == 0) { continue; }
+        if (light->type != SR_3D_NODE_LIGHT_DIRECTIONAL || (sr_3d_node_scope(light->scope) & scope) == 0) { continue; }
         const sr_3d_world_node_t* above = node;
         while (above->visible && above->parent != SR_3D_WORLD_NODE_NONE) { above = sr_3d_world_live_node(world, above->parent); }
         if (above->visible) { return node; }
@@ -1737,7 +1762,7 @@ static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_bac
     }
     camera->half_width = SR_INT32_TO_FIXED(width) / 2;
     camera->half_height = SR_INT32_TO_FIXED(height) / 2;
-    return held->scope;
+    return sr_3d_node_scope(held->scope);
 }
 
 // What is drawn is in parts: one for a sprite, and for a mesh one for each layer and kind, opaque or
@@ -1967,7 +1992,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
         const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)light->object;
         world->drawn_light.transform = light->world;
         world->drawn_light.color = held->color;
-        light_scope = held->scope;
+        light_scope = sr_3d_node_scope(held->scope);
     }
 
     if (world->clear == SR_3D_SCENE_CLEAR_COLOR)

@@ -27,6 +27,11 @@ to the pixels drawn is listed under Changed.
 - `sr_3d_scene.h`, the start of a scene graph over `sr_3d.h`, in a header of its own: its types
   (prefabs of nodes and their animations, scenes, worlds and handles), `sr_3d_world_create()`,
   `sr_3d_world_destroy()` and `sr_3d_world_node()`. Nothing plays a world's animations yet.
+- A prefab's nodes set only what they need, as a field left 0 is its default: a node of a kind and an
+  object is drawn opaque, in every scope, where its instance is. Node 0 stands for the instance's
+  group and is left all 0, so a parent of 0 is the group and a scene's camera of 0 is none. A node
+  hangs from a bone with `SR_3D_NODE_ON_BONE` and its skin follows an animation with
+  `SR_3D_NODE_FOLLOWS_ANIMATION`. Nodes have a `fade`, 0 for opaque and 255 for invisible.
 - The scene graph's tree: `sr_3d_world_instantiate()` puts a prefab under any node of a world,
   `sr_3d_world_node_add()`, `_remove()`, `_reparent()` and `_reparent_to_bone()` change the tree,
   `sr_3d_world_node_next()` walks it, and `sr_3d_prefab_node_find()`, `sr_3d_world_instance_node()` and
@@ -39,7 +44,7 @@ to the pixels drawn is listed under Changed.
   world, from its ancestors' placements, or the pose of the skin whose bone it hangs from.
 - Drawing a scene graph's world: `sr_3d_world_draw()` draws its meshes and sprites through its
   camera node, or a camera of the caller's, with its first directional light, its fog and its clear
-  to a colour, by visibility, scope and alpha, each with its ancestors'. The demo's
+  to a colour, by visibility and scope and faded, each with its ancestors'. The demo's
   `test_scene_graph` shows it.
 - The scene graph's drawing order: `sr_3d_world_draw()` draws by layer, in a layer what is opaque
   and then what blends from back to front, whatever order the nodes were made in. A mesh whose
