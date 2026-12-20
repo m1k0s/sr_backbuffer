@@ -1737,6 +1737,12 @@ static bool perf_graph_create(sr_allocator_t allocator, uint32_t clusters_count)
             placement->position[2] = -away;
             sr_3d_quaternion_rotation(&placement->rotation, SR_INT32_TO_FIXED(perf_range(0, 359)), 0, SR_FIXED_1, 0);
             for (uint32_t k = 0; k < 3; ++k) { placement->scale[k] = SR_FLOAT_TO_FIXED(0.3f); }
+            // In turn, its mesh is where the pivot is, moved, moved and turned, and scaled too.
+            const sr_3d_world_node_handle_t crate = sr_3d_world_instance_node(world, perf_graph_crates[i], PERF_GRAPH_CRATE);
+            placement = &sr_3d_world_node(world, crate)->placement;
+            if (i % 4 >= 1) { placement->position[1] = SR_FIXED_1 / 8; }
+            if (i % 4 >= 2) { sr_3d_quaternion_rotation(&placement->rotation, SR_INT32_TO_FIXED(30), SR_FIXED_1, 0, 0); }
+            if (i % 4 == 3) { placement->scale[1] = SR_FLOAT_TO_FIXED(0.75f); }
         }
     }
     if (!made) { perf_graph_destroy(allocator); }
@@ -1788,6 +1794,20 @@ static void perf_op_graph_advance(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(backbuffer);
     SR_UNUSED(i);
     sr_3d_world_advance(perf_graph_world, SR_FIXED_1 / 60);
+}
+
+// Every crate moving: its animator plays. The draws by hand stay where they were listed, as
+// recording one costs the same wherever it is.
+static void perf_op_graph_moving(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    perf_op_graph_advance(backbuffer, i);
+    perf_op_graph(backbuffer, i);
+}
+
+static void perf_op_graph_moving_by_hand(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    perf_op_graph_advance(backbuffer, i);
+    perf_op_graph_by_hand(backbuffer, i);
 }
 
 // Lists the draws that a world makes, in its order, by drawing it once.
@@ -1844,6 +1864,13 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
             snprintf(name, sizeof(name), "frame scene graph %u nodes %s by hand, presented", nodes, kind);
             perf_run_presented(backbuffer, name, &perf_op_frame_graph_by_hand, 1);
             sr_display_wait(perf_display);
+            if (!blended)
+            {
+                snprintf(name, sizeof(name), "scene graph %u nodes moving", nodes);
+                perf_run(backbuffer, name, &perf_op_graph_moving, 1);
+                snprintf(name, sizeof(name), "scene graph %u nodes moving by hand", nodes);
+                perf_run(backbuffer, name, &perf_op_graph_moving_by_hand, 1);
+            }
         }
 
         // Hidden but pickable, every node is placed and none drawn: the transform pass. Neither, none
