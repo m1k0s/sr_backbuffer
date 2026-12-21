@@ -2925,15 +2925,19 @@ namespace Editor
 		}
 
 		private const int PackTypes = 9;
+		// The names section's type, SR_ASSETS_TYPE_NAMES, and its records' size, sr_assets_file_name_t's.
+		private const int PackTypeNames = 9, PackNameSize = 12;
 		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5, PackTypePrefab = 7, PackTypeScene = 8;
 		private static readonly int[] PackRecordSizes = { 16, 20, 20, 64, 88, 16, 28, 36, 28 };
 		private const uint PackNone = 0xffffffffu;
 
 		// The pack of meshes, sprites, prefabs and scenes, and the ids header's text. The prefabs
 		// include the scenes' environments, which have no names; what they hold is in meshes and
-		// sprites, and nodeNames are the tagged nodes' names.
+		// sprites, and nodeNames are the tagged nodes' names. With names, the pack holds the names of
+		// its ids too (sr_assets_name()), as make_pack.py --names writes them: its assets', its
+		// nodes', and those of the prefabs' and scenes' own clips (OwnClips). The header is the same.
 		private static (byte[], string) BuildPack(List<PackMesh> meshes, List<PackSprite> sprites, List<PackPrefab> prefabs, List<PackScene> scenes,
-			SortedDictionary<string, uint> nodeNames, string prefix, string packName)
+			SortedDictionary<string, uint> nodeNames, string prefix, string packName, bool names)
 		{
 			// The materials the meshes' submeshes use, then their textures, each once.
 			var materials = new List<MeshExporter.SimpleMaterial>();
@@ -2961,7 +2965,7 @@ namespace Editor
 				pm.FirstClip = (uint)clips.Count;
 				clips.AddRange(pm.Mesh.Clips);
 			}
-			// Then the prefabs' animations' clips, which have no names.
+			// Then the prefabs' animations' clips, which have ids only with names.
 			foreach (var p in prefabs)
 			{
 				foreach (var a in p.Animations)
@@ -2975,6 +2979,26 @@ namespace Editor
 			// The names, each type's sorted by id; and the ids header.
 			var ids = new List<(uint, uint)>[PackTypes];
 			for (int t = 0; t < PackTypes; ++t) { ids[t] = new List<(uint, uint)>(); }
+			var namesByHash = new SortedDictionary<uint, string>();
+			void Id(int type, string kind, string name, int index)
+			{
+				var hash = AssetHash(name);
+				if (ids[type].Exists(id => id.Item1 == hash))
+				{
+					throw new System.InvalidOperationException($"Two {kind.ToLower()}s in the pack have the id of '{name}': rename one.");
+				}
+				ids[type].Add((hash, (uint)index));
+				StoreName(hash, name);
+			}
+			void StoreName(uint hash, string name)
+			{
+				if (!names) return;
+				if (namesByHash.TryGetValue(hash, out var other) && other != name)
+				{
+					throw new System.InvalidOperationException($"'{other}' and '{name}' have the same id, so the pack can't hold both names: rename one.");
+				}
+				namesByHash[hash] = name;
+			}
 			var header = new StringBuilder();
 			header.Append($"// The ids of the assets in {packName}, for sr_assets_get(): sr_assets_hash() of each\n");
 			header.Append("// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and\n");
@@ -2988,13 +3012,8 @@ namespace Editor
 			header.Append($"#ifndef {prefix}_ASSETS_H_\n#define {prefix}_ASSETS_H_\n\n");
 			void Name(int type, string kind, string name, int index)
 			{
-				var hash = AssetHash(name);
-				if (ids[type].Exists(id => id.Item1 == hash))
-				{
-					throw new System.InvalidOperationException($"Two {kind.ToLower()}s in the pack have the id of '{name}': rename one.");
-				}
-				ids[type].Add((hash, (uint)index));
-				header.Append($"#define {AssetMacro(prefix, kind, name)} 0x{hash:x8}u\n");
+				Id(type, kind, name, index);
+				header.Append($"#define {AssetMacro(prefix, kind, name)} 0x{AssetHash(name):x8}u\n");
 			}
 			var textureNames = UniqueIdentifiers(textures.ConvertAll(t => t.Name));
 			for (int i = 0; i < textures.Count; ++i) { Name(PackTypeTexture, "TEXTURE", textureNames[i], i); }
@@ -3030,6 +3049,7 @@ namespace Editor
 					throw new System.InvalidOperationException($"The tagged nodes '{other}' and '{name}' would both be {macro}: rename one.");
 				}
 				nodeMacros.Add(macro, name);
+				StoreName(id, name);
 				header.Append($"#define {macro} 0x{id:x8}u\n");
 			}
 			// Each animation's clips' indices, as make_pack.py defines them; a name for one value.
@@ -3038,10 +3058,10 @@ namespace Editor
 			{
 				foreach (var a in p.Animations)
 				{
-					var names = UniqueIdentifiers(a.ClipNames);
-					for (int c = 0; c < names.Count; ++c)
+					var clipNames = UniqueIdentifiers(a.ClipNames);
+					for (int c = 0; c < clipNames.Count; ++c)
 					{
-						var macro = AssetMacro(prefix, kind, $"{owner}_CLIP_{names[c]}");
+						var macro = AssetMacro(prefix, kind, $"{owner}_CLIP_{clipNames[c]}");
 						if (clipMacros.TryGetValue(macro, out var index))
 						{
 							if (index != c) { throw new System.InvalidOperationException($"Clip '{a.ClipNames[c]}' of {kind.ToLower()} '{owner}' is {macro}, both {index} and {c}: rename one, or order the clips alike."); }
@@ -3054,13 +3074,34 @@ namespace Editor
 			}
 			foreach (var p in prefabs) { if (p.Name != null) { ClipIndices("PREFAB", p.Name, p); } }
 			foreach (var s in scenes) { ClipIndices("SCENE", s.Name, s.Environment); }
+			// Gives a prefab's or a scene's own clips ids, so that the pack can name them:
+			// <owner>/<clip>, or <owner>/2/<clip> and so on where another clip has that name, as
+			// when two Animators in a scene both have a "walk". A viewer shows what follows the last /.
+			void OwnClips(string owner, PackPrefab p)
+			{
+				foreach (var a in p.Animations)
+				{
+					for (int c = 0; c < a.Clips.Count; ++c)
+					{
+						var name = $"{owner}/{a.ClipNames[c]}";
+						for (int n = 2; ids[PackTypeClip].Exists(id => id.Item1 == AssetHash(name)); ++n) { name = $"{owner}/{n}/{a.ClipNames[c]}"; }
+						Id(PackTypeClip, "CLIP", name, (int)a.FirstClip + c);
+					}
+				}
+			}
+			if (names)
+			{
+				foreach (var p in prefabs) { if (p.Name != null) { OwnClips(p.Name, p); } }
+				foreach (var s in scenes) { OwnClips(s.Name, s.Environment); }
+			}
 			header.Append($"\n#endif // {prefix}_ASSETS_H_\n");
 			foreach (var list in ids) { list.Sort((a, b) => a.Item1.CompareTo(b.Item1)); }
 
 			// The header, the sections, each one's records and ids, then the arrays.
 			var pack = new PackBuffer();
 			pack.Reserve(32);
-			var sections = pack.Reserve(PackTypes * 20);
+			var sectionsCount = PackTypes + (namesByHash.Count > 0 ? 1 : 0);
+			var sections = pack.Reserve(sectionsCount * 20);
 			var records = new uint[PackTypes];
 			for (int t = 0; t < PackTypes; ++t)
 			{
@@ -3151,12 +3192,33 @@ namespace Editor
 				pack.Put(records[PackTypeScene] + (uint)(i * 28), PackSceneRecord(scenes[i], prefabs));
 			}
 
+			// The names, by id, then their bytes, each with a 0 after it.
+			if (namesByHash.Count > 0)
+			{
+				var nameRecords = pack.Reserve(namesByHash.Count * PackNameSize);
+				var text = pack.Array(Bytes(w => { foreach (var name in namesByHash.Values) { w.Write(Encoding.UTF8.GetBytes(name)); w.Write((byte)0); } }));
+				pack.Put(nameRecords, Bytes(w =>
+				{
+					foreach (var (hash, name) in namesByHash)
+					{
+						var length = (uint)Encoding.UTF8.GetByteCount(name);
+						w.Write(hash); w.Write(text); w.Write(length);
+						text += length + 1;
+					}
+				}));
+				pack.Put(sections + PackTypes * 20, Bytes(w =>
+				{
+					w.Write((ushort)PackTypeNames); w.Write((ushort)PackNameSize); w.Write((uint)namesByHash.Count);
+					w.Write(nameRecords); w.Write(0u); w.Write(0u);
+				}));
+			}
+
 			pack.Reserve(0);
 			var size = (uint)pack.Size;
 			pack.Put(0, Bytes(w =>
 			{
 				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)4); w.Write((ushort)12);
-				w.Write(size); w.Write((uint)PackTypes); w.Write(sections); w.Write(0); w.Write(0); w.Write(0);
+				w.Write(size); w.Write((uint)sectionsCount); w.Write(sections); w.Write(0); w.Write(0); w.Write(0);
 			}));
 			return (pack.ToArray(), header.ToString());
 		}
@@ -3245,6 +3307,21 @@ namespace Editor
 
 		// Where Export Asset Pack last wrote a pack.
 		private const string PackFilePref = "MeshExporter.PackFile";
+
+		// Whether both Export Asset Packs write the names of the pack's ids (BuildPack), which
+		// pack_viewer shows in place of ids and games don't need: off until ticked in the menu.
+		private const string PackNamesPref = "MeshExporter.PackNames";
+		private const string PackNamesMenu = "Assets/Export Asset Packs With Names";
+
+		[MenuItem (PackNamesMenu, true)]
+		static bool TogglePackNamesValidate()
+		{
+			Menu.SetChecked(PackNamesMenu, EditorPrefs.GetBool(PackNamesPref, false));
+			return true;
+		}
+
+		[MenuItem (PackNamesMenu, false, 33)]
+		static void TogglePackNames() => EditorPrefs.SetBool(PackNamesPref, !EditorPrefs.GetBool(PackNamesPref, false));
 
 		// The scenes selected in the Project window.
 		private static List<SceneAsset> SelectedScenes() => new (Selection.GetFiltered<SceneAsset>(SelectionMode.Assets));
@@ -3360,14 +3437,15 @@ namespace Editor
 				// The selected prefabs, then the scenes' environments.
 				var packPrefabs = new List<PackPrefab>(prefabs);
 				foreach (var scene in scenes) { packPrefabs.Add(scene.Environment); }
-				var (pack, ids) = BuildPack(meshes, sprites, packPrefabs, scenes, builder.NodeNames, packName.ToUpper(), Path.GetFileName(fileName));
+				var names = EditorPrefs.GetBool(PackNamesPref, false);
+				var (pack, ids) = BuildPack(meshes, sprites, packPrefabs, scenes, builder.NodeNames, packName.ToUpper(), Path.GetFileName(fileName), names);
 				File.WriteAllBytes(fileName, pack);
 				File.WriteAllText(headerName, ids);
 				foreach (var p in packPrefabs)
 				{
 					Debug.Log($"{title}: {(p.Name != null ? $"prefab '{p.Name}'" : $"scene '{scenes.Find(s => s.Environment == p).Name}'")}: {p.Nodes.Count} nodes, the instance's group included, {p.Folded} groups folded away.");
 				}
-				Debug.Log($"{title}: {meshes.Count} meshes, {sprites.Count} sprites, {prefabs.Count} prefabs, {scenes.Count} scenes, {pack.Length} bytes, into {fileName}, ids in {headerName}.");
+				Debug.Log($"{title}: {meshes.Count} meshes, {sprites.Count} sprites, {prefabs.Count} prefabs, {scenes.Count} scenes, {pack.Length} bytes{(names ? " with names" : "")}, into {fileName}, ids in {headerName}.");
 			}
 			catch (System.OperationCanceledException)
 			{
@@ -3417,8 +3495,8 @@ namespace Editor
 		}
 
 		// The pack of roots, each a prefab, and of scenes, each a scene, and its ids header, as
-		// Export Asset Pack writes them, for ExportTest.cs, which builds what it exports. A scene's
-		// RenderSettings are the active scene's.
+		// Export Asset Pack writes them with names, for ExportTest.cs, which builds what it exports.
+		// A scene's RenderSettings are the active scene's.
 		internal static (byte[] pack, string ids) PackOf(List<(string name, Transform root)> roots, List<(string name, UnityEngine.SceneManagement.Scene scene)> scenes, string packName)
 		{
 			var meshes = new List<PackMesh>();
@@ -3428,7 +3506,7 @@ namespace Editor
 			var prefabs = roots.ConvertAll(r => builder.Prefab(r.name, r.root));
 			var packScenes = scenes.ConvertAll(s => builder.Scene(s.name, s.scene));
 			foreach (var scene in packScenes) { prefabs.Add(scene.Environment); }
-			return BuildPack(meshes, sprites, prefabs, packScenes, builder.NodeNames, packName.ToUpper(), packName + ".srpack");
+			return BuildPack(meshes, sprites, prefabs, packScenes, builder.NodeNames, packName.ToUpper(), packName + ".srpack", true);
 		}
 
 		// A scene of the scene at path, opened beside the open ones if it isn't, and made active
