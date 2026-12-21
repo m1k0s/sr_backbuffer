@@ -25,7 +25,7 @@
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
 #include "sr_3d_scene.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "sr_assets.h"
 #include "raid_assets.h"
 #include "app.h"
@@ -79,7 +79,7 @@ static int32_t knocked_out;
 static sr_fixed_t idle_seconds;
 static uint32_t last_ms;
 
-static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
+static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static char text[48];
 static uint32_t text_length;
 static bool text_stale = true;
@@ -384,5 +384,5 @@ void app_event(const app_event_t* event)
 // The other single headers' code: compiled once, in this file, after the app so that its own
 // code can't lean on what the implementations include. The libraries' is apps/shared's, which
 // sources.txt names: compiled once for every app, and cached across them.
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"

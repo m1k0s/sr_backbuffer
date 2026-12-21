@@ -27,7 +27,7 @@
 #include "sr_3d_scene.h"
 #include "sr_assets.h"
 #include "nuklear_backbuffer.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "app.h"
 #include "platform.h"
 #include <stdio.h>
@@ -83,7 +83,7 @@ static nk_bool play_once;
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
 static uint32_t last_ms;
-static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
+static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static struct nk_context nk;
 static struct nk_user_font nk_font;
 
@@ -1010,5 +1010,5 @@ void app_event(const app_event_t* event)
 // The other single headers' code: compiled once, in this file, after the app so that its own
 // code can't lean on what the implementations include. The libraries' is apps/shared's, which
 // sources.txt names: compiled once for every app, and cached across them.
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"

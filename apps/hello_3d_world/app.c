@@ -10,7 +10,7 @@
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "app.h"
 #include "platform.h"
 
@@ -72,7 +72,7 @@ static const char text[] = "Hello, 3D world!";
 #define TEXT_LENGTH (sizeof(text) - 1)
 
 static sr_display_t* display;
-static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
+static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static int16_t text_width;
 static int16_t text_height;
 static sr_3d_light_t light;
@@ -194,5 +194,5 @@ void app_event(const app_event_t* event)
 #include "sr_backbuffer.h"
 #define SR_3D_IMPLEMENTATION
 #include "sr_3d.h"
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"

@@ -35,7 +35,7 @@
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
 #include "minogram_6x10.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "cube.h"
 #include "app.h"
 #include "platform.h"
@@ -43,10 +43,8 @@
 #include <stdio.h>
 #include <string.h>
 
-// How long a button is held before it counts as held, and below how many rows the text is in the
-// smaller font.
+// How long a button is held before it counts as held.
 #define HOLD_MS 500
-#define SMALL_HEIGHT 240
 
 // Blends into a reaction and back to rest.
 #define REACT_BLEND SR_FLOAT_TO_FIXED(0.08f)
@@ -251,7 +249,7 @@ static const sr_3d_mesh_t dust_mesh = {
 // State
 
 static sr_display_t* display;
-static const sr_font_t* font;
+static const sr_font_t* font = &proggy_clean_8pt_7b;
 static sr_3d_camera_t camera;
 
 // The meshes each frame draws, back to front, prepared into a triangle list drawn in two bands per
@@ -346,7 +344,6 @@ static void resize(const sr_backbuffer_t* backbuffer)
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 
-    font = backbuffer->height >= SMALL_HEIGHT ? &noto_sans_regular_8pt_7b : &minogram_6x10;
     status_line.shown = -1;
     fps_line.shown = -1;
 
@@ -645,9 +642,7 @@ void app_event(const app_event_t* event)
 // The other single headers' code: compiled once, in this file, after the app so that its own
 // code can't lean on what the implementations include. The library's is apps/shared's, which
 // sources.txt names: compiled once for every app, and cached across them.
-#define MINOGRAM_6X10_IMPLEMENTATION
-#include "minogram_6x10.h"
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"
 #define CUBE_IMPLEMENTATION
 #include "cube.h"
