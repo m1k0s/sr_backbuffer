@@ -10,7 +10,9 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   an exporter that doesn't compile; it never overwrites itself. After changing it, the user
   copies it there again (its header has the command).
 - `check.sh` type-checks the exporter, and `sync/` apart from it, against the Unity project's
-  editor, without opening Unity: run it after every change here.
+  editor, without opening Unity, then runs `PackCheck.cs`: the pack writer on a prefab and a scene
+  made by hand, loaded and drawn by `make_pack.py --view` (`check.sh PNG` keeps the drawing). Run
+  it after every change here. Nothing outside Unity reads GameObjects: hand those changes over.
 - A mesh lives with its users: `apps/content/meshes/` when two or more apps include it, else its
   app's `meshes/` (included as `"meshes/<name>.h"`). Both exports start in the folder holding the
   header; move a header when its users change.
@@ -22,13 +24,17 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
 - Textures are exported top row first, as the library's images are, and texcoords' v as
   1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first. A sprite's rect
   is converted the same way (`SingleSprite`).
-- Assets > Export Asset Pack... writes the selected meshes, their clips, materials and textures,
-  and the selected sprites, sprite textures and sprite atlases, into one pack (`lib/sr_assets`)
-  and its ids header. Its values must be the ones a mesh's header gives the C compiler
-  (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records the `sr_assets_file_*_t`
-  structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an export against the
-  headers of the same meshes. Atlas export rests on Unity's editor packing (`AddAtlasSprites`):
-  test a change to it in Unity.
+- Assets > Export Asset Pack... writes the selected prefabs and models as prefabs of nodes and the
+  selected scenes as scenes (`PrefabBuilder`), with every mesh, clip, material, texture and sprite
+  they hold, and the selected sprites, sprite textures and sprite atlases, into one pack
+  (`lib/sr_assets`) and its ids header. Export Asset Pack (Flattened)... writes each prefab as one
+  mesh instead, as Ruin Dash's pack is made. A node's id is its name's hash only if it is tagged:
+  untagged plain groups are folded away. Its meshes are sampled in their nodes' space (`SpaceRoot`);
+  null keeps world space, and the flattened and header exports bit for bit. Its values must be the
+  ones a mesh's header gives the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its
+  records the `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...`
+  checks an export against the headers of the same meshes. Atlas export rests on Unity's editor
+  packing (`AddAtlasSprites`): test a change to it in Unity.
 - A change to the mesh data's layout is made here too, and applied by script to every generated
   file in `apps/*/meshes/` and `apps/*/make_pack_reference/` (headers kept only to check a
   pack against); tell the user, who re-exports. Those files carry hand edits, so
