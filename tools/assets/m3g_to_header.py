@@ -1023,7 +1023,8 @@ MERGE_BUDGET = 0.25  # How much more key frame data merging animations may cost,
 
 
 def merge_animations(groups):
-    """Nodes' animations merged, as each costs time every frame on the ESP32 (about 4.5 us): the
+    """Nodes' animations merged, as each costs time every frame on the ESP32 (about 4.5 us, or 1.5
+    for each after the first on a node): the
     two whose merge adds the fewest values first, a merged one keeping the key frames of both,
     while the values come to at most MERGE_BUDGET more than unmerged. In the corpus that halves
     the animators of the files with most. groups maps each kept frames' indices to the nodes'
