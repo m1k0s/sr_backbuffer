@@ -120,6 +120,14 @@ to the pixels drawn is listed under Changed.
   whose transform shears is split in two. Groups without a userID that nothing changes are folded
   into their children, and with `--fold` named ones too, as each node costs a draw its placing.
   Animation is dropped until nodes play it; `--flatten` converts as before, animation included. `make_pack.py --view` draws the scene.
+- `tools/assets/m3g_to_header.py` animates a scene's or a prefab's nodes rather than dropping
+  their animation: what of a node's translation, orientation, scale, visibility and alpha factor
+  changes becomes its channels, the node placed as it is at time 0, so a mesh that moves whole has
+  no skin and keeps its positions' precision and a node its non-uniform scale. Each node keeps
+  the key frames it needs, and nodes merge into one animation, played on the first of them,
+  while that costs at most a quarter more. A SkinnedMesh's skin follows its node's animation. All
+  play the file's one timeline in step from instantiating. `make_pack.py --view --time SECONDS`
+  draws worlds that far into their animations.
 - A desktop snapshot or recording takes `--snap-size WxH`, which keeps the backbuffer at that
   size for the whole run, whatever the window and the display it is on, so that an app that
   follows the window makes the same frames on every display.

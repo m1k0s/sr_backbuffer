@@ -51,14 +51,15 @@ submeshes' materials, their textures' pixels and its clips included, a sprite's 
 image, a font's glyphs and image, a prefab's nodes, animations and what it holds, and a scene's
 environment. It prints what differs.
 
-    tools/assets/make_pack.py --view PACK PNG [IDS]
+    tools/assets/make_pack.py --view PACK PNG [IDS] [--time SECONDS]
 
 draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a cell, its bounding
 box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
 and its right; each sprite's first frame scaled to a cell; each named texture scaled to a cell;
 each font's characters from space to '~'. Above them, each scene across the sheet, through its own
 camera; and each prefab in a cell, as a mesh is, its own light lighting it if it has one. Both are as
-they are instantiated, at the start of their first clips. A scene without a camera is seen as a
+they are instantiated, at the start of their first clips, or with --time once their animations
+have played that many seconds. A scene without a camera is seen as a
 prefab is.
 Each is labelled with its name and id: names come from IDS, the ids header make_pack.py or
 MeshExporter.cs wrote, found beside the pack or in the folder above if not given.
@@ -734,9 +735,13 @@ static void view_world_box(const sr_3d_world_t* world, sr_fixed_t* center, sr_fi
         extents[i] = empty ? 0 : high[i] / 2 - low[i] / 2;
     }
 }
-// A world just made, through its camera, or one that it fills the view of.
+// How far worlds' animations are played before they are drawn: --time.
+static sr_fixed_t view_seconds;
+// A world just made, its animations played for view_seconds, through its camera, or one that it
+// fills the view of.
 static void view_world(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, sr_3d_world_t* world)
 {
+    sr_3d_world_advance(world, view_seconds);
     sr_3d_camera_t camera;
     if (world->camera == SR_3D_WORLD_NODE_NONE)
     {
@@ -791,7 +796,8 @@ static uint32_t view_characters(const sr_font_t* font, char* text)
 }
 int main(int argc, char** argv)
 {
-    if (argc != 3) { return 1; }
+    if (argc != 3 && argc != 4) { return 1; }
+    view_seconds = argc == 4 ? (sr_fixed_t)strtol(argv[3], NULL, 10) : 0;
     const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
     long size;
     sr_assets_t* assets = load_pack(argv[1], allocator, &size);
@@ -1263,7 +1269,7 @@ def dump(pack, ids):
     return build_and_run("\n".join(prelude([])) + "\n" + names_tables(pack, ids, True) + LOAD + DUMP, [], [os.path.abspath(pack)])
 
 
-def view(pack, png, ids):
+def view(pack, png, ids, seconds=0.0):
     """Draws a pack's scenes, prefabs, meshes, sprites, named textures and fonts on a sheet, written as a PNG. Names come from
     an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
     source = "\n".join(prelude([])) + "\n" + names_tables(pack, ids, False) + LOAD + VIEW
@@ -1271,7 +1277,7 @@ def view(pack, png, ids):
     from compare import read_ppm, write_png
     with tempfile.TemporaryDirectory() as folder:
         ppm = os.path.join(folder, "view.ppm")
-        result = build_and_run(source, [], [os.path.abspath(pack), ppm])
+        result = build_and_run(source, [], [os.path.abspath(pack), ppm, str(int(round(seconds * 4096)))])
         if result == 0:
             write_png(png, *read_ppm(ppm))
         return result
@@ -1302,8 +1308,15 @@ def build_and_run(source_text, headers, arguments=()):
 def main():
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--dump":
         sys.exit(dump(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None))
-    if len(sys.argv) in (4, 5) and sys.argv[1] == "--view":
-        sys.exit(view(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) == 5 else None))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--view":
+        arguments = sys.argv[2:]
+        seconds = 0.0
+        if "--time" in arguments:
+            at = arguments.index("--time")
+            seconds = float(arguments[at + 1])
+            del arguments[at:at + 2]
+        if len(arguments) in (2, 3):
+            sys.exit(view(arguments[0], arguments[1], arguments[2] if len(arguments) == 3 else None, seconds))
     if len(sys.argv) >= 4 and sys.argv[1] == "--compare":
         sys.exit(build_and_run(compare_program(os.path.abspath(sys.argv[2]), sys.argv[3:]), sys.argv[3:]))
     if len(sys.argv) < 5:
