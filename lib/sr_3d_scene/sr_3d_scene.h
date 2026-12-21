@@ -319,9 +319,8 @@ typedef struct sr_3d_world_animator_t
     sr_3d_animator_t animator;                  ///< Its clips are the animation's, or those of the mesh whose skin it poses. Of one that follows, only its clips and the key frame that its blend holds are used.
     const sr_3d_prefab_animation_t* animation;  ///< What it plays, or NULL for one that is free.
     struct sr_3d_world_animator_t* next;        ///< What plays the next animation on the same node, or NULL.
-    uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes come after.
+    uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes come after, or SR_3D_WORLD_NO_RUN for one that follows: it plays at the time of the node's first, whose group is its own.
     uint16_t first_posed_skin;                  ///< The index of the first node whose skin the node's animations pose, or SR_3D_WORLD_NO_RUN. One that follows has none.
-    bool follows;                               ///< Whether it plays at the time of the node's first, rather than its own.
 } sr_3d_world_animator_t;
 
 /**
@@ -1204,7 +1203,7 @@ static sr_3d_animator_t sr_3d_world_following_animator(const sr_3d_world_animato
 // into its instance's nodes and the skins that they pose.
 static void sr_3d_world_write_animator(const sr_3d_world_t* world, const sr_3d_world_animator_t* animator)
 {
-    assert(!animator->follows);
+    assert(animator->group != SR_3D_WORLD_NO_RUN);
     sr_3d_pose_t pose;
     sr_3d_animator_pose(&animator->animator, &pose);
     sr_3d_world_write_channels(world, animator->animation, animator->group, &pose);
@@ -1212,7 +1211,7 @@ static void sr_3d_world_write_animator(const sr_3d_world_t* world, const sr_3d_w
     {
         const sr_3d_animator_t own = sr_3d_world_following_animator(animator, follower);
         sr_3d_animator_pose(&own, &pose);
-        sr_3d_world_write_channels(world, follower->animation, follower->group, &pose);
+        sr_3d_world_write_channels(world, follower->animation, animator->group, &pose);
     }
     for (uint32_t i = animator->first_posed_skin; i != SR_3D_WORLD_NO_RUN;)
     {
@@ -1279,9 +1278,8 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
         assert(animation->node == 0 || animation->node < prefab->nodes_count);
         sr_3d_world_node_t* node = sr_3d_world_run_node(world, group, animation->node);
         assert(node->animator == NULL || node->animator->animator.clips_count == clips_count);
-        animator->follows = false;
         animator->next = node->animator;
-        if (animator->next != NULL) { animator->next->follows = true; }
+        if (animator->next != NULL) { animator->next->group = SR_3D_WORLD_NO_RUN; }
         node->animator = animator;
     }
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
@@ -1690,7 +1688,7 @@ void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds)
     for (uint32_t i = 0; i < animators_count; ++i)
     {
         sr_3d_world_animator_t* animator = sr_3d_world_animator_at(world, i);
-        if (animator->animation == NULL || animator->follows) { continue; }
+        if (animator->animation == NULL || animator->group == SR_3D_WORLD_NO_RUN) { continue; }
         sr_3d_animator_advance(&animator->animator, seconds);
         sr_3d_world_write_animator(world, animator);
     }
