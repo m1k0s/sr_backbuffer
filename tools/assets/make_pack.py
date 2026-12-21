@@ -44,8 +44,10 @@ which, and writes nothing.
 With --names before PREFIX, the pack holds the names of its ids too (sr_assets_name()), for a viewer:
 its assets' names, its nodes' (<NAME>_NODE_NAMES), and those of the clips of each prefab's and scene's
 animations, which become clips named <prefab>/<clip> or <scene>/<clip> (<clip> its index without
-names) so that they have ids to name. Games don't need them, so packs are made without. IDS can be -
-to write no ids header, as for a pack to look at in pack_viewer:
+names) so that they have ids to name. The clips of a scene whose environment is also a listed prefab
+are named once, for the prefab; those of an environment that scenes share, for the first scene.
+Games don't need them, so packs are made without. IDS can be - to write no ids header, as for a pack
+to look at in pack_viewer:
 
     tools/assets/make_pack.py --names RAID apps/pack_viewer/resources/raid.srpack - \\
         apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
@@ -248,11 +250,19 @@ static void add_own_clip(const char* name, const sr_3d_animation_clip_t* clip, c
 // The prefabs whose nodes' ids are checked: those listed and the scenes' environments.
 static const sr_3d_prefab_t* prefabs[MAXIMUM];
 static uint32_t prefabs_count;
+// Adds a prefab to them: false if it is there already, as one both listed and a scene's environment.
+static bool add_checked_prefab(const sr_3d_prefab_t* prefab)
+{
+    for (uint32_t i = 0; i < prefabs_count; ++i) { if (prefabs[i] == prefab) { return false; } }
+    prefabs[prefabs_count++] = prefab;
+    return true;
+}
 // Defines the clips' indices of a prefab's animations, or a scene's environment's: kind_name_CLIP_clip,
 // from clip_names, which name each animation's clips in turn. One without clips of its own takes the
 // names of the mesh whose skin it poses, or if that mesh has none, the next of clip_names, as many
-// as its clips.
-static void define_clips(const char* kind, const char* name, const sr_3d_prefab_t* prefab, const char* const* clip_names, uint32_t clips_count)
+// as its clips. With add_clips, its own clips are added too (add_own_clip()): once a prefab, as the
+// pack holds them once, and a section can't have more ids than records.
+static void define_clips(const char* kind, const char* name, const sr_3d_prefab_t* prefab, const char* const* clip_names, uint32_t clips_count, bool add_clips)
 {
     const char* clip = join(name, "_", "CLIP");
     uint32_t clips = 0;
@@ -284,7 +294,7 @@ static void define_clips(const char* kind, const char* name, const sr_3d_prefab_
         for (uint32_t j = 0; j < own; ++j, ++clips)
         {
             if (clips < clips_count) { define_value(kind, join(clip, "_", clip_names[clips]), "%u", j); }
-            if (j < animation->clips_count) { add_own_clip(name, &animation->clips[j], clip_names, clips_count, clips); }
+            if (add_clips && j < animation->clips_count) { add_own_clip(name, &animation->clips[j], clip_names, clips_count, clips); }
         }
     }
     if (clip_names != NULL && clips != clips_count)
@@ -297,8 +307,7 @@ static void add_prefab(const char* name, const sr_3d_prefab_t* prefab, const cha
 {
     add(SR_ASSETS_TYPE_PREFAB, name, prefab);
     define("PREFAB", name);
-    prefabs[prefabs_count++] = prefab;
-    define_clips("PREFAB", name, prefab, clip_names, clips_count);
+    define_clips("PREFAB", name, prefab, clip_names, clips_count, add_checked_prefab(prefab));
 }
 static void add_scene(const char* name, const sr_3d_scene_t* scene, const char* const* clip_names, uint32_t clips_count)
 {
@@ -306,8 +315,7 @@ static void add_scene(const char* name, const sr_3d_scene_t* scene, const char* 
     define("SCENE", name);
     if (scene->environment != NULL)
     {
-        prefabs[prefabs_count++] = scene->environment;
-        define_clips("SCENE", name, scene->environment, clip_names, clips_count);
+        define_clips("SCENE", name, scene->environment, clip_names, clips_count, add_checked_prefab(scene->environment));
     }
 }
 // The nodes' names, which the pack names with NAMES.
@@ -405,10 +413,12 @@ def program(prefix, pack, ids, headers, names=False):
             *add_with_clips("mesh", name, f"{upper}_CLIP_NAMES"),
             "#endif",
         ]
-    # The prefabs once every mesh's clips have their names, then the nodes' names once every node is known.
+    # The prefabs once every mesh's clips have their names, the scenes once every prefab has named its
+    # clips, then the nodes' names once every node is known.
     for header in headers:
         for prefab in listed(header, "PREFABS"):
             lines += add_with_clips("prefab", prefab, f"{prefab.upper()}_PREFAB_CLIP_NAMES")
+    for header in headers:
         for scene in listed(header, "SCENES"):
             lines += add_with_clips("scene", scene, f"{scene.upper()}_SCENE_CLIP_NAMES")
     lines.append("    static const char* const node_names[] = {")

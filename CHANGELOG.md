@@ -22,9 +22,9 @@ to the pixels drawn is listed under Changed.
 - Optional names in asset packs, off by default. `sr_assets_write_with_args(..., .names = true)`
   stores the names of a pack's ids, both the entries' names and any `extra_names`, such as node
   names. `sr_assets_name()` looks a name up by its id. `make_pack.py --names` writes names and
-  names a prefab's or scene's own clips `<prefab>/<clip>`; passing `-` as IDS writes no ids
-  header. Packs without names are unchanged, and older builds load packs with names by skipping
-  the names.
+  names a prefab's or scene's own clips `<prefab>/<clip>`. The clips of a listed prefab that is also
+  a scene's environment are named once, for the prefab. Passing `-` as IDS writes no ids header.
+  Packs without names are unchanged, and older builds load packs with names by skipping the names.
 - `MeshExporter.cs` writes those names too when Assets > Export Asset Packs With Names is ticked, so
   that `pack_viewer` shows the names in packs exported from Unity. It is off by default. A clip whose
   name another clip of its prefab or scene already has is named `<prefab>/2/<clip>`, and so on.
