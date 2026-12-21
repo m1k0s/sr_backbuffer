@@ -57,7 +57,8 @@ Other examples:
   tools/issues.py labels --rename perf_suite profiler
 
 Text from stdin is required and must start arriving within a second. Label names ignore case.
-An edit keeps the old body in a comment; each OLD must appear in the body exactly once.
+An edit keeps the old body in a comment, which show prints as a line with its link; each OLD
+must appear in the body exactly once.
 It runs gh, signed in with the repo and project scopes (gh auth refresh -s project).
 """
 # Details behind the help above:
@@ -400,7 +401,13 @@ elif args.command == 'show':
             print(f'{name}: ' + ', '.join(link(f'#{n}', f'{site}/issues/{n}') for n in related))
     print(f'\n{found["body"]}')
     for comment in pages(f'issues/{args.number}/comments?'):
-        print(f'\n--- {comment["created_at"][:10]}\n{comment["body"]}')
+        # The copies edit keeps of old bodies are a line each: on an issue whose design was
+        # revised they outweighed everything else shown. Migrated ones start with their author.
+        if re.match(r'(\*[^\n]*\*\n\n)?Before an edit:\n', comment['body']):
+            print(f'\n--- {comment["created_at"][:10]} the body before an edit,'
+                  f' {comment["body"].count(chr(10)) + 1} lines: {comment["html_url"]}')
+        else:
+            print(f'\n--- {comment["created_at"][:10]}\n{comment["body"]}')
 elif args.command == 'new':
     labels = known_labels(args.label)
     # Every open issue has a status: a new one starts in the backlog unless it is given one.
