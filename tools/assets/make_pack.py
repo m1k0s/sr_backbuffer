@@ -45,16 +45,10 @@ With --names before PREFIX, the pack holds the names of its ids too (sr_assets_n
 its assets' names, its nodes' (<NAME>_NODE_NAMES), and those of the clips of each prefab's and scene's
 animations, which become clips named <prefab>/<clip> or <scene>/<clip> (<clip> its index without
 names) so that they have ids to name. Games don't need them, so packs are made without. IDS can be -
-to write no ids header, as for pack_viewer's packs, which are made so:
+to write no ids header, as for a pack to look at in pack_viewer:
 
     tools/assets/make_pack.py --names RAID apps/pack_viewer/resources/raid.srpack - \\
         apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
-    cd apps/ruin_dash/make_pack_reference && ../../../tools/assets/make_pack.py --names RUIN_DASH \\
-        ../../pack_viewer/resources/ruin_dash.srpack - character_archer.h fence.h flag.h ladder.h \\
-        plant.h rocks_high.h rocks_low.h stones.h target.h tent.h tree.h tree_high.h \\
-        weapon_arrow.h weapon_bow.h
-
-with the headers in byte order, which a shell's * needn't give.
 
 It writes a C program that includes the headers and sr_assets.h with its writer, builds it with
 the host's compiler (cc, or CC) in the boards' pixel format, SR_PIXEL_RGB565_SWAPPED, so that the
