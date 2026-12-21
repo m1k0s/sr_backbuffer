@@ -624,7 +624,7 @@ void desktop_snapshot_size(app_config_t* config, int argc, const char* const arg
 
 // The options are read whatever the build, so that one built without REPORT_SNAPSHOT says so
 // and quits rather than run on for a script waiting for its file.
-void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
+bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
 {
     assert(display != NULL);
     const char* path = NULL;
@@ -659,18 +659,18 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         snprintf(line, sizeof(line), "snapshot: --snap-size needs a size WxH, each from %u to %u\n", (unsigned)DESKTOP_SIZE_MIN, (unsigned)DESKTOP_SIZE_MAX);
         platform_log(line);
         platform_quit();
-        return;
+        return false;
     }
     if (path == NULL && record_path == NULL)
     {
-        return;
+        return false;
     }
 #if REPORT_SNAPSHOT
     if (path != NULL && record_path != NULL)
     {
         platform_log("snapshot: --snap and --record can't be used together\n");
         platform_quit();
-        return;
+        return false;
     }
     if (record_path != NULL)
     {
@@ -679,7 +679,7 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         {
             platform_log(record_path[0] == '\0' ? "record: --record needs a file name\n" : "record: couldn't open the file\n");
             platform_quit();
-            return;
+            return false;
         }
         record.path = record_path;
         record.frames = record_seconds * RECORD_FPS;
@@ -687,13 +687,13 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         display->send = &record_send;
         whole_frames = display;
         desktop_clock_fix(0);
-        return;
+        return true;
     }
     if (path[0] == '\0')
     {
         platform_log("snapshot: --snap needs a file name\n");
         platform_quit();
-        return;
+        return false;
     }
     snapshot.path = path;
     snapshot.frame = frame;
@@ -701,12 +701,14 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     display->send = &snapshot_send;
     whole_frames = display;
     desktop_clock_fix(0);
+    return true;
 #else
     SR_UNUSED(display);
     SR_UNUSED(frame);
     SR_UNUSED(record_seconds);
     platform_log(path != NULL ? "snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n" : "record: --record needs a build with -DREPORT_SNAPSHOT=1\n");
     platform_quit();
+    return false;
 #endif
 }
 
