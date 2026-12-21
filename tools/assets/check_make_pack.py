@@ -5,7 +5,7 @@
 
 - scene_raid's pack and ids are what its header makes, so neither was left behind by a change.
 - A header of a listed mesh and sprite, a prefab of two animations and a scene without a camera packs,
-  gives the ids it should, matches itself (--compare) and is drawn (--view).
+  gives the ids it should, matches itself (--compare), is drawn (--view) and listed (--dump).
 - What make_pack.py refuses: a node's name that no node has, a node's id without a name, too few names
   for a prefab's clips, a name for two clips, and a prefab that sr_3d_scene.h wouldn't take. Each says
   so and writes nothing.
@@ -163,6 +163,10 @@ def check_sample(folder):
     png = os.path.join(folder, "sample.png")
     status, output = make_pack("--view", pack, png)
     check(status == 0 and os.path.exists(png) and "1 scenes, 1 prefabs, 1 meshes, 1 sprites" in output, f"the sample isn't drawn:\n{output}")
+    status, output = make_pack("--dump", pack, ids)
+    lines = (f"scene street {hash_of('street')[:-1]}: environment house", f"  [1] mesh block {hash_of('block')[:-1]}, id door {hash_of('door')[:-1]}",
+             f"    [2] sprite flame {hash_of('flame')[:-1]}, id lamp", "  animation 1 on [2]: 2 frames, 1 clips; [2] fade", "sprite flame")
+    check(status == 0 and all(line in output for line in lines), f"the sample's dump misses one of {lines}:\n{output}")
 
 
 def main():

@@ -63,6 +63,14 @@ prefab is.
 Each is labelled with its name and id: names come from IDS, the ids header make_pack.py or
 MeshExporter.cs wrote, found beside the pack or in the folder above if not given.
 
+    tools/assets/make_pack.py --dump PACK [IDS]
+
+prints what a pack holds, to answer whether something is in it: each scene's environment, camera,
+clear and fog; each prefab's nodes as a tree, each with its kind, what it holds, its id, scope,
+flags and placement, a light's or a camera's settings, then its animations and what they change;
+each mesh, sprite, texture and font. An asset with no id, which only others point to, is #<index>
+in its section; names come from IDS as for --view.
+
 The programs build with the desktop builds' warnings as errors, so a header that an app would
 fail to compile fails here too.
 """
@@ -558,6 +566,24 @@ def compare_program(pack, headers):
     return source
 
 
+LOAD = r"""
+// The pack at a path, loaded, and its size; or the program exits, saying why.
+static sr_assets_t* load_pack(const char* path, sr_allocator_t allocator, long* size)
+{
+    FILE* in = fopen(path, "rb");
+    if (in == NULL) { fprintf(stderr, "make_pack: no pack\n"); exit(1); }
+    fseek(in, 0, SEEK_END);
+    *size = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    uint8_t* data = (uint8_t*)malloc((size_t)*size);
+    if (data == NULL || fread(data, 1, (size_t)*size, in) != (size_t)*size) { exit(1); }
+    fclose(in);
+    sr_assets_t* assets = sr_assets_load(data, (uint32_t)*size, allocator);
+    if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load\n"); exit(1); }
+    return assets;
+}
+"""
+
 VIEW = r"""
 #define SR_3D_SCENE_IMPLEMENTATION
 #include "sr_3d_scene.h"
@@ -766,17 +792,9 @@ static uint32_t view_characters(const sr_font_t* font, char* text)
 int main(int argc, char** argv)
 {
     if (argc != 3) { return 1; }
-    FILE* in = fopen(argv[1], "rb");
-    if (in == NULL) { fprintf(stderr, "make_pack: no pack\n"); return 1; }
-    fseek(in, 0, SEEK_END);
-    const long size = ftell(in);
-    fseek(in, 0, SEEK_SET);
-    uint8_t* data = (uint8_t*)malloc((size_t)size);
-    if (data == NULL || fread(data, 1, (size_t)size, in) != (size_t)size) { return 1; }
-    fclose(in);
     const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
-    sr_assets_t* assets = sr_assets_load(data, (uint32_t)size, allocator);
-    if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load\n"); return 1; }
+    long size;
+    sr_assets_t* assets = load_pack(argv[1], allocator, &size);
     label = label_font->y_advance * 3 + 2;
 
     uint32_t* meshes = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_MESH].ids_count + 1u));
@@ -964,6 +982,238 @@ int main(int argc, char** argv)
 """
 
 
+DUMP = r"""
+#define SR_3D_SCENE_IMPLEMENTATION
+#include "sr_3d_scene.h"
+static const sr_assets_t* assets;
+
+// An asset's name in the ids header, or "?".
+static const char* dump_name(sr_assets_type_t type, uint32_t hash)
+{
+    for (uint32_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
+    {
+        if (names[i].type == type && names[i].hash == hash) { return names[i].name; }
+    }
+    return "?";
+}
+// A type's object at an index in its section.
+static const void* dump_object(sr_assets_type_t type, uint32_t index)
+{
+    const sr_assets_section_t* section = &assets->sections[type];
+    return section->objects + (size_t)index * section->object_size;
+}
+// A type's object by its name and id, or by its index in its section, #0 and on, if it has no id:
+// an asset that only others point to has none.
+static void dump_asset(sr_assets_type_t type, const void* object)
+{
+    const sr_assets_section_t* section = &assets->sections[type];
+    for (uint32_t i = 0; i < section->ids_count; ++i)
+    {
+        if (dump_object(type, section->ids[i].index) == object) { printf("%s 0x%08x", dump_name(type, section->ids[i].hash), (unsigned)section->ids[i].hash); return; }
+    }
+    for (uint32_t i = 0; i < section->count; ++i)
+    {
+        if (dump_object(type, i) == object) { printf("#%u", (unsigned)i); }
+    }
+}
+// A fixed point value, of one at one, to two places.
+static void dump_fixed(int32_t value, int32_t one)
+{
+    const int64_t magnitude = value < 0 ? -(int64_t)value : (int64_t)value;
+    int64_t hundredths = (magnitude * 100 + one / 2) / one;
+    printf("%s%d.%02d", value < 0 && hundredths != 0 ? "-" : "", (int)(hundredths / 100), (int)(hundredths % 100));
+}
+static void dump_vector(const char* what, const int32_t* values, uint32_t count, int32_t one)
+{
+    printf(", %s (", what);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (i != 0) { printf(" "); }
+        dump_fixed(values[i], one);
+    }
+    printf(")");
+}
+static void dump_scope(uint32_t scope)
+{
+    if (scope != 0) { printf(", scope 0x%08x", (unsigned)scope); }
+}
+static const char* const kinds[] = { "group", "mesh", "sprite", "camera", "light" };
+static const char* const light_types[] = { "ambient", "directional", "omni", "spot" };
+static const char* const properties[] = { "translation", "rotation", "scale", "visible", "fade", "frame" };
+
+// A prefab's nodes, each under its parent; then its animations.
+static void dump_prefab(const sr_3d_prefab_t* prefab)
+{
+    printf(": %u nodes, %u meshes, %u sprites, %u cameras, %u lights, %u animations\n", (unsigned)prefab->nodes_count, (unsigned)prefab->meshes_count, (unsigned)prefab->sprites_count,
+           (unsigned)prefab->cameras_count, (unsigned)prefab->lights_count, (unsigned)prefab->animations_count);
+    uint32_t* depths = (uint32_t*)calloc(prefab->nodes_count + 1u, sizeof(uint32_t));
+    if (depths == NULL) { exit(1); }
+    for (uint32_t i = 1; i < prefab->nodes_count; ++i)
+    {
+        const sr_3d_node_t* node = &prefab->nodes[i];
+        depths[i] = depths[node->parent] + 1u;
+        printf("%*s[%u] %s", (int)(depths[i] * 2u), "", (unsigned)i, node->kind <= SR_3D_NODE_KIND_LIGHT ? kinds[node->kind] : "?");
+        if (node->kind == SR_3D_NODE_KIND_MESH)
+        {
+            printf(" ");
+            dump_asset(SR_ASSETS_TYPE_MESH, prefab->meshes[node->object]);
+        }
+        if (node->kind == SR_3D_NODE_KIND_SPRITE)
+        {
+            printf(" ");
+            dump_asset(SR_ASSETS_TYPE_SPRITE, prefab->sprites[node->object]);
+        }
+        if (node->id != 0)
+        {
+            const char* name = "?";
+            for (uint32_t n = 0; n < sizeof(node_names) / sizeof(*node_names); ++n)
+            {
+                if (node_names[n].hash == node->id) { name = node_names[n].name; }
+            }
+            printf(", id %s 0x%08x", name, (unsigned)node->id);
+        }
+        switch (node->kind)
+        {
+        case SR_3D_NODE_KIND_SPRITE:
+            if (node->frame != 0) { printf(", frame %u", (unsigned)node->frame); }
+            break;
+        case SR_3D_NODE_KIND_CAMERA:
+        {
+            const sr_3d_node_camera_t* camera = &prefab->cameras[node->object];
+            printf(", %s ", camera->type == SR_3D_PROJECTION_PERSPECTIVE ? "perspective" : "orthographic");
+            dump_fixed(camera->fovy, SR_FIXED_1);
+            printf(" from ");
+            dump_fixed(camera->near, SR_FIXED_1);
+            printf(" to ");
+            dump_fixed(camera->far, SR_FIXED_1);
+            dump_scope(camera->scope);
+            break;
+        }
+        case SR_3D_NODE_KIND_LIGHT:
+        {
+            const sr_3d_node_light_t* light = &prefab->lights[node->object];
+            printf(", %s", light->type <= SR_3D_NODE_LIGHT_SPOT ? light_types[light->type] : "?");
+            dump_vector("colour", &light->color.r, 3, SR_FIXED_1);
+            dump_scope(light->scope);
+            break;
+        }
+        default: break;
+        }
+        if (node->scope != 0) { printf(", node scope 0x%08x", (unsigned)node->scope); }
+        if ((node->flags & SR_3D_NODE_HIDDEN) != 0) { printf(", hidden"); }
+        if ((node->flags & SR_3D_NODE_UNPICKABLE) != 0) { printf(", unpickable"); }
+        if ((node->flags & SR_3D_NODE_ON_BONE) != 0) { printf(", on bone %u", (unsigned)node->bone); }
+        if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0) { printf(", follows animation %u", (unsigned)node->animation); }
+        if (node->fade != 0) { printf(", fade %u", (unsigned)node->fade); }
+        const sr_3d_placement_t* placement = &node->placement;
+        if (placement->position[0] != 0 || placement->position[1] != 0 || placement->position[2] != 0) { dump_vector("at", placement->position, 3, SR_FIXED_1); }
+        const sr_3d_quaternion_t* q = &placement->rotation;
+        if (q->x != 0 || q->y != 0 || q->z != 0) { dump_vector("turned", &q->x, 4, SR_3D_QUATERNION_ONE); }
+        const sr_fixed_t* scale = placement->scale;
+        const bool unscaled = (scale[0] == 0 && scale[1] == 0 && scale[2] == 0) || (scale[0] == SR_FIXED_1 && scale[1] == SR_FIXED_1 && scale[2] == SR_FIXED_1);
+        if (!unscaled) { dump_vector("scaled", scale, 3, SR_FIXED_1); }
+        printf("\n");
+    }
+    free(depths);
+    for (uint32_t i = 0; i < prefab->animations_count; ++i)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
+        printf("  animation %u on [%u]: %u frames, %u clips", (unsigned)i, (unsigned)animation->node, (unsigned)animation->frames_count, (unsigned)animation->clips_count);
+        for (uint32_t c = 0; c < animation->channels_count; ++c)
+        {
+            const sr_3d_node_channel_t* channel = &animation->channels[c];
+            printf("%s[%u] %s", c == 0 ? "; " : ", ", (unsigned)channel->node, channel->property <= SR_3D_NODE_CHANNEL_FRAME ? properties[channel->property] : "?");
+        }
+        printf("%s\n", animation->channels_count == 0 ? ", its skins'" : "");
+    }
+}
+int main(int argc, char** argv)
+{
+    if (argc != 2) { return 1; }
+    const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
+    long size;
+    assets = load_pack(argv[1], allocator, &size);
+    const sr_assets_section_t* sections = assets->sections;
+    const char* slash = strrchr(argv[1], '/');
+    printf("%s: %u bytes, %u scenes, %u prefabs, %u meshes, %u sprites, %u textures, %u fonts\n", slash != NULL ? slash + 1 : argv[1], (unsigned)size,
+           (unsigned)sections[SR_ASSETS_TYPE_SCENE].count, (unsigned)sections[SR_ASSETS_TYPE_PREFAB].count, (unsigned)sections[SR_ASSETS_TYPE_MESH].count,
+           (unsigned)sections[SR_ASSETS_TYPE_SPRITE].count, (unsigned)sections[SR_ASSETS_TYPE_TEXTURE].count, (unsigned)sections[SR_ASSETS_TYPE_FONT].count);
+
+    static const char* const clears[] = { "clears nothing", "clears the z-buffer", "clears" };
+    for (uint32_t i = 0; i < sections[SR_ASSETS_TYPE_SCENE].count; ++i)
+    {
+        const sr_3d_scene_t* scene = (const sr_3d_scene_t*)dump_object(SR_ASSETS_TYPE_SCENE, i);
+        printf("scene ");
+        dump_asset(SR_ASSETS_TYPE_SCENE, scene);
+        printf(": environment ");
+        if (scene->environment != NULL) { dump_asset(SR_ASSETS_TYPE_PREFAB, scene->environment); } else { printf("none"); }
+        if (scene->camera != 0) { printf(", camera [%u]", (unsigned)scene->camera); } else { printf(", no camera"); }
+        printf(", %s", scene->clear <= SR_3D_SCENE_CLEAR_COLOR ? clears[scene->clear] : "?");
+        if (scene->clear == SR_3D_SCENE_CLEAR_COLOR) { printf(" to %u %u %u", (unsigned)scene->background_color[0], (unsigned)scene->background_color[1], (unsigned)scene->background_color[2]); }
+        if (scene->background_image != NULL) { printf(", background image %u x %u", (unsigned)scene->background_image->width, (unsigned)scene->background_image->height); }
+        if (scene->fog != NULL)
+        {
+            printf(", fog %u %u %u from ", (unsigned)scene->fog->color[0], (unsigned)scene->fog->color[1], (unsigned)scene->fog->color[2]);
+            dump_fixed(scene->fog->near_distance, SR_FIXED_1);
+            printf(" to ");
+            dump_fixed(scene->fog->far_distance, SR_FIXED_1);
+        }
+        printf("\n");
+    }
+    for (uint32_t i = 0; i < sections[SR_ASSETS_TYPE_PREFAB].count; ++i)
+    {
+        const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)dump_object(SR_ASSETS_TYPE_PREFAB, i);
+        printf("prefab ");
+        dump_asset(SR_ASSETS_TYPE_PREFAB, prefab);
+        dump_prefab(prefab);
+    }
+    for (uint32_t i = 0; i < sections[SR_ASSETS_TYPE_MESH].count; ++i)
+    {
+        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)dump_object(SR_ASSETS_TYPE_MESH, i);
+        uint32_t triangles = 0;
+        for (uint32_t s = 0; s < mesh->submeshes_count; ++s) { triangles += (uint32_t)mesh->submeshes[s].strips_count - 2u * mesh->submeshes[s].strip_lengths_count; }
+        printf("mesh ");
+        dump_asset(SR_ASSETS_TYPE_MESH, mesh);
+        printf(": %u vertices%s%s, %u triangles, %u submeshes", (unsigned)mesh->vertices_count, mesh->normals != NULL ? ", normals" : "", mesh->texcoords0 != NULL ? ", uvs" : "",
+               (unsigned)triangles, (unsigned)mesh->submeshes_count);
+        if (mesh->skin != NULL) { printf(", skin of %u bones, %u clips", (unsigned)mesh->skin->bones_count, (unsigned)mesh->clips_count); }
+        printf("\n");
+    }
+    for (uint32_t i = 0; i < sections[SR_ASSETS_TYPE_SPRITE].count; ++i)
+    {
+        const sr_3d_sprite_t* sprite = (const sr_3d_sprite_t*)dump_object(SR_ASSETS_TYPE_SPRITE, i);
+        printf("sprite ");
+        dump_asset(SR_ASSETS_TYPE_SPRITE, sprite);
+        const sr_sprite_sheet_t* sheet = sprite->sheet;
+        const sr_backbuffer_t* image = sheet->image;
+        const int32_t frame_w = sheet->w != 0 ? sheet->w : image->scissor_x1 - image->scissor_x0 + 1;
+        const int32_t frame_h = sheet->w != 0 ? sheet->h : image->scissor_y1 - image->scissor_y0 + 1;
+        printf(": %u frames of %d x %d from texture ", sheet->count != 0 ? (unsigned)sheet->count : 1u, (int)frame_w, (int)frame_h);
+        dump_asset(SR_ASSETS_TYPE_TEXTURE, image);
+        if (sprite->size[0] != 0 || sprite->size[1] != 0) { dump_vector("size", sprite->size, 2, SR_FIXED_1); } else { printf(", unscaled"); }
+        printf("\n");
+    }
+    for (uint32_t i = 0; i < sections[SR_ASSETS_TYPE_TEXTURE].count; ++i)
+    {
+        const sr_backbuffer_t* texture = (const sr_backbuffer_t*)dump_object(SR_ASSETS_TYPE_TEXTURE, i);
+        printf("texture ");
+        dump_asset(SR_ASSETS_TYPE_TEXTURE, texture);
+        printf(": %u x %u%s%s\n", (unsigned)texture->width, (unsigned)texture->height, (texture->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : "",
+               (texture->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
+    }
+    for (uint32_t i = 0; i < sections[SR_ASSETS_TYPE_FONT].count; ++i)
+    {
+        const sr_font_t* font = (const sr_font_t*)dump_object(SR_ASSETS_TYPE_FONT, i);
+        printf("font ");
+        dump_asset(SR_ASSETS_TYPE_FONT, font);
+        printf(": %u to %u, %u apart\n", (unsigned)font->first, (unsigned)font->last, (unsigned)font->y_advance);
+    }
+    sr_assets_unload((sr_assets_t*)assets);
+    return 0;
+}
+"""
+
+
 def find_ids(pack):
     """The ids header of a pack, in its folder or the one above: the header whose first line is the
     one make_pack.py and MeshExporter.cs start it with, naming the pack."""
@@ -978,9 +1228,10 @@ def find_ids(pack):
     return None
 
 
-def view(pack, png, ids):
-    """Draws a pack's scenes, prefabs, meshes, sprites, named textures and fonts on a sheet, written as a PNG. Names come from
-    an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
+def names_tables(pack, ids, nodes):
+    """The C tables of the names of a pack's assets, names[], and if nodes, of its nodes, node_names[],
+    from an ids header that make_pack.py or MeshExporter.cs wrote, if given or found; otherwise they
+    are empty."""
     if ids is None:
         ids = find_ids(pack)
         if ids is not None:
@@ -990,14 +1241,32 @@ def view(pack, png, ids):
         with open(ids) as f:
             for define, value in re.findall(r"#define\s+(\w+)\s+0x([0-9a-fA-F]{8})u", f.read()):
                 names.append((int(value, 16), define))
-        # The kind they name, up to the first _MESH_ and so on, then the name. A node isn't an asset.
-        kinds = re.compile(r"^.*?_(MESH|TEXTURE|FONT|MATERIAL|CLIP|SHEET|SPRITE|PREFAB|SCENE|NODE)_(.+)$")
-        matches = [(value, kinds.match(define)) for value, define in names]
-        names = [(value, m.group(1), m.group(2).lower()) for value, m in matches if m and m.group(1) != "NODE"]
-    table = ", ".join(f'{{ SR_ASSETS_TYPE_{kind}, 0x{value:08x}u, "{name}" }}' for value, kind, name in names)
-    table = table or '{ SR_ASSETS_TYPE_MESH, 0, "" }'
-    source = "\n".join(prelude([])) + "\ntypedef struct { sr_assets_type_t type; uint32_t hash; const char* name; } view_name_t;\n"
-    source += f"static const view_name_t names[] = {{ {table} }};\n" + VIEW
+    # The kind they name, up to the first _MESH_ and so on, then the name.
+    kinds = re.compile(r"^.*?_(MESH|TEXTURE|FONT|MATERIAL|CLIP|SHEET|SPRITE|PREFAB|SCENE|NODE)_(.+)$")
+    matches = [(value, kinds.match(define)) for value, define in names]
+    names = [(value, m.group(1), m.group(2).lower()) for value, m in matches if m]
+    # A table can't be empty: an id of 0 names nothing.
+    assets = ", ".join(f'{{ SR_ASSETS_TYPE_{kind}, 0x{value:08x}u, "{name}" }}' for value, kind, name in names if kind != "NODE")
+    assets = assets or '{ SR_ASSETS_TYPE_MESH, 0, "" }'
+    source = "typedef struct { sr_assets_type_t type; uint32_t hash; const char* name; } view_name_t;\n"
+    source += f"static const view_name_t names[] = {{ {assets} }};\n"
+    if nodes:
+        table = ", ".join(f'{{ 0x{value:08x}u, "{name}" }}' for value, kind, name in names if kind == "NODE") or '{ 0, "" }'
+        source += "typedef struct { uint32_t hash; const char* name; } node_name_t;\n"
+        source += f"static const node_name_t node_names[] = {{ {table} }};\n"
+    return source
+
+
+def dump(pack, ids):
+    """Prints what a pack holds: its scenes, each prefab's nodes as a tree and its animations, its
+    meshes, sprites, textures and fonts. Names come from its ids header, as for view()."""
+    return build_and_run("\n".join(prelude([])) + "\n" + names_tables(pack, ids, True) + LOAD + DUMP, [], [os.path.abspath(pack)])
+
+
+def view(pack, png, ids):
+    """Draws a pack's scenes, prefabs, meshes, sprites, named textures and fonts on a sheet, written as a PNG. Names come from
+    an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
+    source = "\n".join(prelude([])) + "\n" + names_tables(pack, ids, False) + LOAD + VIEW
     sys.path.insert(0, os.path.join(REPO, "tools/check"))
     from compare import read_ppm, write_png
     with tempfile.TemporaryDirectory() as folder:
@@ -1031,6 +1300,8 @@ def build_and_run(source_text, headers, arguments=()):
 
 
 def main():
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "--dump":
+        sys.exit(dump(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None))
     if len(sys.argv) in (4, 5) and sys.argv[1] == "--view":
         sys.exit(view(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) == 5 else None))
     if len(sys.argv) >= 4 and sys.argv[1] == "--compare":
