@@ -156,7 +156,7 @@ static uint32_t asset_id(sr_assets_type_t type, const void* object)
     return 0;
 }
 
-// A node as the hierarchy shows it: its name, else its kind, its index and its id.
+// A node as the hierarchy shows it: its name, else its mesh's, else its kind, its index and its id.
 static void node_text(sr_3d_world_node_handle_t handle, char* text, size_t size)
 {
     static const char* const kinds[] = { "group", "mesh", "sprite", "camera", "light" };
@@ -164,7 +164,10 @@ static void node_text(sr_3d_world_node_handle_t handle, char* text, size_t size)
     const char* kind = node->kind <= SR_3D_NODE_KIND_LIGHT ? kinds[node->kind] : "node";
     const uint32_t index = handle & 0xffffu;
     const char* name = node->id != 0 ? sr_assets_name(assets, node->id) : NULL;
+    const uint32_t mesh = name == NULL && node->kind == SR_3D_NODE_KIND_MESH ? asset_id(SR_ASSETS_TYPE_MESH, node->object) : 0;
+    const char* mesh_name = mesh != 0 ? sr_assets_name(assets, mesh) : NULL;
     if (name != NULL) { snprintf(text, size, "%s", name); }
+    else if (mesh_name != NULL) { snprintf(text, size, "mesh %s", mesh_name); }
     else if (handle == world->root) { snprintf(text, size, "world"); }
     else if (handle == viewer_light) { snprintf(text, size, "viewer's light"); }
     else if (node->id != 0) { snprintf(text, size, "%s #%u (0x%08x)", kind, (unsigned)index, (unsigned)node->id); }
