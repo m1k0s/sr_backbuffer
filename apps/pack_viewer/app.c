@@ -16,6 +16,8 @@
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
 // - Animation: the selected node's animator, or the world's first: its clip, speed and time.
 //
+// Resizing the app's window lays them out again.
+//
 // The camera orbits what is shown, framed on its meshes' bounds: drag with the left button to
 // turn it, with the right to move it, and scroll or pinch to move nearer. A scene with a camera
 // is seen through it until Orbit is ticked.
@@ -127,10 +129,8 @@ static bool pick_pending;
 static int32_t pick_x, pick_y;
 #define PICK_TRAVEL_MAX 4
 
-// The row heights and the windows' places, in pixels.
+// The height of a row and the width of the inspector's names, in pixels.
 #define ROW 18.0f
-#define PANEL_WIDTH 250
-#define INSPECTOR_WIDTH 380
 #define PROPERTY_NAME_WIDTH 72
 
 // ---------------------------------------------------------------------------------------------
@@ -589,7 +589,64 @@ static void find_packs(void)
 // ---------------------------------------------------------------------------------------------
 // The windows
 
+enum { WINDOW_PACK, WINDOW_HIERARCHY, WINDOW_INSPECTOR, WINDOW_ANIMATION, WINDOWS_COUNT };
+static const char* const window_titles[WINDOWS_COUNT] = { "Pack", "Hierarchy", "Inspector", "Animation" };
+
+// The size of the backbuffer that the windows are laid out for.
+static int32_t layout_width, layout_height;
+
 #define WINDOW_FLAGS (NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_SCALABLE | NK_WINDOW_MINIMIZABLE | NK_WINDOW_TITLE)
+
+static int32_t clamp(int32_t value, int32_t min, int32_t max)
+{
+    return value < min ? min : value > max ? max : value;
+}
+
+// Where a window starts out in a backbuffer of a size: the pack over the hierarchy on the left, the
+// inspector over the animation on the right, their widths a share of its own within limits.
+static struct nk_rect window_place(int32_t window, int32_t width, int32_t height)
+{
+    const bool right = window == WINDOW_INSPECTOR || window == WINDOW_ANIMATION;
+    const bool lower = window == WINDOW_HIERARCHY || window == WINDOW_ANIMATION;
+    const int32_t w = right ? clamp(width * 380 / 1024, 300, 480) : clamp(width * 250 / 1024, 180, 360);
+    const int32_t split = height / 2 + (right ? 52 : 0);        // the middle of the gap between the two
+    const int32_t top = lower ? split + 4 : 8;
+    const int32_t bottom = lower ? height - 8 : split - 4;
+    return nk_recti((int)(right ? width - w - 8 : 8), (int)top, (int)w, (int)(bottom - top));
+}
+
+// Lays the windows out for the backbuffer's size when it has changed. One that was moved or resized
+// stays as far from its place as it was, but within reach.
+static void layout_windows(int32_t width, int32_t height)
+{
+    if (width == layout_width && height == layout_height) { return; }
+    for (int32_t i = 0; i < WINDOWS_COUNT; ++i)
+    {
+        const struct nk_window* window = nk_window_find(&nk, window_titles[i]);
+        if (window == NULL) { continue; }                       // nk_begin places a new one
+        const struct nk_rect was = window_place(i, layout_width, layout_height);
+        const struct nk_rect place = window_place(i, width, height);
+        const int32_t x = (int32_t)(window->bounds.x - was.x), y = (int32_t)(window->bounds.y - was.y);
+        const int32_t w = (int32_t)(window->bounds.w - was.w), h = (int32_t)(window->bounds.h - was.h);
+        struct nk_rect bounds = place;
+        if (x != 0 || y != 0 || w != 0 || h != 0)
+        {
+            const int32_t new_w = clamp((int32_t)place.w + w, 120, width > 120 ? width : 120);
+            const int32_t new_h = clamp((int32_t)place.h + h, 80, height > 80 ? height : 80);
+            bounds = nk_recti((int)clamp((int32_t)place.x + x, 0, width > new_w ? width - new_w : 0),
+                (int)clamp((int32_t)place.y + y, 0, height > new_h ? height - new_h : 0), (int)new_w, (int)new_h);
+        }
+        nk_window_set_bounds(&nk, window_titles[i], bounds);
+    }
+    layout_width = width;
+    layout_height = height;
+}
+
+// Starts a window. nk_end follows it, whatever it returns.
+static bool window_begin(int32_t window)
+{
+    return nk_begin(&nk, window_titles[window], window_place(window, layout_width, layout_height), WINDOW_FLAGS);
+}
 
 // One type's assets, each a line that shows it when clicked.
 static void asset_list(const char* title, sr_assets_type_t type)
@@ -612,12 +669,12 @@ static void asset_list(const char* title, sr_assets_type_t type)
     }
 }
 
-static void pack_window(const sr_backbuffer_t* backbuffer)
+static void pack_window(void)
 {
-    if (nk_begin(&nk, "Pack", nk_rect(8, 8, PANEL_WIDTH, (float)(backbuffer->height / 2 - 12)), WINDOW_FLAGS))
+    if (window_begin(WINDOW_PACK))
     {
         nk_layout_row_dynamic(&nk, ROW + 4, 1);
-        if (nk_combo_begin_label(&nk, pack_index >= 0 ? packs[pack_index] : "choose a pack", nk_vec2(PANEL_WIDTH - 20, 200)))
+        if (nk_combo_begin_label(&nk, pack_index >= 0 ? packs[pack_index] : "choose a pack", nk_vec2(nk_widget_width(&nk), 200)))
         {
             nk_layout_row_dynamic(&nk, ROW, 1);
             for (int32_t i = 0; i < packs_count; ++i)
@@ -674,10 +731,9 @@ static void hierarchy_node(sr_3d_world_node_handle_t handle, bool top)
     if (chosen && handle != selected) { selected = handle; }
 }
 
-static void hierarchy_window(const sr_backbuffer_t* backbuffer)
+static void hierarchy_window(void)
 {
-    const float top = (float)(backbuffer->height / 2 + 4);
-    if (nk_begin(&nk, "Hierarchy", nk_rect(8, top, PANEL_WIDTH, (float)backbuffer->height - top - 8), WINDOW_FLAGS))
+    if (window_begin(WINDOW_HIERARCHY))
     {
         if (world != NULL) { hierarchy_node(world->root, true); }
     }
@@ -860,10 +916,9 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
     }
 }
 
-static void inspector_window(const sr_backbuffer_t* backbuffer)
+static void inspector_window(void)
 {
-    const float left = (float)(backbuffer->width - INSPECTOR_WIDTH - 8);
-    if (nk_begin(&nk, "Inspector", nk_rect(left, 8, INSPECTOR_WIDTH, (float)(backbuffer->height / 2 + 40)), WINDOW_FLAGS))
+    if (window_begin(WINDOW_INSPECTOR))
     {
         sr_3d_world_node_t* node = world != NULL ? sr_3d_world_node(world, selected) : NULL;
         const bool other = inspected != selected;
@@ -955,11 +1010,9 @@ static sr_3d_world_node_handle_t animated_node(void)
     return SR_3D_WORLD_NODE_NONE;
 }
 
-static void animation_window(const sr_backbuffer_t* backbuffer)
+static void animation_window(void)
 {
-    const float left = (float)(backbuffer->width - INSPECTOR_WIDTH - 8);
-    const float top = (float)(backbuffer->height / 2 + 56);
-    if (nk_begin(&nk, "Animation", nk_rect(left, top, INSPECTOR_WIDTH, (float)backbuffer->height - top - 8), WINDOW_FLAGS))
+    if (window_begin(WINDOW_ANIMATION))
     {
         const sr_3d_world_node_handle_t node = world != NULL ? animated_node() : SR_3D_WORLD_NODE_NONE;
         sr_3d_animator_t* animator = node != SR_3D_WORLD_NODE_NONE ? sr_3d_world_node_animator(world, node) : NULL;
@@ -978,7 +1031,7 @@ static void animation_window(const sr_backbuffer_t* backbuffer)
             nk_layout_row_dynamic(&nk, ROW + 4, 1);
             char clip[64];
             clip_text(&animator->clips[animator->clip], animator->clip, clip, sizeof(clip));
-            if (nk_combo_begin_label(&nk, clip, nk_vec2(INSPECTOR_WIDTH - 20, 200)))
+            if (nk_combo_begin_label(&nk, clip, nk_vec2(nk_widget_width(&nk), 200)))
             {
                 nk_layout_row_dynamic(&nk, ROW, 1);
                 for (uint32_t i = 0; i < animator->clips_count; ++i)
@@ -1171,10 +1224,11 @@ void app_frame(void)
     apply_drag(backbuffer);
 
     // The windows, which may change what is shown, before it is drawn.
-    pack_window(backbuffer);
-    hierarchy_window(backbuffer);
-    inspector_window(backbuffer);
-    animation_window(backbuffer);
+    layout_windows(backbuffer->width, backbuffer->height);
+    pack_window();
+    hierarchy_window();
+    inspector_window();
+    animation_window();
 
     // The world writes no pixels until the windows are drawn, so it goes before the wait for the
     // last frame to be sent, which prepares it meanwhile.
