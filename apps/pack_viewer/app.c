@@ -618,8 +618,8 @@ static void share_column(int32_t height, int32_t upper, int32_t heights[2])
 }
 
 // Places the windows round the edges of the backbuffer, no larger than what they hold: the pack
-// over the hierarchy on the left, the inspector at the top right and the animation at the bottom
-// right. One that was moved or resized stays as far from its place as it was, but within reach.
+// over the hierarchy on the left, the inspector over the animation on the right. One that was moved
+// or resized stays as far from its place as it was, but within reach.
 static void layout_windows(int32_t width, int32_t height)
 {
     int32_t left[2], right[2];
@@ -630,7 +630,7 @@ static void layout_windows(int32_t width, int32_t height)
         [WINDOW_PACK] = nk_recti(WINDOW_GAP, WINDOW_GAP, LEFT_WIDTH, (int)left[0]),
         [WINDOW_HIERARCHY] = nk_recti(WINDOW_GAP, (int)(left[0] + 2 * WINDOW_GAP), LEFT_WIDTH, (int)left[1]),
         [WINDOW_INSPECTOR] = nk_recti((int)right_x, WINDOW_GAP, RIGHT_WIDTH, (int)right[0]),
-        [WINDOW_ANIMATION] = nk_recti((int)right_x, (int)(height - right[1] - WINDOW_GAP), RIGHT_WIDTH, (int)right[1]),
+        [WINDOW_ANIMATION] = nk_recti((int)right_x, (int)(right[0] + 2 * WINDOW_GAP), RIGHT_WIDTH, (int)right[1]),
     };
     for (int32_t i = 0; i < WINDOWS_COUNT; ++i)
     {
