@@ -33,10 +33,10 @@ extern "C" {
  *  - **The tree**: a prefab is instantiated (sr_3d_world_instantiate()) under any node of a world,
  *    as many times as needed. Nodes are added, removed, moved to other parents, walked and found.
  *  - **Places**: each node is placed in its parent's space, or on a bone of its parent's skin, to
- *    follow a hand. sr_3d_world_node_transform() gives where that puts it in the world.
+ *    move with a hand. sr_3d_world_node_transform() gives where that puts it in the world.
  *  - **Animation**: an instance's nodes have animators of their own, which play the clips of its
  *    prefab's animations. sr_3d_world_advance() moves them all on and writes what they animate into
- *    the nodes, before the game's own changes. A skin can follow an animation too.
+ *    the nodes, before the game's own changes. An animation can pose a skin too.
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
  *    of its cameras sees them, lit, fogged and faded. It orders them by layer, with what blends
  *    after what is opaque and from back to front. It clears to a colour or an image first, or
@@ -109,8 +109,8 @@ extern "C" {
 /** sr_3d_node_t::flags: the node hangs from a bone of its parent's skin, sr_3d_node_t::bone. */
 #define SR_3D_NODE_ON_BONE 4
 
-/** sr_3d_node_t::flags: the node's skin follows one of the prefab's animations, sr_3d_node_t::animation. */
-#define SR_3D_NODE_FOLLOWS_ANIMATION 8
+/** sr_3d_node_t::flags: the node's skin is posed by one of the prefab's animations, sr_3d_node_t::animation. */
+#define SR_3D_NODE_SKIN_POSED_BY_ANIMATION 8
 
 /**
  *  A node of a prefab: where it is in its parent's space, and at most one thing that it holds.
@@ -131,10 +131,10 @@ typedef struct
     uint16_t object;                ///< What it holds: an index in the prefab's meshes, sprites, cameras or lights, as its kind says. Ignored for a group.
     uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or 0 for the instance's group.
     uint16_t frame;                 ///< A sprite's frame of its sheet.
-    uint16_t animation;             ///< With SR_3D_NODE_FOLLOWS_ANIMATION, for a mesh with a skin: the prefab's animation that the skin follows (sr_3d_world_advance()). Its mesh has at least as many clips as the animation. 0 without the flag.
+    uint16_t animation;             ///< With SR_3D_NODE_SKIN_POSED_BY_ANIMATION, for a mesh with a skin: the prefab's animation that poses the skin (sr_3d_world_advance()). Its mesh has at least as many clips as the animation. 0 without the flag.
     uint8_t bone;                   ///< With SR_3D_NODE_ON_BONE, the bone of its parent's skin that it hangs from. 0 without the flag.
     uint8_t kind;                   ///< What it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
-    uint8_t flags;                  ///< SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE, SR_3D_NODE_ON_BONE and SR_3D_NODE_FOLLOWS_ANIMATION, or 0.
+    uint8_t flags;                  ///< SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE, SR_3D_NODE_ON_BONE and SR_3D_NODE_SKIN_POSED_BY_ANIMATION, or 0.
     uint8_t fade;                   ///< How far it is faded out, from 0 for opaque to 255 for invisible. Its ancestors fade it too: what each leaves of it is multiplied.
     uint32_t reserved;              ///< 0.
 } sr_3d_node_t;
@@ -215,9 +215,9 @@ typedef struct
  *  where its clips are started from, not all that it changes. No two animations of a prefab should
  *  change the same property of a node.
  *
- *  One with no channels and no clips plays those of the mesh whose skin follows it
- *  (SR_3D_NODE_FOLLOWS_ANIMATION), so a character's needs only its node. If several skins follow
- *  it, the first in the prefab's order gives the clips.
+ *  One with no channels and no clips plays those of the mesh whose skin it poses
+ *  (SR_3D_NODE_SKIN_POSED_BY_ANIMATION), so a character's needs only its node. If it poses several
+ *  skins, the first in the prefab's order gives the clips.
  *  @code
  *  channels:  node 3 translation | node 3 rotation | node 5 fade
  *  frame 0:   x y z              | x y z w         | a              values_count = 8
@@ -228,11 +228,11 @@ typedef struct
 {
     const sr_3d_node_channel_t* channels;   ///< What the values change, or NULL with no channels.
     const int32_t* frames;                  ///< The key frames: frames_count * values_count values.
-    const sr_3d_animation_clip_t* clips;    ///< The clips, runs of the key frames, or NULL with no channels for a following mesh's. A new instance plays the first from the start, so make it the resting one: a door shut, not opening.
-    uint16_t channels_count;                ///< How many channels there are, or 0 for an animation that only skins follow.
+    const sr_3d_animation_clip_t* clips;    ///< The clips, runs of the key frames, or NULL with no channels for those of the mesh whose skin it poses. A new instance plays the first from the start, so make it the resting one: a door shut, not opening.
+    uint16_t channels_count;                ///< How many channels there are, or 0 for an animation that only poses skins.
     uint16_t values_count;                  ///< How many values a key frame has: the sum of its channels'.
     uint16_t frames_count;                  ///< How many key frames there are, or 0 with no clips of its own.
-    uint16_t clips_count;                   ///< How many clips there are. 0 with no channels for a following mesh's, and 0 with channels plays nothing.
+    uint16_t clips_count;                   ///< How many clips there are. 0 with no channels for those of the mesh whose skin it poses, and 0 with channels plays nothing.
     uint16_t node;                          ///< The node that it is played on, at most one animation a node, or 0 for the instance's group.
 } sr_3d_prefab_animation_t;
 
@@ -308,10 +308,10 @@ typedef uint32_t sr_3d_world_node_handle_t;
 /** What plays one animation of an instance. Internal: sr_3d_world_node_animator() gives its animator. */
 typedef struct
 {
-    sr_3d_animator_t animator;                  ///< Its clips are the animation's, or a following mesh's.
+    sr_3d_animator_t animator;                  ///< Its clips are the animation's, or those of the mesh whose skin it poses.
     const sr_3d_prefab_animation_t* animation;  ///< What it plays, or NULL for one that is free.
-    uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes follow.
-    uint16_t first_follower;                    ///< The index of the first node whose skin follows it, or SR_3D_WORLD_NO_RUN.
+    uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes come after.
+    uint16_t first_posed_skin;                  ///< The index of the first node whose skin it poses, or SR_3D_WORLD_NO_RUN.
 } sr_3d_world_animator_t;
 
 /**
@@ -322,7 +322,7 @@ typedef struct
  */
 typedef struct
 {
-    sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin. The library's if the skin follows an animation.
+    sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin. The library's if an animation poses the skin.
     uint32_t id;                            ///< What it is found by, or 0 for none.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
@@ -349,8 +349,8 @@ typedef struct
     uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
     uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
-    uint16_t next_follower;                 ///< Internal: the index of the next node whose skin follows the same animator, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
-    uint16_t held_frame;                    ///< Internal: for a skin that follows an animator, the key frame that its blend holds.
+    uint16_t next_posed_skin;               ///< Internal: the index of the next node whose skin the same animator poses, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
+    uint16_t held_frame;                    ///< Internal: for a skin that an animator poses, the key frame that its blend holds.
 } sr_3d_world_node_t;
 
 /** Items in blocks that never move, found through a table of pointers to them. Internal. */
@@ -512,7 +512,7 @@ typedef struct
 } sr_3d_world_node_reparent_to_bone_args_t;
 
 /**
- *  Puts a node and its subtree on a bone of another parent's skin, to follow it. It is otherwise
+ *  Puts a node and its subtree on a bone of another parent's skin, to move with it. It is otherwise
  *  sr_3d_world_node_reparent_with_args(). Its placement is then in the parent's mesh's space,
  *  against the mesh at rest.
  *  @param world    the world.
@@ -622,8 +622,8 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
  *  - **Between key frames** positions, rotations, scales and fades are blended. Visibility and
  *    sprites' frames are held until the next key frame. While one clip blends into another they
  *    keep what they had until the blend ends.
- *  - **A skin that follows the animation** (sr_3d_node_t::animation) is posed by its mesh's clip of
- *    the same index at the animator's time, and blends from clip to clip as its animator does.
+ *  - **A skin that the animation poses** (sr_3d_node_t::animation) takes its mesh's clip of the
+ *    same index at the animator's time, and blends from clip to clip as its animator does.
  *  - **Nodes that were removed** are left out. Reparented ones are still animated, in their new
  *    parent's space, for as long as the node that the animation is played on is there.
  *
@@ -651,8 +651,8 @@ void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node,
  *  Gives a node's animator, to read its events, clip and time, to set its speed or pause it, or
  *  for sr_3d_animator_passed(), sr_3d_animator_finished() and sr_3d_animator_seek(). What it
  *  changes shows from the next sr_3d_world_advance(). Play clips with sr_3d_world_node_play(), not
- *  sr_3d_animator_play(), which the skins that follow would not blend with. The pointer stays valid
- *  until the node is removed or the world is destroyed.
+ *  sr_3d_animator_play(), which the skins that it poses would not blend with. The pointer stays
+ *  valid until the node is removed or the world is destroyed.
  *  @param world    the world.
  *  @param node     the node that the animation is played on: sr_3d_prefab_animation_t::node, or the
  *                  instance.
@@ -1104,7 +1104,7 @@ static sr_3d_world_animator_t* sr_3d_world_animator_at(const sr_3d_world_t* worl
 // Writes an animation's values in a pose into an instance's nodes, given by its group's index.
 static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_prefab_animation_t* animation, uint32_t group, const sr_3d_pose_t* pose)
 {
-    if (animation->channels_count == 0) { return; } // Only skins follow it: it needs no frames.
+    if (animation->channels_count == 0) { return; } // It only poses skins: it needs no frames.
     assert(pose->frame < animation->frames_count && pose->next_frame < animation->frames_count);
     const int32_t* from = animation->frames + (size_t)pose->frame * animation->values_count;
     const int32_t* to = animation->frames + (size_t)pose->next_frame * animation->values_count;
@@ -1163,9 +1163,9 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
     }
 }
 
-// Gives the animator that a following skin's mesh would have of its own: the one that it follows,
-// with the mesh's clips and key frames.
-static sr_3d_animator_t sr_3d_world_follower_animator(const sr_3d_world_animator_t* animator, const sr_3d_world_node_t* node)
+// Gives the animator that a posed skin's mesh would have of its own: the one that poses it, with
+// the mesh's clips and key frames.
+static sr_3d_animator_t sr_3d_world_posed_skin_animator(const sr_3d_world_animator_t* animator, const sr_3d_world_node_t* node)
 {
     const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
     sr_3d_animator_t own = animator->animator;
@@ -1175,22 +1175,22 @@ static sr_3d_animator_t sr_3d_world_follower_animator(const sr_3d_world_animator
     return own;
 }
 
-// Writes what an animator's clip has at its time into its instance's nodes and the skins that
-// follow it.
+// Writes what an animator's clip has at its time into its instance's nodes and the skins that it
+// poses.
 static void sr_3d_world_write_animator(const sr_3d_world_t* world, const sr_3d_world_animator_t* animator)
 {
     sr_3d_pose_t pose;
     sr_3d_animator_pose(&animator->animator, &pose);
     sr_3d_world_write_channels(world, animator->animation, animator->group, &pose);
-    for (uint32_t i = animator->first_follower; i != SR_3D_WORLD_NO_RUN;)
+    for (uint32_t i = animator->first_posed_skin; i != SR_3D_WORLD_NO_RUN;)
     {
         sr_3d_world_node_t* node = sr_3d_world_at(world, i);
         if (node->run != SR_3D_WORLD_NO_RUN)
         {
-            const sr_3d_animator_t own = sr_3d_world_follower_animator(animator, node);
+            const sr_3d_animator_t own = sr_3d_world_posed_skin_animator(animator, node);
             sr_3d_animator_pose(&own, &node->pose);
         }
-        i = node->next_follower;
+        i = node->next_posed_skin;
     }
 }
 
@@ -1209,7 +1209,7 @@ static int32_t sr_3d_world_reserve_animators(sr_3d_world_t* world, uint32_t coun
 }
 
 // Gives the clips that one of a prefab's animations plays, and how many: its own, or with neither
-// clips nor channels those of the first mesh that follows it. 0 if there are none to play.
+// clips nor channels those of the first mesh whose skin it poses. 0 if there are none to play.
 static uint32_t sr_3d_prefab_animation_clips(const sr_3d_prefab_t* prefab, uint32_t index, const sr_3d_animation_clip_t** clips)
 {
     const sr_3d_prefab_animation_t* animation = &prefab->animations[index];
@@ -1218,7 +1218,7 @@ static uint32_t sr_3d_prefab_animation_clips(const sr_3d_prefab_t* prefab, uint3
     for (uint32_t i = 1; i < prefab->nodes_count; ++i)
     {
         const sr_3d_node_t* node = &prefab->nodes[i];
-        if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) == 0 || node->animation != index) { continue; }
+        if ((node->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) == 0 || node->animation != index) { continue; }
         assert(node->kind == SR_3D_NODE_KIND_MESH && node->object < prefab->meshes_count);
         const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
         *clips = mesh->clips;
@@ -1242,7 +1242,7 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
         sr_3d_animator_init(&animator->animator, clips, clips_count, 0);
         animator->animation = animation;
         animator->group = (uint16_t)group;
-        animator->first_follower = SR_3D_WORLD_NO_RUN;
+        animator->first_posed_skin = SR_3D_WORLD_NO_RUN;
         assert(animation->node == 0 || animation->node < prefab->nodes_count);
         sr_3d_world_node_t* node = sr_3d_world_run_node(world, group, animation->node);
         assert(node->animator == NULL);
@@ -1251,15 +1251,15 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
     {
         const sr_3d_node_t* from = &prefab->nodes[i];
-        if ((from->flags & SR_3D_NODE_FOLLOWS_ANIMATION) == 0) { continue; }
+        if ((from->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) == 0) { continue; }
         const sr_3d_prefab_animation_t* animation = &prefab->animations[from->animation];
         sr_3d_world_animator_t* animator = sr_3d_world_run_node(world, group, animation->node)->animator;
         if (animator == NULL || animator->animation != animation) { continue; } // It has no clips.
         assert(prefab->meshes[from->object]->clips_count >= animator->animator.clips_count);
-        sr_3d_world_run_node(world, group, i)->next_follower = animator->first_follower;
-        animator->first_follower = (uint16_t)(group + i);
+        sr_3d_world_run_node(world, group, i)->next_posed_skin = animator->first_posed_skin;
+        animator->first_posed_skin = (uint16_t)(group + i);
     }
-    // Once every one has its followers.
+    // Once every one has its skins.
     for (uint32_t i = 0; i < prefab->animations_count; ++i)
     {
         const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
@@ -1299,7 +1299,7 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
         sr_3d_world_init_node(world, group + i, from->kind, sr_3d_prefab_object(prefab, from));
         // Without its flag a bone or an animation isn't read, so one that is set has lost its flag.
         assert((from->flags & SR_3D_NODE_ON_BONE) != 0 ? from->bone != SR_3D_WORLD_NODE_NO_BONE : from->bone == 0);
-        assert((from->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0
+        assert((from->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) != 0
             ? from->animation < prefab->animations_count && from->kind == SR_3D_NODE_KIND_MESH && prefab->meshes[from->object]->skin != NULL : from->animation == 0);
         // A rotation or a scale of all 0 leaves the identity's.
         const sr_3d_quaternion_t* rotation = &from->placement.rotation;
@@ -1663,16 +1663,16 @@ void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node,
     sr_3d_world_animator_t* animator = sr_3d_world_live_node(world, node)->animator;
     assert(animator != NULL);
     // A skin's key frames are its own, so it holds the one that it is nearest itself.
-    for (uint32_t i = animator->first_follower; i != SR_3D_WORLD_NO_RUN;)
+    for (uint32_t i = animator->first_posed_skin; i != SR_3D_WORLD_NO_RUN;)
     {
-        sr_3d_world_node_t* follower = sr_3d_world_at(world, i);
-        if (follower->run != SR_3D_WORLD_NO_RUN)
+        sr_3d_world_node_t* posed = sr_3d_world_at(world, i);
+        if (posed->run != SR_3D_WORLD_NO_RUN)
         {
-            sr_3d_animator_t own = sr_3d_world_follower_animator(animator, follower);
+            sr_3d_animator_t own = sr_3d_world_posed_skin_animator(animator, posed);
             sr_3d_animator_play(&own, clip, blend_seconds, flags);
-            follower->held_frame = own.blend_frame;
+            posed->held_frame = own.blend_frame;
         }
-        i = follower->next_follower;
+        i = posed->next_posed_skin;
     }
     sr_3d_animator_play(&animator->animator, clip, blend_seconds, flags);
     sr_3d_world_write_animator(world, animator);

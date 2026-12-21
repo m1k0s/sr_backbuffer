@@ -1907,7 +1907,7 @@ namespace Editor
 
 		// sr_3d_node_t::kind and ::flags.
 		private const byte NodeKindMesh = 1, NodeKindSprite = 2, NodeKindCamera = 3, NodeKindLight = 4;
-		private const byte NodeHidden = 1, NodeOnBone = 4, NodeFollowsAnimation = 8;
+		private const byte NodeHidden = 1, NodeOnBone = 4, NodeSkinPosedByAnimation = 8;
 
 		// A prefab's node: sr_3d_node_t, in Unity's space until it is written. User names it in
 		// messages.
@@ -2000,8 +2000,8 @@ namespace Editor
 		// An Animator or Animation with clips makes an animation on its node, of every clip, sampled
 		// on what it moves (SampleAnimation): each node under it, down to the next Animator, gets
 		// channels of what its clips change. Its skins' meshes have key frames of the same clips,
-		// and their nodes SR_3D_NODE_FOLLOWS_ANIMATION. Their bones aren't nodes: a GameObject under
-		// one is a node on that bone of the first skin with it (AddOnBone).
+		// and their nodes SR_3D_NODE_SKIN_POSED_BY_ANIMATION. Their bones aren't nodes: a
+		// GameObject under one is a node on that bone of the first skin with it (AddOnBone).
 		//
 		// A group that a game can't find, being untagged, and that changes nothing, being active, is
 		// folded away, its placement multiplied into its children's, as each node costs each draw its
@@ -2252,8 +2252,8 @@ namespace Editor
 			}
 
 			// The subtree's skeleton, deferred until its skins' nodes are made, then its animation:
-			// one on its root's node, if its clips move a node or pose a skin, which each of its
-			// skins' nodes follows (SR_3D_NODE_FOLLOWS_ANIMATION).
+			// one on its root's node, if its clips move a node or pose a skin, which poses each of
+			// its skins (SR_3D_NODE_SKIN_POSED_BY_ANIMATION).
 			private void Finish(PackPrefab prefab, AnimatedRoot animated)
 			{
 				for (int i = 0; i < animated.Deferred.Count; ++i) { AddSkeleton(prefab, animated, animated.Deferred[i]); }
@@ -2268,7 +2268,7 @@ namespace Editor
 				animation.ClipNames = animated.Clips.ConvertAll(c => c.name);
 				foreach (var skin in animated.Skins)
 				{
-					prefab.Nodes[skin].Flags |= NodeFollowsAnimation;
+					prefab.Nodes[skin].Flags |= NodeSkinPosedByAnimation;
 					prefab.Nodes[skin].Animation = prefab.Animations.Count;
 				}
 				prefab.Animations.Add(animation);

@@ -30,8 +30,8 @@ to the pixels drawn is listed under Changed.
 - A prefab's nodes set only what they need, as a field left 0 is its default: a node of a kind and an
   object is drawn opaque, in every scope, where its instance is. Node 0 stands for the instance's
   group and is left all 0, so a parent of 0 is the group and a scene's camera of 0 is none. A node
-  hangs from a bone with `SR_3D_NODE_ON_BONE` and its skin follows an animation with
-  `SR_3D_NODE_FOLLOWS_ANIMATION`. Nodes have a `fade`, 0 for opaque and 255 for invisible.
+  hangs from a bone with `SR_3D_NODE_ON_BONE` and an animation poses its skin with
+  `SR_3D_NODE_SKIN_POSED_BY_ANIMATION`. Nodes have a `fade`, 0 for opaque and 255 for invisible.
 - The scene graph's tree: `sr_3d_world_instantiate()` puts a prefab under any node of a world,
   `sr_3d_world_node_add()`, `_remove()`, `_reparent()` and `_reparent_to_bone()` change the tree,
   `sr_3d_world_node_next()` walks it, and `sr_3d_prefab_node_find()`, `sr_3d_world_instance_node()` and
@@ -64,19 +64,19 @@ to the pixels drawn is listed under Changed.
 - Animation in a scene graph's world: each instance has animators of its own for its prefab's
   animations, its first clips playing. `sr_3d_world_advance()` moves them on and writes what they
   animate into the nodes, `sr_3d_world_node_play()` plays a clip, shown at once, and
-  `sr_3d_world_node_animator()` gives a node's animator, for its events and speed. A mesh's skin can
-  follow an animation. The demo's `test_scene_animation` shows it.
-- A prefab's animation with no channels and no clips plays those of the mesh whose skin follows it,
-  the first if several do, so a character's can be a constant that gives its node alone, in a
+  `sr_3d_world_node_animator()` gives a node's animator, for its events and speed. An animation can
+  pose a mesh's skin. The demo's `test_scene_animation` shows it.
+- A prefab's animation with no channels and no clips plays those of the mesh whose skin it poses,
+  the first if it poses several, so a character's can be a constant that gives its node alone, in a
   header or a pack. Such an animation had no animator.
 - The perf suite times a scene graph's worlds of 103 and 353 nodes against the same draws by hand,
   placing their nodes alone, and advancing animators that play, have finished or are paused.
 - `tools/assets/make_pack.py` packs prefabs and scenes from headers that list them
   (`<NAME>_PREFABS(X)`, `<NAME>_SCENES(X)`), and writes their ids, the ids of the nodes' names
   (`<NAME>_NODE_NAMES`) and each prefab's clips' indices for `sr_3d_world_node_play()`, from
-  `<PREFAB>_PREFAB_CLIP_NAMES` or the names of the clips of the mesh that follows its animation. It
-  refuses a node id without a name, a name no node has and a name for two values, and writes
-  nothing then. `--compare` checks prefabs and scenes, and `--view` draws each scene through its
+  `<PREFAB>_PREFAB_CLIP_NAMES` or the names of the clips of the mesh whose skin its animation
+  poses. It refuses a node id without a name, a name no node has and a name for two values, and
+  writes nothing then. `--compare` checks prefabs and scenes, and `--view` draws each scene through its
   camera and each prefab framed. `tools/assets/check_make_pack.py` checks it.
 - Prefabs and scenes in asset packs, `SR_ASSETS_TYPE_PREFAB` and `SR_ASSETS_TYPE_SCENE`: a scene
   graph's nodes, cameras, lights, animations, fog and background, with the meshes and sprites they
@@ -101,7 +101,7 @@ to the pixels drawn is listed under Changed.
   children, as each node costs a draw its placing. An Animator's or Animation's clips become an
   animation on its node, sampled on the nodes under it as channels of what they change, with
   the key frames a blend doesn't reproduce; its skins' meshes have the same clips and are posed
-  by it (`SR_3D_NODE_FOLLOWS_ANIMATION`), and the ids header gives each clip's index
+  by it (`SR_3D_NODE_SKIN_POSED_BY_ANIMATION`), and the ids header gives each clip's index
   (`<PREFIX>_PREFAB_<NAME>_CLIP_<CLIP>`). A skin's bones aren't nodes: a GameObject under one is
   a node on that bone (`SR_3D_NODE_ON_BONE`), such as a hand to hold a sword. Export Asset Pack
   (Flattened)... exports as before. Every export gives a material the layer of its render queue,
@@ -131,10 +131,10 @@ to the pixels drawn is listed under Changed.
   while that costs at most a quarter more. Each AnimationController is a clip: controllers over
   the same nodes, as a character's actions, are one animation's clips, on the nodes' common
   ancestor, named after their userIDs in `<NAME>_PREFAB_CLIP_NAMES` (or `_SCENE_`); the others
-  play from instantiating. A SkinnedMesh's skin has its group's clips and follows its animation.
+  play from instantiating. A SkinnedMesh's skin has its group's clips and is posed by its animation.
   `make_pack.py --view --time SECONDS` draws worlds that far into their animations.
 - `make_pack.py` names a scene's clips, `<PREFIX>_SCENE_<NAME>_CLIP_<CLIP>`, from
-  `<NAME>_SCENE_CLIP_NAMES`, as a prefab's; an animation that only skins follow, whose mesh's clips
+  `<NAME>_SCENE_CLIP_NAMES`, as a prefab's; an animation that only poses skins, whose mesh's clips
   have no names, takes its turn in either list.
 - A desktop snapshot or recording takes `--snap-size WxH`, which keeps the backbuffer at that
   size for the whole run, whatever the window and the display it is on, so that an app that

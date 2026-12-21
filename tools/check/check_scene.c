@@ -1526,7 +1526,7 @@ static void check_picking_changes(void)
 }
 
 // Animation. Two animations: a door's, on its hinge, which changes one of each property, and the
-// body's, on the instance, which two skins follow. The skins' clips have the same times as the
+// body's, on the instance, which poses two skins. The skins' clips have the same times as the
 // body's but key frames elsewhere, in another order, so a skin posed by the wrong ones shows.
 enum { ANIMATED_GROUP, ANIMATED_HINGE, ANIMATED_PANEL, ANIMATED_SIGN, ANIMATED_BODY, ANIMATED_TWIN, ANIMATED_NODES };
 enum { DOOR_OPEN, DOOR_SHUT, DOOR_CLIPS };
@@ -1592,8 +1592,8 @@ static void animated_prefab(sr_3d_prefab_t* prefab, sr_3d_node_t* nodes)
         [ANIMATED_HINGE] = CHECK_GROUP('h', 0, 0),
         [ANIMATED_PANEL] = CHECK_GROUP('p', ANIMATED_HINGE, 0),
         [ANIMATED_SIGN] = CHECK_NODE('s', ANIMATED_HINGE, 0, SR_3D_NODE_KIND_SPRITE, 0, 0),
-        [ANIMATED_BODY] = CHECK_NODE('b', 0, 0, SR_3D_NODE_KIND_MESH, 0, SR_3D_NODE_FOLLOWS_ANIMATION),
-        [ANIMATED_TWIN] = CHECK_NODE('t', 0, 0, SR_3D_NODE_KIND_MESH, 0, SR_3D_NODE_FOLLOWS_ANIMATION),
+        [ANIMATED_BODY] = CHECK_NODE('b', 0, 0, SR_3D_NODE_KIND_MESH, 0, SR_3D_NODE_SKIN_POSED_BY_ANIMATION),
+        [ANIMATED_TWIN] = CHECK_NODE('t', 0, 0, SR_3D_NODE_KIND_MESH, 0, SR_3D_NODE_SKIN_POSED_BY_ANIMATION),
     };
     memcpy(nodes, made, sizeof(made));
     nodes[ANIMATED_BODY].animation = 1;
@@ -1707,10 +1707,10 @@ static void check_animation(void)
     expect(live_blocks == 0, "a destroyed world left memory allocated");
 }
 
-// A world's body and the skins that follow it against two animators by hand, one of the body's
+// A world's body and the skins that it poses against two animators by hand, one of the body's
 // clips and one of the mesh's own, all told the same at random. One skin goes half way. With
 // mesh_clips the body's animation has no clips and no channels, so it plays the mesh's.
-static void check_following(uint32_t seed, bool mesh_clips)
+static void check_posed_skins(uint32_t seed, bool mesh_clips)
 {
     sr_3d_node_t nodes[ANIMATED_NODES];
     sr_3d_prefab_t prefab;
@@ -1755,8 +1755,8 @@ static void check_following(uint32_t seed, bool mesh_clips)
         sr_3d_linear_interpolate(position, body_frames + pose.frame * 3, body_frames + pose.next_frame * 3, pose.blend, 3);
         expect((mesh_clips || memcmp(position, body->placement.position, sizeof(position)) == 0) && own.events == animator->events, "an animation other than its animator's by hand");
         sr_3d_animator_pose(&skin, &pose);
-        expect(same_pose(&pose, &body->pose), "a following skin other than its mesh's own animator");
-        if (i < STEPS / 2) { expect(same_pose(&pose, &sr_3d_world_node(world, twin)->pose), "a second following skin"); }
+        expect(same_pose(&pose, &body->pose), "a posed skin other than its mesh's own animator");
+        if (i < STEPS / 2) { expect(same_pose(&pose, &sr_3d_world_node(world, twin)->pose), "a second posed skin"); }
         else if (i == STEPS / 2) { sr_3d_world_node_remove(world, twin); }
     }
     sr_3d_world_destroy(world);
@@ -1782,11 +1782,11 @@ static void check_mesh_clips(void)
     // The first skin's, though the second has more. Each is posed by its own.
     sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, &prefab, world->root);
     const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, instance);
-    expect(animator != NULL && animator->clips == short_mesh.clips && animator->clips_count == BODY_CLIPS - 1, "an animation without the first following mesh's clips");
+    expect(animator != NULL && animator->clips == short_mesh.clips && animator->clips_count == BODY_CLIPS - 1, "an animation without the first posed skin's mesh's clips");
     expect(sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_BODY))->pose.frame == 2 &&
         sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_TWIN))->pose.frame == 6, "skins not posed by their own clips");
 
-    // None to play: a mesh without clips, channels without clips, and no skin that follows.
+    // None to play: a mesh without clips, channels without clips, and no skin that it poses.
     meshes[0] = &still_mesh;
     instance = sr_3d_world_instantiate(world, &prefab, world->root);
     expect(sr_3d_world_node_animator(world, instance) == NULL, "an animator of a mesh's with no clips");
@@ -1800,7 +1800,7 @@ static void check_mesh_clips(void)
     nodes[ANIMATED_BODY].flags = nodes[ANIMATED_TWIN].flags = 0;
     nodes[ANIMATED_BODY].animation = nodes[ANIMATED_TWIN].animation = 0;
     instance = sr_3d_world_instantiate(world, &prefab, world->root);
-    expect(sr_3d_world_node_animator(world, instance) == NULL, "an animator of an animation that nothing follows");
+    expect(sr_3d_world_node_animator(world, instance) == NULL, "an animator of an animation that poses nothing");
     sr_3d_world_advance(world, SR_FIXED_1);
     sr_3d_world_destroy(world);
 }
@@ -1870,7 +1870,7 @@ bool check_scene(void)
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_picking(seed); }
     check_picking_changes();
     check_animation();
-    for (uint32_t seed = 1; seed <= 4; ++seed) { check_following(seed, seed > 2); }
+    for (uint32_t seed = 1; seed <= 4; ++seed) { check_posed_skins(seed, seed > 2); }
     check_mesh_clips();
     check_animator_failures();
     return !failed;

@@ -50,8 +50,8 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
   the key frames that a blend of their neighbours doesn't reproduce within --tolerance of its
   subtree's size, and nodes are merged into one animation, played on the first of them, while
   that costs at most MERGE_BUDGET more values, as each costs an animator. A SkinnedMesh whose
-  bones move has a skin in its node's space with its group's clips, which follows its group's
-  animation (SR_3D_NODE_FOLLOWS_ANIMATION), or with none one of its own.
+  bones move has a skin in its node's space with its group's clips, posed by its group's
+  animation (SR_3D_NODE_SKIN_POSED_BY_ANIMATION), or with none one of its own.
 
 --flatten flattens the scene instead, as for a caller without scenes: every Mesh the file's root
 objects reach, rendering enabled or animated, becomes an sr_3d mesh in the root's space, its nodes'
@@ -99,7 +99,7 @@ every AnimationController, each track's weight, its KeyframeSequence's repeat mo
 interpolation. In a scene, it has a clip for each of its clip group's, sampled alike. A clip loops if every track does, over the
 period they share; else it plays until the last change and holds. A moved mesh is one bone; a
 SkinnedMesh has a bone for each node its transforms reference and one for its own node, which
-vertices on no bone follow, each vertex on its two heaviest. A SkinnedMesh's positions are its
+moves the vertices on no bone, each vertex on its two heaviest. A SkinnedMesh's positions are its
 pose as stored, or a hidden node's first visible pose; a moved mesh's are its largest visible
 pose; a hidden node's bones shrink to nothing. The sequences are sampled every SAMPLE_MS and the
 frames kept are those a blend of their neighbours doesn't reproduce within --tolerance of the
@@ -1813,7 +1813,7 @@ class Converter:
         """A skinned mesh's bones: each a function of a world time giving its transform in root
         space from the mesh at rest to the pose, and each source vertex's bones with their weights.
         A bone is a node its transform references name, the at-rest transform taken from the
-        scene as stored; vertices on no bone follow the mesh's node, bone 0."""
+        scene as stored; the mesh's node, bone 0, moves vertices on no bone."""
         rest_inverse = invert(rest)
         paths = {}
 
@@ -1972,8 +1972,8 @@ class Converter:
             functions, weights, skin_tracks = self.bones(mesh, objects, chain, world)
             tracks = [t for t in skin_tracks if t["property"] in (PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY)]
             if tracks and self.scene:
-                # Its clip group's clips, which its node's animation plays too: the skin follows
-                # it, so each of its clips ends and loops where the animation's does.
+                # Its clip group's clips, which its node's animation plays too: that animation
+                # poses the skin, so each of its clips ends and loops where the animation's does.
                 group = self.group_of[id(tracks[0]["controller"])]
                 runs = [(muted, clip_times, clip_loops) for _, muted, clip_times, clip_loops in self.clip_groups[group]]
                 self.last_skin_group = group
@@ -2662,7 +2662,7 @@ class Converter:
         elif kind == LIGHT:
             held = self.scene_light(o, scope)
             held_kind = "SR_3D_NODE_KIND_LIGHT" if held is not None else held_kind
-        follows = held is not None and held_kind == "SR_3D_NODE_KIND_MESH" and self.last_skinned
+        posed = held is not None and held_kind == "SR_3D_NODE_KIND_MESH" and self.last_skinned
         bounds = self.last_bounds if held_kind == "SR_3D_NODE_KIND_MESH" else None
 
         first = len(self.nodes)
@@ -2680,16 +2680,16 @@ class Converter:
                 fields.append(f".object = {held}")
             if parent:
                 fields.append(f".parent = {parent}")
-            if inner and follows:
+            if inner and posed:
                 fields.append(".animation = @ANIMATION@")  # Known once every node's channels are (node_animations()).
             if inner and held is not None:
                 fields.append(f".kind = {held_kind}")
             node_flags = list(flags) if k == 0 else []
             if hidden:
                 node_flags = ["SR_3D_NODE_HIDDEN", "SR_3D_NODE_UNPICKABLE"]
-            if inner and follows:
-                node_flags.append("SR_3D_NODE_FOLLOWS_ANIMATION")
-                self.follower_nodes.append((len(self.nodes), first if channels else None, self.last_skin_group))
+            if inner and posed:
+                node_flags.append("SR_3D_NODE_SKIN_POSED_BY_ANIMATION")
+                self.posed_skins.append((len(self.nodes), first if channels else None, self.last_skin_group))
             if node_flags:
                 fields.append(f".flags = {' | '.join(dict.fromkeys(node_flags))}")
             if k == 0 and alpha_factor != 255:
@@ -2974,7 +2974,7 @@ class Converter:
         self.fogs = {}
         self.sheared = 0
         self.folded = 0
-        self.follower_nodes = []                     # (a skin's node, its outer node if that has channels or None, its clip group)
+        self.posed_skins = []                        # (a skin's node, its outer node if that has channels or None, its clip group)
         self.node_info = [(None, identity(), None)]  # Each node's parent, placement as a matrix and mesh's bounds.
         self.channel_nodes = []                      # (node, its clip group, its components at each time of each clip, its channels)
         self.bone_ids = set()
@@ -3099,7 +3099,7 @@ class Converter:
     def node_animations(self):
         """The prefab's animations, each (the node it is played on, channels, key frames, clips,
         their names), each clip (its first frame, its frames' times, its duration if it loops), and
-        each following skin's node's .animation filled in.
+        each posed skin's node's .animation filled in.
 
         A clip group of several clips is one animation, so that a clip played on one node plays on
         all its nodes: on the nodes' nearest common ancestor, which a caller finds by its id if it
@@ -3107,8 +3107,8 @@ class Converter:
         each animated node's are its own, those a blend of their neighbours doesn't reproduce, and
         nodes that keep the same ones share an animation, played on the first of them, so that a
         node that moves often doesn't store frames for those that don't; merge_animations() then
-        joins them while that costs little. A skin follows its group's animation, its node's where
-        that is split, or with none an animation without channels on its node, which plays its
+        joins them while that costs little. A skin is posed by its group's animation, its node's
+        where that is split, or with none an animation without channels on its node, which plays its
         mesh's clips.
 
         A node's frames are checked at its subtree's box as stored, in its own space, or for an
@@ -3191,9 +3191,9 @@ class Converter:
             by_group = {}
             for entry in self.channel_nodes:
                 by_group.setdefault(entry[1], []).append(entry)
-            followers = {}
-            for node, _, group in self.follower_nodes:
-                followers.setdefault(group, []).append(node)
+            skins_of_group = {}
+            for node, _, group in self.posed_skins:
+                skins_of_group.setdefault(group, []).append(node)
             for group in sorted(by_group):
                 entries = by_group[group]
                 clips = self.clip_groups[group]
@@ -3205,7 +3205,7 @@ class Converter:
                     merged = [(kept, sorted(entries, key=lambda entry: entry[0]))]
                     # Played on the nodes' nearest common ancestor, that a caller finds it.
                     common = None
-                    for node in [entry[0] for entry in entries] + followers.get(group, []):
+                    for node in [entry[0] for entry in entries] + skins_of_group.get(group, []):
                         common = ancestors(node) if common is None else [n for n in common if n in set(ancestors(node))]
                     play = next((n for n in common if n not in played_on), None)
                     if play is None:
@@ -3238,8 +3238,8 @@ class Converter:
                     if len(clips) > 1:
                         group_animation[group] = len(animations)
                     animations.append((node, channels, frames, clip_list, [name for name, _, _, _ in clips]))
-        for node, outer, group in self.follower_nodes:
-            # The skin follows its group's animation, or its node's channels' (the outer node's
+        for node, outer, group in self.posed_skins:
+            # The skin is posed by its group's animation, or its node's channels' (the outer node's
             # where a shear split it), or else one of its own.
             if group in group_animation:
                 index = group_animation[group]
@@ -3289,7 +3289,7 @@ class Converter:
             for i, (node, channels, frames, clip_list, names_of_clips) in enumerate(self.animations):
                 clip_names += names_of_clips
                 if not channels:
-                    # Only a skin follows it, and plays its mesh's clips.
+                    # It only poses a skin, and plays its mesh's clips.
                     texts.append(f"{{ .node = {node} }}")
                     continue
                 a = f"{name}_animation{i}"
@@ -3493,7 +3493,7 @@ def main():
                 values = sum(len(frames) * len(frames[0]) for _, _, frames, _, _ in converter.animations if frames)
                 clips = sum(len(group) for group in converter.clip_groups)
                 summary += (f", {clips} clips in {len(converter.clip_groups)} groups, {len(converter.animations)} animations of {len(converter.channel_nodes)} nodes' channels, "
-                            f"{values} key frame values, {len(converter.follower_nodes)} skins following")
+                            f"{values} key frame values, {len(converter.posed_skins)} skins posed by animations")
         print(f"{target}: {summary}")
         for message, count in sorted(notes.items()):
             print(f"    {message}" + (f" ({count}x)" if count > 1 else ""))

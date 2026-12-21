@@ -34,9 +34,9 @@ A HEADER can hold prefabs and scenes (sr_3d_scene.h) too, or alone, which it lis
 IDS then has <PREFIX>_PREFAB_<NAME> and <PREFIX>_SCENE_<NAME>, for sr_assets_get();
 <PREFIX>_NODE_<NAME>, a node's id; and <PREFIX>_PREFAB_<NAME>_CLIP_<CLIP> and
 <PREFIX>_SCENE_<NAME>_CLIP_<CLIP>, which unlike the others are indices, for sr_3d_world_node_play(),
-from 0 in each animation. An animation without clips, which plays those of the mesh that follows
-it, gets that mesh's names, or if it has none, takes its turn in the list. A scene's environment is
-listed as a prefab only if the game looks it up. What a prefab holds is packed, but has an id
+from 0 in each animation. An animation without clips, which plays those of the mesh whose skin
+it poses, gets that mesh's names, or if it has none, takes its turn in the list. A scene's
+environment is listed as a prefab only if the game looks it up. What a prefab holds is packed, but has an id
 only if a header given lists it: pass the header of a mesh that a prefab's header only includes. The
 names and the ids of the nodes must match, and no name may stand for two values: it fails, saying
 which, and writes nothing.
@@ -219,8 +219,9 @@ static void add_mesh(const char* name, const sr_3d_mesh_t* mesh, const char* con
 static const sr_3d_prefab_t* prefabs[MAXIMUM];
 static uint32_t prefabs_count;
 // Defines the clips' indices of a prefab's animations, or a scene's environment's: kind_name_CLIP_clip,
-// from clip_names, which name each animation's clips in turn. One without clips of its own takes its
-// following mesh's names, or if that mesh has none, the next of clip_names, as many as its clips.
+// from clip_names, which name each animation's clips in turn. One without clips of its own takes the
+// names of the mesh whose skin it poses, or if that mesh has none, the next of clip_names, as many
+// as its clips.
 static void define_clips(const char* kind, const char* name, const sr_3d_prefab_t* prefab, const char* const* clip_names, uint32_t clips_count)
 {
     const char* clip = join(name, "_", "CLIP");
@@ -231,12 +232,12 @@ static void define_clips(const char* kind, const char* name, const sr_3d_prefab_
         uint32_t own = animation->clips_count;
         if (animation->channels_count == 0 && animation->clips_count == 0)
         {
-            // The clips of the first mesh that follows it.
+            // The clips of the first mesh whose skin it poses.
             const sr_3d_mesh_t* mesh = NULL;
             for (uint32_t j = 0; j < prefab->nodes_count && mesh == NULL; ++j)
             {
                 const sr_3d_node_t* node = &prefab->nodes[j];
-                if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0 && node->animation == i && node->kind == SR_3D_NODE_KIND_MESH && node->object < prefab->meshes_count)
+                if ((node->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) != 0 && node->animation == i && node->kind == SR_3D_NODE_KIND_MESH && node->object < prefab->meshes_count)
                 {
                     mesh = prefab->meshes[node->object];
                 }
@@ -1125,7 +1126,7 @@ static void dump_prefab(const sr_3d_prefab_t* prefab)
         if ((node->flags & SR_3D_NODE_HIDDEN) != 0) { printf(", hidden"); }
         if ((node->flags & SR_3D_NODE_UNPICKABLE) != 0) { printf(", unpickable"); }
         if ((node->flags & SR_3D_NODE_ON_BONE) != 0) { printf(", on bone %u", (unsigned)node->bone); }
-        if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0) { printf(", follows animation %u", (unsigned)node->animation); }
+        if ((node->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) != 0) { printf(", skin posed by animation %u", (unsigned)node->animation); }
         if (node->fade != 0) { printf(", fade %u", (unsigned)node->fade); }
         const sr_3d_placement_t* placement = &node->placement;
         if (placement->position[0] != 0 || placement->position[1] != 0 || placement->position[2] != 0) { dump_vector("at", placement->position, 3, SR_FIXED_1); }

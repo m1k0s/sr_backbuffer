@@ -194,20 +194,20 @@ static const sr_3d_prefab_animation_t gate_animation = { .channels = gate_channe
 const sr_3d_prefab_t gate_prefab = { .nodes = gate_nodes, .meshes = raid_meshes, .animations = &gate_animation,
     .nodes_count = GATE_COUNT, .meshes_count = MESH_COUNT, .animations_count = 1 };
 
-// A raider: the character, whose skin follows the instance's animation, the place in its hand for
+// A raider: the character, whose skin the instance's animation poses, the place in its hand for
 // a sword, and the hidden box that taps are picked against.
 enum { RAIDER, RAIDER_BODY, RAIDER_HAND, RAIDER_TARGET, RAIDER_COUNT };
 static const sr_3d_node_t raider_nodes[RAIDER_COUNT] =
 {
     [RAIDER_BODY] = { .placement = AT(0, 0, 0, 2, 2, 2), .object = MESH_RAIDER, .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_SCENERY,
-        .animation = 0, .flags = SR_3D_NODE_FOLLOWS_ANIMATION },
+        .animation = 0, .flags = SR_3D_NODE_SKIN_POSED_BY_ANIMATION },
     // The fist, with the character at rest, its arms out to the sides.
     [RAIDER_HAND] = { .placement.position = { F(0.32f), F(0.29f), F(-0.04f) }, .parent = RAIDER_BODY, .id = RAID_ID_HAND,
         .bone = CHARACTER_MALE_G_BONE_ARM_RIGHT, .flags = SR_3D_NODE_ON_BONE },
     [RAIDER_TARGET] = { .placement = AT(0, 0.9f, 0, 0.8f, 1.0f, 0.8f), .object = BOX_STONE, .kind = SR_3D_NODE_KIND_MESH, .scope = SCOPE_TARGET,
         .flags = SR_3D_NODE_HIDDEN },
 };
-// With no channels and no clips, it plays those of the mesh that follows it.
+// With no channels and no clips, it plays those of the mesh whose skin it poses.
 static const sr_3d_prefab_animation_t raider_animation = { .node = RAIDER };
 const sr_3d_prefab_t raider_prefab = { .nodes = raider_nodes, .meshes = raid_meshes, .animations = &raider_animation,
     .nodes_count = RAIDER_COUNT, .meshes_count = MESH_COUNT, .animations_count = 1 };
