@@ -10,20 +10,23 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
-- Listing a pack's assets: `sr_assets_count()` says how many named assets of a type a pack
-  holds and `sr_assets_at()` gives each, in order of id, with its id, as a viewer or a tool needs.
-- Names in asset packs, optional and off by default: `sr_assets_write_with_args(..., .names = true)`
-  writes the names of a pack's ids, its entries' and `extra_names` such as nodes', and
-  `sr_assets_name()` finds one by its id. `make_pack.py --names` writes them, with a prefab's and
-  a scene's own clips named `<prefab>/<clip>`, and IDS `-` writes no ids header. Packs without
-  names are as they were, and older builds load packs with them, skipping the names.
-- An app's resources list themselves: every build adds `manifest.txt` to them (`build.c` on the
-  desktops, `pack_resources.py` on the boards), each file's name a line, as an app can't list a
-  folder. An app's own `resources/` can't have a `manifest.txt`.
-- `pack_viewer`, an app for the desktops that shows the asset packs among its resources: their
-  scenes, prefabs and meshes, with their animations, a hierarchy of the world's nodes and an
-  inspector that edits one, in Nuklear's windows over an orbit camera. A pack written with names
-  shows them; others show ids.
+- Listing a pack's assets: `sr_assets_count()` returns how many named assets of a type a pack
+  holds, and `sr_assets_at()` returns each of them with its id, in order of id. Viewers and tools
+  use them to show what a pack contains.
+- Optional names in asset packs, off by default. `sr_assets_write_with_args(..., .names = true)`
+  stores the names of a pack's ids, both the entries' names and any `extra_names`, such as node
+  names. `sr_assets_name()` looks a name up by its id. `make_pack.py --names` writes names and
+  names a prefab's or scene's own clips `<prefab>/<clip>`; passing `-` as IDS writes no ids
+  header. Packs without names are unchanged, and older builds load packs with names by skipping
+  the names.
+- An app's resources now include a list of themselves. Every build adds `manifest.txt` to them
+  (`build.c` on the desktops, `pack_resources.py` on the boards), with one file name per line,
+  because an app cannot list a folder. An app's own `resources/` must not contain a
+  `manifest.txt`.
+- `pack_viewer`, a desktop app for inspecting the asset packs in its resources. It shows their
+  scenes, prefabs and meshes with their animations, a hierarchy of the world's nodes and an
+  inspector for editing a node, in Nuklear windows over an orbit camera. Packs written with names
+  show them; other packs show ids.
 - `MeshExporter.cs`: a material tagged `(Ignore Vertex Colors)` draws white rather than in its
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour

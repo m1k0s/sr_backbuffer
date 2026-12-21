@@ -26,8 +26,8 @@ extern "C" {
  *    frames, pixels, glyphs, nodes) stay in the pack and are read in place.
  *  - **Finding:** sr_assets_get() gives an asset by type and id. An id is a hash of the asset's
  *    name (sr_assets_hash()), so it can be a constant the exporter generates or a name hashed as
- *    the program runs. sr_assets_count() and sr_assets_at() list a type's assets, as a viewer
- *    does.
+ *    the program runs. sr_assets_count() and sr_assets_at() list the named assets of a type, for
+ *    example to show a pack's contents in a viewer.
  *  - **Sharing:** assets in a pack refer to each other, so submeshes share materials, and
  *    materials, sprite sheets and fonts share textures. Prefabs share the meshes and sprites that
  *    their nodes hold, and scenes their environments.
@@ -77,7 +77,7 @@ typedef enum
     SR_ASSETS_TYPE_FONT = 6,        ///< A font (sr_font_t): its glyphs, and a pixmap or bitmap font's image a texture.
     SR_ASSETS_TYPE_PREFAB = 7,      ///< A prefab (sr_3d_prefab_t), with its nodes, their cameras and lights, and its animations. Its clips are found by their index.
     SR_ASSETS_TYPE_SCENE = 8,       ///< A scene (sr_3d_scene_t), with its fog.
-    SR_ASSETS_TYPE_NAMES = 9        ///< Not an asset: the names of a pack's ids, if it was written with them (sr_assets_name()). sr_assets_get() returns NULL for it.
+    SR_ASSETS_TYPE_NAMES = 9        ///< Not an asset type. This section holds the names of the pack's ids, if the pack was written with names (sr_assets_name()). sr_assets_get() returns NULL for this type.
 } sr_assets_type_t;
 
 /** A loaded pack: see sr_assets_load(). Its fields are internal. */
@@ -127,17 +127,19 @@ void sr_assets_unload(sr_assets_t* assets);
 const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint32_t id);
 
 /**
- *  How many named assets of a type a pack has, for listing it, as a viewer or a tool does:
- *  sr_assets_at() takes an index below this. Assets without a name, which only others point to,
- *  aren't counted.
+ *  Returns how many named assets of a type a pack holds. Use it with sr_assets_at() to list a
+ *  pack's contents, for example in a viewer or a tool. Assets without a name, which are reached
+ *  only through other assets, are not counted.
  *  @param assets   the pack.
- *  @param type     what the assets are.
- *  @return the count; 0 for a type the pack lacks or this build doesn't know.
+ *  @param type     the asset type.
+ *  @return the number of named assets, or 0 if the pack has none of that type or this build does
+ *          not know the type.
  */
 uint32_t sr_assets_count(const sr_assets_t* assets, sr_assets_type_t type);
 
 /**
- *  A named asset by its place among those of its type, which are in increasing order of id.
+ *  Returns the named asset at an index among the assets of its type. The assets are in order of
+ *  increasing id.
  *  @code
  *  for (uint32_t i = 0; i < sr_assets_count(forest, SR_ASSETS_TYPE_PREFAB); ++i)
  *  {
@@ -146,10 +148,12 @@ uint32_t sr_assets_count(const sr_assets_t* assets, sr_assets_type_t type);
  *  }
  *  @endcode
  *  @param assets   the pack.
- *  @param type     what the asset is: the struct returned is the one its sr_assets_type_t names.
- *  @param index    its place, below sr_assets_count().
- *  @param[out] id  its id, or NULL if not wanted. Left alone when it returns NULL.
- *  @return the asset, as sr_assets_get() returns it; NULL if index is not below sr_assets_count().
+ *  @param type     the asset type. The asset is the struct that sr_assets_type_t names for it.
+ *  @param index    the asset's index, less than sr_assets_count().
+ *  @param[out] id  optional. Receives the asset's id. Pass NULL if it isn't needed. It is not
+ *                  changed when the function returns NULL.
+ *  @return the asset, as sr_assets_get() returns it, or NULL if index is not less than
+ *          sr_assets_count().
  */
 const void* sr_assets_at(const sr_assets_t* assets, sr_assets_type_t type, uint32_t index, uint32_t* id);
 
@@ -162,16 +166,17 @@ const void* sr_assets_at(const sr_assets_t* assets, sr_assets_type_t type, uint3
 uint32_t sr_assets_hash(const char* name);
 
 /**
- *  The name whose sr_assets_hash() is an id: an asset's, or anything else the pack was written
- *  with names for, such as nodes' ids. Packs have names only if they were written with them
- *  (sr_assets_write_args_t::names), as a viewer or a tool wants them; a game finds by ids alone.
+ *  Returns the name that an id was made from by sr_assets_hash(). A pack holds names only if it
+ *  was written with them (sr_assets_write_args_t::names). It then has a name for each of its
+ *  assets and for any other ids it was written with, such as node ids. Viewers and tools use the
+ *  names; games find assets by id and don't need them.
  *  @code
  *  const char* name = sr_assets_name(forest, node->id);   // "fence_gate", or NULL
  *  @endcode
  *  @param assets   the pack.
- *  @param id       the id.
- *  @return the name, nul terminated, valid until sr_assets_unload(); NULL if the pack has no names
- *          or none for that id.
+ *  @param id       the id to look up.
+ *  @return the null-terminated name, valid until sr_assets_unload(), or NULL if the pack has no
+ *          names or no name for this id.
  */
 const char* sr_assets_name(const sr_assets_t* assets, uint32_t id);
 
@@ -208,24 +213,25 @@ typedef struct
  */
 bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_allocator_t allocator, void** pack, uint32_t* size);
 
-/** What sr_assets_write_with_args() writes beyond sr_assets_write(). */
+/** Optional arguments for sr_assets_write_with_args(). */
 typedef struct
 {
-    bool names;                     ///< True to write the names of the pack's ids (sr_assets_name()): every entry's, and extra_names. False, the default, writes none.
-    const char* const* extra_names; ///< Names that no entry has, whose hashes the pack holds elsewhere, such as nodes' ids: each is written under its sr_assets_hash(). NULL for none.
-    uint32_t extra_names_count;     ///< How many extra_names there are.
+    bool names;                     ///< True to store the names of the pack's ids for sr_assets_name(): each entry's name and the names in extra_names. The default, false, stores no names.
+    const char* const* extra_names; ///< More names to store, for ids that are not entries' ids, such as node ids. Each is stored under its sr_assets_hash(). NULL for none.
+    uint32_t extra_names_count;     ///< The number of names in extra_names.
 } sr_assets_write_args_t;
 
 /**
- *  Writes a pack as sr_assets_write() does, with what args asks for too. A name given more than
- *  once, by entries of different types or as an extra name too, is written once.
- *  @param entries      the assets, as sr_assets_write() takes them.
- *  @param count        how many there are.
- *  @param allocator    the allocator the pack comes from, and the memory used while writing.
- *  @param[out] pack    the pack, which the caller frees through the allocator; NULL on failure.
- *  @param[out] size    its size in bytes; 0 on failure.
- *  @param args         what else to write.
- *  @return false as sr_assets_write() does, or if two different names written have the same hash.
+ *  Writes a pack as sr_assets_write() does, with the options in args. A name that appears more
+ *  than once, for example in entries of different types or in extra_names as well, is stored once.
+ *  @param entries      the assets, as for sr_assets_write().
+ *  @param count        the number of entries.
+ *  @param allocator    the allocator for the pack and for the memory used while writing.
+ *  @param[out] pack    receives the pack, which the caller frees through the allocator, or NULL
+ *                      on failure.
+ *  @param[out] size    receives the pack's size in bytes, or 0 on failure.
+ *  @param args         the options.
+ *  @return false if sr_assets_write() would fail, or if two different names have the same hash.
  */
 bool sr_assets_write_with_args(const sr_assets_entry_t* entries, uint32_t count, sr_allocator_t allocator, void** pack, uint32_t* size,
     sr_assets_write_args_t args);
