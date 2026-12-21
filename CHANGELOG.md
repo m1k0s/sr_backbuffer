@@ -20,6 +20,10 @@ to the pixels drawn is listed under Changed.
 - An app's resources list themselves: every build adds `manifest.txt` to them (`build.c` on the
   desktops, `pack_resources.py` on the boards), each file's name a line, as an app can't list a
   folder. An app's own `resources/` can't have a `manifest.txt`.
+- `pack_viewer`, an app for the desktops that shows the asset packs among its resources: their
+  scenes, prefabs and meshes, with their animations, a hierarchy of the world's nodes and an
+  inspector that edits one, in Nuklear's windows over an orbit camera. A pack written with names
+  shows them; others show ids.
 - `MeshExporter.cs`: a material tagged `(Ignore Vertex Colors)` draws white rather than in its
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour
