@@ -8,6 +8,8 @@
 #define sr_assets_load check_assets_load
 #define sr_assets_unload check_assets_unload
 #define sr_assets_get check_assets_get
+#define sr_assets_count check_assets_count
+#define sr_assets_at check_assets_at
 #define sr_assets_hash check_assets_hash
 #define sr_assets_write check_assets_write
 #define SR_ASSETS_IMPLEMENTATION
@@ -167,6 +169,21 @@ static void check_loaded(const sr_assets_t* assets)
     expect(loaded->camera == scene.camera && loaded->clear == scene.clear && memcmp(loaded->background_color, scene.background_color, 3) == 0, "a scene's fields");
     expect(loaded->fog != NULL && memcmp(loaded->fog->color, fog.color, 3) == 0 && loaded->fog->near_distance == fog.near_distance && loaded->fog->far_distance == fog.far_distance, "a scene's fog");
     expect(loaded->background_image != NULL && loaded->background_image->width == 2 && memcmp(loaded->background_image->buffer, sky_pixels, sizeof(sky_pixels)) == 0, "a scene's background image");
+
+    // Listed: the named scenes alone, in increasing order of id, as found by it.
+    expect(sr_assets_count(assets, SR_ASSETS_TYPE_SCENE) == ENTRIES_COUNT && sr_assets_count(assets, SR_ASSETS_TYPE_PREFAB) == 0 &&
+        sr_assets_count(assets, (sr_assets_type_t)SR_ASSETS_TYPES) == 0, "a pack's assets counted");
+    uint32_t last_id = 0;
+    for (uint32_t i = 0; i < ENTRIES_COUNT; ++i)
+    {
+        uint32_t id = 0;
+        const void* listed = sr_assets_at(assets, SR_ASSETS_TYPE_SCENE, i, &id);
+        expect(listed != NULL && listed == sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, id) && (i == 0 || id > last_id), "a pack's assets listed");
+        last_id = id;
+    }
+    uint32_t untouched = 7;
+    expect(sr_assets_at(assets, SR_ASSETS_TYPE_SCENE, ENTRIES_COUNT, &untouched) == NULL && untouched == 7 &&
+        sr_assets_at(assets, SR_ASSETS_TYPE_PREFAB, 0, NULL) == NULL, "an asset listed past the end");
 
     const sr_3d_prefab_t* environment = loaded->environment;
     const bool counted = environment != NULL && environment->nodes_count == NODES_COUNT && environment->meshes_count == MESHES_COUNT && environment->sprites_count == 1 &&

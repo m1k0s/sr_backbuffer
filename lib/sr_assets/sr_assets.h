@@ -26,7 +26,8 @@ extern "C" {
  *    frames, pixels, glyphs, nodes) stay in the pack and are read in place.
  *  - **Finding:** sr_assets_get() gives an asset by type and id. An id is a hash of the asset's
  *    name (sr_assets_hash()), so it can be a constant the exporter generates or a name hashed as
- *    the program runs.
+ *    the program runs. sr_assets_count() and sr_assets_at() list a type's assets, as a viewer
+ *    does.
  *  - **Sharing:** assets in a pack refer to each other, so submeshes share materials, and
  *    materials, sprite sheets and fonts share textures. Prefabs share the meshes and sprites that
  *    their nodes hold, and scenes their environments.
@@ -123,6 +124,33 @@ void sr_assets_unload(sr_assets_t* assets);
  *          type and id, or this build doesn't know the type.
  */
 const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint32_t id);
+
+/**
+ *  How many named assets of a type a pack has, for listing it, as a viewer or a tool does:
+ *  sr_assets_at() takes an index below this. Assets without a name, which only others point to,
+ *  aren't counted.
+ *  @param assets   the pack.
+ *  @param type     what the assets are.
+ *  @return the count; 0 for a type the pack lacks or this build doesn't know.
+ */
+uint32_t sr_assets_count(const sr_assets_t* assets, sr_assets_type_t type);
+
+/**
+ *  A named asset by its place among those of its type, which are in increasing order of id.
+ *  @code
+ *  for (uint32_t i = 0; i < sr_assets_count(forest, SR_ASSETS_TYPE_PREFAB); ++i)
+ *  {
+ *      uint32_t id;
+ *      const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_at(forest, SR_ASSETS_TYPE_PREFAB, i, &id);
+ *  }
+ *  @endcode
+ *  @param assets   the pack.
+ *  @param type     what the asset is: the struct returned is the one its sr_assets_type_t names.
+ *  @param index    its place, below sr_assets_count().
+ *  @param[out] id  its id, or NULL if not wanted. Left alone when it returns NULL.
+ *  @return the asset, as sr_assets_get() returns it; NULL if index is not below sr_assets_count().
+ */
+const void* sr_assets_at(const sr_assets_t* assets, sr_assets_type_t type, uint32_t index, uint32_t* id);
 
 /**
  *  An asset's id: the 32-bit FNV-1a hash of its name. The exporter writes the same values as
@@ -1337,6 +1365,22 @@ const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint
         if (hash < id) { first = middle + 1u; } else { end = middle; }
     }
     return NULL;
+}
+
+uint32_t sr_assets_count(const sr_assets_t* assets, sr_assets_type_t type)
+{
+    assert(assets != NULL);
+    return (uint32_t)type < SR_ASSETS_TYPES ? assets->sections[type].ids_count : 0;
+}
+
+const void* sr_assets_at(const sr_assets_t* assets, sr_assets_type_t type, uint32_t index, uint32_t* id)
+{
+    assert(assets != NULL);
+    if ((uint32_t)type >= SR_ASSETS_TYPES) { return NULL; }
+    const sr_assets_section_t* section = &assets->sections[type];
+    if (index >= section->ids_count) { return NULL; }
+    if (id != NULL) { *id = section->ids[index].hash; }
+    return section->objects + (size_t)section->ids[index].index * section->object_size;
 }
 
 #if SR_ASSETS_WRITER

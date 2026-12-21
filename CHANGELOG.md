@@ -10,6 +10,8 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Listing a pack's assets: `sr_assets_count()` says how many named assets of a type a pack
+  holds and `sr_assets_at()` gives each, in order of id, with its id, as a viewer or a tool needs.
 - `MeshExporter.cs`: a material tagged `(Ignore Vertex Colors)` draws white rather than in its
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour
