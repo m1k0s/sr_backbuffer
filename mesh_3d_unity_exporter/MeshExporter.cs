@@ -153,6 +153,10 @@ namespace Editor
 			// rest and its skin (SkinOf), and its normal pool's a normal at rest.
 			public bool Skinned;
 			public readonly List<string> BoneNames = new ();
+			// Each bone's Transform, and its transform from the mesh at rest to the Transform's
+			// space (Bone.FromRest), for nodes that hang from a bone.
+			public readonly List<Transform> BoneTransforms = new ();
+			public readonly List<Matrix4x4> BoneFromRest = new ();
 			// Each key frame's bones from the mesh at rest to the pose, right-handed.
 			public readonly List<Quaternion[]> BoneRotations = new ();
 			public readonly List<Vector3[]> BoneTranslations = new ();
@@ -1013,7 +1017,12 @@ namespace Editor
 					Debug.LogError($"'{t.name}' has {bones.Count} bones: sr_3d_skin_t's bone indices reach 255.");
 				}
 				mesh.Skinned = true;
-				foreach (var bone in bones) { mesh.BoneNames.Add(bone.Name); }
+				foreach (var bone in bones)
+				{
+					mesh.BoneNames.Add(bone.Name);
+					mesh.BoneTransforms.Add(bone.Transform);
+					mesh.BoneFromRest.Add(bone.FromRest);
+				}
 
 				// The tolerance is a fraction of the mesh's size as it's posed.
 				var bounds = new Bounds();
@@ -1892,7 +1901,7 @@ namespace Editor
 
 		// sr_3d_node_t::kind and ::flags.
 		private const byte NodeKindMesh = 1, NodeKindSprite = 2, NodeKindCamera = 3, NodeKindLight = 4;
-		private const byte NodeHidden = 1;
+		private const byte NodeHidden = 1, NodeOnBone = 4;
 
 		// A prefab's node: sr_3d_node_t, in Unity's space until it is written. User names it in
 		// messages.
@@ -1902,7 +1911,7 @@ namespace Editor
 			public Placement Placement;
 			public uint Id, Scope;
 			public int Object, Parent;
-			public byte Kind, Flags;
+			public byte Kind, Flags, Bone;
 		}
 
 		// sr_3d_node_camera_t, and sr_3d_node_light_t, as Unity's values.
@@ -1960,11 +1969,12 @@ namespace Editor
 		// A GameObject is a node holding its MeshFilter's or SkinnedMeshRenderer's mesh, in its own
 		// space, else its SpriteRenderer's sprite, else its Camera, else its Light; any more of those
 		// it has are nodes under it. A disabled renderer or light, which Unity doesn't draw or light
-		// with, is left out; a disabled camera is kept, for the game to switch to. One with an Animator or an Animation whose meshes have a skin or
-		// clips is a mesh node of its whole subtree, skin and clips included, as a flattened export
-		// takes it. A GameObject with none of these is a group. Its node's id is the hash of its
-		// name if it is tagged, else 0, and its scope the bit of its layer. An inactive one is
-		// hidden; one tagged EditorOnly is left out with its subtree, as a build leaves it out.
+		// with, is left out; a disabled camera is kept, for the game to switch to. One with an Animator
+		// or an Animation whose meshes have a skin or clips is a mesh node of its whole subtree, skin
+		// and clips included, as a flattened export takes it, and its tagged GameObjects nodes under it
+		// on its bones (AddTagged). A GameObject with none of these is a group. Its node's id is the
+		// hash of its name if it is tagged, else 0, and its scope the bit of its layer. An inactive one
+		// is hidden; one tagged EditorOnly is left out with its subtree, as a build leaves it out.
 		//
 		// A group that a game can't find, being untagged, and that changes nothing, being active, is
 		// folded away, its placement multiplied into its children's, as each node costs each draw its
@@ -2088,16 +2098,57 @@ namespace Editor
 				}
 				if (animated)
 				{
-					foreach (var c in t.GetComponentsInChildren<Component>(true))
-					{
-						if (c.transform != t && (c is Camera || c is Light || c is SpriteRenderer))
-						{
-							Debug.LogWarning($"'{c.name}' is under '{t.name}', which is animated and exported as one mesh, skin and clips included: its {c.GetType().Name} is left out.");
-						}
-					}
+					var mesh = prefab.Meshes[objects[0].index].Mesh;
+					for (int i = 0; i < t.childCount; ++i) { AddTagged(prefab, t, t.GetChild(i), index, mesh, false); }
 					return;
 				}
 				for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), index, Placement.Identity, false); }
+			}
+
+			// Adds d, under an animated mesh's GameObject meshRoot, as a node under the mesh's node if
+			// it is tagged, for a game to find, and then its subtree: each node on the nearest bone
+			// at or above it (SR_3D_NODE_ON_BONE), placed in the mesh's space against the mesh at
+			// rest, so that it follows the bone as the skin is posed; or in the mesh's space if
+			// none is a bone. Nothing else under the mesh is a node: what it draws is the mesh's,
+			// and its cameras, lights and sprites are left out, with a warning. hidden says that
+			// a GameObject above d, under meshRoot, is inactive.
+			private void AddTagged(PackPrefab prefab, Transform meshRoot, Transform d, int meshNode, MeshExporter.SimpleMesh mesh, bool hidden)
+			{
+				if (d.CompareTag("EditorOnly")) return;
+				hidden |= !d.gameObject.activeSelf;
+				foreach (var c in d.GetComponents<Component>())
+				{
+					if (c is Camera || c is Light || c is SpriteRenderer)
+					{
+						Debug.LogWarning($"'{d.name}' is under '{meshRoot.name}', which is animated and exported as one mesh, skin and clips included: its {c.GetType().Name} is left out.");
+					}
+				}
+				if (!d.CompareTag("Untagged"))
+				{
+					// The nearest bone; and its transform at rest in the mesh's space times d's from it.
+					int bone = -1;
+					for (var a = d; a != meshRoot && bone < 0; a = a.parent) { bone = mesh.BoneTransforms.IndexOf(a); }
+					var m = bone >= 0 ? mesh.BoneFromRest[bone].inverse * mesh.BoneTransforms[bone].worldToLocalMatrix * d.localToWorldMatrix
+						: meshRoot.worldToLocalMatrix * d.localToWorldMatrix;
+					var placement = new Placement(m.GetColumn(3), m.rotation, m.lossyScale);
+					var rebuilt = Matrix4x4.TRS(placement.Position, placement.Rotation, placement.Scale);
+					for (int i = 0; i < 16; ++i)
+					{
+						if (Mathf.Abs(rebuilt[i] - m[i]) > 1e-3f * Mathf.Max(1.0f, Mathf.Abs(m[i])))
+						{
+							Debug.LogWarning($"'{d.name}' is sheared against its bone, which a placement can't hold: its shear is left out.");
+							break;
+						}
+					}
+					if (bone > 255) { throw new System.InvalidOperationException($"'{d.name}' hangs from bone {bone} of '{meshRoot.name}': a node's bone is under 256."); }
+					int node = AddNode(prefab, d.name, meshNode, placement, 1u << d.gameObject.layer, d.name, hidden ? NodeHidden : (byte)0);
+					if (bone >= 0)
+					{
+						prefab.Nodes[node].Flags |= NodeOnBone;
+						prefab.Nodes[node].Bone = (byte)bone;
+					}
+				}
+				for (int i = 0; i < d.childCount; ++i) { AddTagged(prefab, meshRoot, d.GetChild(i), meshNode, mesh, hidden); }
 			}
 
 			// Whether a group placed so can be folded into its children: whether placement scales
@@ -2293,7 +2344,7 @@ namespace Editor
 			}
 			w.Write(node.Id); w.Write(node.Scope);
 			w.Write((ushort)node.Object); w.Write((ushort)node.Parent); w.Write((ushort)0); w.Write((ushort)0);
-			w.Write((byte)0); w.Write(node.Kind); w.Write(node.Flags); w.Write((byte)0);
+			w.Write(node.Bone); w.Write(node.Kind); w.Write(node.Flags); w.Write((byte)0);
 			w.Write(0u);
 		}
 

@@ -99,7 +99,8 @@ to the pixels drawn is listed under Changed.
   and its linear fog. A tagged GameObject's id is its name's hash, which the ids header defines
   (`<PREFIX>_NODE_<NAME>`), and untagged groups that change nothing are folded into their
   children, as each node costs a draw its placing. A GameObject with an Animator or Animation
-  over a skin or clips is one mesh, as before, until nodes are animated. Export Asset Pack
+  over a skin or clips is one mesh, as before, until nodes are animated, with its tagged
+  GameObjects nodes on its bones (`SR_3D_NODE_ON_BONE`), such as a hand to hold a sword. Export Asset Pack
   (Flattened)... exports as before. Every export gives a material the layer of its render queue,
   less its queue's base (Geometry+1 is 1).
 - `tools/assets/m3g_to_header.py` converts M3G's sprites (Sprite3D), which it skipped: each that

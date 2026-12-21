@@ -29,12 +29,13 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   they hold, and the selected sprites, sprite textures and sprite atlases, into one pack
   (`lib/sr_assets`) and its ids header. Export Asset Pack (Flattened)... writes each prefab as one
   mesh instead, as Ruin Dash's pack is made. A node's id is its name's hash only if it is tagged:
-  untagged plain groups are folded away. Its meshes are sampled in their nodes' space (`SpaceRoot`);
-  null keeps world space, and the flattened and header exports bit for bit. Its values must be the
-  ones a mesh's header gives the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its
-  records the `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...`
-  checks an export against the headers of the same meshes. Atlas export rests on Unity's editor
-  packing (`AddAtlasSprites`): test a change to it in Unity.
+  untagged plain groups are folded away. Under an animated mesh only tagged GameObjects are nodes,
+  on bones. Its meshes are sampled in their nodes' space (`SpaceRoot`); null keeps world space, and
+  the flattened and header exports bit for bit. Its values must be the ones a mesh's header gives
+  the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records the
+  `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an
+  export against the headers of the same meshes. Atlas export rests on Unity's editor packing
+  (`AddAtlasSprites`): test a change to it in Unity.
 - A change to the mesh data's layout is made here too, and applied by script to every generated
   file in `apps/*/meshes/` and `apps/*/make_pack_reference/` (headers kept only to check a
   pack against); tell the user, who re-exports. Those files carry hand edits, so
