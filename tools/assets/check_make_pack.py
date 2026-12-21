@@ -162,6 +162,16 @@ def check_names(folder):
         for wanted in names:
             check(b"\0" + wanted + b"\0" in made, f"{name}, made with --names, has no name {wanted.decode()}")
 
+    # Two animations' clips of one name, as those that play together on a node have.
+    header, pack = os.path.join(folder, "sample.h"), os.path.join(folder, "repeated.srpack")
+    with open(header, "w") as f:
+        f.write(sample().replace('"shut", "open", "lit"', '"shut", "open", "shut"').replace("#define SAMPLE_SCENES(X) X(street)\n", ""))
+    status, output = make_pack("--names", "S", pack, "-", header)
+    check(status == 0, f"clips of one name in two animations aren't packed with --names:\n{output}")
+    if status == 0:
+        made = read(pack)
+        check(b"\0house/shut\0" in made and b"\0house/2/shut\0" in made, "clips of one name in two animations aren't house/shut and house/2/shut")
+
 
 def check_sample(folder):
     good = sample()
