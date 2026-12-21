@@ -2097,6 +2097,9 @@ namespace Editor
 				// The skins' bones, and the Transforms between them and Root that hold nothing and
 				// aren't tagged. None is a node: the skins' key frames move them.
 				public readonly HashSet<Transform> Skeleton = new ();
+				// The groups under Root folded away, whose clips' turning them off hides the nodes
+				// under them.
+				public readonly HashSet<Transform> Folded = new ();
 				// Skeleton Transforms reached while the skins' nodes are made, whose subtrees are
 				// added once they all are.
 				public readonly List<Transform> Deferred = new ();
@@ -2126,13 +2129,28 @@ namespace Editor
 				if (clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && CanFold(t, placement))
 				{
 					++prefab.Folded;
+					animated?.Folded.Add(t);
 					for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), parent, placement, placementNow, false, animated); }
 					return;
 				}
 
 				if (clips != null) { animated = NewAnimatedRoot(t, clips); }
 				int index = AddObjects(prefab, t, parent, placement, t.gameObject.activeSelf ? (byte)0 : NodeHidden, objects, animated);
-				if (animated != null) { animated.Moved.Add((index, placementNow, () => t.gameObject.activeSelf, t.name)); }
+				if (animated != null)
+				{
+					// Shown while it and the groups folded away between it and its parent's node are.
+					var folded = animated.Folded;
+					bool ShowsNow()
+					{
+						if (!t.gameObject.activeSelf) return false;
+						for (var a = t.parent; a != null && folded.Contains(a); a = a.parent)
+						{
+							if (!a.gameObject.activeSelf) return false;
+						}
+						return true;
+					}
+					animated.Moved.Add((index, placementNow, ShowsNow, t.name));
+				}
 				if (clips != null) { animated.Node = index; }
 				for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), index, Placement.Identity, () => Placement.Identity, false, animated); }
 				if (clips != null) { Finish(prefab, animated); }
