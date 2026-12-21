@@ -1,6 +1,7 @@
 // Runs MeshExporter.cs's pack writer outside Unity, for check.sh: writes a pack of a prefab and a
 // scene made by hand, as Export Asset Pack writes them, and its ids header, for make_pack.py --view
-// to load and draw. The exporter's types are private, so it reaches them by reflection, and makes
+// to load and draw. The pack holds names, which are checked here, and a pack without them must hold
+// none. The exporter's types are private, so it reaches them by reflection, and makes
 // nothing that needs Unity's native code: no GameObjects, and rotations made by hand.
 //
 //   mono PackCheck.exe EXPORTER.dll PACK IDS
@@ -10,7 +11,8 @@
 // right of it, hidden; one far behind it, past the fog's end. The prefab: a tagged group, turned
 // 30 degrees about y, holding three sprites in a row and a light; and an animation on the group of
 // two clips, "idle", at rest, and "spin", which turns the group about y and hides the middle sprite
-// for half of its second, looping.
+// for half of its second, looping. A second animation, on the first sprite, has an "idle" too, which
+// the names must tell from the first's.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -61,6 +63,25 @@ static class PackCheck
 		var l = New("PackLight");
 		Set(l, "Color", new Vector3(1.0f, 0.95f, 0.8f)); Set(l, "Attenuation", Vector3.zero); Set(l, "Scope", 0xffffffffu); Set(l, "Type", (byte)1);
 		return l;
+	}
+
+	// The names a pack holds, each with its id, in the pack's order.
+	static List<(uint, string)> Names(byte[] pack)
+	{
+		var names = new List<(uint, string)>();
+		int At(int offset) => (int)BitConverter.ToUInt32(pack, offset);
+		int count = At(12), sections = At(16);
+		for (int s = 0; s < count; ++s)
+		{
+			int section = sections + s * 20;
+			if (BitConverter.ToUInt16(pack, section) != 9) { continue; } // SR_ASSETS_TYPE_NAMES
+			for (int i = 0; i < At(section + 4); ++i)
+			{
+				int record = At(section + 8) + i * 12;
+				names.Add(((uint)At(record), System.Text.Encoding.UTF8.GetString(pack, At(record + 4), At(record + 8))));
+			}
+		}
+		return names;
 	}
 
 	static int Main(string[] args)
@@ -134,6 +155,13 @@ static class PackCheck
 		clips.Add(Clip("spin", 1, new[] { 0.0f, 0.25f, 0.5f, 0.75f }, true));
 		Set(animation, "ClipNames", new List<string> { "idle", "spin" });
 		((IList)Get(prefab, "Animations")).Add(animation);
+		var second = New("PackAnimation");
+		Set(second, "Node", group + 1);
+		((IList)Get(second, "Channels")).Add((group + 1, (byte)3));
+		((IList)Get(second, "Frames")).Add(new[] { 1 });
+		((IList)Get(second, "Clips")).Add(Clip("idle", 0, new[] { 0.0f }, false));
+		Set(second, "ClipNames", new List<string> { "idle" });
+		((IList)Get(prefab, "Animations")).Add(second);
 
 		// The scene, as above.
 		var environment = New("PackPrefab");
@@ -156,9 +184,20 @@ static class PackCheck
 		prefabs.Add(environment);
 		var scenes = ListOf(Nested("PackScene"));
 		scenes.Add(scene);
-		var result = E.GetMethod("BuildPack", Any).Invoke(null, new object[] { meshes, sprites, prefabs, scenes, nodeNames, "HARNESS", Path.GetFileName(args[1]) });
-		var pack = (byte[])result.GetType().GetField("Item1").GetValue(result);
-		var ids = (string)result.GetType().GetField("Item2").GetValue(result);
+		(byte[], string) Build(bool names) => ((byte[], string))E.GetMethod("BuildPack", Any).Invoke(null,
+			new object[] { meshes, sprites, prefabs, scenes, nodeNames, "HARNESS", Path.GetFileName(args[1]), names });
+		var (plain, plainIds) = Build(false);
+		var (pack, ids) = Build(true);
+		if (Names(plain).Count != 0) { Console.Error.WriteLine("PackCheck: a pack without names holds some"); return 1; }
+		if (ids != plainIds) { Console.Error.WriteLine("PackCheck: names change the ids header"); return 1; }
+		var expected = new List<string> { "disc", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "Main Camera", "Spawn Point" };
+		expected.Sort((a, b) => Hash(a).CompareTo(Hash(b)));
+		var held = Names(pack);
+		if (string.Join("\n", held.ConvertAll(n => $"{n.Item1:x8} {n.Item2}")) != string.Join("\n", expected.ConvertAll(n => $"{Hash(n):x8} {n}")))
+		{
+			Console.Error.WriteLine($"PackCheck: the pack's names are {string.Join(", ", held.ConvertAll(n => n.Item2))}, not {string.Join(", ", expected)}");
+			return 1;
+		}
 		File.WriteAllBytes(args[1], pack);
 		File.WriteAllText(args[2], ids);
 		Console.WriteLine($"{pack.Length} bytes");

@@ -19,6 +19,9 @@ to the pixels drawn is listed under Changed.
   names a prefab's or scene's own clips `<prefab>/<clip>`; passing `-` as IDS writes no ids
   header. Packs without names are unchanged, and older builds load packs with names by skipping
   the names.
+- `MeshExporter.cs` writes those names too when Assets > Export Asset Packs With Names is ticked, so
+  that `pack_viewer` shows the names in packs exported from Unity. It is off by default. A clip whose
+  name another clip of its prefab or scene already has is named `<prefab>/2/<clip>`, and so on.
 - An app's resources now include a list of themselves. Every build adds `manifest.txt` to them
   (`build.c` on the desktops, `pack_resources.py` on the boards), with one file name per line,
   because an app cannot list a folder. An app's own `resources/` must not contain a

@@ -30,8 +30,10 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   selected scenes as scenes (`PrefabBuilder`), with every mesh, clip, material, texture and sprite
   they hold, and the selected sprites, sprite textures and sprite atlases, into one pack
   (`lib/sr_assets`) and its ids header. Export Asset Pack (Flattened)... writes each prefab as one
-  mesh instead, as Ruin Dash's pack is made. A node's id is its name's hash only if it is tagged:
-  untagged plain groups are folded away. An Animator's clips are sampled on every node under it
+  mesh instead, as Ruin Dash's pack is made. Assets > Export Asset Packs With Names, ticked, has
+  both write the ids' names, for pack_viewer (`make_pack.py --names`). A node's
+  id is its name's hash only if it is tagged: untagged plain groups are folded away. An
+  Animator's clips are sampled on every node under it
   (`SampleAnimation`) and baked into its skins, which loop only as `clip.isLooping` says so both
   agree; skins' bones aren't nodes (`AddOnBone`). Nothing outside Unity samples a clip:
   `PackCheck.cs` builds an animation by hand, and `ExportTest.cs`, copied into the project, builds
