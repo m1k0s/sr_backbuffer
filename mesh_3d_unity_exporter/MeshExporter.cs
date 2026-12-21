@@ -42,6 +42,12 @@ namespace Editor
 		// The tag is dropped from the exported material's name.
 		private const string AffineTexturesTag = "(Affine Textures)";
 
+		// A material whose name contains this tag draws its triangles white rather than in the
+		// mesh's vertex colours, as Unity's own shaders do: for models whose vertex colours are
+		// unused, and Unity's importer can't drop them. The tag is dropped from the exported
+		// material's name.
+		private const string IgnoreVertexColorsTag = "(Ignore Vertex Colors)";
+
 		public class SimpleTexture
 		{
 			// The texture it was made from: an asset pack stores a texture once however many
@@ -70,6 +76,8 @@ namespace Editor
 			public SimpleTexture VertexColorSource;
 			// Whether the material is tagged AffineTexturesTag.
 			public bool AffineTextures;
+			// Whether the material is tagged IgnoreVertexColorsTag.
+			public bool IgnoreVertexColors;
 			// sr_3d_material_t::layer: its render queue less the nearest of Unity's queues' bases
 			// (Geometry+1 is 1), from -63 to 63.
 			public int Layer;
@@ -283,7 +291,8 @@ namespace Editor
 					var ambientSkyColor = RenderSettings.ambientSkyColor;
 					var bakeVertexColors = material.name.Contains(BakeVertexColorsTag);
 					var affineTextures = material.name.Contains(AffineTexturesTag);
-					var name = material.name.Replace(BakeVertexColorsTag, "").Replace(AffineTexturesTag, "").Trim();
+					var ignoreVertexColors = material.name.Contains(IgnoreVertexColorsTag);
+					var name = material.name.Replace(BakeVertexColorsTag, "").Replace(AffineTexturesTag, "").Replace(IgnoreVertexColorsTag, "").Trim();
 
 					simpleMaterial = new SimpleMaterial()
 					{
@@ -291,6 +300,7 @@ namespace Editor
 						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"),
 						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b),
 						AffineTextures = affineTextures,
+						IgnoreVertexColors = ignoreVertexColors,
 						Layer = RenderQueueLayer(material)
 					};
 					MaterialPool.Add(material, simpleMaterial);
@@ -645,6 +655,7 @@ namespace Editor
 				}
 				// Baked triangles have no map to sample, so they all share one placeholder texcoord.
 				int bakedTexCoord = bake ? Intern(mesh.TexCoordPool, Vector2.zero) : 0;
+				bool vertexColors = hasColors && !simpleMaterial.IgnoreVertexColors;
 
 				int[] triangles = m.GetTriangles(index);
 				// With z mirrored back, Unity's triangles are clockwise in the right-handed space;
@@ -670,7 +681,7 @@ namespace Editor
 							vertex = vertexLookup[local],
 							normal = normalLookup[local],
 							texCoord = bake ? bakedTexCoord : Intern(mesh.TexCoordPool, hasTexCoords ? TopDownTexCoord(texCoords[local]) : Vector2.zero),
-							color = bake ? bakedColor : Intern(mesh.ColorPool, hasColors ? colors[local] : white)
+							color = bake ? bakedColor : Intern(mesh.ColorPool, vertexColors ? colors[local] : white)
 						};
 					}
 					s.Triangles.Add((corners[0], corners[1], corners[2]));
@@ -699,6 +710,10 @@ namespace Editor
 			}
 			mesh.MeshColor = -1;
 			if (used.Count == 1) { foreach (var c in used) mesh.MeshColor = c; }
+			if (mesh.MeshColor < 0 && mesh.ColorPool.Count > 256)
+			{
+				throw new System.InvalidOperationException($"Mesh '{mesh.Name}' has {mesh.ColorPool.Count} colours, more than sr_3d_mesh_t's 8-bit colour indices reach: tag its materials {IgnoreVertexColorsTag} if its vertex colours are unused.");
+			}
 			mesh.HasTexCoords = mesh.TexCoordPool.Count > 1;
 			mesh.HasVertexColors = false;
 			mesh.LockstepVertices.Clear();
@@ -2876,10 +2891,6 @@ namespace Editor
 			var colors = mesh.Colors;
 			if (mesh.MeshColor < 0)
 			{
-				if (colors.Length > 256)
-				{
-					Debug.LogError($"'{mesh.Name}' has more colours than sr_3d_mesh_t's 8-bit colour indices reach.");
-				}
 				sb.Append($"static const uint8_t {baseName}_colors[] PROGMEM = {{\n");
 				foreach (var c in colors)
 				{
