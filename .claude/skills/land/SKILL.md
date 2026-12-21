@@ -51,8 +51,9 @@ on the same tree), and ask at step 6: the user hasn't seen the message.
      answers that there is no active session to exit, this session was launched in the worktree
      (a forked or background one). If it answers that it stays because the folder it started in
      is gone (an earlier landing removed it), it has nowhere to go back to. Either way it can't
-     leave the worktree, and removing the folder would break it. Land with `--keep`, and tell the user to run `tools/land.py TASK --drop` in the main checkout once
-     this session has ended, which cleans up a landed branch.
+     leave the worktree, and removing the folder would break it. Land with `--keep`, which
+     runs in the worktree too, and tell the user to run `tools/land.py TASK --drop` in the main
+     checkout once this session has ended, which cleans up a landed branch.
    - In the main checkout, in the background, unpiped, the preview's last line with each issue
      the work finishes:
 
