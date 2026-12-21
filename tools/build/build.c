@@ -44,8 +44,8 @@
 //
 // builds tools/check/check.c with the demo's scenes in each configuration named
 // (tools/check/configurations.txt) into OUT/<configuration>/check, and with examples each
-// example (examples.txt) with examples.c into OUT/examples/<example>/<example>; all of them by
-// default. Every compile of them all runs in one pool, then every link. Asserts stay on; the
+// example (examples.txt) with examples.c into OUT/examples/<example>/<example>, its resources
+// and their manifest.txt beside it in resources/; all of them by default. Every compile of them all runs in one pool, then every link. Asserts stay on; the
 // optimisation is -O2 without fused multiply-adds, so that every compiler draws the same pixels.
 // --sanitize adds AddressSanitizer and UndefinedBehaviorSanitizer, --coverage builds with
 // clang's source-based coverage (macOS and Linux). --root takes lib/ and apps/ from another
@@ -849,6 +849,89 @@ static void run(const list_t *args)
     }
 }
 
+#if defined(_WIN32)
+// The folder and everything in it deleted, if it exists.
+static void remove_folder(const char *folder)
+{
+    list_t names = {0};
+    if (!list_folder(folder, &names))
+    {
+        return;
+    }
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        char *path = format("%s/%s", folder, names.items[i]);
+        if (is_directory(path))
+        {
+            remove_folder(path);
+        }
+        else if (!DeleteFileA(path))
+        {
+            fail("can't delete %s: error %lu", path, GetLastError());
+        }
+        free(path);
+    }
+    if (!RemoveDirectoryA(folder))
+    {
+        fail("can't delete %s: error %lu", folder, GetLastError());
+    }
+}
+
+// The folder's files and folders, but those whose names start with a dot, copied into another.
+static void copy_folder(const char *from, const char *to)
+{
+    make_folders(to);
+    list_t names = {0};
+    list_folder(from, &names);
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        char *source = format("%s/%s", from, names.items[i]);
+        char *target = format("%s/%s", to, names.items[i]);
+        if (is_directory(source))
+        {
+            copy_folder(source, target);
+        }
+        else if (!CopyFileA(source, target, FALSE))
+        {
+            fail("can't copy %s: error %lu", source, GetLastError());
+        }
+        free(source);
+        free(target);
+    }
+}
+#endif
+
+// An app's resources (PLATFORM_FILES_RESOURCES) copied afresh to resources, with the manifest
+// that lists them (write_manifest), or none if the app has no resources/.
+static void copy_resources(const char *app_folder, const char *resources)
+{
+    char *app_resources = format("%s/resources", app_folder);
+#if defined(_WIN32)
+    remove_folder(resources);
+#else
+    list_t args = {0};
+    const char *const remove[] = {"rm", "-rf", resources, NULL};
+    list_add_many(&args, remove);
+    run(&args);
+#endif
+    if (is_directory(app_resources))
+    {
+#if defined(_WIN32)
+        copy_folder(app_resources, resources);
+#else
+        const char *const copy[] = {"cp", "-R", app_resources, resources, NULL};
+        args.count = 0;
+        list_add_many(&args, copy);
+        run(&args);
+#endif
+        write_manifest(resources);
+    }
+#if !defined(_WIN32)
+    free(args.items);
+#endif
+    free(app_resources);
+}
+
 // The number of compiles to run at once: -j N, SR_JOBS, then the cores.
 static int32_t job_count(const char *argument)
 {
@@ -1380,16 +1463,8 @@ static char *build_macos(const options_t *options)
     args.count = 0;
     list_add_many(&args, copy_icon);
     run(&args);
-    char *app_resources = format("%s/resources", app_folder);
-    if (is_directory(app_resources))
-    {
-        char *bundle_resources = format("%s/resources", resources);
-        const char *const copy_resources[] = {"cp", "-R", app_resources, bundle_resources, NULL};
-        args.count = 0;
-        list_add_many(&args, copy_resources);
-        run(&args);
-        write_manifest(bundle_resources);
-    }
+    char *bundle_resources = format("%s/resources", resources);
+    copy_resources(app_folder, bundle_resources);
 
     if (!debug)
     {
@@ -1519,19 +1594,7 @@ static char *build_linux(const options_t *options)
     // The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built
     // in the one folder.
     char *resources = format("%s_resources", executable);
-    const char *const remove_resources[] = {"rm", "-rf", resources, NULL};
-    args.count = 0;
-    list_add_many(&args, remove_resources);
-    run(&args);
-    char *app_resources = format("%s/resources", app_folder);
-    if (is_directory(app_resources))
-    {
-        const char *const copy_resources[] = {"cp", "-R", app_resources, resources, NULL};
-        args.count = 0;
-        list_add_many(&args, copy_resources);
-        run(&args);
-        write_manifest(resources);
-    }
+    copy_resources(app_folder, resources);
 
     char cwd[PATH_MAX];
     char *built = format("%s/%s", getcwd(cwd, sizeof(cwd)) ? cwd : ".", executable);
@@ -1543,56 +1606,6 @@ static char *build_linux(const options_t *options)
 #endif
 
 #if defined(_WIN32)
-// The folder and everything in it deleted, if it exists.
-static void remove_folder(const char *folder)
-{
-    list_t names = {0};
-    if (!list_folder(folder, &names))
-    {
-        return;
-    }
-    for (int32_t i = 0; i < names.count; i++)
-    {
-        char *path = format("%s/%s", folder, names.items[i]);
-        if (is_directory(path))
-        {
-            remove_folder(path);
-        }
-        else if (!DeleteFileA(path))
-        {
-            fail("can't delete %s: error %lu", path, GetLastError());
-        }
-        free(path);
-    }
-    if (!RemoveDirectoryA(folder))
-    {
-        fail("can't delete %s: error %lu", folder, GetLastError());
-    }
-}
-
-// The folder's files and folders, but those whose names start with a dot, copied into another.
-static void copy_folder(const char *from, const char *to)
-{
-    make_folders(to);
-    list_t names = {0};
-    list_folder(from, &names);
-    for (int32_t i = 0; i < names.count; i++)
-    {
-        char *source = format("%s/%s", from, names.items[i]);
-        char *target = format("%s/%s", to, names.items[i]);
-        if (is_directory(source))
-        {
-            copy_folder(source, target);
-        }
-        else if (!CopyFileA(source, target, FALSE))
-        {
-            fail("can't copy %s: error %lu", source, GetLastError());
-        }
-        free(source);
-        free(target);
-    }
-}
-
 // cl's /W4 warns of what GCC's -Wall -Wextra doesn't, which the code isn't written to: narrowing
 // conversions (4244, 4305, 4310), shadowing (4456, 4457), unreachable code (4702), and in
 // Nuklear, which isn't ours to change, 4116, 4701 and 5287. Unused parameters and functions
@@ -1700,13 +1713,7 @@ static char *build_windows(const options_t *options, const char *build_dir)
     // The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built
     // in the one folder.
     char *resources = format("%s/%s_resources", out, name);
-    remove_folder(resources);
-    char *app_resources = format("%s/resources", app_folder);
-    if (is_directory(app_resources))
-    {
-        copy_folder(app_resources, resources);
-        write_manifest(resources);
-    }
+    copy_resources(app_folder, resources);
 
     char cwd[PATH_MAX];
     char *built = build_dir != NULL ? executable
@@ -1895,8 +1902,8 @@ static compile_t check_compile(const check_t *check, const check_tools_t *tools,
     return compile;
 }
 
-// Adds the files of apps/shared that the app's sources.txt names, in the root: none in a
-// revision from before apps/shared, whose apps have their own.
+// Adds the files that the app's sources.txt names from outside its folder, such as apps/shared's,
+// in the root: none in a revision from before sources.txt, whose apps have their own.
 static void add_shared_sources(const check_t *check, const char *app, list_t *sources)
 {
     char *app_sources = format("apps/%s/sources.txt", app);
@@ -1905,12 +1912,9 @@ static void add_shared_sources(const check_t *check, const char *app, list_t *so
     read_lines(path, "", &lines);
     for (int32_t i = 0; i < lines.count; i++)
     {
-        if (strncmp(lines.items[i], "apps/shared/", 12) == 0)
-        {
-            char *source = in_root(check, lines.items[i]);
-            list_add(sources, source);
-            free(source);
-        }
+        char *source = in_root(check, lines.items[i]);
+        list_add(sources, source);
+        free(source);
     }
     free(path);
     free(app_sources);
@@ -1971,10 +1975,7 @@ static void add_check_driver(const check_t *check, const check_tools_t *tools,
         }
     }
     add_shared_sources(check, "demo", &sources);
-    char *nuklear = in_root(check, "lib/nuklear/nuklear_backbuffer.c");
-    list_add(&sources, nuklear);
-    const char *const driver[] = {"external/Nuklear-4.13.4/demo/demo.c",
-                                  "tools/check/platform_host.c", CHECK_PLATFORM_SOURCE,
+    const char *const driver[] = {"tools/check/platform_host.c", CHECK_PLATFORM_SOURCE,
                                   "platforms/desktop/platform_files.c", "tools/check/check.c",
                                   "tools/check/check_assets.c", "tools/check/check_scene.c", NULL};
     list_add_many(&sources, driver);
@@ -2058,6 +2059,9 @@ static void add_examples(const check_t *check, const check_tools_t *tools, const
         list_add_all(&objects, &platform_objects);
         char *executable_folder = format("%s/%s", folder, example);
         make_folders(executable_folder);
+        char *resources = format("%s/resources", executable_folder);
+        copy_resources(app_folder, resources);
+        free(resources);
         char *executable = format("%s/%s" CHECK_EXECUTABLE, executable_folder, example);
         add_link(tools, executable, &objects, links);
         free(executable);
