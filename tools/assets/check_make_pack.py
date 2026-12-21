@@ -5,7 +5,7 @@
 
 - scene_raid's pack and ids are what its header makes, so neither was left behind by a change.
 - A header of a listed mesh and sprite, a prefab of two animations and a scene without a camera packs,
-  gives the ids it should, matches itself (--compare), is drawn (--view) and listed (--dump).
+  gives the ids it should, its clips' indices named for the prefab and the scene alike, matches itself (--compare), is drawn (--view) and listed (--dump).
 - What make_pack.py refuses: a node's name that no node has, a node's id without a name, too few names
   for a prefab's clips, a name for two clips, and a prefab that sr_3d_scene.h wouldn't take. Each says
   so and writes nothing.
@@ -34,6 +34,7 @@ HEADER = """
 #define SAMPLE_SCENES(X) X(street)
 #define SAMPLE_NODE_NAMES "door", "lamp"
 #define HOUSE_PREFAB_CLIP_NAMES "shut", "open", "lit"
+#define STREET_SCENE_CLIP_NAMES "closed", "ajar", "glow"
 extern const sr_3d_mesh_t block_mesh;
 extern const sr_3d_sprite_t flame_sprite;
 extern const sr_3d_prefab_t house_prefab;
@@ -105,7 +106,7 @@ def read(path):
 REFUSALS = (
     ("a node's name that no node has", '"door", "lamp"', '"door", "lamp", "lmap"', 'no node has the id of "lmap"'),
     ("a node's id without a name", '"door", "lamp"', '"door"', "is no listed name's"),
-    ("too few clip names", '"shut", "open", "lit"', '"shut", "open"', "3 clips of its own, but names for 2"),
+    ("too few clip names", '"shut", "open", "lit"', '"shut", "open"', "3 clips to name, but names for 2"),
     ("a name for two clips", '"shut", "open", "lit"', '"shut", "lit", "lit"', "S_PREFAB_HOUSE_CLIP_LIT would stand for two things"),
     ("a parent after its child", ".parent = 1", ".parent = 2", "the pack doesn't load"),
 )
@@ -152,7 +153,8 @@ def check_sample(folder):
     defines = {line.split()[1]: line.split()[2] for line in read(ids).decode().splitlines() if line.startswith("#define") and len(line.split()) == 3}
     expected = {"S_MESH_BLOCK": hash_of("block"), "S_SPRITE_FLAME": hash_of("flame"), "S_PREFAB_HOUSE": hash_of("house"), "S_SCENE_STREET": hash_of("street"),
                 "S_NODE_DOOR": hash_of("door"), "S_NODE_LAMP": hash_of("lamp"),
-                "S_PREFAB_HOUSE_CLIP_SHUT": "0", "S_PREFAB_HOUSE_CLIP_OPEN": "1", "S_PREFAB_HOUSE_CLIP_LIT": "0"}
+                "S_PREFAB_HOUSE_CLIP_SHUT": "0", "S_PREFAB_HOUSE_CLIP_OPEN": "1", "S_PREFAB_HOUSE_CLIP_LIT": "0",
+                "S_SCENE_STREET_CLIP_CLOSED": "0", "S_SCENE_STREET_CLIP_AJAR": "1", "S_SCENE_STREET_CLIP_GLOW": "0"}
     check(defines == expected, f"the sample's ids are {defines}")
     status, output = make_pack("--compare", pack, header)
     check(status == 0, f"the sample's pack doesn't match it:\n{output}")

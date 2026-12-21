@@ -20,6 +20,9 @@
   0, which played as sr_3d_scene.h plays them come within the tolerance of M3G's values at every
   sample; held visibility, fades, scales never 0, groups folded above a moving node, and the
   animation each skin follows.
+- What a file's AnimationControllers become: those over the same nodes' properties named clips,
+  each on its own timeline and played alone, one animation on the nodes' common ancestor, which
+  their skins follow; the others a clip each.
 
 Prints each failure, and exits 1 if there was one. Python's standard library only.
 """
@@ -309,7 +312,7 @@ def scene_converter():
     c.nodes, c.node_names, c.node_of, c.seen = ["{ .kind = SR_3D_NODE_KIND_GROUP },"], {}, {}, set()
     c.sprites, c.sprite_names, c.sprite_text, c.sprite_ids = {}, [], [], {}
     c.cameras, c.lights, c.fogs, c.sheared, c.follower_nodes = [], [], {}, 0, []
-    c.times, c.loops, c.node_info, c.channel_nodes = [], False, [(None, m3g.identity(), None)], []
+    c.clip_groups, c.group_of, c.node_info, c.channel_nodes = [], {}, [(None, m3g.identity(), None)], []
     c.fold, c.folded, c.bone_ids = False, 0, set()
     return c
 
@@ -445,19 +448,26 @@ def check_scene_materials():
     check("fog dropped" not in c.notes, "a scene's fog isn't dropped by its materials")
 
 
-def add_track(objects, prop, keys, duration=1000, repeat=m3g.REPEAT_LOOP, interpolation=m3g.INTERPOLATE_LINEAR):
-    """A track of a node's property, its sequence's keys (time, values), always active: its index."""
+def add_track(objects, prop, keys, duration=1000, repeat=m3g.REPEAT_LOOP, interpolation=m3g.INTERPOLATE_LINEAR, controller=None, user_id=0):
+    """A track of a node's property, its sequence's keys (time, values), always active, on a
+    controller of its own, or controller's index if given: its index."""
     objects.append({"kind": m3g.KEYFRAME_SEQUENCE, "keys": [(t, tuple(v)) for t, v in keys], "valid_first": 0, "valid_last": len(keys) - 1,
                     "duration": duration, "repeat": repeat, "interpolation": interpolation})
-    objects.append({"kind": m3g.ANIMATION_CONTROLLER, "speed": 1.0, "weight": 1.0, "active_start": 0, "active_end": 0,
-                    "reference_sequence_time": 0.0, "reference_world_time": 0})
-    objects.append({"kind": m3g.ANIMATION_TRACK, "sequence": len(objects) - 2, "controller": len(objects) - 1, "property": prop})
+    if controller is None:
+        objects.append({"kind": m3g.ANIMATION_CONTROLLER, "user_id": user_id, "speed": 1.0, "weight": 1.0, "active_start": 0, "active_end": 0,
+                        "reference_sequence_time": 0.0, "reference_world_time": 0})
+        controller = len(objects) - 1
+    objects.append({"kind": m3g.ANIMATION_TRACK, "sequence": len(objects) - 1 - (controller == len(objects) - 1), "controller": controller, "property": prop})
     return len(objects) - 1
 
 
-def played(animation, ms):
-    """What an animation's channels hold at a time in milliseconds, as sr_3d_scene.h plays them: {(node, property): values}."""
-    _, channels, frames, frame_times, duration = animation
+def played(animation, clip, ms):
+    """What an animation's channels hold at a time in milliseconds into one of its clips, as
+    sr_3d_scene.h plays them: {(node, property): values}."""
+    _, channels, all_frames, clips, _ = animation
+    first, frame_times, duration = clips[clip]
+    count = (clips[clip + 1][0] if clip + 1 < len(clips) else len(all_frames)) - first
+    frames = all_frames[first:first + count]
     if duration is not None:
         ms %= duration
     times = frame_times + ([duration] if duration is not None else [])
@@ -483,6 +493,40 @@ def played(animation, ms):
     return out
 
 
+def expected_values(c, index, o3d, time, folded=None):
+    """What M3G gives a node's channels at a time, as sr_3d_scene.h holds them: {(node, property): values}."""
+    t, q, s, visible, alpha = c.folded_components(folded, *m3g.node_components(o3d, c.objects, time))
+    return {(index, "SR_3D_NODE_CHANNEL_TRANSLATION"): [v * 4096 for v in t], (index, "SR_3D_NODE_CHANNEL_ROTATION"): list(q),
+            (index, "SR_3D_NODE_CHANNEL_SCALE"): [v * 4096 for v in s], (index, "SR_3D_NODE_CHANNEL_VISIBLE"): [1 if visible else 0],
+            (index, "SR_3D_NODE_CHANNEL_FADE"): [255 - alpha * 255]}
+
+
+def worst_errors(c, animations, nodes):
+    """The largest difference between what each animation's clips play and M3G's values, at every
+    time each clip is sampled at, each clip alone: {(node, property): error}, a rotation's as
+    1 - cos(half the angle off). nodes is (index, object, folded transform) for each animated node."""
+    worst = {}
+    for animation in animations:
+        if not animation[1]:
+            continue
+        group = c.node_group(*next((o3d, c.objects) for index, o3d, _ in nodes if index == animation[1][0][0]))
+        for k, (_, muted, times, _) in enumerate(c.clip_groups[group]):
+            m3g.sample_clip(muted)
+            for time in times:
+                expected = {}
+                for index, o3d, folded in nodes:
+                    expected.update(expected_values(c, index, o3d, time, folded))
+                for key, v in played(animation, k, time).items():
+                    e = expected[key]
+                    if key[1] == "SR_3D_NODE_CHANNEL_ROTATION":
+                        error = 1.0 - abs(sum(x * y for x, y in zip(v, e)))
+                    else:
+                        error = max(abs(x - y) for x, y in zip(v, e))
+                    worst[key] = max(worst.get(key, 0.0), error)
+            m3g.sample_clip(())
+    return worst
+
+
 def check_channels():
     c = scene_converter()
     o = [None]
@@ -498,15 +542,20 @@ def check_channels():
     roots = list(range(len(o), len(o) + 6))
     c.objects = o + [mover, constant, blink, turner, shrinker, outer, child]
     m3g.LOCAL_TRANSFORMS.clear()
-    c.file_timeline()
+    c.file_clips()
     for i in roots:
         c.add_node(i, c.objects, 0, [])
     c.nodes.append("{ .parent = 1, .animation = @ANIMATION@, .kind = SR_3D_NODE_KIND_MESH },")
     c.nodes.append("{ .parent = 4, .animation = @ANIMATION@, .kind = SR_3D_NODE_KIND_MESH },")
-    c.follower_nodes = [(len(c.nodes) - 2, 1), (len(c.nodes) - 1, None)]
+    c.follower_nodes = [(len(c.nodes) - 2, 1, c.node_group(mover, c.objects)), (len(c.nodes) - 1, None, c.node_group(turner, c.objects))]
     animations = c.node_animations()
     text = c.nodes
-    check(c.loops is False and c.times[-1] == 1000.0, f"a looping and a holding sequence play once over the longest: {c.times[-1]} {c.loops}")
+    check(len(c.clip_groups) == 6 and all(len(group) == 1 for group in c.clip_groups),
+          f"controllers that share no node: a group and a clip each: {[len(g) for g in c.clip_groups]}")
+    turning = c.clip_groups[c.node_group(turner, c.objects)][0]
+    check(turning[0] == "clip0" and turning[3] is False and turning[2][-1] == 1000.0 and
+          c.clip_groups[c.node_group(mover, c.objects)][0][2][-1] == 1000.0,
+          f"each group's clip on a timeline of its own, unnamed clip0: {turning[0]} {turning[2][-1]} {turning[3]}")
     channels = {(n, p) for _, chans, _, _, _ in animations for n, p in chans}
     check(channels == {(1, "SR_3D_NODE_CHANNEL_TRANSLATION"), (3, "SR_3D_NODE_CHANNEL_VISIBLE"), (4, "SR_3D_NODE_CHANNEL_ROTATION"),
                        (5, "SR_3D_NODE_CHANNEL_SCALE"), (5, "SR_3D_NODE_CHANNEL_FADE"), (6, "SR_3D_NODE_CHANNEL_TRANSLATION")},
@@ -516,26 +565,7 @@ def check_channels():
     check(len(text) == 9 and ".parent" not in text[6] and ".position = { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(5.0) }" in text[6]
           and ".scale = { SR_FLOAT_TO_FIXED(2.0)" in text[6], f"a group folded above a moving node: the node placed by both: {text[6]}")
     # Played as sr_3d_scene.h plays them, every channel comes within the tolerance of M3G's values.
-    worst = {}
-    for time in c.times:
-        values = {}
-        for animation in animations:
-            if animation[1]:
-                values.update(played(animation, time))
-        expected = {}
-        for index, o3d, folded in ((1, mover, None), (3, blink, None), (4, turner, None), (5, shrinker, None), (6, child, outer["transform"])):
-            t, q, s, visible, alpha = c.folded_components(folded, *m3g.node_components(o3d, c.objects, time))
-            expected.update({(index, "SR_3D_NODE_CHANNEL_TRANSLATION"): [v * 4096 for v in t], (index, "SR_3D_NODE_CHANNEL_ROTATION"): [v * 2 ** 30 for v in q],
-                             (index, "SR_3D_NODE_CHANNEL_SCALE"): [v * 4096 for v in s], (index, "SR_3D_NODE_CHANNEL_VISIBLE"): [1 if visible else 0],
-                             (index, "SR_3D_NODE_CHANNEL_FADE"): [255 - alpha * 255]})
-        for key, v in values.items():
-            e = expected[key]
-            if key[1] == "SR_3D_NODE_CHANNEL_ROTATION":
-                e = [x / 2 ** 30 for x in e]
-                error = 1.0 - abs(sum(x * y for x, y in zip(v, e)))
-            else:
-                error = max(abs(x - y) for x, y in zip(v, e))
-            worst[key] = max(worst.get(key, 0.0), error)
+    worst = worst_errors(c, animations, ((1, mover, None), (3, blink, None), (4, turner, None), (5, shrinker, None), (6, child, outer["transform"])))
     check(worst[1, "SR_3D_NODE_CHANNEL_TRANSLATION"] <= 4096 * 2 * m3g.TOLERANCE * 2, f"a translation played: {worst[1, 'SR_3D_NODE_CHANNEL_TRANSLATION'] / 4096}")
     check(worst[6, "SR_3D_NODE_CHANNEL_TRANSLATION"] <= 4096 * 4 * m3g.TOLERANCE * 2, f"under a folded group: {worst[6, 'SR_3D_NODE_CHANNEL_TRANSLATION'] / 4096}")
     check(worst[4, "SR_3D_NODE_CHANNEL_ROTATION"] < 1e-4, f"a rotation played, 1 - cos(half the angle off): {worst[4, 'SR_3D_NODE_CHANNEL_ROTATION']}")
@@ -552,9 +582,55 @@ def check_channels():
     check(scales and 0 not in scales, f"a scale to nothing: never 0 in a key frame: {sorted(set(scales))[:3]}")
     mover_animation = next(i for i, (_, chans, _, _, _) in enumerate(animations) if (1, "SR_3D_NODE_CHANNEL_TRANSLATION") in chans)
     own = len(animations) - 1
-    check(not animations[own][1] and animations[own][0] == len(text) - 1, f"a skin on a node without channels: an animation of its own, on its node: {animations[own]}")
+    check(not animations[own][1] and animations[own][0] == len(text) - 1 and animations[own][4] == ["clip0"],
+          f"a skin on a node without channels: an animation of its own, on its node, its clips named: {animations[own]}")
     check((f".animation = {mover_animation}" in text[-2]) == (mover_animation != 0) and "@" not in text[-2] and f".animation = {own}" in text[-1],
           f"each skin follows its node's animation: {text[-2:]}")
+
+
+def check_clips():
+    # A character whose controllers, "walk" and "run", each move its two legs: clips, one
+    # animation on the character; and a fan spinning on a controller of its own beside it.
+    c = scene_converter()
+    c.names = {7: b"walk", 8: b"run", 9: b"ant"}
+    o = [None]
+    walk = run = None
+    legs = []
+    for side in (1.0, -1.0):
+        walking = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (side, 0.0, 0.0)), (500, (side, 1.0, 0.0))], controller=walk, user_id=7)
+        walk = o[walking]["controller"]
+        running = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (side, 0.0, 0.0)), (250, (side, 0.0, 2.0))], duration=500, controller=run, user_id=8)
+        run = o[running]["controller"]
+        legs.append(node(tracks=[walking, running]))
+    fan = node(tracks=[add_track(o, m3g.PROPERTY_ORIENTATION, [(0, (0.0, 0.0, 0.0, 1.0)), (2000, (0.0, 1.0, 0.0, 0.0))], duration=4000)])
+    ant = node(user_id=9, children=[len(o) + 1, len(o) + 2])
+    c.objects = o + [ant] + legs + [fan]
+    m3g.LOCAL_TRANSFORMS.clear()
+    c.file_clips()
+    for i in (len(o), len(o) + 3):
+        c.add_node(i, c.objects, 0, [])
+    character = c.node_group(legs[0], c.objects)
+    c.nodes.append("{ .parent = 1, .animation = @ANIMATION@, .kind = SR_3D_NODE_KIND_MESH },")
+    c.node_info.append((1, m3g.identity(), None))
+    c.follower_nodes = [(len(c.nodes) - 1, None, character)]
+    animations = c.node_animations()
+    names = [[name for name, _, _, _ in group] for group in c.clip_groups]
+    check(sorted(names) == [["clip0"], ["walk", "run"]], f"controllers that drive the same node: clips named by their userIDs; the rest one clip: {names}")
+    check(c.clip_groups[character][1][2][-1] == 500.0 and c.clip_groups[character][0][1] == frozenset({id(c.objects[run])}),
+          f"each clip on its own timeline, the other muted: {c.clip_groups[character][1][2][-1]}")
+    mine = [a for a in animations if a[1] and a[1][0][0] in (2, 3)]
+    check(len(mine) == 1 and mine[0][0] == 1 and len(mine[0][3]) == 2 and mine[0][4] == ["walk", "run"] and ".id" in c.nodes[1],
+          f"a group of clips: one animation, on the nodes' common ancestor, which has an id: {[(a[0], len(a[3]), a[4]) for a in mine]}")
+    check(f".animation = {animations.index(mine[0])}" in c.nodes[-1] or animations.index(mine[0]) == 0 and "@" not in c.nodes[-1],
+          f"a skin in a group of clips follows the group's animation: {c.nodes[-1]}")
+    worst = worst_errors(c, animations, ((2, legs[0], None), (3, legs[1], None), (4, fan, None)))
+    check(max(v for (n, p), v in worst.items() if p == "SR_3D_NODE_CHANNEL_TRANSLATION") <= 4096 * 2 * m3g.TOLERANCE * 2,
+          f"each clip plays its controller alone: {worst}")
+    walked = played(mine[0], 0, 500.0)[2, "SR_3D_NODE_CHANNEL_TRANSLATION"]
+    ran = played(mine[0], 1, 250.0)[2, "SR_3D_NODE_CHANNEL_TRANSLATION"]
+    check(abs(walked[1] - 4096) < 64 and abs(walked[2]) < 64 and abs(ran[2] - 2 * 4096) < 64 and abs(ran[1]) < 64,
+          f"walk lifts the leg, run swings it, neither blended into the other: {walked} {ran}")
+    m3g.sample_clip(())
 
 
 if __name__ == "__main__":
@@ -572,5 +648,6 @@ if __name__ == "__main__":
     check_background()
     check_scene_materials()
     check_channels()
+    check_clips()
     print(f"check_m3g: {len(failures)} failed" if failures else "check_m3g: ok")
     sys.exit(1 if failures else 0)
