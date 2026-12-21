@@ -737,30 +737,31 @@ static void pack_window(void)
     window_end(WINDOW_PACK, open);
 }
 
-// A node and, if it is open, those under it.
+// A node and, if it is open, those under it. A click selects it before they are gone through, as one
+// of them may be what was clicked.
 static void hierarchy_node(sr_3d_world_node_handle_t handle, bool top)
 {
     const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
     char text[96];
     node_text(handle, text, sizeof(text));
     nk_bool chosen = handle == selected;
+    bool open = false;
     if (node->first_child != SR_3D_WORLD_NODE_NONE)
     {
-        if (nk_tree_element_push_id(&nk, NK_TREE_NODE, text, top ? NK_MAXIMIZED : NK_MINIMIZED, &chosen, (int)(handle & 0x7fffffffu)))
-        {
-            for (sr_3d_world_node_handle_t child = node->first_child; child != SR_3D_WORLD_NODE_NONE; child = sr_3d_world_node(world, child)->next_sibling)
-            {
-                hierarchy_node(child, false);
-            }
-            nk_tree_element_pop(&nk);
-        }
+        open = nk_tree_element_push_id(&nk, NK_TREE_NODE, text, top ? NK_MAXIMIZED : NK_MINIMIZED, &chosen, (int)(handle & 0x7fffffffu));
     }
     else
     {
         nk_layout_row_dynamic(&nk, ROW, 1);
         nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen);
     }
-    if (chosen && handle != selected) { selected = handle; }
+    if (chosen) { selected = handle; }
+    if (!open) { return; }
+    for (sr_3d_world_node_handle_t child = node->first_child; child != SR_3D_WORLD_NODE_NONE; child = sr_3d_world_node(world, child)->next_sibling)
+    {
+        hierarchy_node(child, false);
+    }
+    nk_tree_element_pop(&nk);
 }
 
 static void hierarchy_window(void)
