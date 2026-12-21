@@ -19,10 +19,10 @@
 - What a scene's node animation becomes: channels of what changes, each node placed as it is at time
   0, which played as sr_3d_scene.h plays them come within the tolerance of M3G's values at every
   sample; held visibility, fades, scales never 0, groups folded above a moving node, and the
-  animation each skin follows.
+  animation that poses each skin.
 - What a file's AnimationControllers become: those over the same nodes' properties named clips,
   each on its own timeline and played alone, one animation on the nodes' common ancestor, which
-  their skins follow; the others a clip each.
+  poses their skins; the others a clip each.
 
 Prints each failure, and exits 1 if there was one. Python's standard library only.
 """
@@ -311,7 +311,7 @@ def scene_converter():
     c.node_defines = {}
     c.nodes, c.node_names, c.node_of, c.seen = ["{ .kind = SR_3D_NODE_KIND_GROUP },"], {}, {}, set()
     c.sprites, c.sprite_names, c.sprite_text, c.sprite_ids = {}, [], [], {}
-    c.cameras, c.lights, c.fogs, c.sheared, c.follower_nodes = [], [], {}, 0, []
+    c.cameras, c.lights, c.fogs, c.sheared, c.posed_skins = [], [], {}, 0, []
     c.clip_groups, c.group_of, c.node_info, c.channel_nodes = [], {}, [(None, m3g.identity(), None)], []
     c.fold, c.folded, c.bone_ids = False, 0, set()
     return c
@@ -547,7 +547,7 @@ def check_channels():
         c.add_node(i, c.objects, 0, [])
     c.nodes.append("{ .parent = 1, .animation = @ANIMATION@, .kind = SR_3D_NODE_KIND_MESH },")
     c.nodes.append("{ .parent = 4, .animation = @ANIMATION@, .kind = SR_3D_NODE_KIND_MESH },")
-    c.follower_nodes = [(len(c.nodes) - 2, 1, c.node_group(mover, c.objects)), (len(c.nodes) - 1, None, c.node_group(turner, c.objects))]
+    c.posed_skins = [(len(c.nodes) - 2, 1, c.node_group(mover, c.objects)), (len(c.nodes) - 1, None, c.node_group(turner, c.objects))]
     animations = c.node_animations()
     text = c.nodes
     check(len(c.clip_groups) == 6 and all(len(group) == 1 for group in c.clip_groups),
@@ -585,7 +585,7 @@ def check_channels():
     check(not animations[own][1] and animations[own][0] == len(text) - 1 and animations[own][4] == ["clip0"],
           f"a skin on a node without channels: an animation of its own, on its node, its clips named: {animations[own]}")
     check((f".animation = {mover_animation}" in text[-2]) == (mover_animation != 0) and "@" not in text[-2] and f".animation = {own}" in text[-1],
-          f"each skin follows its node's animation: {text[-2:]}")
+          f"each skin posed by its node's animation: {text[-2:]}")
 
 
 def check_clips():
@@ -612,7 +612,7 @@ def check_clips():
     character = c.node_group(legs[0], c.objects)
     c.nodes.append("{ .parent = 1, .animation = @ANIMATION@, .kind = SR_3D_NODE_KIND_MESH },")
     c.node_info.append((1, m3g.identity(), None))
-    c.follower_nodes = [(len(c.nodes) - 1, None, character)]
+    c.posed_skins = [(len(c.nodes) - 1, None, character)]
     animations = c.node_animations()
     names = [[name for name, _, _, _ in group] for group in c.clip_groups]
     check(sorted(names) == [["clip0"], ["walk", "run"]], f"controllers that drive the same node: clips named by their userIDs; the rest one clip: {names}")
@@ -622,7 +622,7 @@ def check_clips():
     check(len(mine) == 1 and mine[0][0] == 1 and len(mine[0][3]) == 2 and mine[0][4] == ["walk", "run"] and ".id" in c.nodes[1],
           f"a group of clips: one animation, on the nodes' common ancestor, which has an id: {[(a[0], len(a[3]), a[4]) for a in mine]}")
     check(f".animation = {animations.index(mine[0])}" in c.nodes[-1] or animations.index(mine[0]) == 0 and "@" not in c.nodes[-1],
-          f"a skin in a group of clips follows the group's animation: {c.nodes[-1]}")
+          f"a skin in a group of clips posed by the group's animation: {c.nodes[-1]}")
     worst = worst_errors(c, animations, ((2, legs[0], None), (3, legs[1], None), (4, fan, None)))
     check(max(v for (n, p), v in worst.items() if p == "SR_3D_NODE_CHANNEL_TRANSLATION") <= 4096 * 2 * m3g.TOLERANCE * 2,
           f"each clip plays its controller alone: {worst}")

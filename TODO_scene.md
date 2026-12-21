@@ -38,7 +38,7 @@ sr_3d_world_node_play(world, goblin, GAME_PREFAB_GOBLIN_CLIP_RUN, 0, SR_3D_PLAY_
 // Each frame:
 sr_3d_world_advance(world, seconds);                            // clips into the nodes
 sr_3d_world_node(world, goblin)->placement.position[0] += step; // 3. then the game
-sr_3d_world_draw(world, backbuffer, z_buffer);                  // 4. the sword follows the hand
+sr_3d_world_draw(world, backbuffer, z_buffer);                  // 4. the sword moves with the hand
 sr_display_wait(display);
 draw_hud(backbuffer);
 sr_display_present(display);
@@ -93,7 +93,7 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 #define SR_3D_NODE_HIDDEN 1                // A prefab node's flags: starts hidden.
 #define SR_3D_NODE_UNPICKABLE 2            // Neither it nor its subtree is picked.
 #define SR_3D_NODE_ON_BONE 4               // Hangs from its parent's skin's bone.
-#define SR_3D_NODE_FOLLOWS_ANIMATION 8     // Its skin follows its animation.
+#define SR_3D_NODE_SKIN_POSED_BY_ANIMATION 8 // Its animation poses its skin.
 
 typedef struct
 {
@@ -105,11 +105,12 @@ typedef struct
     uint16_t object;                    // What it holds: an index in the prefab's table for its kind.
     uint16_t parent;                    // A node before it, or 0 for the instance's group.
     uint16_t frame;                     // A sprite's frame of its sheet.
-    uint16_t animation;                 // With SR_3D_NODE_FOLLOWS_ANIMATION, a skinned mesh's: the
-                                        // prefab's animation its skin follows (see Animation).
+    uint16_t animation;                 // With SR_3D_NODE_SKIN_POSED_BY_ANIMATION, a skinned
+                                        // mesh's: the prefab's animation that poses its skin
+                                        // (see Animation).
     uint8_t bone;                       // With SR_3D_NODE_ON_BONE: the bone of its parent's skin.
     uint8_t kind;                       // SR_3D_NODE_KIND_*.
-    uint8_t flags;                      // SR_3D_NODE_HIDDEN to SR_3D_NODE_FOLLOWS_ANIMATION.
+    uint8_t flags;                      // SR_3D_NODE_HIDDEN to SR_3D_NODE_SKIN_POSED_BY_ANIMATION.
     uint8_t fade;                       // 0 for opaque, 255 for invisible (see Fades).
     uint32_t reserved;
 } sr_3d_node_t;
@@ -163,8 +164,8 @@ typedef struct
     const sr_3d_node_channel_t* channels;
     const int32_t* frames;              // frames_count * values_count values.
     const sr_3d_animation_clip_t* clips;// Runs of the frames, as a mesh's clips are of its skin's.
-                                        // With none and no channels, a following mesh's.
-    uint16_t channels_count;            // 0 for an animation that only skins follow.
+                                        // With none and no channels, its posed skin's mesh's.
+    uint16_t channels_count;            // 0 for an animation that only poses skins.
     uint16_t values_count;
     uint16_t frames_count;
     uint16_t clips_count;
@@ -232,7 +233,7 @@ typedef struct
 {
     // The caller's to change. Advance writes what clips animate.
     sr_3d_placement_t placement;
-    sr_3d_pose_t pose;                  // A skinned mesh's, unless its skin follows an animation.
+    sr_3d_pose_t pose;                  // A skinned mesh's, unless an animation poses its skin.
     uint32_t id;
     uint32_t scope;
     uint16_t frame;                     // A sprite's.
@@ -407,12 +408,12 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
   `sr_3d_quaternion_interpolate()`; visibility and frames step. A node only turning stores 4 values
   a key frame. 16-bit values, as skins have, would halve it at a loss of range: not until content
   needs it.
-- **A skin follows an animation** (`SR_3D_NODE_FOLLOWS_ANIMATION`): it plays its mesh's clip of the
-  same index, at the animator's time. Its key frames are its own, so as a blend starts it holds the
-  one it was nearest, as the animator does. Without the flag the caller sets the node's
+- **An animation poses a skin** (`SR_3D_NODE_SKIN_POSED_BY_ANIMATION`): the skin plays its mesh's
+  clip of the same index, at the animator's time. Its key frames are its own, so as a blend starts
+  it holds the one it was nearest, as the animator does. Without the flag the caller sets the node's
   `pose`.
 - **An animation with no channels and no clips plays its mesh's**: those of the first skin that
-  follows it, in the prefab's order. So a character's clips are stated once, in its mesh, and
+  it poses, in the prefab's order. So a character's clips are stated once, in its mesh, and
   importers and `make_pack.py` write none for it.
 - A removed or reparented node's channels: none are written for a removed one; a reparented one's
   go on, in its new parent's space.
@@ -604,7 +605,7 @@ typedef struct
   of its kind; a bone's parent a skinned mesh with that bone; a frame in its sheet; no scale of 0,
   but for all three; a node 0 all 0; no bone or animation without its flag;
   a channel's node and property, and their values summing to `values_count`; clips within the
-  frames, key frames within the pack; one animation a node at most; a following skin's mesh with as
+  frames, key frames within the pack; one animation a node at most; a posed skin's mesh with as
   many clips as its animation plays, or more; a scene's camera a camera node; a camera's angle and planes;
   rotations of length 1; key frames' values as their nodes' fields.
 - **The writer** takes `sr_3d_prefab_t` and `sr_3d_scene_t` entries, and writes what they point to
@@ -616,8 +617,8 @@ typedef struct
 
 - A Mesh in its node's space, not flattened: one that several nodes use is written once. A rigid
   mesh's node animation becomes channels, not a one-bone skin, and a sprite's node's alike. A
-  SkinnedMesh's skin has its group's clips and follows its animation. Clips are named after their
-  controllers' userIDs.
+  SkinnedMesh's skin has its group's clips and is posed by its animation. Clips are named after
+  their controllers' userIDs.
 - Sprites placed by their nodes. Crop animation is dropped: the corpus's slides the crop by
   fractions of a texel, which no sheet's frames hold, and none steps on a grid.
 - Cameras, the active one the scene's; the background; fog; every light.
@@ -712,9 +713,9 @@ so whoever lands second brings master in. 6 to 11 are the shortest way to a game
    hand, at 1, 3 and 8 bands.
 10. **Order.** *Done when* a tree shows through a car's window from both sides, two layers and a
     fading node come out right, and shuffling the list first changes no pixel.
-11. **Animation.** The animators' pool, play, advance, channels, skins that follow. If it grows,
+11. **Animation.** The animators' pool, play, advance, channels, posed skins. If it grows,
     skins are a step of their own. *Done when* a door, two goblins at different times, a blend and
-    a clip played on an event are right, and a following skin matches the mesh's own animator.
+    a clip played on an event are right, and a posed skin matches the mesh's own animator.
 12. **Picking, and clears.** *Done when* picks by scope hit what is drawn at that pixel, and a world
     over another matches its golden.
 13. **Cost.** A perf suite entry: a world of the corpus's size against the same draws by hand, and

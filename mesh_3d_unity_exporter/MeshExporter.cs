@@ -2108,7 +2108,7 @@ namespace Editor
 			// Adds d, under an animated mesh's GameObject meshRoot, as a node under the mesh's node if
 			// it is tagged, for a game to find, and then its subtree: each node on the nearest bone
 			// at or above it (SR_3D_NODE_ON_BONE), placed in the mesh's space against the mesh at
-			// rest, so that it follows the bone as the skin is posed; or in the mesh's space if
+			// rest, so that it moves with the bone as the skin is posed; or in the mesh's space if
 			// none is a bone. Nothing else under the mesh is a node: what it draws is the mesh's,
 			// and its cameras, lights and sprites are left out, with a warning. hidden says that
 			// a GameObject above d, under meshRoot, is inactive.

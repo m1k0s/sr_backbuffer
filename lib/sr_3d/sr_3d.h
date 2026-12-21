@@ -668,11 +668,11 @@ typedef struct
 #define SR_3D_SKIN_BONE_SIZE 8
 
 /**
- *  The bones a vertex of a skin (sr_3d_skin_t) follows: one, or two blended by a weight.
+ *  The bones that move a vertex of a skin (sr_3d_skin_t): one, or two blended by a weight.
  */
 typedef struct
 {
-    uint8_t bones[2];   ///< The bones it follows, each under sr_3d_skin_t::bones_count. The second is ignored with a weight of 0.
+    uint8_t bones[2];   ///< The bones that move it, each under sr_3d_skin_t::bones_count. The second is ignored with a weight of 0.
     uint8_t weight;     ///< How much of the second bone, from 0 to 255 for 0 to 1: the first has the rest.
 } sr_3d_skin_vertex_t;
 
