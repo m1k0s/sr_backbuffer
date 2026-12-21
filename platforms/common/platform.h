@@ -10,9 +10,10 @@ extern "C" {
 
 /**
  *  @file platform.h
- *  What each platform (its `main_<platform>` file in `platforms/<platform>/src/`) provides an
- *  app, which the app calls. What an app provides the platform, which the platform calls from
- *  its entry point, is in app.h.
+ *  Describes the functions each platform provides to an app, which the app calls. Each
+ *  platform's implementation is in its `main_<platform>` file under `platforms/<platform>/src/`.
+ *  The functions an app provides to a platform, which it calls from its entry point, are
+ *  described in app.h.
  *
  *  - **Time and the log:** platform_millis(), platform_micros(), platform_micros64() and
  *    platform_log(); platform_quit() ends the app.
@@ -87,11 +88,12 @@ void platform_screen(platform_screen_t* screen);
 bool platform_set_rotation(sr_display_rotation_t rotation);
 
 /**
- *  Keep the screen on while the app needs it with no input, such as while a video plays or a
- *  benchmark runs. Each platform turns its screen off, or dims it, after a while without input:
- *  the system's setting on a desktop or a phone, and on a board, five minutes, after which the
- *  app gets APP_EVENT_SUSPENDED until a press. Keeping it on stops that until it is set back,
- *  when the while starts again. Off at the start. A platform that can't ignores it.
+ *  Keep the screen on while the app needs it without user input, such as during video playback or
+ *  a benchmark. Platforms normally turn off or dim the screen after a period without input,
+ *  according to the system setting on desktops and phones. Boards time out after five minutes and
+ *  then send APP_EVENT_SUSPENDED until a button is pressed. Setting on to true prevents the
+ *  timeout; setting it back to false restarts the idle timer. It is false by default. Platforms
+ *  that cannot control the screen ignore this call.
  *  @param on   true to keep the screen on; false to let it turn off again.
  */
 void platform_keep_screen_on(bool on);
@@ -120,8 +122,8 @@ typedef enum
 } platform_motion_sensor_t;
 
 /**
- *  A vector along the backbuffer's axes, as the screen shows it now: x to its right, y down it
- *  and z into the screen, away from the viewer.
+ *  A vector along the backbuffer's axes as they appear on screen: x points right, y points down
+ *  and z points into the screen, away from the viewer.
  *  @code
  *      +--------> x
  *      |  screen
@@ -132,8 +134,8 @@ typedef enum
  */
 typedef struct
 {
-    sr_fixed_t x;   ///< Along the backbuffer's rows, positive to the right.
-    sr_fixed_t y;   ///< Along its columns, positive down.
+    sr_fixed_t x;   ///< Along the backbuffer's columns, positive to the right.
+    sr_fixed_t y;   ///< Along its rows, positive down.
     sr_fixed_t z;   ///< Through the screen, positive away from the viewer.
 } platform_axes_t;
 
@@ -141,22 +143,21 @@ typedef struct
 typedef struct
 {
     uint32_t sensors;               ///< Which readings below there are: platform_motion_sensor_t bits.
-    platform_axes_t acceleration;   ///< In g. At rest it points down and is 1 long: a screen held upright reads 0, 1, 0, and one lying face up 0, 0, 1. Moving adds the opposite of the movement's acceleration.
+    platform_axes_t acceleration;   ///< In g. At rest it points down with magnitude 1: a screen held upright reads 0, 1, 0, and one lying face up reads 0, 0, 1. Movement contributes acceleration in the opposite direction.
     platform_axes_t rotation_rate;  ///< In degrees per second about each axis, positive clockwise looking along it: positive z turns the picture clockwise as the viewer sees it.
     uint64_t micros;                ///< When the newest sample was taken, on platform_micros64's clock.
     uint32_t sample_count;          ///< How many samples the readings are the mean of: those taken since the last call. 0 if none were, and the readings are the last call's again.
 } platform_motion_t;
 
 /**
- *  Get the motion sensors' readings: the mean of the samples taken since the last call, along
- *  the backbuffer's axes as the display's rotation turns them. Call it once a frame: a
- *  platform can keep only the latest samples, a fraction of a second's, between calls further
- *  apart. The mean rotation rate times the time from the last call's micros to this one's is
- *  the angle turned between them, so integrating it loses no samples. The rotation rate has
- *  the gyroscope's bias at rest taken out, which a platform can need the sensor kept still for
- *  a second to learn. The sensors run only while app_config_t::motion_rate isn't 0, and the
- *  first samples can take a few frames to come: until then the readings are 0, with a
- *  sample_count of 0.
+ *  Get the mean of the motion-sensor samples taken since the last call, along the backbuffer's
+ *  axes as rotated by the display. Call this once per frame: a platform may retain only the most
+ *  recent samples between calls, representing a fraction of a second. Multiplying the mean
+ *  rotation rate by the time between the previous and current micros values gives the angle
+ *  turned, so integration loses no samples. The platform removes the gyroscope's resting bias;
+ *  it may need to keep the sensor still for a second to measure it. Sensors run only when
+ *  app_config_t::motion_rate is non-zero. The first samples may take a few frames to arrive; until
+ *  then, the readings are 0 and sample_count is 0.
  *  @param[out] motion  the readings.
  *  @return false if the platform has no motion sensors or motion_rate is 0, and motion is left
  *          alone.
@@ -211,16 +212,17 @@ typedef struct
 } platform_file_t;
 
 /**
- *  Open a whole file, to read its bytes in place until platform_file_close. A platform maps a
- *  file where it can. Its bytes then cost the app no heap, and the system can drop them when
- *  memory is short and read them again when they are next touched. That can wait on the disk,
- *  so touch what a frame needs when it is loaded, not while drawing. A platform reads a small
- *  file, and one it can't map, into a block from the allocator. Call it from the app's thread,
- *  from app_init until app_cleanup returns.
+ *  Open a whole file and expose its bytes until platform_file_close. Where possible, the
+ *  platform maps the file, so its bytes use no heap memory. The system may discard mapped pages
+ *  when memory is short and reload them when they are accessed; that can require disk I/O. Load
+ *  data needed for a frame before drawing, not during it. Small files and files that cannot be
+ *  mapped are read into a block from the allocator. Call this from the app's thread, from
+ *  app_init until app_cleanup returns.
  *  @param where        the folder the file is in.
  *  @param name         the file's name in it: UTF-8, with / between folders, not starting with
  *                      / and without .. or \ in it.
- *  @param allocator    the allocator a block it reads the file into comes from.
+ *  @param allocator    the allocator used for a block that holds the file's bytes when it cannot
+ *                      be mapped.
  *  @param[out] file    the open file. On failure its data is NULL and its size 0, and closing
  *                      it does nothing.
  *  @return false if there is no such file, it can't be read, its block can't be allocated or
@@ -236,11 +238,12 @@ bool platform_file_open(platform_files_t where, const char* name, sr_allocator_t
 void platform_file_close(platform_file_t* file);
 
 /**
- *  Write a whole file, making it or replacing what it held, and the folders its name has. The
- *  file changes all at once: a crash or a failure leaves it as it was or as written, never in
- *  between. Close the file first if it is open: some platforms can't replace an open file. On a
- *  board a write stops both cores for tens of milliseconds, so write between frames.
- *  Call it from the app's thread, from app_init until app_cleanup returns.
+ *  Write a whole file, creating it or replacing its previous contents, and creating any
+ *  directories in its path. The file is updated atomically: after a crash or failure, it contains
+ *  either the old data or the new data, never a partial write. Close the file first if it is open;
+ *  some platforms cannot replace an open file. On a board, a write stops both cores for tens of
+ *  milliseconds, so write between frames. Call this from the app's thread, from app_init until
+ *  app_cleanup returns.
  *  @param where    PLATFORM_FILES_DATA or PLATFORM_FILES_CACHE.
  *  @param name     the file's name in it, as platform_file_open takes.
  *  @param data     the bytes to write. It can be NULL when size is 0.

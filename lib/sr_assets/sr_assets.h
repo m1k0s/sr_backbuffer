@@ -15,8 +15,9 @@ extern "C" {
 
 /**
  *  @file sr_assets.h
- *  Asset packs: textures, sprite sheets, sprites, materials, meshes, their animation clips, fonts,
- *  prefabs and scenes in one file, read in place, in a single header.
+ *  Stores textures, sprite sheets, sprites, materials, meshes and their animation clips, fonts,
+ *  prefabs and scenes in asset packs. The library reads the data in place; implementation is in
+ *  this single header.
  *
  *  - **Loading:** sr_assets_load() takes a pack's bytes, typically a file mapped by the platform,
  *    and makes the library's own structs for everything in it (sr_backbuffer_t, sr_sprite_sheet_t,
@@ -86,11 +87,12 @@ typedef struct sr_assets_t sr_assets_t;
  *  sr_assets_unload(). So must the structs' pointers: an asset is the same struct, at the same
  *  address, for as long as the pack is loaded.
  *
- *  A pack that is damaged, that a newer exporter wrote in a version this build can't read, or
- *  whose fixed point isn't this build's (SR_FIXED_SHIFT) doesn't load. Neither does one that
- *  refers to anything outside itself: every array, index and reference is checked, so a pack
- *  that loads can't make drawing read out of bounds. Nor does one with a prefab or scene that
- *  breaks what sr_3d_scene.h asks of them, such as a parent after its child. Types this build doesn't know are skipped.
+ *  Loading fails if a pack is damaged, was written in a format version this build cannot read, or
+ *  uses a different fixed-point format (SR_FIXED_SHIFT). It also fails if the pack refers outside
+ *  itself. Every array, index and reference is checked, so drawing cannot read out of bounds from
+ *  a successfully loaded pack. A pack also fails to load if its prefab or scene violates the
+ *  requirements of sr_3d_scene.h, such as listing a parent after its child. Unknown asset types
+ *  are skipped.
  *  @param data         the pack's bytes, 4-byte aligned, as a mapped file and a block from an
  *                      allocator are.
  *  @param size         how many bytes it has.
@@ -143,13 +145,14 @@ typedef struct
 } sr_assets_entry_t;
 
 /**
- *  Writes a pack of assets. What they point to goes in too, once however many point to it: a
- *  mesh's submeshes, their materials and the materials' textures, a mesh's skin and clips, a
- *  sprite's sheet and its image, a font's glyphs and its image, a prefab's animations and what its
- *  nodes hold, a scene's environment and background image. What no entry names is unnamed in the
- *  pack, reached only through what points to it. A clip entry names one of a written mesh's clips, or is a clip of
- *  its own. Pixmaps are converted to SR_PIXEL_RGB565_SWAPPED, an alpha pixmap's colours too and its
- *  alpha kept: in an SR_PIXEL_XRGB8888 build, each colour channel loses its low bits.
+ *  Writes a pack from the supplied assets and the assets they reference. For example, a mesh
+ *  includes its submeshes, materials, textures, skin and clips; a sprite includes its sheet and
+ *  image; a font includes its glyphs and image; a prefab includes its animations and the objects
+ *  held by its nodes; and a scene includes its environment and background image. Referenced assets
+ *  that have no entry of their own are included without a name and can be reached through the
+ *  assets that reference them. A clip entry can name one of a written mesh's clips or a standalone
+ *  clip. Pixmaps are converted to SR_PIXEL_RGB565_SWAPPED. Alpha pixmaps are converted too, with
+ *  their alpha preserved. In an SR_PIXEL_XRGB8888 build, each colour channel loses its low bits.
  *
  *  Prefabs and scenes are written as they are and checked as the pack loads. One that breaks what
  *  sr_3d_scene.h asks makes a pack that sr_assets_load() refuses.

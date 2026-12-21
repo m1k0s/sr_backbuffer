@@ -10,14 +10,15 @@ extern "C" {
 
 /**
  *  @file app.h
- *  What an app provides a platform (its `main_<platform>` file in `platforms/<platform>/src/`),
- *  which the platform calls from its entry point, all on one thread: app_configure(), then
- *  app_init() with the display the platform made from the configuration, then app_frame() for
- *  every frame (app_event() between them), then app_cleanup(), after which the platform
- *  destroys the display. What a platform provides an app is in platform.h.
+ *  Describes the functions an app provides to a platform (in its
+ *  `main_<platform>` file under `platforms/<platform>/src/`). The platform calls them from its
+ *  entry point, all on one thread: first app_configure(), then app_init() with the configured
+ *  display, then app_frame() for each frame with app_event() between frames, and finally
+ *  app_cleanup(). The platform destroys the display after cleanup. The functions a platform
+ *  provides to an app are described in platform.h.
  *
- *  An app is a folder of apps/ that implements these five functions; each platform's build
- *  links it with the platform's entry point. They work only within this repository's build.
+ *  An app is a folder under apps/ that implements these functions. Each platform's build links
+ *  it with the platform's entry point. Apps work only within this repository's build.
  */
 
 /** What resizing a desktop's window does to the backbuffer. */
@@ -73,9 +74,9 @@ void app_configure(app_config_t* config);
 void app_init(sr_display_t* display);
 
 /**
- *  Draw a frame and present it, or present nothing when the frame would show what the screen
- *  shows already: the screen then keeps showing the last frame presented, through a window
- *  being exposed or laid out anew. Draw a frame after the backbuffer's size changes.
+ *  Draw and present a frame. If the screen already shows the content that would be drawn, the app
+ *  may present nothing; the last frame remains visible while a window is exposed or laid out
+ *  again. Draw a new frame after the backbuffer's size changes.
  */
 void app_frame(void);
 
@@ -130,7 +131,7 @@ typedef enum
 {
     APP_EVENT_KEY_DOWN,         ///< key: a key went down (and again for each auto-repeat: repeat).
     APP_EVENT_KEY_UP,           ///< key: a key went up.
-    APP_EVENT_TEXT,             ///< text: a character was typed (with the shortcut key up).
+    APP_EVENT_TEXT,             ///< text: a typed character, reported separately from key events.
     APP_EVENT_MOUSE_MOVE,       ///< mouse_move: the mouse moved (it can be outside the backbuffer).
     APP_EVENT_MOUSE_DOWN,       ///< mouse_button: a mouse button went down.
     APP_EVENT_MOUSE_UP,         ///< mouse_button: a mouse button went up.
@@ -139,13 +140,13 @@ typedef enum
     APP_EVENT_TOUCH_DOWN,       ///< touch: a finger touched the screen.
     APP_EVENT_TOUCH_MOVE,       ///< touch: a finger on the screen moved.
     APP_EVENT_TOUCH_UP,         ///< touch: a finger left the screen.
-    APP_EVENT_TOUCH_CANCEL,     ///< touch: the system took a finger's touch away for a gesture of its own: undo what it started rather than act on it.
+    APP_EVENT_TOUCH_CANCEL,     ///< touch: the system cancelled a touch to handle its own gesture. Undo any action started by that touch.
     APP_EVENT_RESIZED,          ///< resize: the backbuffer's size changed (it already has the new one).
     APP_EVENT_SUSPENDED,        ///< The app is hidden, such as a minimised window: no app_frame until APP_EVENT_RESUMED.
     APP_EVENT_RESUMED,          ///< The app is shown again; the time since the last frame is the time it was hidden.
     APP_EVENT_FOCUSED,          ///< Keys and text come to the app again.
-    APP_EVENT_UNFOCUSED,        ///< Keys and text go elsewhere: keys down now won't report going up, so let go of them.
-    APP_EVENT_QUIT_REQUESTED    ///< The window's close button, Command-Q and the like: platform_quit to quit, or carry on.
+    APP_EVENT_UNFOCUSED,        ///< Keys and text go elsewhere. Keys held now won't report going up, so clear their state.
+    APP_EVENT_QUIT_REQUESTED    ///< The window's close button, Command-Q and the like: call platform_quit to quit, or ignore it to carry on.
 } app_event_type_t;
 
 /** APP_EVENT_KEY_DOWN and APP_EVENT_KEY_UP. */
@@ -235,12 +236,12 @@ typedef union
 } app_event_t;
 
 /**
- *  Something happened: input, or a change to the app's state (see app_event_type_t).
- *  Called between frames, in the order things happened, on the thread that calls app_frame.
- *  A platform without a keyboard, mouse, touch screen or lifecycle sends none of those. A
- *  platform turns nothing into another, such as a touch into a mouse click: that's the app's.
- *  The one exception is Windows' Ctrl with the wheel, a zoom: a trackpad's pinch reaches the
- *  platform as just that.
+ *  Reports input or a change to the app's state (see app_event_type_t). The platform calls this
+ *  between frames, in event order, on the same thread as app_frame. Platforms send no events for
+ *  input devices or lifecycle events they do not support. They do not translate between input
+ *  types; for example, an app must turn a touch into a mouse click if it needs to. The exception
+ *  is Windows' Ctrl+wheel, which is reported as a zoom event. Trackpad pinches are also reported
+ *  as zoom events.
  *  @param event    the event, valid until this returns.
  */
 void app_event(const app_event_t* event);

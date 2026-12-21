@@ -17,9 +17,10 @@
  *    triangles, polygons, polylines, Bezier curves, scaled images, sprites (frames of a sheet
  *    laid out as a grid, flipped or scaled) and text in bitmap fonts.
  *  - **Interpolation:** triangles and polygons whose vertices carry attributes, drawn a span
- *    at a time by a scanline function. The library's do gradients; the caller's can do
- *    anything else (sr_3d.h's texturing and depth testing are built on it), dithering and
- *    blending as the library does (sr_dither_offsets, sr_blend_alpha_texel()).
+ *    at a time by a scanline function. The built-in functions draw gradients; callers can supply
+ *    functions for other effects. sr_3d.h uses them for texturing and depth testing. Callers can
+ *    also use the library's dithering and blending helpers (sr_dither_offsets,
+ *    sr_blend_alpha_texel()).
  *  - **Displays:** a backbuffer the size of the screen and the functions that send frames to
  *    it. A frame is sent whole, or a band of rows at a time for a screen whose frame doesn't
  *    fit in RAM, sending only the bands that changed. Sending can overlap drawing the next
@@ -46,9 +47,9 @@
  *  - Draw flags go in the same argument: SR_DRAW_ANTIALIAS antialiases a shape's edges. Without
  *    them nothing is spent on antialiasing, and SR_ANTIALIAS 0 leaves it out of the build.
  *    SR_DRAW_BILINEAR smooths a pixmap scaled by sr_draw_image() or sr_draw_sprite().
- *  - The target is a pixmap. Bitmaps are only drawn from, by sr_draw_image() and as fonts.
- *  - A banded display's backbuffer records each call to draw it when the frame is presented.
- *    Whatever a call is given a pointer to must stay as it is until then (sr_display_create()).
+ *  - Draw calls target a pixmap. Bitmaps are only sources for sr_draw_image() and bitmap fonts.
+ *  - A banded display records draw calls when the frame is presented. Any data referenced by
+ *    those calls must remain unchanged until then (sr_display_create()).
  *  - Drawing into a backbuffer changes its version. Code that writes its pixels any other way
  *    adds 1 to it (sr_backbuffer_t::version).
  *
@@ -56,10 +57,10 @@
  *  allocated as a frame is drawn, except as a banded display's recording grows.
  *  sr_allocator_usage() tells what an allocator holds, where the allocator can tell.
  *
- *  **Without a screen.** A display is only for sending frames to a screen. To draw into an
- *  image, a texture or a test instead, make a pixmap of your own pixels with sr_pixmap_create()
- *  and draw into it. They must be in the build's pixel format. sr_backbuffer_destroy() leaves
- *  them yours.
+ *  **Without a screen.** A display is only for sending frames to a screen. To draw into an image,
+ *  texture or test instead, make a pixmap with your own pixels using sr_pixmap_create() and draw
+ *  into it. The pixels must use the build's format. sr_backbuffer_destroy() does not free them;
+ *  they remain yours.
  *
  *  The pixmap can be a region of a larger buffer, such as a view in a frame or a thumbnail in an
  *  atlas. Give it the region's top-left pixel and set its pitch to the larger buffer's row in
@@ -86,9 +87,9 @@
  *  sr_scissor_reset(&thumbnail);   // the scissor: the whole pixmap
  *  sr_clear(&thumbnail, SR_PIXEL_BLACK);
  *  @endcode
- *  An image drawn from can be opaque, keyed (sr_backbuffer_type_keyed) or an alpha pixmap
- *  (sr_backbuffer_type_alpha), whose texels carry an alpha that blends them over what they are
- *  drawn on:
+ *  An image source can be opaque, keyed (sr_backbuffer_type_keyed) or an alpha pixmap
+ *  (sr_backbuffer_type_alpha). Alpha pixmap texels carry an alpha value and blend over the
+ *  destination:
  *  @code
  *  static const sr_alpha_texel_t glow_texels[16 * 16] = { sr_alpha_texel(255, 200, 80, 0), ... };
  *  static const sr_backbuffer_t glow = { .buffer = (uint8_t*)glow_texels, .width = 16,
@@ -98,9 +99,10 @@
  *  @endcode
  *
  *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
- *  and nuklear_backbuffer.h are released together with one version. The API includes the
- *  layout of the public structures, as fonts and images initialise them in order. It doesn't
- *  include the exact pixels drawn, which a minor version may change, or anything internal.
+ *  and nuklear_backbuffer.h are released together with one version. Public structure layouts are
+ *  part of the API, since fonts and images initialise them positionally. The API does not
+ *  guarantee the exact pixels drawn; a minor release may change them. Internal details are not
+ *  part of the API.
  */
 
 #include <stdbool.h>
@@ -150,8 +152,8 @@
 // (SR_FIXED_SHIFT, below) is not a switch: it is changed by editing it.
 
 /**
- *  The pixel format: define one of these, SR_PIXEL_RGB565_SWAPPED by default. The bytes are
- *  those of a little-endian core, as the ESP32, x86 and ARM are.
+ *  The pixel format. Define one of these; SR_PIXEL_RGB565_SWAPPED is the default. The byte
+ *  layouts shown are for little-endian processors such as ESP32, x86 and ARM.
  *  @code
  *  format                    sr_pixel_t  bits                     bytes in memory
  *  SR_PIXEL_XRGB8888         uint32_t    0 R8 G8 B8 (top byte 0)  B, G, R, 0
@@ -273,9 +275,8 @@ extern "C" {
 
 /**
  *  @defgroup sr_compiler Compiler shims
- *  What the library and code built on it need from the compiler beyond C99, spelt for
- *  GCC, clang and MSVC. Define one before the header is included to spell it for another
- *  compiler.
+ *  Compiler features the library and code built on it need beyond C99, with definitions for GCC,
+ *  Clang and MSVC. Define a shim before including the header to provide it for another compiler.
  *  @{
  */
 
@@ -296,11 +297,11 @@ extern "C" {
 
 /**
  *  @def SR_ALWAYS_INLINE_LARGE
- *  SR_ALWAYS_INLINE for a large function whose callers pass it constant flags, so that each
- *  caller gets a copy specialised to them. On MSVC's cl, and in a build without optimisation, it
- *  is plain inline and the flags are tested as the code runs: cl's optimiser takes minutes over
- *  the copies, and unoptimised code keeps every copy whole. Neither build is one to measure.
- *  Define it to spell it for another compiler.
+ *  SR_ALWAYS_INLINE for large functions whose callers pass constant flags. Each caller then gets
+ *  a specialised copy. On MSVC's cl and in unoptimised builds, this is plain inline instead:
+ *  cl's optimiser can take minutes to compile the copies, while unoptimised builds keep every
+ *  copy intact. Neither case is suitable for performance measurements. Define it for another
+ *  compiler as needed.
  */
 #ifndef SR_ALWAYS_INLINE_LARGE
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -334,10 +335,9 @@ extern "C" {
 
 /**
  *  @def SR_NOIPA
- *  Keeps a function out of line and compiled as if its callers were unknown: GCC's noipa, so
- *  that a function reached only through a wrapper compiles as it did when called through a
- *  pointer, not specialised for its one caller. SR_NOINLINE elsewhere. Define it to spell it
- *  for another compiler.
+ *  Keeps a function out of line and compiles it as if its callers were unknown. GCC's noipa
+ *  prevents a function called only through a wrapper from being specialised for that one caller;
+ *  elsewhere this uses SR_NOINLINE. Define it for another compiler as needed.
  */
 #ifndef SR_NOIPA
 #if defined(__GNUC__) && !defined(__clang__)
@@ -472,10 +472,10 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
 
 /**
  *  @def SR_PROBE_TICKS()
- *  A counter that runs at a fixed rate and wraps, which probes read in SR_PROBES builds: the
- *  core's cycle count on Xtensa (CCOUNT), the TSC on x86 and the virtual counter on 64-bit ARM,
- *  at the rate CNTFRQ_EL0 gives. Define it for another core, which SR_PROBES builds need. On
- *  one it doesn't know, it is 0 unless SR_PROBES is 1, which then fails to build.
+ *  Counter read by probes in SR_PROBES builds. It runs at a fixed rate and wraps. The default is
+ *  the core cycle count on Xtensa (CCOUNT), the TSC on x86, or the virtual counter on 64-bit ARM
+ *  (at the rate reported by CNTFRQ_EL0). Define this for other cores. On an unsupported core, it
+ *  defaults to 0; enabling SR_PROBES then causes a build error.
  *  @return the count (uint32_t).
  *  @ingroup sr_probes
  */
@@ -517,9 +517,9 @@ typedef union
 } sr_handle_t;
 
 /**
- *  What an allocator holds, in bytes, as sr_allocator_usage() reads it. used and peak count only
- *  the allocator's own blocks. size and largest are those of the memory it allocates from: for
- *  an allocator over a heap that others allocate from too, the whole heap's.
+ *  Allocator usage, in bytes, as reported by sr_allocator_usage(). used and peak include only
+ *  blocks allocated through this allocator. size and largest describe the memory it allocates
+ *  from; for a shared heap, they describe the whole heap.
  */
 typedef struct
 {
@@ -530,9 +530,9 @@ typedef struct
 } sr_allocator_usage_t;
 
 /**
- *  An allocator of the caller's. The library allocates everything through one, never with
- *  malloc, so memory can come from wherever suits it: internal RAM, PSRAM or DMA-capable RAM.
- *  The library calls allocate and free from the threads it runs jobs on too (sr_run_parallel_t).
+ *  An allocator supplied by the caller. The library uses it for all allocations instead of
+ *  malloc, so memory can come from internal RAM, PSRAM or DMA-capable RAM. The library may call
+ *  allocate and free from the worker threads used by sr_run_parallel_t.
  */
 typedef struct
 {
@@ -757,8 +757,7 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n);
 
 /**
  *  @defgroup sr_pixels Pixels and colours
- *  The build's pixel format, ARGB colours and alpha texels, and packing them into
- *  pixels and out again.
+ *  Pixel formats, ARGB colours and alpha texels, with functions to pack and unpack them.
  *  @{
  */
 
@@ -923,10 +922,11 @@ extern const sr_fixed_t sr_dither_offsets[4][8];
     ((sr_pixel_t)((uint8_t)(b) >> (8 - sr_pixel_size_b)) << sr_pixel_shift_b))
 
 /**
- *  A texel of an alpha pixmap (sr_backbuffer_type_alpha): a colour premultiplied by its alpha,
- *  packed as the build's pixel, and the alpha in 8 bits, read in one load. Drawn over a pixel,
- *  it makes colour + (1 - alpha) * pixel, each channel saturated: an alpha of 255 replaces the
- *  pixel, and a texel of alpha 0 isn't drawn, as a keyed pixmap's key isn't.
+ *  A texel in an alpha pixmap (sr_backbuffer_type_alpha). It stores an 8-bit alpha and a colour
+ *  premultiplied by that alpha, packed in the build's pixel format. Both are read in one load.
+ *  Over a pixel, the result is colour + (1 - alpha) * pixel, with each channel saturated. Alpha
+ *  255 replaces the pixel. sr_draw_image() skips texels with alpha 0; sr_blend_alpha_texel()
+ *  treats them as additive.
  *  @code
  *  bit          31      24 23      16 15                0
  *  565 builds:  |   0    |  alpha   |      pixel       |   pixel byte-swapped in
@@ -949,10 +949,10 @@ typedef uint32_t sr_alpha_texel_t;
 #endif
 
 /**
- *  Packs a straight colour and its alpha, 8 bits each, into an alpha pixmap's texel
- *  (sr_alpha_texel_t), premultiplying the colour by the alpha, rounded, before it is packed as
- *  sr_pack_pixel() packs it. A constant expression for constant channels, so it can initialise
- *  static data. Each argument is read more than once.
+ *  Packs 8-bit red, green, blue and alpha channels into an alpha-pixmap texel
+ *  (sr_alpha_texel_t). It premultiplies the colour channels by alpha, rounding before packing
+ *  them as sr_pack_pixel() does. The result is a constant expression when all channels are
+ *  constant, so it can initialise static data. Each argument is evaluated more than once.
  *  @param r    red.
  *  @param g    green.
  *  @param b    blue.
@@ -978,11 +978,11 @@ typedef uint32_t sr_alpha_texel_t;
 
 /**
  *  @defgroup sr_blend Blending
- *  For scanline functions of the caller's that blend as the library's draw calls do,
- *  such as sr_3d.h's sprites. sr_blend_alpha_texel() and sr_blend_alpha_store() blend an
- *  alpha texel over a pixel. For a blend of its own, a caller spreads colours out with
- *  sr_coverage_spread(), weighs them with sr_spread_scale() and adds them with
- *  sr_spread_add(), which gives back a pixel.
+ *  Helpers for caller-supplied scanline functions that need to blend like the library's draw
+ *  calls, such as sr_3d.h's sprite renderer. sr_blend_alpha_texel() and
+ *  sr_blend_alpha_store() blend an alpha texel over a pixel. For other blends, spread colours
+ *  with sr_coverage_spread(), scale them with sr_spread_scale() and add them with
+ *  sr_spread_add(), which returns a pixel.
  *  @{
  */
 
@@ -1367,7 +1367,7 @@ typedef enum
 } sr_font_data_format_t;
 
 /**
- *  A glyph: where its image is and where it goes relative to the pen, which is on the baseline.
+ *  A glyph's image position and advance relative to the pen, which sits on the baseline.
  *  @code
  *        x_offset
  *     |<-------->|
@@ -1418,15 +1418,14 @@ typedef struct
 typedef void (*sr_job_t)(void* data, uint32_t index);
 
 /**
- *  Runs job(data, index) for every index from 0 to count - 1 and returns once they have all
- *  run. With several cores they run on several threads at once, the calling one included and
- *  in any order, so jobs must not depend on each other. Without, they run in turn on the
- *  calling thread.
+ *  Runs job(data, index) for every index from 0 to count - 1, then returns. With several cores,
+ *  jobs run concurrently on multiple threads, including the calling thread, and in any order;
+ *  they must not depend on one another. With one core, jobs run in order on the calling thread.
  */
 typedef void (*sr_run_parallel_t)(sr_job_t job, void* data, uint32_t count);
 
 /**
- *  An sr_run_parallel_t that runs the jobs in turn on the calling thread, in index order.
+ *  An sr_run_parallel_t implementation that runs jobs on the calling thread, in index order.
  *  @param job      the job.
  *  @param data     the run's data.
  *  @param count    how many times to run it.
@@ -1461,16 +1460,18 @@ typedef struct sr_probe_t
 
 /**
  *  @def SR_PROBE_BEGIN(name)
- *  Starts timing a part of a function, in SR_PROBES builds, up to the SR_PROBE_END() of the same
- *  name. Both go in the same block, which a missing SR_PROBE_END() reports as an unused variable.
- *  A return or a break between them skips the count. Without SR_PROBES both are nothing.
+ *  Starts timing a section of a function in SR_PROBES builds. End it with SR_PROBE_END() using
+ *  the same name, in the same block. If the matching end is missing, the unused variable can
+ *  reveal the mistake. A return or break between the calls skips the count. Without SR_PROBES,
+ *  both macros do nothing.
  *  @code
  *  SR_PROBE_BEGIN(text_measure);
  *  ... // the part to time
  *  SR_PROBE_END(text_measure);
  *  @endcode
- *  Each costs a read of SR_PROBE_TICKS(), and SR_PROBE_END() a call after it, outside the time
- *  counted. The counts are plain additions: a probe that two threads run at once can lose some.
+ *  Each call reads SR_PROBE_TICKS(); SR_PROBE_END() also makes a function call after the timed
+ *  section. Counts use ordinary additions, so simultaneous calls from two threads can lose
+ *  updates.
  *  @param name     the probe's name, an identifier.
  */
 /**
@@ -1494,15 +1495,15 @@ typedef struct sr_probe_t
 #endif
 
 /**
- *  Adds a run of a probe to its count, for SR_PROBE_END(): call that instead.
+ *  Adds a timed interval to a probe's count. Normally, use SR_PROBE_END() instead.
  *  @param probe    the probe.
  *  @param ticks    SR_PROBE_TICKS() between its SR_PROBE_BEGIN() and SR_PROBE_END().
  */
 void sr_probe_add(sr_probe_t* probe, uint32_t ticks);
 
 /**
- *  Gets a probe that has run, in SR_PROBES builds, in the order they first ran. Read them while
- *  no probe is running.
+ *  Gets a probe that has run, in the order probes first ran, in SR_PROBES builds. Read probes
+ *  only when none is running.
  *  @code
  *  const sr_probe_t* probe;
  *  for (uint32_t i = 0; (probe = sr_probe(i)) != NULL; ++i)
@@ -1519,15 +1520,15 @@ void sr_probe_add(sr_probe_t* probe, uint32_t ticks);
 const sr_probe_t* sr_probe(uint32_t index);
 
 /**
- *  Sets every probe's count to 0. Call it while no probe is running. It keeps them listed.
+ *  Resets every probe's count to 0. Call this only when no probe is running. Probes remain listed.
  */
 void sr_probes_reset(void);
 
 /**
  *  @def SR_ARGS
- *  Makes a struct value from designated initialisers, as calls with optional arguments by name
- *  build their last argument: a compound literal in C99, a braced initialiser in C++, which
- *  takes the members in the order they are declared and needs C++20.
+ *  Builds a struct value from designated initialisers, as used for calls with optional named
+ *  arguments. In C99 it expands to a compound literal; in C++, it expands to a braced
+ *  initialiser, which uses members in declaration order and requires C++20.
  *  @code
  *  SR_ARGS(sr_3d_draw_mesh_args_t){ .model = &model, .run = &sr_run_serial }
  *  @endcode
@@ -1540,9 +1541,9 @@ void sr_probes_reset(void);
 #endif
 
 /**
- *  Measures text in a font, over as many lines as it has.
+ *  Measures text in a font, including all its lines.
  *
- *  The result is the text's layout box, not the bounds of its pixels:
+ *  The result is the text's layout box, not the bounds of its drawn pixels:
  *  - the width is the widest line's sum of glyph x_advance values;
  *  - the height is the number of lines times the font's y_advance.
  *
@@ -1569,7 +1570,7 @@ void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char*
  */
 
 /**
- *  What a backbuffer holds and whose its memory is.
+ *  What a backbuffer holds and who owns its memory.
  */
 typedef enum
 {
@@ -1591,13 +1592,14 @@ struct sr_backbuffer_t;
 typedef struct sr_display_t sr_display_t;
 
 /**
- *  What a display's backbuffer asks of what a library deferred into it (sr_deferred_draw_t).
+ *  What a display's backbuffer asks a library to do with a deferred draw
+ *  (sr_deferred_draw_t).
  */
 typedef enum
 {
     sr_deferred_mode_draw,                  ///< Draw it, then forget it.
     sr_deferred_mode_discard,               ///< Forget it without drawing it, as the frame is being discarded.
-    sr_deferred_mode_prepare                ///< Do the work that writes no pixels, and keep it deferred: sr_display_wait() asks this before it waits, so that the work overlaps the last frame being sent.
+    sr_deferred_mode_prepare                ///< Do work that writes no pixels, then keep the draw deferred. sr_display_wait() requests this before waiting so the work overlaps sending the previous frame.
 } sr_deferred_mode_t;
 
 /**
@@ -1609,11 +1611,11 @@ typedef enum
 typedef void (*sr_deferred_draw_t)(struct sr_backbuffer_t* backbuffer, sr_deferred_mode_t mode);
 
 /**
- *  A pixmap or bitmap and the scissor rect that clips what is drawn into it. Create one with
- *  sr_pixmap_create() or sr_bitmap_create(). It can also be an sr_backbuffer_t of your own, such
- *  as an image in program memory or a pixmap on the stack over your pixels: set its fields from
- *  buffer to key and leave the rest zero. Set the scissor of one drawn into with
- *  sr_scissor_reset(), and don't destroy it.
+ *  A pixmap or bitmap and the scissor rectangle that clips drawing into it. Create one with
+ *  sr_pixmap_create() or sr_bitmap_create(), or define your own sr_backbuffer_t for data such as
+ *  an image in program memory or pixels on the stack. Set its fields from buffer through key and
+ *  leave the remaining fields zero. Before drawing into it, initialise its scissor with
+ *  sr_scissor_reset(). Do not call sr_backbuffer_destroy() on this caller-defined struct.
  */
 typedef struct sr_backbuffer_t
 {
@@ -1630,20 +1632,20 @@ typedef struct sr_backbuffer_t
 
     sr_backbuffer_type_t type;              ///< What it holds and whose its memory is.
 
-    sr_pixel_t key;                         ///< A keyed pixmap's chroma key (sr_backbuffer_type_keyed): its pixels of exactly this value aren't drawn when it is drawn from. SR_PIXEL_MAGENTA by default. An opaque pixmap's is ignored. The last field that images initialised by position (the generated fonts') set.
+    sr_pixel_t key;                         ///< A keyed pixmap's chroma key (sr_backbuffer_type_keyed): pixels with exactly this value are not drawn. Defaults to SR_PIXEL_MAGENTA and is ignored for opaque pixmaps. This is the last field initialised positionally by generated images, including fonts.
 
     int16_t band_first_row;                 ///< Internal: a band pixmap's first row. 0 otherwise.
     uint16_t band_row_count;                ///< Internal: how many rows a band pixmap holds. 0 otherwise.
 
-    uint32_t version;                       ///< Changes whenever its pixels do through this library: when it is created and each time something is drawn into it. Add 1 after changing its pixels any other way: a banded display redraws where an image is drawn only when its version or how it is drawn has changed, as does nk_backbuffer_changed(). 0 for a backbuffer of your own.
+    uint32_t version;                       ///< Changes when the library creates the backbuffer and each time something is drawn into it. Increment it after changing pixels by other means. A banded display redraws an image only if its version or drawing parameters change; nk_backbuffer_changed() uses the same rule. Set to 0 for a backbuffer you define yourself.
     sr_display_t* display;                  ///< The display whose backbuffer it is, or NULL.
     uint32_t serial;                        ///< Internal: a number no other created backbuffer has, so that one created at a destroyed one's address is told from it whatever their versions. 0 for a backbuffer of your own.
 } sr_backbuffer_t;
 
 /**
- *  The address of a row's first pixel, for code that writes pixels itself, such as a scanline
- *  function. Always find rows with it, never with buffer + pitch * y: a band pixmap holds only
- *  its band's rows. A banded display's backbuffer has no pixels to write.
+ *  Returns the address of a row's first pixel for code that writes pixels directly, such as a
+ *  scanline function. Use this instead of buffer + pitch * y: a band pixmap stores only its own
+ *  rows. A banded display's backbuffer has no pixels to write.
  *  @param backbuffer   the backbuffer.
  *  @param y            the row, inside the scissor.
  *  @return the address of the row's first pixel.
@@ -1752,26 +1754,26 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
- *  How many rows a backbuffer is drawn in at a time: a banded display's band_rows for its
- *  backbuffer, or the height of any other. The bands follow one another from row 0 and the
- *  last can have fewer rows. For code that splits its work by band, as sr_3d.h's triangle
- *  lists do.
+ *  Returns the number of rows drawn at a time: a banded display's band_rows, or the full height
+ *  for any other backbuffer. Bands run consecutively from row 0; the last may be shorter. Use
+ *  this when splitting work by band, as sr_3d.h's triangle lists do.
  *  @param backbuffer   the backbuffer.
  *  @return the rows in a band.
  */
 uint16_t sr_backbuffer_band_rows(const sr_backbuffer_t* backbuffer);
 
 /**
- *  For a library that batches its drawing, as sr_3d.h's sr_3d_draw_mesh() does: has a display's
- *  backbuffer call draw before anything else is drawn into it or drawn from it as an image, and
- *  before the display presents. sr_display_resize() and destroying the backbuffer call it to
- *  discard instead. It is called once to draw or discard, then forgotten: defer again for more.
- *  sr_display_wait() calls it to prepare first, and keeps it. Until then the library keeps what
- *  it needs, and draws or forgets it itself when it must sooner, having cleared
- *  sr_display_t::deferred.
+ *  Lets a library batch drawing, as sr_3d.h's sr_3d_draw_mesh() does. The callback is called to
+ *  draw before anything else is drawn into the display backbuffer or it is drawn from as an
+ *  image, and before the display presents. Resizing the display or destroying the backbuffer
+ *  calls it to discard the draw instead. After drawing or discarding, the callback is forgotten;
+ *  defer again to schedule more work. sr_display_wait() calls it to prepare work, then keeps it
+ *  deferred. The library retains the data it needs and can draw or discard the work sooner by
+ *  clearing sr_display_t::deferred and handling it itself.
  *
- *  Apps don't call it. Their pixels come out as if nothing were deferred, so long as they write
- *  pixels only through draw calls, sr_draw_callback() included, as a banded display requires.
+ *  Apps do not call this function. Their output is unchanged by deferred draws, provided they
+ *  write pixels only through draw calls, including sr_draw_callback(), as required for banded
+ *  displays.
  *  @param backbuffer   the backbuffer.
  *  @param draw         the library's function.
  *  @return false, deferring nothing, for a backbuffer that isn't a display's or one with another
@@ -1792,11 +1794,11 @@ void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer);
 void sr_scissor_reset(sr_backbuffer_t* backbuffer);
 
 /**
- *  Sets the scissor, the rect that every draw call into the backbuffer is clipped to. It is
- *  clamped to the backbuffer. A negative width or height reaches the other way from x or y, so
- *  (x, w) and (x + w, -w) are the same rect. A rect of no width or height, or one wholly outside
- *  the backbuffer, gives an empty scissor: nothing is drawn into the backbuffer and nothing is
- *  drawn from it as an image, until the scissor is set again.
+ *  Sets the scissor rectangle to which every draw call into the backbuffer is clipped. The
+ *  rectangle is clamped to the backbuffer. A negative width or height extends in the opposite
+ *  direction from x or y, so (x, w) and (x + w, -w) describe the same rectangle. A rectangle with
+ *  no area, or wholly outside the backbuffer, produces an empty scissor. Until it is set again,
+ *  nothing can be drawn into the backbuffer or drawn from it as an image.
  *  @param backbuffer   the backbuffer.
  *  @param x            the rect's left column.
  *  @param y            the rect's top row.
@@ -1818,9 +1820,10 @@ static inline bool sr_scissor_is_empty(const sr_backbuffer_t* backbuffer)
 }
 
 /**
- *  Tests a rect against the scissor once, for draw calls whose shapes are all inside it: pass
- *  them the mask it returns and they skip the tests it has done. A mask passed to a call that
- *  draws outside its rect fails an assert, or without asserts writes outside the scissor.
+ *  Tests a rectangle against the scissor once. Pass the returned mask to draw calls whose shapes
+ *  are all inside it; they can then skip the checks already done. Passing the mask to a call that
+ *  draws outside the rectangle triggers an assertion or, without assertions, writes outside the
+ *  scissor.
  *  @code
  *  uint16_t checked = sr_scissor_check_rect(backbuffer, x, y, w, h);
  *  sr_fill_rect(backbuffer, checked, x, y, w, h, face);
@@ -1864,9 +1867,9 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, sr_pixel_t color);
 
 /**
- *  Draws a line one pixel wide, from (x0, y0) to (x1, y1), both ends included. With
- *  SR_DRAW_ANTIALIAS, each pixel is blended with the colour by how much of it the line covers,
- *  a pixel either side of the line can be blended too and the end points are drawn solid.
+ *  Draws a one-pixel-wide line from (x0, y0) to (x1, y1), including both endpoints. With
+ *  SR_DRAW_ANTIALIAS, pixels are blended according to how much of each the line covers. Pixels
+ *  beside the line may also be blended; the endpoints are drawn solid.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect()),
  *                      with SR_DRAW_ANTIALIAS to antialias the line.
@@ -1974,12 +1977,12 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br);
 
 /**
- *  Draws the outline of the circle or ellipse that fits a rect, args.thickness pixels wide. One
- *  pixel wide, a rect 2 pixels or less across is filled instead. With SR_DRAW_ANTIALIAS the
- *  outline is the band inside the edge sr_fill_circle() blends, out to the ellipse that thickness
- *  in from each side of the rect, blended at both its sides. A thicker outline without it is the
- *  pixels whose centres are in that band. A thickness of half the rect's shorter side or more
- *  fills the ellipse.
+ *  Draws the outline of the circle or ellipse that fits the rectangle. The outline is
+ *  args.thickness pixels wide; a thickness of half the shorter side or more fills the ellipse.
+ *  With SR_DRAW_ANTIALIAS, it covers the band between the ellipse's edge and the ellipse inset by
+ *  the outline thickness. Both edges of the band are blended, as in sr_fill_circle(). Without
+ *  antialiasing, it covers pixels whose centres lie in that band. If the rectangle is no more than
+ *  two pixels across, a one-pixel outline fills it instead.
  *  @code
  *    11 x 7, thickness 2, aliased:   ...#####...
  *                                    .#########.
@@ -2013,9 +2016,9 @@ void sr_draw_circle_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
     sr_draw_circle_with_args(backbuffer, flags, x, y, w, h, SR_ARGS(sr_draw_outline_args_t){ .color = __VA_ARGS__ })
 
 /**
- *  Fills the circle or ellipse that fits a rect. With SR_DRAW_ANTIALIAS its edge touches the
- *  rect's outer sides, on the pixels' outer edges rather than their centres, and every pixel the
- *  edge crosses is blended by how much of it is inside.
+ *  Fills the circle or ellipse that fits the rectangle. With SR_DRAW_ANTIALIAS, its edge touches
+ *  the rectangle's outer sides at the pixels' outer edges, not their centres. Each pixel crossed
+ *  by the edge is blended according to how much of it lies inside.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -2028,13 +2031,13 @@ void sr_draw_circle_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
 void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
 
 /**
- *  Draws a rect's outline with rounded corners, args.thickness pixels wide, in from the rect's
- *  outermost pixels. The radius is limited to half the rect's shorter side and a radius of 0 or
- *  less draws sr_draw_rect()'s square corners. The inside edge's corners have the same centres
- *  as the outside's, so they are square where the thickness reaches the radius. With
- *  SR_DRAW_ANTIALIAS the corners are the band inside the edge sr_fill_rect_rounded() blends,
- *  blended at both its sides. A thicker outline without it is the pixels whose centres are in
- *  that band. A thickness of half the rect's shorter side or more fills it.
+ *  Draws a rounded rectangle's outline, args.thickness pixels wide and inset from its outermost
+ *  pixels. The radius is limited to half the shorter side. A radius of 0 or less gives square
+ *  corners, as in sr_draw_rect(). The inner and outer corners share a centre; when the outline
+ *  thickness reaches the radius, the inner corners are square. With SR_DRAW_ANTIALIAS, both edges
+ *  of the outline band are blended, following sr_fill_rect_rounded(). Without antialiasing, the
+ *  outline covers pixels whose centres lie in the band. A thickness of half the shorter side or
+ *  more fills the rectangle.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -2060,9 +2063,9 @@ void sr_draw_rect_rounded_with_args(sr_backbuffer_t* backbuffer, uint16_t flags,
     sr_draw_rect_rounded_with_args(backbuffer, flags, x, y, w, h, radius, SR_ARGS(sr_draw_outline_args_t){ .color = __VA_ARGS__ })
 
 /**
- *  Fills a rect with rounded corners. The radius is limited to half the rect's shorter side and
- *  a radius of 0 or less fills square corners. With SR_DRAW_ANTIALIAS each corner is a quarter
- *  circle of the radius on the pixels' outer edges, blended where it crosses them.
+ *  Fills a rounded rectangle. The radius is limited to half the shorter side; a radius of 0 or
+ *  less gives square corners. With SR_DRAW_ANTIALIAS, each corner follows a quarter-circle whose
+ *  radius reaches the pixels' outer edges. Pixels crossed by the curve are blended.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -2076,16 +2079,16 @@ void sr_draw_rect_rounded_with_args(sr_backbuffer_t* backbuffer, uint16_t flags,
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color);
 
 /**
- *  Draws an arc of a circle: the part of sr_draw_circle()'s outline, for the circle
- *  2 * radius + 1 pixels across and args.thickness pixels wide, that lies between the angles.
- *  Angles are in degrees, 0 pointing right and rising clockwise on the screen, as y points down.
- *  The arc runs clockwise from a_min to a_max, taken modulo 360, so it can cross 0; equal angles
- *  draw the whole circle. Its ends are cut along the lines from the centre pixel's centre to the
- *  angles, as sr_fill_arc()'s sides are. One pixel wide and without SR_DRAW_ANTIALIAS, its pixels
- *  are those of the outline that sr_fill_arc() fills, so arcs that share an angle draw each pixel
- *  once; with it, the arc is blended at its sides and ends. A thicker arc without it is the
- *  pixels whose centres are in the band SR_DRAW_ANTIALIAS blends. A radius over 16383 is drawn as
- *  a polyline, one pixel wide.
+ *  Draws the part of a circle's outline between two angles. The circle is 2 * radius + 1 pixels
+ *  across; its outline width is args.thickness. Angles are in degrees: 0 points right, and angles
+ *  increase clockwise on screen because y points down. The arc runs clockwise from a_min to
+ *  a_max, modulo 360, so it can cross 0. Equal angles draw the whole circle. Its ends are cut
+ *  along lines from the centre pixel's centre to each angle, as for sr_fill_arc().
+ *
+ *  Without SR_DRAW_ANTIALIAS, a one-pixel arc covers the same pixels as sr_fill_arc(), so arcs
+ *  sharing an angle draw each pixel once. With antialiasing, its sides and ends are blended. A
+ *  thicker, non-antialiased arc covers pixels whose centres lie in the band blended by
+ *  SR_DRAW_ANTIALIAS. Radii over 16383 are drawn as one-pixel polylines.
  *  @code
  *            270
  *             |
@@ -2119,9 +2122,9 @@ void sr_draw_arc_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t 
     sr_draw_arc_with_args(backbuffer, flags, cx, cy, radius, a_min, a_max, SR_ARGS(sr_draw_outline_args_t){ .color = __VA_ARGS__ })
 
 /**
- *  Draws the outline of a sector of a circle: the arc sr_draw_arc() draws, plus lines from the
- *  centre to its two ends, antialiased with SR_DRAW_ANTIALIAS. Equal angles draw the circle and
- *  one line, to a_min.
+ *  Draws a sector's outline: the arc from sr_draw_arc(), plus lines from the centre to both arc
+ *  ends. SR_DRAW_ANTIALIAS also antialiases these lines. Equal angles draw the whole circle and
+ *  one line from the centre to a_min.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -2211,8 +2214,8 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
 void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color);
 
 /**
- *  Draws lines joining points one after another, as sr_draw_line() draws them, so antialiased
- *  with SR_DRAW_ANTIALIAS, where they join solid.
+ *  Draws lines between consecutive points, as sr_draw_line() does. With SR_DRAW_ANTIALIAS, the
+ *  shared endpoints are drawn solid.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -2259,16 +2262,16 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
  */
 
 /**
- *  Draws an image, scaled to fill a rect: the part of it inside its own scissor. Scaling picks
- *  the nearest pixel, or with SR_DRAW_BILINEAR blends a pixmap's four nearest. A keyed pixmap's
- *  pixels equal to its key (sr_backbuffer_type_keyed) aren't drawn; blended, they take the
- *  colour already in the backbuffer, so the image's outline blends smoothly onto what is behind
- *  it. The blend is dithered under SR_DITHER.
- *  An alpha pixmap's texels (sr_backbuffer_type_alpha) are blended over the backbuffer by their
- *  alpha (sr_alpha_texel_t), its weight dithered under SR_DITHER. With SR_DRAW_BILINEAR its four
- *  nearest texels' colours and alphas are blended alike, and the result blends over the
- *  backbuffer.
- *  A bitmap's set bits are drawn in a colour and its clear bits aren't drawn.
+ *  Draws the part of an image inside its scissor, scaled to fill a rectangle. By default, scaling
+ *  samples the nearest pixel. With SR_DRAW_BILINEAR, a pixmap's four nearest pixels are blended.
+ *  Pixels in a keyed pixmap that match its key (sr_backbuffer_type_keyed) are not drawn; during
+ *  bilinear scaling they blend with the existing backbuffer colour, smoothing the image's
+ *  outline. Blending is dithered when SR_DITHER is enabled.
+ *
+ *  Alpha-pixmap texels (sr_backbuffer_type_alpha) blend over the backbuffer according to their
+ *  alpha (sr_alpha_texel_t); SR_DITHER also dithers the blend weights. With SR_DRAW_BILINEAR, the
+ *  colours and alphas of the four nearest texels are blended before the result is composited over
+ *  the backbuffer. A bitmap's set bits are drawn in the given colour; its clear bits are skipped.
  *  @param backbuffer   the backbuffer, not the image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_BILINEAR).
@@ -2283,8 +2286,9 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color);
 
 /**
- *  A sprite sheet: frames of one size in a grid in an image, for sr_draw_sprite() and sr_3d.h's
- *  sprites. Frames run along a row, then down to the next, from frame 0 at (x, y):
+ *  A sprite sheet stores equal-sized frames in a grid within an image, for sr_draw_sprite() and
+ *  sr_3d.h's sprites. Frames run along each row, then continue on the next row, starting with
+ *  frame 0 at (x, y):
  *  @code
  *  (x, y)
  *     +----+ +----+ +----+ +----+    columns = 4
@@ -2294,10 +2298,11 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16
  *     | 4  | | 5  | | 6  | | 7  |
  *     +----+ +----+ +----+ +----+
  *  @endcode
- *  A single image is a sheet of one frame, its scissor rect: { .image = image }. A sheet holding
- *  several animations, one a row, is a sheet for each with its own y. Every frame must be inside
- *  the image (asserted). The sheet is only read when it is drawn, but the image's pixels must stay
- *  as they are until the frame is presented.
+ *  A single image can be treated as a one-frame sheet, using its scissor rectangle:
+ *  { .image = image }. If an image contains several animations, with one animation per row, make
+ *  a separate sheet for each and give it the appropriate y coordinate. Every frame must lie
+ *  within the image (asserted). Sheet metadata is read when drawing; keep the image's pixels
+ *  unchanged until the frame is presented.
  */
 typedef struct
 {
@@ -2370,11 +2375,12 @@ typedef struct
 } sr_draw_sprite_args_t;
 
 /**
- *  Draws a frame of a sprite sheet with its top-left corner at (x, y), as sr_draw_image() draws
- *  an image cropped to the frame: a keyed pixmap's key and a bitmap's clear bits aren't drawn,
- *  an alpha pixmap blends, and scaling picks the nearest pixel, or blends with SR_DRAW_BILINEAR,
- *  never reading outside the frame. Mirrored by SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y, which cost
- *  nothing more. The image's own scissor is ignored unless the sheet is a single frame.
+ *  Draws a sprite-sheet frame with its top-left corner at (x, y), as sr_draw_image() would draw
+ *  an image cropped to that frame. Keyed pixels and clear bits in bitmaps are skipped; alpha
+ *  pixmaps are blended. Scaling samples the nearest pixel, or blends the four nearest with
+ *  SR_DRAW_BILINEAR, without reading outside the frame. SR_SPRITE_FLIP_X and
+ *  SR_SPRITE_FLIP_Y mirror the frame at no extra cost. The image's scissor is ignored unless the
+ *  sheet contains a single frame.
  *  @param backbuffer   the backbuffer, not the sheet's image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_BILINEAR).
@@ -2435,24 +2441,24 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t flags, uint32_t length, 
 typedef void (*sr_draw_callback_t)(sr_backbuffer_t* backbuffer, const void* data);
 
 /**
- *  Draws with a function of the caller's, as one draw call. Use it for what the library's calls
- *  don't draw, such as sr_3d.h's triangle lists, or for several calls better recorded as one.
+ *  Draws with a caller-supplied function as a single draw call. Use it for content the library
+ *  does not draw, such as sr_3d.h's triangle lists, or to record several operations as one.
  *
- *  Into a pixmap, draw is called at once. A banded display's backbuffer records a copy of the
- *  data instead. When the frame is presented, draw is called with the copy once for each band
- *  that rows y0 to y1 reach, given the band pixmap and this call's scissor clipped to the band.
- *  So draw must stay inside rows y0 to y1 and the scissor. It must also draw the same pixels
- *  whether it draws all its rows at once or a band at a time. It isn't called for a band whose
- *  calls are the same as the last frame's (see sr_display_create()): when what it draws
- *  changes, so must the data. Zero its padding, or bands are drawn again when only that
- *  differs.
+ *  For a pixmap, draw is called immediately. A banded display instead records a copy of data.
+ *  When the frame is presented, it calls draw with that copy once for each band intersecting
+ *  rows y0 through y1. The callback receives the band's pixmap and this call's scissor clipped
+ *  to the band. It must draw only within those rows and the scissor, and produce the same pixels
+ *  whether drawing all its rows at once or one band at a time. A band is skipped when its
+ *  recorded calls match the previous frame's (see sr_display_create()). Change data whenever
+ *  the output changes, and zero its padding; otherwise padding differences alone can force a
+ *  redraw.
  *  @param backbuffer   the backbuffer.
  *  @param y0           the first row draw can draw in.
  *  @param y1           the last row draw can draw in.
  *  @param draw         the function.
- *  @param data         the data to give draw. A recording copies size bytes of it, but not what it
- *                      points to, which must stay as it is until the frame is presented, and
- *                      compares the copy with the last frame's.
+ *  @param data         the data to pass to draw. A recording copies size bytes, but not anything
+ *                      data points to; pointed-to data must remain unchanged until presentation.
+ *                      The copy is compared with the previous frame's data.
  *  @param size         the data's size in bytes.
  *  @return false if a banded display's backbuffer didn't record the call, because the rows are
  *  outside the scissor or there was no room. draw is then never called.
@@ -2678,9 +2684,9 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
 void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
- *  Draws a triangle whose vertices carry attributes, a row at a time with a scanline function,
- *  which works out each pixel from the attributes interpolated across the triangle. A vertex is n
- *  fixed-point values: its x and y on the screen, which can have fractions, then its attributes.
+ *  Draws a triangle with per-vertex attributes, one row at a time, using a scanline function.
+ *  That function calculates each pixel from the interpolated attributes. A vertex contains n
+ *  fixed-point values: screen-space x and y (which may be fractional), followed by its attributes.
  *  @code
  *  sr_fixed_t v0[] = { SR_INT32_TO_FIXED(10), SR_INT32_TO_FIXED(10), SR_FIXED_255, 0, 0 };
  *  sr_fixed_t v1[] = { SR_INT32_TO_FIXED(90), SR_INT32_TO_FIXED(20), 0, SR_FIXED_255, 0 };
@@ -2689,10 +2695,10 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32
  *  sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2,
  *                          &sr_interpolate_scanline_RGB, none);
  *  @endcode
- *  Pixel centres are at whole coordinates. A centre on a left edge, or on a flat top edge, is
- *  inside and one on a right or bottom edge is outside. So triangles that share an edge draw
- *  each of its pixels once, whatever their winding. Pixels outside the scissor aren't drawn and
- *  clipping changes neither which of the others are drawn nor their attributes.
+ *  Pixel centres lie at whole coordinates. Centres on left or flat-top edges are inside; those on
+ *  right or bottom edges are outside. Triangles that share an edge therefore draw each pixel
+ *  once, regardless of winding. Pixels outside the scissor are skipped. Clipping does not change
+ *  which other pixels are drawn or their attributes.
  *  @note A triangle so thin that an attribute's gradient doesn't fit in sr_fixed_t isn't drawn.
  *  It covers next to no pixel centres anyway.
  *  @param backbuffer           the backbuffer.
@@ -2709,13 +2715,13 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
- *  Does the part of sr_interpolate_triangle()'s work that doesn't need the backbuffer: sorting the
- *  vertices and working out the attributes' gradients. Do it once for a triangle drawn several
- *  times, in several bands of rows, or before it can be drawn. Draw it with
+ *  Performs the part of sr_interpolate_triangle() that does not need the backbuffer: sorting the
+ *  vertices and calculating attribute gradients. Set up a triangle once if it will be drawn
+ *  several times, across several row bands, or before it can be drawn. Draw it with
  *  sr_interpolate_set_up_triangle().
- *  @param triangle where to write the set-up triangle, in as many values as its three vertices
- *                  take: the top vertex, the other two's x and y, then the attributes' gradients
- *                  along x and along y.
+ *  @param triangle where to store the set-up triangle. It uses as many values as the three input
+ *                  vertices: the top vertex, the other two vertices' x and y, then the
+ *                  attributes' gradients along x and y.
  *  @param n        the vertex size, as for sr_interpolate_triangle().
  *  @param v0       the first vertex.
  *  @param v1       the second vertex.
@@ -2740,14 +2746,14 @@ bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, 
 void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, uint16_t n, const sr_fixed_t* triangle, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
- *  Draws a polygon whose vertices carry attributes in one go, as sr_interpolate_triangle() draws
- *  a triangle: with the same vertices, edge rule and clipping. It can be concave or cross itself.
- *  It is filled by the even-odd rule.
+ *  Draws an attributed polygon in one operation, using the same edge rule and clipping as
+ *  sr_interpolate_triangle(). The polygon may be concave or self-intersecting; it is filled using
+ *  the even-odd rule.
  *
- *  The attributes must lie on a plane, changing linearly in x and y over the polygon, as they do
- *  over any triangle (asserted, allowing for rounding). They are taken from the plane through the
- *  first vertex and two others that make a large triangle with it, so the other vertices'
- *  attributes are ignored.
+ *  Attributes must lie on a plane and vary linearly with x and y over the polygon, as they do on
+ *  a triangle; this is asserted, allowing for rounding. The function derives their gradients from
+ *  the first vertex and two other vertices that form a large triangle with it. Attributes on the
+ *  remaining vertices are ignored.
  *  @note A sliver of a polygon, or one whose gradients don't fit in sr_fixed_t, isn't drawn.
  *  @param backbuffer           the backbuffer.
  *  @param flags                the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
@@ -2789,10 +2795,10 @@ typedef enum
 typedef void (*sr_display_destroy_t)(sr_display_t* display);
 
 /**
- *  A display's function that starts sending a rect of pixels to the screen, for
- *  sr_display_present(): the whole frame, or a band of it. It can return while they are still
- *  being sent, but only once the pixels of its last call have been sent, as a banded display
- *  then draws into the band pixmap they came from.
+ *  Starts sending a rectangle of pixels to the screen for sr_display_present(): either the whole
+ *  frame or one band. It may return before this transfer finishes, but the pixels from its
+ *  previous call must have finished sending before it is called again. A banded display reuses
+ *  the band pixmap after sending its pixels.
  *  @param display  the display.
  *  @param pixels   the rect's top-left pixel.
  *  @param pitch    how many bytes apart its rows are.
@@ -2804,15 +2810,15 @@ typedef void (*sr_display_destroy_t)(sr_display_t* display);
 typedef void (*sr_display_send_t)(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h);
 
 /**
- *  A display's function that waits until the pixels it was last sent have been sent, for a
- *  display whose send returns before then.
+ *  Waits for the last pixel transfer to finish. Use this when the display's send function may
+ *  return before the transfer completes.
  *  @param display  the display.
  */
 typedef void (*sr_display_wait_t)(sr_display_t* display);
 
 /**
- *  A display: a screen, the backbuffer its frames are drawn into and the functions that send them
- *  there. Create it with sr_display_create().
+ *  A screen, the backbuffer its frames are drawn into, and the functions that send them to the
+ *  screen. Create it with sr_display_create().
  */
 struct sr_display_t
 {
@@ -2852,39 +2858,38 @@ static inline bool sr_backbuffer_is_recording(const sr_backbuffer_t* backbuffer)
 }
 
 /**
- *  Creates a display: the backbuffer to draw its frames into and the functions
- *  sr_display_present() sends them to the screen with. data starts cleared and rotation at 0, for
- *  the caller to set.
+ *  Creates a display with a backbuffer for drawing frames and functions for sending them to the
+ *  screen through sr_display_present(). data starts cleared and rotation starts at 0; the caller
+ *  can set both.
  *
- *  A display whose whole frame fits in memory has a pixmap for its backbuffer (band_rows 0).
- *  Frames are drawn into it and sent whole.
+ *  If the whole frame fits in memory, the backbuffer is a pixmap (band_rows is 0). Frames are
+ *  drawn into it and sent as a whole.
  *
- *  A banded display is for a screen that keeps the frame in its own memory when the frame doesn't
- *  fit in the backbuffer's. It draws and sends each frame a band of band_rows rows at a time, as
- *  LVGL's partial rendering does. Its backbuffer holds no pixels: the draw calls made into it are
- *  recorded with their scissor and filed under the bands they can draw in. sr_display_present()
- *  draws each band's calls into one of two band pixmaps, clipped to the band. It sends that band
- *  while it draws the next into the other. The pixels are those the calls would draw into a
- *  pixmap of the whole frame. A band whose calls are the same as the last frame's, with the
- *  same arguments, is neither drawn nor sent, as the screen shows it already. So a UI that
- *  stands still costs only its recording.
+ *  A banded display is for a screen that keeps the frame in its own memory when the full frame
+ *  does not fit in the backbuffer. Like LVGL's partial rendering, it draws and sends one band of
+ *  band_rows rows at a time. Its backbuffer stores no pixels: draw calls are recorded with their
+ *  scissors and assigned to the bands they can affect. sr_display_present() draws each band's
+ *  calls into one of two band pixmaps, clipped to that band, then sends it while drawing the next
+ *  band into the other pixmap. The resulting pixels match those from drawing into a full-frame
+ *  pixmap. If a band's calls and arguments match the previous frame, it is neither drawn nor sent
+ *  because the screen already shows it. A static interface therefore costs only the recording.
  *  @code
  *  draw:   band 0 into A | band 1 into B | band 2 into A | ...
  *  send:                 | A (band 0)    | B (band 1)    | A (band 2) ...
  *  @endcode
- *  @note A banded display records everything a call is given, except what it points to: images
- *  (it keeps their scissor, chroma key and version but not their pixels), fonts, what
- *  sr_draw_callback()'s data points to and a scanline function's data. Those must stay as they
- *  are until the frame is presented. Whether a band changed is told from what is recorded, so
- *  what they point to can only change with it: an image's pixels with its version, the rest
- *  with the data recorded, such as a count of frames in sr_draw_callback()'s. Pixels can't be
- *  read back from its backbuffer and its band pixmaps keep nothing from one frame to the next,
- *  so draw every pixel of the screen each frame.
- *  @param width            the screen's width in pixels, at most sr_pixmap_create()'s.
+ *  @note A banded display records each call's arguments, but not the data they point to. For
+ *  images, it records the scissor, chroma key and version, but not the pixels. It also does not
+ *  copy fonts, data referenced by sr_draw_callback(), or data passed to a scanline function.
+ *  Keep these resources unchanged until the frame is presented. The display detects changed
+ *  bands by comparing recorded calls. When referenced content changes, increment an image's
+ *  version or call sr_display_invalidate() to redraw every band. The backbuffer cannot be read
+ *  back, and band pixmaps do not retain pixels between frames, so draw every screen pixel each
+ *  frame.
+ *  @param width            the screen width in pixels, at most sr_pixmap_create()'s limit.
  *  @param height           the screen's height in pixels.
- *  @param band_rows        0, or height or more, for a display whose backbuffer holds the whole
- *                          frame; otherwise how many rows a band has.
- *  @param pixel_allocator  the allocator for the backbuffer's pixels or the band pixmaps': memory
+ *  @param band_rows        0 or height or more for a full-frame backbuffer; otherwise, the
+ *                          number of rows in each band.
+ *  @param pixel_allocator  the allocator for the backbuffer pixels or band pixmaps. Use memory
  *                          the screen can be sent from, such as DMA-capable RAM.
  *  @param destroy          frees the display's own data, for sr_display_destroy(); or NULL.
  *  @param send             starts sending pixels to the screen.
@@ -2897,15 +2902,15 @@ static inline bool sr_backbuffer_is_recording(const sr_backbuffer_t* backbuffer)
 sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t pixel_allocator, sr_display_destroy_t destroy, sr_display_send_t send, sr_display_wait_t wait, sr_allocator_t allocator);
 
 /**
- *  Changes the size of a display's frames between frames, as a desktop window does. It waits for
- *  what the display is sending, then resizes its backbuffer and a banded display's band pixmaps
- *  and recording. display->backbuffer stays the same backbuffer, with its pixels undefined, a
- *  banded display's recording and what was deferred into it discarded and its scissor reset to
- *  the whole frame. A banded display stays banded at any size.
+ *  Changes a display's frame size between frames, as when a desktop window is resized. It waits
+ *  for any transfer to finish, then resizes the backbuffer and, for a banded display, its band
+ *  pixmaps and recording. display->backbuffer remains the same object, but its pixels become
+ *  undefined. The recording and any deferred work are discarded, and the scissor is reset to the
+ *  whole frame. A banded display remains banded at every size.
  *
- *  Buffers only grow, to the larger of what the new size needs and twice what they had. They keep
- *  their memory when the display shrinks, so a window being resized allocates now and then rather
- *  than at every step.
+ *  Buffers only grow, to the larger of the new size required or twice their previous capacity.
+ *  They retain their memory when the display shrinks, so resizing a window allocates occasionally
+ *  rather than at every step.
  *  @param display  the display.
  *  @param width    the new width in pixels, at most sr_pixmap_create()'s.
  *  @param height   the new height in pixels.
@@ -2922,35 +2927,36 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height);
 void sr_display_destroy(sr_display_t* display);
 
 /**
- *  Sends the frame drawn into a display's backbuffer to the screen, once the last frame presented
- *  has been sent. A display with a wait function can return while the frame is still being sent,
- *  so that work that doesn't draw, such as preparing the next frame's meshes, overlaps sending
- *  it. Call sr_display_wait() before drawing into the backbuffer again. What a library deferred
- *  into the backbuffer, such as sr_3d.h's meshes, is drawn first (sr_backbuffer_defer()).
+ *  Sends the frame in a display's backbuffer to the screen, after the previous frame has finished
+ *  sending. If the display has a wait function, this call may return while the frame is still
+ *  being sent. You can then overlap the transfer with work that does not draw, such as preparing
+ *  meshes for the next frame. Call sr_display_wait() before drawing into the backbuffer again.
+ *  Work deferred by a library, such as sr_3d.h's mesh draws, is performed first
+ *  (sr_backbuffer_defer()).
  *
- *  A banded display draws its recording a band at a time from the top, sending each band while it
- *  draws the next, then discards the recording for the next frame. It skips each band whose calls
- *  are the same as the last frame's: the first frame, the first after sr_display_resize() and
- *  the first after sr_display_invalidate() draw and send every band. It returns while the last
- *  band it sends is still being sent.
+ *  A banded display draws its recording from the top, one band at a time. It sends each band while
+ *  drawing the next, then discards the recording. Bands unchanged from the previous frame are
+ *  skipped. The first frame, and the first frame after sr_display_resize() or
+ *  sr_display_invalidate(), draw and send every band. This call may return while the last band is
+ *  still being sent.
  *  @param display  the display.
  */
 void sr_display_present(sr_display_t* display);
 
 /**
- *  Makes a banded display's next sr_display_present() draw and send every band, changed or not,
- *  for a screen that has lost what it showed, such as one that was asleep, or one whose rotation
- *  changed. A display whose backbuffer holds the whole frame sends all of it every time anyway.
+ *  Makes the next sr_display_present() draw and send every band, even if unchanged. Use this if
+ *  the screen has lost its contents, for example after sleeping or changing rotation. A display
+ *  with a full-frame backbuffer already sends the whole frame every time.
  *  @param display  the display.
  */
 void sr_display_invalidate(sr_display_t* display);
 
 /**
- *  Waits until the frame last presented has been sent, so that the backbuffer can be drawn into
- *  again. It returns at once for a display without a wait function, one sending nothing, or a
- *  banded display, whose backbuffer only records and can always be drawn into. First it does the
- *  work that writes no pixels for what a library deferred into the backbuffer, such as preparing
- *  sr_3d.h's meshes, so that the work overlaps the last frame being sent.
+ *  Waits until the last presented frame has finished sending, so the backbuffer can be drawn into
+ *  again. It returns immediately if the display has no wait function, is not sending a frame, or
+ *  is banded; a banded display's backbuffer records calls and is always available for drawing.
+ *  Before waiting, it performs any deferred work that writes no pixels, such as preparing
+ *  sr_3d.h's meshes, so that work overlaps the previous frame's transfer.
  *  @param display  the display.
  */
 void sr_display_wait(sr_display_t* display);
