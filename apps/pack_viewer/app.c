@@ -16,7 +16,7 @@
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
 // - Animation: the selected node's animator, or the world's first: its clip, speed and time.
 //
-// Resizing the app's window lays them out again.
+// The windows keep to the edges as the app's is resized, and are no larger than what they hold.
 //
 // The camera orbits what is shown, framed on its meshes' bounds: drag with the left button to
 // turn it, with the right to move it, and scroll or pinch to move nearer. A scene with a camera
@@ -592,8 +592,12 @@ static void find_packs(void)
 enum { WINDOW_PACK, WINDOW_HIERARCHY, WINDOW_INSPECTOR, WINDOW_ANIMATION, WINDOWS_COUNT };
 static const char* const window_titles[WINDOWS_COUNT] = { "Pack", "Hierarchy", "Inspector", "Animation" };
 
-// The size of the backbuffer that the windows are laid out for.
-static int32_t layout_width, layout_height;
+// Where each window goes, and the height that would show all it holds, from the last frame.
+static struct nk_rect window_places[WINDOWS_COUNT];
+static int32_t window_needs[WINDOWS_COUNT];
+#define LEFT_WIDTH 200
+#define RIGHT_WIDTH 300
+#define WINDOW_GAP 8
 
 #define WINDOW_FLAGS (NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_SCALABLE | NK_WINDOW_MINIMIZABLE | NK_WINDOW_TITLE)
 
@@ -602,50 +606,77 @@ static int32_t clamp(int32_t value, int32_t min, int32_t max)
     return value < min ? min : value > max ? max : value;
 }
 
-// Where a window starts out in a backbuffer of a size: the pack over the hierarchy on the left, the
-// inspector over the animation on the right, their widths a share of its own within limits.
-static struct nk_rect window_place(int32_t window, int32_t width, int32_t height)
+// The heights of two windows that share a column: what each needs, or if both don't fit, half of it
+// and whatever the other leaves.
+static void share_column(int32_t height, int32_t upper, int32_t heights[2])
 {
-    const bool right = window == WINDOW_INSPECTOR || window == WINDOW_ANIMATION;
-    const bool lower = window == WINDOW_HIERARCHY || window == WINDOW_ANIMATION;
-    const int32_t w = right ? clamp(width * 380 / 1024, 300, 480) : clamp(width * 250 / 1024, 180, 360);
-    const int32_t split = height / 2 + (right ? 52 : 0);        // the middle of the gap between the two
-    const int32_t top = lower ? split + 4 : 8;
-    const int32_t bottom = lower ? height - 8 : split - 4;
-    return nk_recti((int)(right ? width - w - 8 : 8), (int)top, (int)w, (int)(bottom - top));
+    const int32_t space = height > 3 * WINDOW_GAP ? height - 3 * WINDOW_GAP : 0;
+    const int32_t needs[2] = { window_needs[upper], window_needs[upper + 1] };
+    const int32_t most = space - needs[1] > space / 2 ? space - needs[1] : space / 2;
+    heights[0] = needs[0] < most ? needs[0] : most;
+    heights[1] = needs[1] < space - heights[0] ? needs[1] : space - heights[0];
 }
 
-// Lays the windows out for the backbuffer's size when it has changed. One that was moved or resized
-// stays as far from its place as it was, but within reach.
+// Places the windows round the edges of the backbuffer, no larger than what they hold: the pack
+// over the hierarchy on the left, the inspector at the top right and the animation at the bottom
+// right. One that was moved or resized stays as far from its place as it was, but within reach.
 static void layout_windows(int32_t width, int32_t height)
 {
-    if (width == layout_width && height == layout_height) { return; }
+    int32_t left[2], right[2];
+    share_column(height, WINDOW_PACK, left);
+    share_column(height, WINDOW_INSPECTOR, right);
+    const int32_t right_x = width - RIGHT_WIDTH - WINDOW_GAP;
+    const struct nk_rect places[WINDOWS_COUNT] = {
+        [WINDOW_PACK] = nk_recti(WINDOW_GAP, WINDOW_GAP, LEFT_WIDTH, (int)left[0]),
+        [WINDOW_HIERARCHY] = nk_recti(WINDOW_GAP, (int)(left[0] + 2 * WINDOW_GAP), LEFT_WIDTH, (int)left[1]),
+        [WINDOW_INSPECTOR] = nk_recti((int)right_x, WINDOW_GAP, RIGHT_WIDTH, (int)right[0]),
+        [WINDOW_ANIMATION] = nk_recti((int)right_x, (int)(height - right[1] - WINDOW_GAP), RIGHT_WIDTH, (int)right[1]),
+    };
     for (int32_t i = 0; i < WINDOWS_COUNT; ++i)
     {
+        const struct nk_rect was = window_places[i];
+        struct nk_rect bounds = places[i];
+        window_places[i] = bounds;
         const struct nk_window* window = nk_window_find(&nk, window_titles[i]);
-        if (window == NULL) { continue; }                       // nk_begin places a new one
-        const struct nk_rect was = window_place(i, layout_width, layout_height);
-        const struct nk_rect place = window_place(i, width, height);
+        if (window == NULL || memcmp(&was, &bounds, sizeof(was)) == 0) { continue; }    // nk_begin places a new one
         const int32_t x = (int32_t)(window->bounds.x - was.x), y = (int32_t)(window->bounds.y - was.y);
         const int32_t w = (int32_t)(window->bounds.w - was.w), h = (int32_t)(window->bounds.h - was.h);
-        struct nk_rect bounds = place;
         if (x != 0 || y != 0 || w != 0 || h != 0)
         {
-            const int32_t new_w = clamp((int32_t)place.w + w, 120, width > 120 ? width : 120);
-            const int32_t new_h = clamp((int32_t)place.h + h, 80, height > 80 ? height : 80);
-            bounds = nk_recti((int)clamp((int32_t)place.x + x, 0, width > new_w ? width - new_w : 0),
-                (int)clamp((int32_t)place.y + y, 0, height > new_h ? height - new_h : 0), (int)new_w, (int)new_h);
+            const int32_t new_w = clamp((int32_t)bounds.w + w, 120, width > 120 ? width : 120);
+            const int32_t new_h = clamp((int32_t)bounds.h + h, 80, height > 80 ? height : 80);
+            bounds = nk_recti((int)clamp((int32_t)bounds.x + x, 0, width > new_w ? width - new_w : 0),
+                (int)clamp((int32_t)bounds.y + y, 0, height > new_h ? height - new_h : 0), (int)new_w, (int)new_h);
         }
         nk_window_set_bounds(&nk, window_titles[i], bounds);
     }
-    layout_width = width;
-    layout_height = height;
 }
 
-// Starts a window. nk_end follows it, whatever it returns.
+// Starts a window. window_end follows it, with what this returned: whether its contents show.
 static bool window_begin(int32_t window)
 {
-    return nk_begin(&nk, window_titles[window], window_place(window, layout_width, layout_height), WINDOW_FLAGS);
+    return nk_begin(&nk, window_titles[window], window_places[window], WINDOW_FLAGS);
+}
+
+// Ends a window, noting the height its contents need.
+static void window_end(int32_t window, bool open)
+{
+    if (open)
+    {
+        const struct nk_panel* layout = nk.current->layout;
+        const float contents = layout->at_y + layout->row.height - layout->bounds.y;
+        window_needs[window] = (int32_t)(nk.current->bounds.h - layout->bounds.h + contents) + 8;
+    }
+    nk_end(&nk);
+}
+
+// The size of the list that the combo box about to be drawn opens: its own width, and down to the
+// backbuffer's edge at most.
+static struct nk_vec2 list_size(void)
+{
+    const struct nk_rect box = nk_widget_bounds(&nk);
+    const int32_t below = display->backbuffer->height - (int32_t)(box.y + box.h) - WINDOW_GAP;
+    return nk_vec2(box.w, (float)clamp(below, 40, 200));
 }
 
 // One type's assets, each a line that shows it when clicked.
@@ -671,10 +702,11 @@ static void asset_list(const char* title, sr_assets_type_t type)
 
 static void pack_window(void)
 {
-    if (window_begin(WINDOW_PACK))
+    const bool open = window_begin(WINDOW_PACK);
+    if (open)
     {
         nk_layout_row_dynamic(&nk, ROW + 4, 1);
-        if (nk_combo_begin_label(&nk, pack_index >= 0 ? packs[pack_index] : "choose a pack", nk_vec2(nk_widget_width(&nk), 200)))
+        if (nk_combo_begin_label(&nk, pack_index >= 0 ? packs[pack_index] : "choose a pack", list_size()))
         {
             nk_layout_row_dynamic(&nk, ROW, 1);
             for (int32_t i = 0; i < packs_count; ++i)
@@ -702,7 +734,7 @@ static void pack_window(void)
             asset_list("Meshes", SR_ASSETS_TYPE_MESH);
         }
     }
-    nk_end(&nk);
+    window_end(WINDOW_PACK, open);
 }
 
 // A node and, if it is open, those under it.
@@ -733,11 +765,12 @@ static void hierarchy_node(sr_3d_world_node_handle_t handle, bool top)
 
 static void hierarchy_window(void)
 {
-    if (window_begin(WINDOW_HIERARCHY))
+    const bool open = window_begin(WINDOW_HIERARCHY);
+    if (open)
     {
         if (world != NULL) { hierarchy_node(world->root, true); }
     }
-    nk_end(&nk);
+    window_end(WINDOW_HIERARCHY, open);
 }
 
 // Starts a property's line in the inspector: its name, then as many columns of the same width.
@@ -918,7 +951,8 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
 
 static void inspector_window(void)
 {
-    if (window_begin(WINDOW_INSPECTOR))
+    const bool open = window_begin(WINDOW_INSPECTOR);
+    if (open)
     {
         sr_3d_world_node_t* node = world != NULL ? sr_3d_world_node(world, selected) : NULL;
         const bool other = inspected != selected;
@@ -996,7 +1030,7 @@ static void inspector_window(void)
             node->fade = (uint8_t)fade;
         }
     }
-    nk_end(&nk);
+    window_end(WINDOW_INSPECTOR, open);
 }
 
 // The selected node if it plays an animation, else the first node in the world that does.
@@ -1012,7 +1046,8 @@ static sr_3d_world_node_handle_t animated_node(void)
 
 static void animation_window(void)
 {
-    if (window_begin(WINDOW_ANIMATION))
+    const bool open = window_begin(WINDOW_ANIMATION);
+    if (open)
     {
         const sr_3d_world_node_handle_t node = world != NULL ? animated_node() : SR_3D_WORLD_NODE_NONE;
         sr_3d_animator_t* animator = node != SR_3D_WORLD_NODE_NONE ? sr_3d_world_node_animator(world, node) : NULL;
@@ -1031,7 +1066,7 @@ static void animation_window(void)
             nk_layout_row_dynamic(&nk, ROW + 4, 1);
             char clip[64];
             clip_text(&animator->clips[animator->clip], animator->clip, clip, sizeof(clip));
-            if (nk_combo_begin_label(&nk, clip, nk_vec2(nk_widget_width(&nk), 200)))
+            if (nk_combo_begin_label(&nk, clip, list_size()))
             {
                 nk_layout_row_dynamic(&nk, ROW, 1);
                 for (uint32_t i = 0; i < animator->clips_count; ++i)
@@ -1075,7 +1110,7 @@ static void animation_window(void)
             }
         }
     }
-    nk_end(&nk);
+    window_end(WINDOW_ANIMATION, open);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1197,6 +1232,7 @@ void app_init(sr_display_t* app_display)
     nk_backbuffer_font(&nk_font, font);
     nk_init_default(&nk, &nk_font);
     resize(display->backbuffer);
+    for (int32_t i = 0; i < WINDOWS_COUNT; ++i) { window_needs[i] = 200; }     // until they are drawn
     find_packs();
     if (packs_count > 0) { load_pack(0); }
     last_ms = platform_millis();
