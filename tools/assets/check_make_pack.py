@@ -4,7 +4,8 @@
     tools/assets/check_make_pack.py
 
 - scene_raid's pack and ids are what its header makes, so neither was left behind by a change.
-- With --names, scene_raid's and Ruin Dash's headers make packs that hold their names.
+- With --names, scene_raid's and Ruin Dash's headers make packs that hold their names, and
+  a prefab that is also scenes' environment has its clips named once, for the prefab.
 - A header of a listed mesh and sprite, a prefab of two animations and a scene without a camera packs,
   gives the ids it should, its clips' indices named for the prefab and the scene alike, matches itself (--compare), is drawn (--view) and listed (--dump).
 - What make_pack.py refuses: a node's name that no node has, a node's id without a name, too few names
@@ -162,15 +163,32 @@ def check_names(folder):
         for wanted in names:
             check(b"\0" + wanted + b"\0" in made, f"{name}, made with --names, has no name {wanted.decode()}")
 
-    # Two animations' clips of one name, as those that play together on a node have.
+
+def check_repeated_clip_names(folder):
+    # Two animations' clips of one name, as those that play together on a node have, in a prefab that
+    # is also a scene's environment.
     header, pack = os.path.join(folder, "sample.h"), os.path.join(folder, "repeated.srpack")
     with open(header, "w") as f:
-        f.write(sample().replace('"shut", "open", "lit"', '"shut", "open", "shut"').replace("#define SAMPLE_SCENES(X) X(street)\n", ""))
+        f.write(sample().replace('"shut", "open", "lit"', '"shut", "open", "shut"'))
     status, output = make_pack("--names", "S", pack, "-", header)
     check(status == 0, f"clips of one name in two animations aren't packed with --names:\n{output}")
     if status == 0:
         made = read(pack)
         check(b"\0house/shut\0" in made and b"\0house/2/shut\0" in made, "clips of one name in two animations aren't house/shut and house/2/shut")
+        check(b"\0street\0" in made and b"\0street/" not in made, "a listed prefab's clips are named again for the scene it is the environment of")
+
+
+def check_shared_environment(folder):
+    # The prefab unlisted, and the environment of two scenes: its clips are named for the first.
+    header, pack = os.path.join(folder, "sample.h"), os.path.join(folder, "shared.srpack")
+    with open(header, "w") as f:
+        f.write(sample().replace("#define SAMPLE_PREFABS(X) \\\n    X(house)\n", "").replace("X(street)", "X(street) X(alley)")
+                .replace("const sr_3d_scene_t street_scene = {", "const sr_3d_scene_t alley_scene = { .environment = &house_prefab };\nconst sr_3d_scene_t street_scene = {"))
+    status, output = make_pack("--names", "S", pack, "-", header)
+    check(status == 0, f"two scenes of one environment aren't packed with --names:\n{output}")
+    if status == 0:
+        made = read(pack)
+        check(b"\0alley\0" in made and b"\0street/glow\0" in made and b"\0alley/" not in made, "the clips of two scenes' environment aren't named once, for the first")
 
 
 def check_sample(folder):
@@ -202,7 +220,7 @@ def check_sample(folder):
 
 def main():
     # Each compiles the libraries: at once, each in a folder of its own.
-    checks = [check_raid, check_names, check_sample] + [lambda folder, refusal=refusal: check_refusal(folder, refusal) for refusal in REFUSALS]
+    checks = [check_raid, check_names, check_repeated_clip_names, check_shared_environment, check_sample] + [lambda folder, refusal=refusal: check_refusal(folder, refusal) for refusal in REFUSALS]
     with tempfile.TemporaryDirectory() as folder:
         folders = [os.path.join(folder, str(i)) for i in range(len(checks))]
         for path in folders:
