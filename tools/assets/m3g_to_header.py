@@ -45,11 +45,12 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
   clip<k>, for make_pack.py's clip indices. A node's animated translation, orientation, scale,
   visibility and alpha factor become channels (sr_3d_node_channel_t) of what changes, the node
   placed as at its first clip's start: a mesh moved whole has no skin and keeps its positions'
-  precision. A group of several clips is one animation, on its nodes' nearest common ancestor,
-  so that one sr_3d_world_node_play() switches them all. A group of one is split: each node keeps
-  the key frames that a blend of their neighbours doesn't reproduce within --tolerance of its
-  subtree's size, and nodes are merged into one animation, played on the first of them, while
-  that costs at most MERGE_BUDGET more values, as each costs an animator. A SkinnedMesh whose
+  precision. Each node keeps the key frames that a blend of their neighbours doesn't reproduce
+  within --tolerance of its subtree's size, and a group's nodes are merged into one animation while
+  that costs at most MERGE_BUDGET more values, as each costs time every frame. A group of one
+  clip's animations are each played on the first of their nodes; a group of several's are all
+  played on its nodes' nearest common ancestor, so that one sr_3d_world_node_play() switches them
+  all. A SkinnedMesh whose
   bones move has a skin in its node's space with its group's clips, posed by its group's
   animation (SR_3D_NODE_SKIN_POSED_BY_ANIMATION), or with none one of its own.
 
@@ -1022,7 +1023,8 @@ MERGE_BUDGET = 0.25  # How much more key frame data merging animations may cost,
 
 
 def merge_animations(groups):
-    """Nodes' animations merged, as each costs an animator a frame on the ESP32 (about 4.5 us): the
+    """Nodes' animations merged, as each costs time every frame on the ESP32 (about 4.5 us, or 1.5
+    for each after the first on a node): the
     two whose merge adds the fewest values first, a merged one keeping the key frames of both,
     while the values come to at most MERGE_BUDGET more than unmerged. In the corpus that halves
     the animators of the files with most. groups maps each kept frames' indices to the nodes'
@@ -3101,15 +3103,16 @@ class Converter:
         their names), each clip (its first frame, its frames' times, its duration if it loops), and
         each posed skin's node's .animation filled in.
 
-        A clip group of several clips is one animation, so that a clip played on one node plays on
-        all its nodes: on the nodes' nearest common ancestor, which a caller finds by its id if it
-        has one, or else the first node free of one. A group of one clip is split by key frames:
-        each animated node's are its own, those a blend of their neighbours doesn't reproduce, and
-        nodes that keep the same ones share an animation, played on the first of them, so that a
-        node that moves often doesn't store frames for those that don't; merge_animations() then
-        joins them while that costs little. A skin is posed by its group's animation, its node's
-        where that is split, or with none an animation without channels on its node, which plays its
-        mesh's clips.
+        A clip group is split by key frames: each animated node's are its own, those a blend of
+        their neighbours doesn't reproduce, and nodes that keep the same ones share an animation, so
+        that a node that moves often doesn't store frames for those that don't; merge_animations()
+        then joins them while that costs little. A group of one clip's are each played on the first
+        of their nodes. A group of several clips' are all played on one node, so that a clip played
+        there plays on all the group's: the nodes' nearest common ancestor, which a caller finds by
+        its id if it has one, or else the first node that no other group can be played on. Each keeps
+        every clip's first and last samples, so all their clips last as long. A skin is posed by its
+        group's animation, the first of several clips' or its node's of one clip's, or with none an
+        animation without channels on its node, which plays its mesh's clips.
 
         A node's frames are checked at its subtree's box as stored, in its own space, or for an
         empty one, as a camera's or a light's, a box the scene's size: a blend comes within
@@ -3117,7 +3120,7 @@ class Converter:
         visibility is held."""
         animations = []
         animation_of = {}  # A node -> the animation that changes it.
-        group_animation = {}  # A clip group of several clips -> its animation.
+        group_animation = {}  # A clip group of several clips -> the first of its animations.
         played_on = set()
         if self.channel_nodes:
             # Each node's subtree's box in its own space, children before their parents.
@@ -3200,26 +3203,24 @@ class Converter:
                 groups = {}  # kept frames -> the nodes that keep them
                 for entry in entries:
                     groups.setdefault(kept_frames(entry, group), []).append(entry)
+                merged = merge_animations({k: [(node, samples, channels) for node, _, samples, channels in v] for k, v in groups.items()})
+                play = None
                 if len(clips) > 1:
-                    kept = sorted(set(k for frames in groups for k in frames))
-                    merged = [(kept, sorted(entries, key=lambda entry: entry[0]))]
                     # Played on the nodes' nearest common ancestor, that a caller finds it.
                     common = None
                     for node in [entry[0] for entry in entries] + skins_of_group.get(group, []):
                         common = ancestors(node) if common is None else [n for n in common if n in set(ancestors(node))]
-                    play = next((n for n in common if n not in played_on), None)
+                    # Not where another group's are or may be: a play there would switch both.
+                    others = {entry[0] for entry in self.channel_nodes if entry[1] != group} | {node for node, _, g in self.posed_skins if g != group}
+                    play = next((n for n in common if n not in played_on and n not in others), None)
                     if play is None:
                         play = next(entry[0] for entry in entries if entry[0] not in played_on)
-                else:
-                    merged = merge_animations({k: [(node, samples, channels) for node, _, samples, channels in v] for k, v in groups.items()})
-                    merged = [(kept, [(node, group, samples, channels) for node, samples, channels in members]) for kept, members in merged]
-                    play = None
                 for kept, members in merged:
-                    channels = [(node, p) for node, _, _, node_channels in members for p, _ in node_channels]
+                    channels = [(node, p) for node, _, node_channels in members for p, _ in node_channels]
                     frames, clip_list, at = [], [], 0
                     for _, _, clip_times, clip_loops in clips:
                         mine = [k - at for k in kept if at <= k < at + len(clip_times)]
-                        clip_frames = [[v for _, _, _, node_channels in members for _, values in node_channels for v in values[at + k]] for k in mine]
+                        clip_frames = [[v for _, _, node_channels in members for _, values in node_channels for v in values[at + k]] for k in mine]
                         frame_times = [clip_times[k] for k in mine]
                         duration = None
                         if clip_loops and len(mine) > 1:
@@ -3233,10 +3234,10 @@ class Converter:
                         raise M3GError("an animation of more than 65535 key frames, values or channels")
                     node = play if play is not None else members[0][0]
                     played_on.add(node)
-                    for member, _, _, _ in members:
+                    for member, _, _ in members:
                         animation_of[member] = len(animations)
                     if len(clips) > 1:
-                        group_animation[group] = len(animations)
+                        group_animation.setdefault(group, len(animations))
                     animations.append((node, channels, frames, clip_list, [name for name, _, _, _ in clips]))
         for node, outer, group in self.posed_skins:
             # The skin is posed by its group's animation, or its node's channels' (the outer node's

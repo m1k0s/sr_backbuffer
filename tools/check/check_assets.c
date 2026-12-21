@@ -445,6 +445,10 @@ static void check_damaged(void)
     REFUSED(animation[0].node, uint16_t, NODES_COUNT);
     REFUSED(animation[0].node, uint16_t, NODE_BODY);
     REFUSED(animation[1].node, uint16_t, NODE_INSTANCE);
+    // Played on one node, they need as many clips: 2 and 1 above, 1 each here.
+    assert(offsetof(sr_assets_file_animation_t, node) == offsetof(sr_assets_file_animation_t, clips_count) + sizeof(uint16_t));
+    const uint16_t together[2] = { 1, NODE_BODY };
+    expect_load(true, &animation[0].clips_count, together, sizeof(together), "two animations of a clip each on one node");
     REFUSED(animation[0].channels_offset, uint32_t, 0);
     REFUSED(animation[0].channels_offset, uint32_t, pack_size - 4);
     REFUSED(animation[0].frames_offset, uint32_t, 0);

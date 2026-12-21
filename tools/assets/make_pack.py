@@ -224,13 +224,26 @@ static void add_mesh(const char* name, const sr_3d_mesh_t* mesh, const char* con
         define("CLIP", clip);
     }
 }
-// Adds a prefab's or a scene's own clips, with names, so that the pack can name them: only with NAMES.
+// Adds a prefab's or a scene's own clip, with a name, so that the pack can name it: only with NAMES.
+// It is <name>/<clip>, or <name>/2/<clip> and so on where another clip has that name, as
+// MeshExporter.cs names them.
 static void add_own_clip(const char* name, const sr_3d_animation_clip_t* clip, const char* const* clip_names, uint32_t clips_count, uint32_t index)
 {
     if (!NAMES) { return; }
     char number[12];
     snprintf(number, sizeof(number), "%u", (unsigned)index);
-    add(SR_ASSETS_TYPE_CLIP, join(name, "/", index < clips_count ? clip_names[index] : number), clip);
+    const char* clip_name = index < clips_count ? clip_names[index] : number;
+    const char* full = join(name, "/", clip_name);
+    uint32_t others = 1;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (entries[i].type != SR_ASSETS_TYPE_CLIP || strcmp(entries[i].name, full) != 0) { continue; }
+        char between[16];
+        snprintf(between, sizeof(between), "/%u/", (unsigned)++others);
+        full = join(name, between, clip_name);
+        i = UINT32_MAX; // From the first entry again.
+    }
+    add(SR_ASSETS_TYPE_CLIP, full, clip);
 }
 // The prefabs whose nodes' ids are checked: those listed and the scenes' environments.
 static const sr_3d_prefab_t* prefabs[MAXIMUM];

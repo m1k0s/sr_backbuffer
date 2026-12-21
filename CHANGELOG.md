@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Several animations of a prefab can be played on the same node, if they have the same number of
+  clips. They share the node's animator: `sr_3d_world_node_play()` switches them all, and pausing,
+  seeking or changing the speed of `sr_3d_world_node_animator()` applies to them all. Asset packs
+  can hold them too; builds from before this refuse such packs. `m3g_to_header.py` uses this to
+  store each node of a character with several clips at its own key frames, which makes those files
+  much smaller.
 - Listing a pack's assets: `sr_assets_count()` returns how many named assets of a type a pack
   holds, and `sr_assets_at()` returns each of them with its id, in order of id. Viewers and tools
   use them to show what a pack contains.

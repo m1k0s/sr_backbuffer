@@ -1668,12 +1668,26 @@ static const int32_t perf_graph_frames[2 * 7] =
     0, 0, 0, 0, 0, 0, SR_3D_QUATERNION_ONE,
     0, SR_FIXED_1 / 4, 0, 0, (int32_t)(0.382683 * SR_3D_QUATERNION_ONE), 0, (int32_t)(0.923880 * SR_3D_QUATERNION_ONE),
 };
+static const int32_t perf_graph_translations[2 * 3] = { 0, 0, 0, 0, SR_FIXED_1 / 4, 0 };
+static const int32_t perf_graph_rotations[2 * 4] =
+{
+    0, 0, 0, SR_3D_QUATERNION_ONE,
+    0, (int32_t)(0.382683 * SR_3D_QUATERNION_ONE), 0, (int32_t)(0.923880 * SR_3D_QUATERNION_ONE),
+};
 static const sr_3d_animation_clip_t perf_graph_clips[1] = { { .frames_per_second = 2 * SR_FIXED_1, .first_frame = 0, .frames_count = 2, .loops = true } };
 static const sr_3d_prefab_animation_t perf_graph_animations[1] = { { .channels = perf_graph_channels, .frames = perf_graph_frames, .clips = perf_graph_clips,
     .channels_count = 2, .values_count = 7, .frames_count = 2, .clips_count = 1, .node = PERF_GRAPH_PIVOT } };
+// The same, each channel an animation of its own, both played on the pivot.
+static const sr_3d_prefab_animation_t perf_graph_split_animations[2] =
+{
+    { .channels = &perf_graph_channels[0], .frames = perf_graph_translations, .clips = perf_graph_clips, .channels_count = 1, .values_count = 3, .frames_count = 2, .clips_count = 1, .node = PERF_GRAPH_PIVOT },
+    { .channels = &perf_graph_channels[1], .frames = perf_graph_rotations, .clips = perf_graph_clips, .channels_count = 1, .values_count = 4, .frames_count = 2, .clips_count = 1, .node = PERF_GRAPH_PIVOT },
+};
 static const sr_3d_mesh_t* const perf_graph_meshes[1] = { &perf_graph_crate };
 static const sr_3d_prefab_t perf_graph_crate_prefab = { .nodes = perf_graph_crate_nodes, .meshes = perf_graph_meshes, .animations = perf_graph_animations,
     .nodes_count = PERF_GRAPH_CRATE_NODES, .meshes_count = 1, .animations_count = 1 };
+static const sr_3d_prefab_t perf_graph_split_crate_prefab = { .nodes = perf_graph_crate_nodes, .meshes = perf_graph_meshes, .animations = perf_graph_split_animations,
+    .nodes_count = PERF_GRAPH_CRATE_NODES, .meshes_count = 1, .animations_count = 2 };
 static const sr_3d_node_camera_t perf_graph_camera = { .fovy = SR_INT32_TO_FIXED(50), .near = SR_FLOAT_TO_FIXED(0.3f), .far = SR_INT32_TO_FIXED(30), .scope = SR_3D_NODE_SCOPE_ALL };
 static const sr_3d_node_light_t perf_graph_sun = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .scope = SR_3D_NODE_SCOPE_ALL, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
 
@@ -1685,8 +1699,8 @@ static void perf_graph_destroy(sr_allocator_t allocator)
     perf_graph_draws = NULL;
 }
 
-// Makes a world of clusters of crates. Returns false, with nothing kept, if there is no memory.
-static bool perf_graph_create(sr_allocator_t allocator, uint32_t clusters_count)
+// Makes a world of clusters of crates, each an instance of a prefab. Returns false, with nothing kept, if there is no memory.
+static bool perf_graph_create(sr_allocator_t allocator, uint32_t clusters_count, const sr_3d_prefab_t* prefab)
 {
     perf_graph_crates_count = clusters_count * PERF_GRAPH_CLUSTER;
     assert(perf_graph_crates_count <= PERF_GRAPH_MAX_CRATES);
@@ -1725,7 +1739,7 @@ static bool perf_graph_create(sr_allocator_t allocator, uint32_t clusters_count)
                 if (cluster == SR_3D_WORLD_NODE_NONE) { made = false; break; }
                 sr_3d_world_node(world, cluster)->placement.position[1] = SR_FLOAT_TO_FIXED(-0.5f);
             }
-            perf_graph_crates[i] = sr_3d_world_instantiate(world, &perf_graph_crate_prefab, cluster);
+            perf_graph_crates[i] = sr_3d_world_instantiate(world, prefab, cluster);
             if (perf_graph_crates[i] == SR_3D_WORLD_NODE_NONE) { made = false; break; }
             sr_3d_placement_t* placement = &sr_3d_world_node(world, perf_graph_crates[i])->placement;
             const int32_t away = perf_range(SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(16));
@@ -1843,7 +1857,7 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
     char name[72];
     for (uint32_t size = 0; size < sizeof(clusters) / sizeof(clusters[0]); ++size)
     {
-        if (!perf_graph_create(allocator, clusters[size])) { return; }
+        if (!perf_graph_create(allocator, clusters[size], &perf_graph_crate_prefab)) { return; }
         sr_3d_world_t* world = perf_graph_world;
         // The root, the camera and the sun, and each crate's instance, pivot and mesh.
         const unsigned nodes = 3u + clusters[size] + (unsigned)perf_graph_crates_count * PERF_GRAPH_CRATE_NODES;
@@ -1895,6 +1909,12 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
             snprintf(name, sizeof(name), "scene graph advance %u %s", (unsigned)perf_graph_crates_count, states[state]);
             perf_run(backbuffer, name, &perf_op_graph_advance, 1);
         }
+        perf_graph_destroy(allocator);
+
+        // Playing, each crate's two channels two animations that share an animator.
+        if (!perf_graph_create(allocator, clusters[size], &perf_graph_split_crate_prefab)) { return; }
+        snprintf(name, sizeof(name), "scene graph advance %u split", (unsigned)perf_graph_crates_count);
+        perf_run(backbuffer, name, &perf_op_graph_advance, 1);
         perf_graph_destroy(allocator);
     }
 }

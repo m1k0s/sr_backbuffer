@@ -40,6 +40,10 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   the sort starts from never shows.
 - A node has one link but can be drawn in several parts: each must come after the last
   (`sr_3d_world_order_t`).
+- Animations on one node have a `sr_3d_world_animator_t` each, linked from the node, but only the
+  first's time counts: the others (`group` is `SR_3D_WORLD_NO_RUN`) keep their clips and
+  `blend_frame`, and take the rest from it. Each advancing alone would part them, as
+  `SR_3D_PLAY_IN_STEP` goes by key frames. Keep the struct small: it is read for every animator.
 - An animator is freed as its node ends, so its instance's run, whose places its channels and
   posed skins (`next_posed_skin`) index, always outlives it. Either can be a removed node's place:
   `run` tells.
