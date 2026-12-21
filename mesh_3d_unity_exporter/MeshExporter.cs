@@ -3240,6 +3240,20 @@ namespace Editor
 			}
 		}
 
+		// The pack of roots, each a prefab, and of scenes, each a scene, and its ids header, as
+		// Export Asset Pack writes them, for ExportTest.cs, which builds what it exports. A scene's
+		// RenderSettings are the active scene's.
+		internal static (byte[] pack, string ids) PackOf(List<(string name, Transform root)> roots, List<(string name, UnityEngine.SceneManagement.Scene scene)> scenes, string packName)
+		{
+			var meshes = new List<PackMesh>();
+			var sprites = new List<PackSprite>();
+			var builder = new PrefabBuilder(meshes, sprites);
+			var prefabs = roots.ConvertAll(r => builder.Prefab(r.name, r.root));
+			var packScenes = scenes.ConvertAll(s => builder.Scene(s.name, s.scene));
+			foreach (var scene in packScenes) { prefabs.Add(scene.Environment); }
+			return BuildPack(meshes, sprites, prefabs, packScenes, builder.NodeNames, packName.ToUpper(), packName + ".srpack");
+		}
+
 		// A scene of the scene at path, opened beside the open ones if it isn't, and made active
 		// while it is exported, for its RenderSettings: its fog, and the ambient colour that
 		// materials take. Nothing in it is changed, and it is closed again if it was opened.

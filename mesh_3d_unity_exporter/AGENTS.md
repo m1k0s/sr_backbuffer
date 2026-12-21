@@ -32,7 +32,10 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   untagged plain groups are folded away. An Animator's clips are sampled on every node under it
   (`SampleAnimation`) and baked into its skins, which loop only as `clip.isLooping` says so both
   agree; skins' bones aren't nodes (`AddOnBone`). Nothing outside Unity samples a clip:
-  `PackCheck.cs` builds an animation by hand. Its meshes are sampled in their nodes' space
+  `PackCheck.cs` builds an animation by hand, and `ExportTest.cs`, copied into the project, builds
+  skins, a held sword and rigid parts there, exports them and renders Unity's view to compare
+  with `--view` (its header has the batch-mode command, which runs only while the project is
+  closed). Its meshes are sampled in their nodes' space
   (`SpaceRoot`); null keeps world space, and the flattened and header exports bit for bit. Its values must be the ones a mesh's header gives
   the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records the
   `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an

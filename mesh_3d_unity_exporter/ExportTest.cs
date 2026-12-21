@@ -1,0 +1,378 @@
+// File > Export > Export Animation Test, or without opening Unity's window:
+//
+//   Unity -batchmode -projectPath <project> -executeMethod Editor.ExportTest.Batch -logFile <log>
+//
+// builds the cases of Export Asset Pack's animation in a scene of its own (Assets/ExportTest/,
+// remade each run, to open and play in Unity), exports them as Export Asset Pack does into
+// <project>/anim_test/, and renders there Unity's own view of the scene at a few times, each
+// animation playing its first clip, to compare with the library's view of the pack:
+//
+//   tools/assets/make_pack.py --view anim_test.srpack view.png anim_test_assets.h --time 0.25
+//
+// The cases, each a prefab, and a scene of all three, whose clips' names differ:
+// - walker: a skin with two clips, one looping, whose bones are no nodes;
+// - bearer: a skin holding a sword under its hand bone, which is a node on that bone;
+// - fan: rigid parts with no skin, turned, moved, and hidden by a clip turning off a group that is
+//   folded away.
+//
+// It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
+// says so when the synced one has no ExportMesh.PackOf. Install it by copying it into the project:
+//
+//   cp mesh_3d_unity_exporter/ExportTest.cs <project>/Assets/Editor/
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Editor
+{
+	public static class ExportTest
+	{
+		private const string Folder = "Assets/ExportTest";
+		private const string Name = "anim_test";
+		// make_pack.py --view's scene, two thirds as high as it is wide.
+		private const int ViewWidth = 992, ViewHeight = 661;
+		private static readonly float[] Times = { 0.0f, 0.25f, 0.5f };
+
+		[MenuItem("File/Export/Export Animation Test")]
+		private static void Menu()
+		{
+			if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+			EditorUtility.RevealInFinder(Run());
+		}
+
+		// For -executeMethod: exits Unity, with 1 if the export failed.
+		public static void Batch()
+		{
+			try
+			{
+				Run();
+				EditorApplication.Exit(0);
+			}
+			catch (Exception e)
+			{
+				Debug.LogException(e);
+				EditorApplication.Exit(1);
+			}
+		}
+
+		// Builds, exports and renders the cases, and returns the folder written.
+		private static string Run()
+		{
+			var output = Path.Combine(Path.GetDirectoryName(Application.dataPath), Name);
+			Directory.CreateDirectory(output);
+			if (AssetDatabase.IsValidFolder(Folder)) { AssetDatabase.DeleteAsset(Folder); }
+			AssetDatabase.CreateFolder("Assets", "ExportTest");
+			var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+			RenderSettings.ambientMode = AmbientMode.Flat;
+			RenderSettings.ambientSkyColor = new Color(0.35f, 0.35f, 0.4f);
+
+			var walker = Character("walker", new Vector3(-1.9f, 0.0f, 0.0f), false, new Color(0.3f, 0.6f, 0.9f));
+			Animate(walker,
+				Clip("wave", 1.0f, true, c => Rotation(c, "hips/chest/upper_arm", t => Quaternion.Euler(0.0f, 0.0f, 50.0f * Wave(t)))),
+				Clip("bow", 1.0f, false, c =>
+				{
+					Rotation(c, "hips/chest", t => Quaternion.Euler(35.0f * t, 0.0f, 0.0f));
+					Position(c, "hips", t => new Vector3(0.0f, 0.8f - 0.1f * t, 0.0f));
+				}));
+			var bearer = Character("bearer", Vector3.zero, true, new Color(0.9f, 0.5f, 0.3f));
+			Animate(bearer,
+				Clip("swing", 1.0f, true, c =>
+				{
+					Rotation(c, "hips/chest/upper_arm", t => Quaternion.Euler(0.0f, 60.0f * Wave(t), 0.0f));
+					Rotation(c, "hips/chest/upper_arm/hand", t => Quaternion.Euler(0.0f, 0.0f, 30.0f * Wave(t)));
+				}),
+				Clip("rest", 0.5f, false, c => Rotation(c, "hips/chest/upper_arm", t => Quaternion.Euler(0.0f, 0.0f, -120.0f * t))));
+			var fan = Fan(new Vector3(1.9f, 0.0f, 0.0f));
+			Animate(fan,
+				Clip("spin", 1.0f, true, c =>
+				{
+					Rotation(c, "hub", t => Quaternion.Euler(0.0f, 0.0f, 360.0f * t));
+					Active(c, "lamp", 0.25f, 0.75f);
+				}),
+				Clip("stop", 0.5f, false, c =>
+				{
+					Rotation(c, "hub", t => Quaternion.Euler(0.0f, 0.0f, 90.0f * t));
+					Position(c, "slider", t => new Vector3(-0.4f + 0.8f * t, 0.1f, 0.0f));
+				}));
+
+			var camera = new GameObject("camera").AddComponent<Camera>();
+			camera.tag = "MainCamera";
+			camera.transform.position = new Vector3(0.0f, 1.1f, -6.5f);
+			camera.transform.LookAt(new Vector3(0.0f, 0.9f, 0.0f));
+			camera.fieldOfView = 40.0f;
+			camera.clearFlags = CameraClearFlags.SolidColor;
+			camera.backgroundColor = new Color(0.15f, 0.15f, 0.2f);
+			var light = new GameObject("sun").AddComponent<Light>();
+			light.type = LightType.Directional;
+			light.transform.rotation = Quaternion.Euler(50.0f, -30.0f, 0.0f);
+			EditorSceneManager.SaveScene(scene, $"{Folder}/{Name}.unity");
+
+			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
+			if (packOf == null) { throw new InvalidOperationException("ExportTest: the synced exporter has no ExportMesh.PackOf: sync one that has."); }
+			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("fan", fan) };
+			var scenes = new List<(string, Scene)> { (Name, scene) };
+			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { roots, scenes, Name });
+			File.WriteAllBytes(Path.Combine(output, Name + ".srpack"), pack);
+			File.WriteAllText(Path.Combine(output, Name + "_assets.h"), ids);
+
+			Render(camera, new[] { walker, bearer, fan }, output);
+			Debug.Log($"ExportTest: {pack.Length} bytes, and Unity's view at {string.Join(", ", Array.ConvertAll(Times, Seconds))} seconds, in {output}.");
+			return output;
+		}
+
+		// Unity's view through camera, each of animated playing its first clip, at each of Times.
+		private static void Render(Camera camera, Transform[] animated, string output)
+		{
+			var target = new RenderTexture(ViewWidth, ViewHeight, 24);
+			var image = new Texture2D(ViewWidth, ViewHeight, TextureFormat.RGB24, false);
+			camera.targetTexture = target;
+			// Without a frame of the editor's between sampling and rendering, skins would be drawn
+			// as they were last skinned.
+			foreach (var root in animated)
+			{
+				foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>()) { skin.forceMatrixRecalculationPerRender = true; }
+			}
+			AnimationMode.StartAnimationMode();
+			try
+			{
+				foreach (var time in Times)
+				{
+					AnimationMode.BeginSampling();
+					foreach (var root in animated)
+					{
+						AnimationMode.SampleAnimationClip(root.gameObject, AnimationUtility.GetAnimationClips(root.gameObject)[0], time);
+					}
+					AnimationMode.EndSampling();
+					camera.Render();
+					RenderTexture.active = target;
+					image.ReadPixels(new Rect(0, 0, ViewWidth, ViewHeight), 0, 0);
+					image.Apply();
+					RenderTexture.active = null;
+					File.WriteAllBytes(Path.Combine(output, $"unity_{Seconds(time)}.png"), image.EncodeToPNG());
+				}
+			}
+			finally
+			{
+				AnimationMode.StopAnimationMode();
+				camera.targetTexture = null;
+				Object.DestroyImmediate(target);
+				Object.DestroyImmediate(image);
+			}
+		}
+
+		private static string Seconds(float time) => time.ToString("0.00", CultureInfo.InvariantCulture);
+
+		// A figure 1.8 high, its skin rigid boxes on the bones hips, chest, upper_arm and hand, its
+		// right arm held out sideways; with a sword in a hand_slot (tagged hand_right) under its hand
+		// if holdsSword.
+		private static Transform Character(string name, Vector3 position, bool holdsSword, Color color)
+		{
+			AssetDatabase.CreateFolder(Folder, name);
+			var root = new GameObject(name).transform;
+			var hips = Group("hips", root, new Vector3(0.0f, 0.8f, 0.0f));
+			var chest = Group("chest", hips, new Vector3(0.0f, 0.4f, 0.0f));
+			var upperArm = Group("upper_arm", chest, new Vector3(0.25f, 0.25f, 0.0f));
+			var hand = Group("hand", upperArm, new Vector3(0.5f, 0.0f, 0.0f));
+			var bones = new[] { hips, chest, upperArm, hand };
+			var body = Group("body", root, Vector3.zero);
+
+			var boxes = new Boxes();
+			boxes.Add(new Vector3(-0.2f, 0.0f, -0.12f), new Vector3(0.2f, 1.0f, 0.12f), 0);
+			boxes.Add(new Vector3(-0.22f, 1.0f, -0.14f), new Vector3(0.22f, 1.5f, 0.14f), 1);
+			boxes.Add(new Vector3(-0.12f, 1.55f, -0.12f), new Vector3(0.12f, 1.8f, 0.12f), 1);
+			boxes.Add(new Vector3(0.22f, 1.4f, -0.07f), new Vector3(0.75f, 1.5f, 0.07f), 2);
+			boxes.Add(new Vector3(0.75f, 1.38f, -0.08f), new Vector3(0.9f, 1.52f, 0.08f), 3);
+			var mesh = boxes.Mesh(name);
+			mesh.bindposes = Array.ConvertAll(bones, b => b.worldToLocalMatrix * body.localToWorldMatrix);
+			AssetDatabase.CreateAsset(mesh, $"{Folder}/{name}/body.asset");
+
+			var skin = body.gameObject.AddComponent<SkinnedMeshRenderer>();
+			skin.sharedMesh = mesh;
+			skin.bones = bones;
+			skin.rootBone = hips;
+			skin.updateWhenOffscreen = true;
+			skin.sharedMaterial = Material(name, color);
+			if (holdsSword)
+			{
+				var slot = Group("hand_slot", hand, new Vector3(0.08f, 0.0f, 0.0f));
+				slot.tag = "hand_right";
+				Shape(PrimitiveType.Cube, "sword", slot, new Vector3(0.0f, 0.35f, 0.0f), new Vector3(0.05f, 0.9f, 0.05f), Material("steel", new Color(0.8f, 0.8f, 0.85f)));
+			}
+			root.position = position;
+			return root;
+		}
+
+		// A stand with blades on a hub, a lamp group holding a bulb, and a slider, none tagged, so
+		// the hub and the lamp are folded away. The blades differ, so each quarter turn shows.
+		private static Transform Fan(Vector3 position)
+		{
+			AssetDatabase.CreateFolder(Folder, "fan");
+			var root = new GameObject("fan").transform;
+			var grey = Material("stand", new Color(0.5f, 0.5f, 0.5f));
+			var red = Material("blade", new Color(0.9f, 0.2f, 0.2f));
+			Shape(PrimitiveType.Cube, "stand", root, new Vector3(0.0f, 0.6f, 0.0f), new Vector3(0.1f, 1.2f, 0.1f), grey);
+			var hub = Group("hub", root, new Vector3(0.0f, 1.25f, -0.08f));
+			Shape(PrimitiveType.Cube, "blade_long", hub, new Vector3(0.3f, 0.0f, 0.0f), new Vector3(0.6f, 0.12f, 0.02f), red);
+			Shape(PrimitiveType.Cube, "blade_short", hub, new Vector3(0.0f, 0.15f, 0.0f), new Vector3(0.12f, 0.3f, 0.02f), red);
+			var lamp = Group("lamp", root, new Vector3(0.0f, 1.75f, 0.0f));
+			Shape(PrimitiveType.Sphere, "bulb", lamp, Vector3.zero, Vector3.one * 0.2f, Material("bulb", new Color(1.0f, 0.9f, 0.3f)));
+			Shape(PrimitiveType.Cube, "slider", root, new Vector3(-0.4f, 0.1f, 0.0f), Vector3.one * 0.2f, Material("slider", new Color(0.3f, 0.8f, 0.3f)));
+			root.position = position;
+			return root;
+		}
+
+		private static Transform Group(string name, Transform parent, Vector3 position)
+		{
+			var t = new GameObject(name).transform;
+			t.SetParent(parent, false);
+			t.localPosition = position;
+			return t;
+		}
+
+		private static void Shape(PrimitiveType type, string name, Transform parent, Vector3 position, Vector3 scale, Material material)
+		{
+			var shape = GameObject.CreatePrimitive(type);
+			Object.DestroyImmediate(shape.GetComponent<Collider>());
+			shape.name = name;
+			shape.transform.SetParent(parent, false);
+			shape.transform.localPosition = position;
+			shape.transform.localScale = scale;
+			shape.GetComponent<MeshRenderer>().sharedMaterial = material;
+		}
+
+		private static Material Material(string name, Color color)
+		{
+			var path = $"{Folder}/{name}.mat";
+			var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+			if (material != null) return material;
+			material = new Material(Shader.Find("Standard")) { color = color };
+			AssetDatabase.CreateAsset(material, path);
+			return material;
+		}
+
+		// Gives root an Animator playing clips, the first by default, saved beside root's meshes.
+		private static void Animate(Transform root, params AnimationClip[] clips)
+		{
+			var folder = $"{Folder}/{root.name}";
+			if (!AssetDatabase.IsValidFolder(folder)) { AssetDatabase.CreateFolder(Folder, root.name); }
+			foreach (var clip in clips) { AssetDatabase.CreateAsset(clip, $"{folder}/{clip.name}.anim"); }
+			var controller = AnimatorController.CreateAnimatorControllerAtPath($"{folder}/{root.name}.controller");
+			foreach (var clip in clips) { controller.AddMotion(clip); }
+			root.gameObject.AddComponent<Animator>().runtimeAnimatorController = controller;
+		}
+
+		private static AnimationClip Clip(string name, float length, bool loops, Action<(AnimationClip clip, float length)> curves)
+		{
+			var clip = new AnimationClip { name = name, frameRate = 30.0f };
+			curves((clip, length));
+			clip.EnsureQuaternionContinuity();
+			var settings = AnimationUtility.GetAnimationClipSettings(clip);
+			settings.loopTime = loops;
+			AnimationUtility.SetAnimationClipSettings(clip, settings);
+			return clip;
+		}
+
+		// One cycle of a sine over a clip of length 1.
+		private static float Wave(float t) => Mathf.Sin(2.0f * Mathf.PI * t);
+
+		// Linear keys of at, 16 a second, over the clip, at is given seconds over length.
+		private static AnimationCurve[] Keys((AnimationClip clip, float length) c, int count, Func<float, float[]> at)
+		{
+			int steps = Mathf.Max(1, Mathf.RoundToInt(c.length * 16.0f));
+			var curves = new AnimationCurve[count];
+			for (int i = 0; i < count; ++i) { curves[i] = new AnimationCurve(); }
+			for (int s = 0; s <= steps; ++s)
+			{
+				var time = c.length * s / steps;
+				var values = at(time / c.length);
+				for (int i = 0; i < count; ++i) { curves[i].AddKey(time, values[i]); }
+			}
+			foreach (var curve in curves)
+			{
+				for (int k = 0; k < curve.length; ++k)
+				{
+					AnimationUtility.SetKeyLeftTangentMode(curve, k, AnimationUtility.TangentMode.Linear);
+					AnimationUtility.SetKeyRightTangentMode(curve, k, AnimationUtility.TangentMode.Linear);
+				}
+			}
+			return curves;
+		}
+
+		// at is given the time as a fraction of the clip, 0 to 1.
+		private static void Rotation((AnimationClip clip, float length) c, string path, Func<float, Quaternion> at)
+		{
+			var curves = Keys(c, 4, t => { var q = at(t); return new[] { q.x, q.y, q.z, q.w }; });
+			for (int i = 0; i < 4; ++i) { c.clip.SetCurve(path, typeof(Transform), "m_LocalRotation." + "xyzw"[i], curves[i]); }
+		}
+
+		private static void Position((AnimationClip clip, float length) c, string path, Func<float, Vector3> at)
+		{
+			var curves = Keys(c, 3, t => { var p = at(t); return new[] { p.x, p.y, p.z }; });
+			for (int i = 0; i < 3; ++i) { c.clip.SetCurve(path, typeof(Transform), "m_LocalPosition." + "xyz"[i], curves[i]); }
+		}
+
+		// Turns path off from off to on, fractions of the clip.
+		private static void Active((AnimationClip clip, float length) c, string path, float off, float on)
+		{
+			var curve = new AnimationCurve(
+				new Keyframe(0.0f, 1.0f, 0.0f, float.PositiveInfinity),
+				new Keyframe(off * c.length, 0.0f, float.PositiveInfinity, float.PositiveInfinity),
+				new Keyframe(on * c.length, 1.0f, float.PositiveInfinity, float.PositiveInfinity),
+				new Keyframe(c.length, 1.0f, float.PositiveInfinity, 0.0f));
+			c.clip.SetCurve(path, typeof(GameObject), "m_IsActive", curve);
+		}
+
+		// A mesh of axis-aligned boxes, each weighted wholly to one bone.
+		private sealed class Boxes
+		{
+			private readonly List<Vector3> _positions = new ();
+			private readonly List<Vector3> _normals = new ();
+			private readonly List<BoneWeight> _weights = new ();
+			private readonly List<int> _triangles = new ();
+
+			public void Add(Vector3 min, Vector3 max, int bone)
+			{
+				var centre = (min + max) * 0.5f;
+				var half = (max - min) * 0.5f;
+				foreach (var normal in new[] { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back })
+				{
+					// Unity's front faces wind clockwise: u then v turns to -normal.
+					var u = Mathf.Abs(normal.y) > 0.5f ? Vector3.right : Vector3.up;
+					var v = Vector3.Cross(-normal, u);
+					var face = centre + Vector3.Scale(normal, half);
+					var hu = Vector3.Scale(u, half);
+					var hv = Vector3.Scale(v, half);
+					int first = _positions.Count;
+					_positions.AddRange(new[] { face - hu - hv, face - hu + hv, face + hu + hv, face + hu - hv });
+					for (int i = 0; i < 4; ++i)
+					{
+						_normals.Add(normal);
+						_weights.Add(new BoneWeight { boneIndex0 = bone, weight0 = 1.0f });
+					}
+					_triangles.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3 });
+				}
+			}
+
+			public Mesh Mesh(string name)
+			{
+				var mesh = new Mesh { name = name };
+				mesh.SetVertices(_positions);
+				mesh.SetNormals(_normals);
+				mesh.boneWeights = _weights.ToArray();
+				mesh.SetTriangles(_triangles, 0);
+				mesh.RecalculateBounds();
+				return mesh;
+			}
+		}
+	}
+}
