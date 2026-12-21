@@ -91,6 +91,18 @@ to the pixels drawn is listed under Changed.
   Appearance has. sr_3d's own draw calls don't read them. Asset packs keep them: a pack from
   before loads with 0, and older builds load a new one, without them. `sr_assets_load` refuses a
   layer out of range.
+- `MeshExporter.cs`: Assets > Export Asset Pack... writes the selected prefabs and models as
+  prefabs (`sr_3d_scene.h`) and the selected scenes as scenes, rather than flattening them: each
+  GameObject a node with its placement, its mesh in its own space and written once for the nodes
+  that share it, its sprite, camera (the scene's own the one tagged MainCamera) or light, its
+  layer as its scope, and inactive ones hidden; a scene's camera's clear and background colour,
+  and its linear fog. A tagged GameObject's id is its name's hash, which the ids header defines
+  (`<PREFIX>_NODE_<NAME>`), and untagged groups that change nothing are folded into their
+  children, as each node costs a draw its placing. A GameObject with an Animator or Animation
+  over a skin or clips is one mesh, as before, until nodes are animated, with its tagged
+  GameObjects nodes on its bones (`SR_3D_NODE_ON_BONE`), such as a hand to hold a sword. Export Asset Pack
+  (Flattened)... exports as before. Every export gives a material the layer of its render queue,
+  less its queue's base (Geometry+1 is 1).
 - `tools/assets/m3g_to_header.py` converts M3G's sprites (Sprite3D), which it skipped: each that
   differs from the others becomes an `sr_3d_sprite_t`, listed by `<NAME>_SPRITES(X)` in draw
   order (by layer, opaque before blended), and `make_pack.py` packs, compares and views them. Its

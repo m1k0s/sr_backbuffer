@@ -627,6 +627,11 @@ with every mesh, sprite and material they use:
 - A GameObject's layer as its scope bit (`1 << layer`), and culling masks as scopes. A material's
   render queue, less its queue's base (Geometry+1 is 1), as its layer.
 - A GameObject with none of these is a group: that is what a spawn point is.
+- A tagged GameObject's id is its name's hash, and others have none. An untagged, active group is
+  folded into its children unless it scales unevenly above one that turns. Built (step 20).
+- Export Asset Pack (Flattened)... keeps the export of a prefab as one mesh, as `--flatten` does.
+  Until step 21, a GameObject with an Animator or Animation over a skin or clips is one mesh node,
+  its tagged GameObjects nodes on its bones.
 
 **`make_pack.py`** packs prefab and scene headers, and `--view` draws a pack's scene.
 

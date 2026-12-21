@@ -70,6 +70,30 @@ namespace Editor
 			public SimpleTexture VertexColorSource;
 			// Whether the material is tagged AffineTexturesTag.
 			public bool AffineTextures;
+			// sr_3d_material_t::layer: its render queue less the nearest of Unity's queues' bases
+			// (Geometry+1 is 1), from -63 to 63.
+			public int Layer;
+		}
+
+		// Unity's render queues' bases: Background, Geometry, AlphaTest, Transparent and Overlay.
+		private static readonly int[] RenderQueueBases = { 1000, 2000, 2450, 3000, 4000 };
+
+		// A render queue as a layer: less the nearest base, so Geometry+1 is 1 and Transparent-2
+		// is -2. A queue further than 63 from every base is clamped, with a warning.
+		private static int RenderQueueLayer(Material material)
+		{
+			var queue = material.renderQueue;
+			var layer = queue - RenderQueueBases[0];
+			foreach (var b in RenderQueueBases)
+			{
+				if (Mathf.Abs(queue - b) < Mathf.Abs(layer)) { layer = queue - b; }
+			}
+			if (layer < -63 || layer > 63)
+			{
+				Debug.LogWarning($"Material '{material.name}': its render queue {queue} is {layer} from the nearest base, beyond the layers' -63 to 63: it is clamped.");
+				layer = Mathf.Clamp(layer, -63, 63);
+			}
+			return layer;
 		}
 
 		// A position or normal in every key frame: one frame for a mesh that isn't animated. Equal
@@ -129,6 +153,10 @@ namespace Editor
 			// rest and its skin (SkinOf), and its normal pool's a normal at rest.
 			public bool Skinned;
 			public readonly List<string> BoneNames = new ();
+			// Each bone's Transform, and its transform from the mesh at rest to the Transform's
+			// space (Bone.FromRest), for nodes that hang from a bone.
+			public readonly List<Transform> BoneTransforms = new ();
+			public readonly List<Matrix4x4> BoneFromRest = new ();
 			// Each key frame's bones from the mesh at rest to the pose, right-handed.
 			public readonly List<Quaternion[]> BoneRotations = new ();
 			public readonly List<Vector3[]> BoneTranslations = new ();
@@ -262,7 +290,8 @@ namespace Editor
 						Source = material,
 						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"),
 						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b),
-						AffineTextures = affineTextures
+						AffineTextures = affineTextures,
+						Layer = RenderQueueLayer(material)
 					};
 					MaterialPool.Add(material, simpleMaterial);
 				
@@ -317,7 +346,7 @@ namespace Editor
 		// Unity's left-handed space to sr_3d's right-handed one: mirror z. This undoes
 		// Unity's own conversion when it imports a right-handed model, so the export matches
 		// the source model, facing the same way.
-		private static Vector3 ToRightHanded(Vector3 v)
+		internal static Vector3 ToRightHanded(Vector3 v)
 		{
 			return new Vector3(v.x, v.y, -v.z);
 		}
@@ -387,6 +416,28 @@ namespace Editor
 			return mirror * m * mirror;
 		}
 
+		// The space meshes are sampled in while CreateSimpleMesh runs: null for world space, as a
+		// flattened export takes them, else this transform's own space, its scale included, as a
+		// prefab's node holds its mesh. Its own mesh is taken as it is stored.
+		private static Transform SpaceRoot;
+
+		// A point and a direction of t's in the sampling space. A direction is turned, not scaled,
+		// as Transform.TransformDirection does.
+		private static Vector3 PointInSpace(Transform t, Vector3 p)
+		{
+			if (SpaceRoot == null) return t.TransformPoint(p);
+			return t == SpaceRoot ? p : SpaceRoot.InverseTransformPoint(t.TransformPoint(p));
+		}
+
+		private static Vector3 DirectionInSpace(Transform t, Vector3 n)
+		{
+			if (SpaceRoot == null) return t.TransformDirection(n);
+			return t == SpaceRoot ? n : SpaceRoot.InverseTransformDirection(t.TransformDirection(n));
+		}
+
+		// A transform to world space as one to the sampling space.
+		private static Matrix4x4 ToSpace(Matrix4x4 toWorld) => SpaceRoot == null ? toWorld : SpaceRoot.worldToLocalMatrix * toWorld;
+
 		// A vertex at rest posed by a frame's bones as the library poses it: by its first bone,
 		// blended with its second by weight. A bone scales, then turns, then moves.
 		private static Vector3 Posed(Frame frame, Vector3 rest, int bone0, int bone1, float weight)
@@ -445,7 +496,7 @@ namespace Editor
 				{
 					// The scale is the axes' mean length: a skin's bones scale uniformly, so any
 					// difference between them (or a shear from a parent's) is lost.
-					var m = ToRightHanded(bones[b].Transform.localToWorldMatrix * bones[b].FromRest);
+					var m = ToRightHanded(ToSpace(bones[b].Transform.localToWorldMatrix) * bones[b].FromRest);
 					Vector3 x = m.GetColumn(0), y = m.GetColumn(1), z = m.GetColumn(2);
 					var scale = (x.magnitude + y.magnitude + z.magnitude) / 3.0f;
 					var spread = Mathf.Max(x.magnitude, y.magnitude, z.magnitude) - Mathf.Min(x.magnitude, y.magnitude, z.magnitude);
@@ -470,23 +521,24 @@ namespace Editor
 					source.Skin.BakeMesh(baked, true);
 					vertices = baked.vertices;
 					normals = baked.normals;
-					var placement = Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
+					var placement = ToSpace(Matrix4x4.TRS(t.position, t.rotation, Vector3.one));
+					var rotation = SpaceRoot == null ? t.rotation : Quaternion.Inverse(SpaceRoot.rotation) * t.rotation;
 					point = placement.MultiplyPoint3x4;
-					direction = n => (t.rotation * n).normalized;
+					direction = n => (rotation * n).normalized;
 				}
 				else
 				{
 					vertices = source.Mesh.vertices;
 					normals = source.Mesh.normals;
-					point = t.TransformPoint;
-					direction = t.TransformDirection;
+					point = p => PointInSpace(t, p);
+					direction = n => DirectionInSpace(t, n);
 				}
 
 				bool hasNormals = normals != null && normals.Length > 0;
 				Debug.Assert(!hasNormals || normals.Length == vertices.Length);
 				var positions = new Vector3[vertices.Length];
 				var directions = new Vector3[vertices.Length];
-				var forward = ToRightHanded(t.TransformDirection(Vector3.forward));
+				var forward = ToRightHanded(DirectionInSpace(t, Vector3.forward));
 				for (int i = 0; i < vertices.Length; ++i)
 				{
 					positions[i] = ToRightHanded(point(vertices[i]));
@@ -723,7 +775,7 @@ namespace Editor
 		}
 
 		// Every mesh under t, t's own first: each MeshFilter and SkinnedMeshRenderer.
-		private static void FindSources(Transform t, List<Source> sources)
+		private static void FindSources(Transform t, List<Source> sources, bool children = true)
 		{
 			var mf = t.GetComponent<MeshFilter>();
 			if (mf != null && mf.sharedMesh != null)
@@ -736,7 +788,7 @@ namespace Editor
 				sources.Add(new Source { Transform = t, Renderer = smr, Mesh = smr.sharedMesh, Skin = smr });
 			}
 
-			for(int i = 0; i < t.childCount; i++)
+			for(int i = 0; children && i < t.childCount; i++)
 			{
 				FindSources(t.GetChild(i), sources);
 			}
@@ -746,7 +798,7 @@ namespace Editor
 		// skinned mesh, every clip of the model root was instantiated from, by name. A model's
 		// clips don't animate a mesh that isn't skinned unless a component lists them, so that a
 		// static model keeps exporting as it is.
-		private static List<AnimationClip> FindClips(GameObject root, bool skinned)
+		internal static List<AnimationClip> FindClips(GameObject root, bool skinned)
 		{
 			var clips = new List<AnimationClip>();
 			foreach (var clip in AnimationUtility.GetAnimationClips(root))
@@ -857,7 +909,7 @@ namespace Editor
 				source.Bones0 = new int[count];
 				source.Bones1 = new int[count];
 				source.Weights = new float[count];
-				var placement = source.Transform.localToWorldMatrix;
+				var placement = ToSpace(source.Transform.localToWorldMatrix);
 				int first = bones.Count;
 				if (source.Skin != null)
 				{
@@ -890,7 +942,7 @@ namespace Editor
 							if (rendererBone < 0)
 							{
 								rendererBone = bones.Count;
-								bones.Add(new Bone { Name = source.Transform.name, Transform = source.Transform, FromRest = source.Transform.worldToLocalMatrix });
+								bones.Add(new Bone { Name = source.Transform.name, Transform = source.Transform, FromRest = SpaceRoot == null ? source.Transform.worldToLocalMatrix : placement.inverse });
 							}
 							source.Bones0[i] = source.Bones1[i] = rendererBone;
 							source.Weights[i] = 0.0f;
@@ -909,7 +961,7 @@ namespace Editor
 				}
 				else
 				{
-					bones.Add(new Bone { Name = source.Transform.name, Transform = source.Transform, FromRest = source.Transform.worldToLocalMatrix });
+					bones.Add(new Bone { Name = source.Transform.name, Transform = source.Transform, FromRest = SpaceRoot == null ? source.Transform.worldToLocalMatrix : placement.inverse });
 					for (int i = 0; i < count; ++i) { source.Bones0[i] = source.Bones1[i] = first; }
 				}
 				var forward = ToRightHanded(placement.MultiplyVector(Vector3.forward).normalized);
@@ -925,7 +977,25 @@ namespace Editor
 		// The mesh under t, every MeshFilter and SkinnedMeshRenderer in it, in model space. With
 		// clips (FindClips) and a SkinnedMeshRenderer or a mesh that moves with them, a skin with
 		// key frames baked from every clip; otherwise one frame, as the meshes are posed.
-		public static SimpleMesh CreateSimpleMesh(Transform t)
+		public static SimpleMesh CreateSimpleMesh(Transform t) => CreateSimpleMesh(t, null, true, true);
+
+		// The mesh as above, in space's own space (SpaceRoot), or world space for null; of t's own
+		// MeshFilter or SkinnedMeshRenderer alone unless children; and as it is posed, without
+		// clips, unless clips.
+		public static SimpleMesh CreateSimpleMesh(Transform t, Transform space, bool children, bool clips)
+		{
+			SpaceRoot = space;
+			try
+			{
+				return CreateSimpleMeshInSpace(t, children, clips);
+			}
+			finally
+			{
+				SpaceRoot = null;
+			}
+		}
+
+		private static SimpleMesh CreateSimpleMeshInSpace(Transform t, bool children, bool withClips)
 		{
 			SimpleMesh mesh = new SimpleMesh
 			{
@@ -933,12 +1003,12 @@ namespace Editor
 			};
 
 			var sources = new List<Source>();
-			FindSources(t, sources);
+			FindSources(t, sources, children);
 			var baked = new Mesh();
 			var frames = new List<Frame> { SampleFrame(sources, baked, null) };
 
 			bool skinned = sources.Exists(s => s.Skin != null);
-			var clips = FindClips(t.gameObject, skinned);
+			var clips = withClips ? FindClips(t.gameObject, skinned) : new List<AnimationClip>();
 			if (clips.Count > 0)
 			{
 				var bones = CreateSkin(sources);
@@ -947,7 +1017,12 @@ namespace Editor
 					Debug.LogError($"'{t.name}' has {bones.Count} bones: sr_3d_skin_t's bone indices reach 255.");
 				}
 				mesh.Skinned = true;
-				foreach (var bone in bones) { mesh.BoneNames.Add(bone.Name); }
+				foreach (var bone in bones)
+				{
+					mesh.BoneNames.Add(bone.Name);
+					mesh.BoneTransforms.Add(bone.Transform);
+					mesh.BoneFromRest.Add(bone.FromRest);
+				}
 
 				// The tolerance is a fraction of the mesh's size as it's posed.
 				var bounds = new Bounds();
@@ -1798,13 +1873,543 @@ namespace Editor
 			return sprites;
 		}
 
-		private const int PackTypes = 6;
-		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5;
-		private static readonly int[] PackRecordSizes = { 16, 20, 20, 64, 88, 16 };
+		// A placement in Unity's space: a scale, then a rotation, then a translation, as a
+		// Transform's local values and sr_3d_placement_t are.
+		private readonly struct Placement
+		{
+			public readonly Vector3 Position;
+			public readonly Quaternion Rotation;
+			public readonly Vector3 Scale;
+
+			public Placement(Vector3 position, Quaternion rotation, Vector3 scale)
+			{
+				Position = position;
+				Rotation = rotation;
+				Scale = scale;
+			}
+
+			public static readonly Placement Identity = new (Vector3.zero, Quaternion.identity, Vector3.one);
+
+			public static Placement Local(Transform t) => new (t.localPosition, t.localRotation, t.localScale);
+
+			// This one, then inner in its space: a placement only while this one scales uniformly
+			// or inner doesn't turn, as otherwise the product shears (PrefabBuilder.CanFold).
+			public Placement Then(Placement inner) => new (Position + Rotation * Vector3.Scale(Scale, inner.Position), Rotation * inner.Rotation, Vector3.Scale(Scale, inner.Scale));
+
+			public bool ScalesUniformly => Mathf.Abs(Scale.x - Scale.y) <= 1e-5f * Mathf.Abs(Scale.x) && Mathf.Abs(Scale.x - Scale.z) <= 1e-5f * Mathf.Abs(Scale.x);
+		}
+
+		// sr_3d_node_t::kind and ::flags.
+		private const byte NodeKindMesh = 1, NodeKindSprite = 2, NodeKindCamera = 3, NodeKindLight = 4;
+		private const byte NodeHidden = 1, NodeOnBone = 4;
+
+		// A prefab's node: sr_3d_node_t, in Unity's space until it is written. User names it in
+		// messages.
+		private sealed class PackNode
+		{
+			public string User;
+			public Placement Placement;
+			public uint Id, Scope;
+			public int Object, Parent;
+			public byte Kind, Flags, Bone;
+		}
+
+		// sr_3d_node_camera_t, and sr_3d_node_light_t, as Unity's values.
+		private sealed class PackCamera
+		{
+			public float Fovy, Near, Far;
+			public uint Scope;
+			public byte Type;
+		}
+
+		private sealed class PackLight
+		{
+			public Vector3 Color, Attenuation;
+			public float SpotAngle;
+			public uint Scope;
+			public byte Type;
+		}
+
+		// A prefab going into a pack: its nodes, the first left all 0 for the instance's group,
+		// and the meshes, sprites, cameras and lights they hold. A scene's environment has no name,
+		// so no id.
+		private sealed class PackPrefab
+		{
+			public string Name;
+			public readonly List<PackNode> Nodes = new () { null };
+			public readonly List<PackMesh> Meshes = new ();
+			public readonly List<PackSprite> Sprites = new ();
+			public readonly List<PackCamera> Cameras = new ();
+			public readonly List<PackLight> Lights = new ();
+			// The camera nodes, with their cameras, for a scene to choose its own from.
+			public readonly List<(int node, Camera camera)> CameraNodes = new ();
+			public int Folded;
+		}
+
+		// A scene going into a pack: sr_assets_file_scene_t, as Unity's values.
+		private sealed class PackScene
+		{
+			public string Name;
+			public PackPrefab Environment;
+			public int Camera;
+			public byte Clear = SceneClearColor;
+			public Color32 Background = new (0, 0, 0, 255);
+			public bool Fog;
+			public Color32 FogColor;
+			public float FogNear, FogFar;
+		}
+
+		// sr_3d_scene_t::clear.
+		private const byte SceneClearNone = 0, SceneClearZBuffer = 1, SceneClearColor = 2;
+
+		// Turns prefabs and scenes into nodes, adding the meshes and sprites they hold to the pack's,
+		// each once: a mesh is shared by the nodes whose MeshFilters share its Mesh and materials,
+		// and a sprite by those whose SpriteRenderers share its Sprite.
+		//
+		// A GameObject is a node holding its MeshFilter's or SkinnedMeshRenderer's mesh, in its own
+		// space, else its SpriteRenderer's sprite, else its Camera, else its Light; any more of those
+		// it has are nodes under it. A disabled renderer or light, which Unity doesn't draw or light
+		// with, is left out; a disabled camera is kept, for the game to switch to. One with an Animator
+		// or an Animation whose meshes have a skin or clips is a mesh node of its whole subtree, skin
+		// and clips included, as a flattened export takes it, and its tagged GameObjects nodes under it
+		// on its bones (AddTagged). A GameObject with none of these is a group. Its node's id is the
+		// hash of its name if it is tagged, else 0, and its scope the bit of its layer. An inactive one
+		// is hidden; one tagged EditorOnly is left out with its subtree, as a build leaves it out.
+		//
+		// A group that a game can't find, being untagged, and that changes nothing, being active, is
+		// folded away, its placement multiplied into its children's, as each node costs each draw its
+		// placing: unless it scales unevenly above a child that turns, which no placement holds.
+		private sealed class PrefabBuilder
+		{
+			public readonly List<PackMesh> Meshes;
+			public readonly List<PackSprite> Sprites;
+			// The tagged nodes' names, and their ids.
+			public readonly SortedDictionary<string, uint> NodeNames = new (System.StringComparer.Ordinal);
+			private readonly Dictionary<string, PackMesh> meshesByKey = new ();
+			private readonly Dictionary<Sprite, PackSprite> spritesBySprite = new ();
+
+			// Adds to the pack's meshes and sprites, those already there kept.
+			public PrefabBuilder(List<PackMesh> meshes, List<PackSprite> sprites)
+			{
+				Meshes = meshes;
+				Sprites = sprites;
+			}
+
+			// A prefab of root's instance. The game places the instance, so the root's position is
+			// left out, as Export Asset Pack (Flattened) leaves it: its rotation and scale stay.
+			public PackPrefab Prefab(string name, Transform root)
+			{
+				var prefab = new PackPrefab { Name = name };
+				Add(prefab, root, 0, Placement.Identity, true);
+				return prefab;
+			}
+
+			// A scene of an open scene: its root GameObjects, with the camera tagged MainCamera as
+			// Camera.main finds it, else the first, and the scene's linear fog. Its RenderSettings
+			// are the active scene's, so the scene must be active.
+			public PackScene Scene(string name, UnityEngine.SceneManagement.Scene scene)
+			{
+				var environment = new PackPrefab();
+				foreach (var root in scene.GetRootGameObjects()) { Add(environment, root.transform, 0, Placement.Identity, false); }
+				var packScene = new PackScene { Name = name, Environment = environment };
+				var chosen = environment.CameraNodes.Find(c => c.camera.CompareTag("MainCamera"));
+				if (chosen.camera == null && environment.CameraNodes.Count > 0) { chosen = environment.CameraNodes[0]; }
+				if (chosen.camera != null)
+				{
+					var camera = chosen.camera;
+					packScene.Camera = chosen.node;
+					packScene.Background = camera.backgroundColor;
+					packScene.Background.a = 255;
+					switch (camera.clearFlags)
+					{
+					case CameraClearFlags.Skybox:
+						Debug.LogWarning($"Scene '{name}': camera '{camera.name}' clears to a skybox, which is cleared to its background colour.");
+						break;
+					case CameraClearFlags.Depth: packScene.Clear = SceneClearZBuffer; break;
+					case CameraClearFlags.Nothing: packScene.Clear = SceneClearNone; break;
+					}
+				}
+				else
+				{
+					Debug.LogWarning($"Scene '{name}' has no camera: it is cleared to black and drawn through the game's.");
+				}
+				if (RenderSettings.fog)
+				{
+					if (RenderSettings.fogMode != FogMode.Linear)
+					{
+						Debug.LogWarning($"Scene '{name}': its fog is {RenderSettings.fogMode}, and only linear fog is exported: it has none.");
+					}
+					else if (RenderSettings.fogStartDistance < 0.0f || RenderSettings.fogEndDistance <= RenderSettings.fogStartDistance)
+					{
+						Debug.LogWarning($"Scene '{name}': its fog ends at {RenderSettings.fogEndDistance}, not beyond its start at {RenderSettings.fogStartDistance} and 0: it has none.");
+					}
+					else
+					{
+						packScene.Fog = true;
+						packScene.FogColor = RenderSettings.fogColor;
+						packScene.FogNear = RenderSettings.fogStartDistance;
+						packScene.FogFar = RenderSettings.fogEndDistance;
+					}
+				}
+				return packScene;
+			}
+
+			// Adds t and its subtree under parent, outer being what folded groups above it leave to
+			// be multiplied in.
+			private void Add(PackPrefab prefab, Transform t, int parent, Placement outer, bool dropPosition)
+			{
+				if (t.CompareTag("EditorOnly")) return;
+				var local = Placement.Local(t);
+				if (dropPosition) { local = new Placement(Vector3.zero, local.Rotation, local.Scale); }
+				var placement = outer.Then(local);
+				var go = t.gameObject;
+				bool tagged = !t.CompareTag("Untagged");
+				bool animated = Animated(t);
+				var meshFilter = t.GetComponent<MeshFilter>();
+				var skin = t.GetComponent<SkinnedMeshRenderer>();
+				var meshRenderer = t.GetComponent<MeshRenderer>();
+				bool hasMesh = animated || (meshFilter != null && meshFilter.sharedMesh != null && meshRenderer != null && meshRenderer.enabled) ||
+					(skin != null && skin.sharedMesh != null && skin.enabled);
+				var spriteRenderer = t.GetComponent<SpriteRenderer>();
+				bool hasSprite = spriteRenderer != null && spriteRenderer.sprite != null && spriteRenderer.enabled;
+				var camera = t.GetComponent<Camera>();
+				var light = ExportedLight(t.GetComponent<Light>());
+
+				if (!hasMesh && !hasSprite && camera == null && light == null && !tagged && go.activeSelf && CanFold(t, placement))
+				{
+					++prefab.Folded;
+					for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), parent, placement, false); }
+					return;
+				}
+
+				var scope = 1u << go.layer;
+				int index = AddNode(prefab, t.name, parent, placement, scope, tagged ? t.name : null, go.activeSelf ? (byte)0 : NodeHidden);
+				var objects = new List<(byte kind, int index)>();
+				if (hasMesh) { objects.Add((NodeKindMesh, MeshObject(prefab, t, animated, !animated && skin != null && skin.sharedMesh != null && skin.enabled))); }
+				if (hasSprite) { objects.Add((NodeKindSprite, SpriteObject(prefab, spriteRenderer))); }
+				if (camera != null) { objects.Add((NodeKindCamera, CameraObject(prefab, camera))); }
+				if (light != null) { objects.Add((NodeKindLight, LightObject(prefab, light))); }
+				for (int i = 0; i < objects.Count; ++i)
+				{
+					int node = i == 0 ? index : AddNode(prefab, t.name, index, Placement.Identity, scope, null, 0);
+					prefab.Nodes[node].Kind = objects[i].kind;
+					prefab.Nodes[node].Object = objects[i].index;
+					if (objects[i].kind == NodeKindCamera) { prefab.CameraNodes.Add((node, camera)); }
+				}
+				if (animated)
+				{
+					var mesh = prefab.Meshes[objects[0].index].Mesh;
+					for (int i = 0; i < t.childCount; ++i) { AddTagged(prefab, t, t.GetChild(i), index, mesh, false); }
+					return;
+				}
+				for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), index, Placement.Identity, false); }
+			}
+
+			// Adds d, under an animated mesh's GameObject meshRoot, as a node under the mesh's node if
+			// it is tagged, for a game to find, and then its subtree: each node on the nearest bone
+			// at or above it (SR_3D_NODE_ON_BONE), placed in the mesh's space against the mesh at
+			// rest, so that it follows the bone as the skin is posed; or in the mesh's space if
+			// none is a bone. Nothing else under the mesh is a node: what it draws is the mesh's,
+			// and its cameras, lights and sprites are left out, with a warning. hidden says that
+			// a GameObject above d, under meshRoot, is inactive.
+			private void AddTagged(PackPrefab prefab, Transform meshRoot, Transform d, int meshNode, MeshExporter.SimpleMesh mesh, bool hidden)
+			{
+				if (d.CompareTag("EditorOnly")) return;
+				hidden |= !d.gameObject.activeSelf;
+				foreach (var c in d.GetComponents<Component>())
+				{
+					if (c is Camera || c is Light || c is SpriteRenderer)
+					{
+						Debug.LogWarning($"'{d.name}' is under '{meshRoot.name}', which is animated and exported as one mesh, skin and clips included: its {c.GetType().Name} is left out.");
+					}
+				}
+				if (!d.CompareTag("Untagged"))
+				{
+					// The nearest bone; and its transform at rest in the mesh's space times d's from it.
+					int bone = -1;
+					for (var a = d; a != meshRoot && bone < 0; a = a.parent) { bone = mesh.BoneTransforms.IndexOf(a); }
+					var m = bone >= 0 ? mesh.BoneFromRest[bone].inverse * mesh.BoneTransforms[bone].worldToLocalMatrix * d.localToWorldMatrix
+						: meshRoot.worldToLocalMatrix * d.localToWorldMatrix;
+					var placement = new Placement(m.GetColumn(3), m.rotation, m.lossyScale);
+					var rebuilt = Matrix4x4.TRS(placement.Position, placement.Rotation, placement.Scale);
+					for (int i = 0; i < 16; ++i)
+					{
+						if (Mathf.Abs(rebuilt[i] - m[i]) > 1e-3f * Mathf.Max(1.0f, Mathf.Abs(m[i])))
+						{
+							Debug.LogWarning($"'{d.name}' is sheared against its bone, which a placement can't hold: its shear is left out.");
+							break;
+						}
+					}
+					if (bone > 255) { throw new System.InvalidOperationException($"'{d.name}' hangs from bone {bone} of '{meshRoot.name}': a node's bone is under 256."); }
+					int node = AddNode(prefab, d.name, meshNode, placement, 1u << d.gameObject.layer, d.name, hidden ? NodeHidden : (byte)0);
+					if (bone >= 0)
+					{
+						prefab.Nodes[node].Flags |= NodeOnBone;
+						prefab.Nodes[node].Bone = (byte)bone;
+					}
+				}
+				for (int i = 0; i < d.childCount; ++i) { AddTagged(prefab, meshRoot, d.GetChild(i), meshNode, mesh, hidden); }
+			}
+
+			// Whether a group placed so can be folded into its children: whether placement scales
+			// uniformly, or none of them turns.
+			private static bool CanFold(Transform t, Placement placement)
+			{
+				if (placement.ScalesUniformly) return true;
+				for (int i = 0; i < t.childCount; ++i)
+				{
+					var child = t.GetChild(i);
+					if (!child.CompareTag("EditorOnly") && Mathf.Abs(Quaternion.Dot(child.localRotation, Quaternion.identity)) < 1.0f - 1e-6f) return false;
+				}
+				return true;
+			}
+
+			// Whether t is exported as one animated mesh: whether it has an Animator or an Animation
+			// and meshes under it with a skin, or with clips (MeshExporter.FindClips) to move them.
+			// A model's Animator with no controller, which Unity adds to every model it imports,
+			// leaves its hierarchy as nodes.
+			private static bool Animated(Transform t)
+			{
+				if (t.GetComponent<Animator>() == null && t.GetComponent<Animation>() == null) return false;
+				bool meshes = false, skinned = false;
+				foreach (var renderer in t.GetComponentsInChildren<Renderer>(true))
+				{
+					if (renderer is SkinnedMeshRenderer s && s.sharedMesh != null) { meshes = skinned = true; }
+					else if (renderer is MeshRenderer && renderer.GetComponent<MeshFilter>() is MeshFilter f && f.sharedMesh != null) { meshes = true; }
+				}
+				return meshes && (skinned || MeshExporter.FindClips(t.gameObject, false).Count > 0);
+			}
+
+			private int AddNode(PackPrefab prefab, string user, int parent, Placement placement, uint scope, string name, byte flags)
+			{
+				if (prefab.Nodes.Count == ushort.MaxValue) { throw new System.InvalidOperationException($"'{user}': a prefab holds at most {ushort.MaxValue} nodes."); }
+				uint id = 0;
+				if (name != null)
+				{
+					id = AssetHash(name);
+					NodeNames[name] = id;
+				}
+				prefab.Nodes.Add(new PackNode { User = user, Placement = placement, Id = id, Scope = scope, Parent = parent, Flags = flags });
+				return prefab.Nodes.Count - 1;
+			}
+
+			// The index in the prefab's meshes of t's mesh, in t's own space: its subtree's,
+			// with its skin and clips, if animated.
+			private int MeshObject(PackPrefab prefab, Transform t, bool animated, bool skinned)
+			{
+				string key, name;
+				if (animated || skinned)
+				{
+					// Posed as t's subtree, or its skin, is now: its own.
+					key = $"node {t.GetInstanceID()}";
+					name = t.name;
+				}
+				else
+				{
+					var mesh = t.GetComponent<MeshFilter>().sharedMesh;
+					var materials = t.GetComponent<MeshRenderer>().sharedMaterials;
+					key = $"mesh {mesh.GetInstanceID()}:{string.Join(",", System.Array.ConvertAll(materials, m => m == null ? 0 : m.GetInstanceID()))}";
+					name = mesh.name;
+				}
+				if (!meshesByKey.TryGetValue(key, out var pm))
+				{
+					var simple = MeshExporter.CreateSimpleMesh(t, t, animated, animated);
+					pm = new PackMesh { Name = UniqueMeshName(name), Mesh = simple, Order = OrderVertices(simple) };
+					meshesByKey.Add(key, pm);
+					Meshes.Add(pm);
+				}
+				return IndexIn(prefab.Meshes, pm);
+			}
+
+			// A mesh's name in the pack (MeshFileName), _2 and on after one already there.
+			private string UniqueMeshName(string meshName)
+			{
+				var name = MeshFileName(meshName);
+				var unique = name;
+				for (int n = 2; Meshes.Exists(m => m.Name == unique); ++n) { unique = $"{name}_{n}"; }
+				return unique;
+			}
+
+			private static int IndexIn<T>(List<T> list, T item) where T : class
+			{
+				int index = list.IndexOf(item);
+				if (index >= 0) return index;
+				list.Add(item);
+				return list.Count - 1;
+			}
+
+			// The index in the prefab's sprites of the renderer's sprite, a sheet of one frame.
+			private int SpriteObject(PackPrefab prefab, SpriteRenderer renderer)
+			{
+				var sprite = renderer.sprite;
+				if (!spritesBySprite.TryGetValue(sprite, out var ps))
+				{
+					var user = $"Sprite '{sprite.name}' of '{renderer.name}'";
+					ps = SingleSprite(sprite.name, MeshExporter.CreateSimpleTexture(sprite.texture, user), sprite, sprite.rect, user);
+					spritesBySprite.Add(sprite, ps);
+					Sprites.Add(ps);
+				}
+				if ((renderer.transform.lossyScale - Vector3.one).sqrMagnitude > 1e-8f)
+				{
+					Debug.LogWarning($"'{renderer.name}' is scaled by {renderer.transform.lossyScale}: an sr_3d sprite's size is its sprite's, whatever its node's scale.");
+				}
+				if (renderer.color != Color.white || renderer.flipX || renderer.flipY)
+				{
+					Debug.LogWarning($"'{renderer.name}': its SpriteRenderer's colour and flips are left out.");
+				}
+				return IndexIn(prefab.Sprites, ps);
+			}
+
+			// The index in the prefab's cameras of a camera: perspective with its vertical field of
+			// view, or orthographic with the height it sees, with its planes and culling mask.
+			private static int CameraObject(PackPrefab prefab, Camera camera)
+			{
+				var near = camera.nearClipPlane;
+				if (!camera.orthographic && near < 1.0f / 128.0f)
+				{
+					Debug.LogWarning($"Camera '{camera.name}': its near plane, {near}, is moved out to 1/128, the nearest sr_3d's perspective takes.");
+					near = 1.0f / 128.0f;
+				}
+				prefab.Cameras.Add(new PackCamera
+				{
+					Fovy = camera.orthographic ? 2.0f * camera.orthographicSize : camera.fieldOfView,
+					Near = near,
+					Far = camera.farClipPlane,
+					Scope = unchecked((uint)camera.cullingMask),
+					Type = (byte)(camera.orthographic ? 1 : 0)
+				});
+				return prefab.Cameras.Count - 1;
+			}
+
+			// The light, or null for none, one disabled, which lights nothing in Unity, or one of a
+			// type sr_3d has none of, with a warning.
+			private static Light ExportedLight(Light light)
+			{
+				if (light == null || !light.enabled) return null;
+				if (light.type == LightType.Directional || light.type == LightType.Point || light.type == LightType.Spot) return light;
+				Debug.LogWarning($"Light '{light.name}' is a {light.type} light, which sr_3d has none of: it is left out.");
+				return null;
+			}
+
+			// The index in the prefab's lights of a light: its colour times its intensity. A point
+			// light is omni. A point or spot light's falloff over its range is M3G's quadratic
+			// attenuation, as Unity's built-in pipeline's 1 / (1 + 25 d^2 / range^2); a spot light's
+			// cone is hard-edged, with no exponent.
+			private static int LightObject(PackPrefab prefab, Light light)
+			{
+				var color = light.color * light.intensity;
+				bool directional = light.type == LightType.Directional;
+				prefab.Lights.Add(new PackLight
+				{
+					Color = new Vector3(color.r, color.g, color.b),
+					Attenuation = directional ? Vector3.zero : new Vector3(1.0f, 0.0f, 25.0f / Mathf.Max(light.range * light.range, 1e-6f)),
+					SpotAngle = light.type == LightType.Spot ? light.spotAngle / 2.0f : 0.0f,
+					Scope = unchecked((uint)light.cullingMask),
+					Type = (byte)(directional ? 1 : light.type == LightType.Point ? 2 : 3)
+				});
+				return prefab.Lights.Count - 1;
+			}
+		}
+
+		// A value as sr_fixed_t, which must fit in its range.
+		private static int CheckedFixed(float value, string user)
+		{
+			if (!(Mathf.Abs(value) < 524288.0f)) { throw new System.InvalidOperationException($"{user}: {value} is beyond sr_fixed_t's range, under 524288."); }
+			return FixedOfText(value);
+		}
+
+		// A quaternion's component as sr_3d_quaternion_t's, 2.30.
+		private static int QuaternionComponent(float value) => (int)System.Math.Round((double)value * (1 << 30));
+
+		// A node's 64 bytes: sr_3d_node_t, right-handed (ToRightHanded), its rotation's z mirrored
+		// with it. Node 0 is all 0.
+		private static void WriteNode(BinaryWriter w, PackNode node)
+		{
+			if (node == null) { w.Write(new byte[64]); return; }
+			var user = $"Node '{node.User}'";
+			var position = MeshExporter.ToRightHanded(node.Placement.Position);
+			w.Write(CheckedFixed(position.x, user)); w.Write(CheckedFixed(position.y, user)); w.Write(CheckedFixed(position.z, user));
+			var q = node.Placement.Rotation.normalized;
+			w.Write(QuaternionComponent(-q.x)); w.Write(QuaternionComponent(-q.y)); w.Write(QuaternionComponent(q.z)); w.Write(QuaternionComponent(q.w));
+			for (int i = 0; i < 3; ++i)
+			{
+				var scale = CheckedFixed(node.Placement.Scale[i], user);
+				if (scale == 0)
+				{
+					// No axis can scale to nothing: the least sr_fixed_t is near enough.
+					Debug.LogWarning($"{user} is scaled by {node.Placement.Scale[i]} along an axis, which is stored as 1/4096.");
+					scale = node.Placement.Scale[i] < 0.0f ? -1 : 1;
+				}
+				w.Write(scale);
+			}
+			w.Write(node.Id); w.Write(node.Scope);
+			w.Write((ushort)node.Object); w.Write((ushort)node.Parent); w.Write((ushort)0); w.Write((ushort)0);
+			w.Write(node.Bone); w.Write(node.Kind); w.Write(node.Flags); w.Write((byte)0);
+			w.Write(0u);
+		}
+
+		// A prefab's record, its arrays written into the pack, meshes and sprites as indices in
+		// the pack's.
+		private static byte[] PackPrefabRecord(PackBuffer pack, PackPrefab prefab, List<PackMesh> meshes, List<PackSprite> sprites)
+		{
+			var nodes = pack.Array(Bytes(w => { foreach (var node in prefab.Nodes) { WriteNode(w, node); } }));
+			var meshIndices = pack.Array(Bytes(w => { foreach (var pm in prefab.Meshes) { w.Write((uint)meshes.IndexOf(pm)); } }));
+			var spriteIndices = pack.Array(Bytes(w => { foreach (var ps in prefab.Sprites) { w.Write((uint)sprites.IndexOf(ps)); } }));
+			var cameras = pack.Array(Bytes(w =>
+			{
+				foreach (var c in prefab.Cameras)
+				{
+					var user = "A camera";
+					w.Write(CheckedFixed(c.Fovy, user)); w.Write(CheckedFixed(c.Near, user)); w.Write(CheckedFixed(c.Far, user));
+					w.Write(c.Scope); w.Write(c.Type); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+				}
+			}));
+			var lights = pack.Array(Bytes(w =>
+			{
+				foreach (var l in prefab.Lights)
+				{
+					var user = "A light";
+					foreach (var v in new[] { l.Color, l.Attenuation }) { w.Write(CheckedFixed(v.x, user)); w.Write(CheckedFixed(v.y, user)); w.Write(CheckedFixed(v.z, user)); }
+					w.Write(CheckedFixed(l.SpotAngle, user)); w.Write(0); // No spot exponent: a hard-edged cone.
+					w.Write(l.Scope); w.Write(l.Type); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+				}
+			}));
+			return Bytes(w =>
+			{
+				w.Write(nodes); w.Write(meshIndices); w.Write(spriteIndices); w.Write(cameras); w.Write(lights); w.Write(0u);
+				foreach (var count in new[] { prefab.Nodes.Count, prefab.Meshes.Count, prefab.Sprites.Count, prefab.Cameras.Count, prefab.Lights.Count, 0 }) { w.Write((ushort)count); }
+			});
+		}
+
+		// A scene's record: sr_assets_file_scene_t, its environment an index in the pack's prefabs.
+		private static byte[] PackSceneRecord(PackScene scene, List<PackPrefab> prefabs)
+		{
+			return Bytes(w =>
+			{
+				w.Write((uint)prefabs.IndexOf(scene.Environment)); w.Write(PackNone);
+				if (scene.Fog)
+				{
+					var user = $"Scene '{scene.Name}''s fog";
+					w.Write(scene.FogColor.r); w.Write(scene.FogColor.g); w.Write(scene.FogColor.b); w.Write((byte)0);
+					w.Write(CheckedFixed(scene.FogNear, user)); w.Write(CheckedFixed(scene.FogFar, user));
+				}
+				else { w.Write(new byte[12]); }
+				w.Write((ushort)scene.Camera); w.Write(scene.Clear);
+				w.Write(scene.Background.r); w.Write(scene.Background.g); w.Write(scene.Background.b);
+				w.Write((ushort)0);
+			});
+		}
+
+		private const int PackTypes = 9;
+		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5, PackTypePrefab = 7, PackTypeScene = 8;
+		private static readonly int[] PackRecordSizes = { 16, 20, 20, 64, 88, 16, 28, 36, 28 };
 		private const uint PackNone = 0xffffffffu;
 
-		// The pack of meshes and sprites, and the ids header's text.
-		private static (byte[], string) BuildPack(List<PackMesh> meshes, List<PackSprite> sprites, string prefix, string packName)
+		// The pack of meshes, sprites, prefabs and scenes, and the ids header's text. The prefabs
+		// include the scenes' environments, which have no names; what they hold is in meshes and
+		// sprites, and nodeNames are the tagged nodes' names.
+		private static (byte[], string) BuildPack(List<PackMesh> meshes, List<PackSprite> sprites, List<PackPrefab> prefabs, List<PackScene> scenes,
+			SortedDictionary<string, uint> nodeNames, string prefix, string packName)
 		{
 			// The materials the meshes' submeshes use, then their textures, each once.
 			var materials = new List<MeshExporter.SimpleMaterial>();
@@ -1832,7 +2437,7 @@ namespace Editor
 				pm.FirstClip = (uint)clips.Count;
 				clips.AddRange(pm.Mesh.Clips);
 			}
-			var counts = new[] { textures.Count, sprites.Count, sprites.Count, materials.Count, meshes.Count, clips.Count };
+			var counts = new[] { textures.Count, sprites.Count, sprites.Count, materials.Count, meshes.Count, clips.Count, 0, prefabs.Count, scenes.Count };
 
 			// The names, each type's sorted by id; and the ids header.
 			var ids = new List<(uint, uint)>[PackTypes];
@@ -1841,7 +2446,9 @@ namespace Editor
 			header.Append($"// The ids of the assets in {packName}, for sr_assets_get(): sr_assets_hash() of each\n");
 			header.Append("// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and\n");
 			header.Append("// bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them. A\n");
-			header.Append("// sprite's sheet has the sprite's name.\n\n");
+			header.Append("// sprite's sheet has the sprite's name.");
+			if (prefabs.Count > 0) { header.Append($" {prefix}_NODE_<NAME> is a tagged node's id."); }
+			header.Append("\n\n");
 			header.Append($"#ifndef {prefix}_ASSETS_H_\n#define {prefix}_ASSETS_H_\n\n");
 			void Name(int type, string kind, string name, int index)
 			{
@@ -1872,6 +2479,22 @@ namespace Editor
 				for (int c = 0; c < clipNames.Count; ++c) { header.Append($"#define {AssetMacro(prefix, "CLIP_INDEX", pm.Name + "_" + clipNames[c])} {c}\n"); }
 				var boneNames = UniqueIdentifiers(pm.Mesh.BoneNames);
 				for (int b = 0; b < boneNames.Count; ++b) { header.Append($"#define {AssetMacro(prefix, "BONE", pm.Name + "_" + boneNames[b])} {b}\n"); }
+			}
+			for (int i = 0; i < prefabs.Count; ++i)
+			{
+				if (prefabs[i].Name != null) { Name(PackTypePrefab, "PREFAB", prefabs[i].Name, i); }
+			}
+			for (int i = 0; i < scenes.Count; ++i) { Name(PackTypeScene, "SCENE", scenes[i].Name, i); }
+			var nodeMacros = new Dictionary<string, string>();
+			foreach (var (name, id) in nodeNames)
+			{
+				var macro = AssetMacro(prefix, "NODE", name);
+				if (nodeMacros.TryGetValue(macro, out var other))
+				{
+					throw new System.InvalidOperationException($"The tagged nodes '{other}' and '{name}' would both be {macro}: rename one.");
+				}
+				nodeMacros.Add(macro, name);
+				header.Append($"#define {macro} 0x{id:x8}u\n");
 			}
 			header.Append($"\n#endif // {prefix}_ASSETS_H_\n");
 			foreach (var list in ids) { list.Sort((a, b) => a.Item1.CompareTo(b.Item1)); }
@@ -1936,7 +2559,7 @@ namespace Editor
 					// Compositing, blend, wrap, shading and culling as the header writes them, all 0.
 					w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
 					w.Write((byte)(m.AffineTextures ? 1 : 0));
-					w.Write((byte)0); w.Write((byte)0); // Layer 0, and a reserved byte.
+					w.Write((sbyte)m.Layer); w.Write((byte)0); // And a reserved byte.
 				}));
 			}
 
@@ -1959,6 +2582,15 @@ namespace Editor
 					w.Write((ushort)clip.FirstFrame); w.Write((ushort)clip.FrameTimes.Count);
 					w.Write((byte)(clip.Loops ? 1 : 0)); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
 				}));
+			}
+
+			for (int i = 0; i < prefabs.Count; ++i)
+			{
+				pack.Put(records[PackTypePrefab] + (uint)(i * 36), PackPrefabRecord(pack, prefabs[i], meshes, sprites));
+			}
+			for (int i = 0; i < scenes.Count; ++i)
+			{
+				pack.Put(records[PackTypeScene] + (uint)(i * 28), PackSceneRecord(scenes[i], prefabs));
 			}
 
 			pack.Reserve(0);
@@ -2056,22 +2688,38 @@ namespace Editor
 		// Where Export Asset Pack last wrote a pack.
 		private const string PackFilePref = "MeshExporter.PackFile";
 
+		// The scenes selected in the Project window.
+		private static List<SceneAsset> SelectedScenes() => new (Selection.GetFiltered<SceneAsset>(SelectionMode.Assets));
+
 		[MenuItem ("Assets/Export Asset Pack...", true)]
-		static bool ExportAssetPackValidate() => SelectedMeshAssets().Count > 0 || SelectedSpriteAssets().Count > 0;
+		static bool ExportAssetPackValidate() => SelectedMeshAssets().Count > 0 || SelectedSpriteAssets().Count > 0 || SelectedScenes().Count > 0;
 
 		// Exports the prefabs and models selected in the Project window into one asset pack, each
-		// as Export Meshes exports it (an instance at the origin in a preview scene), named as
-		// Export Meshes names its file; and the sprites, sprite textures and sprite atlases selected
+		// as a prefab of nodes (PrefabBuilder) named as Export Meshes names its file; the scenes
+		// selected, each as a scene; and the sprites, sprite textures and sprite atlases selected
 		// (CollectSprites). The ids header goes beside the app when the pack goes into an app's
 		// resources/ folder, else beside the pack: <pack>_assets.h.
 		[MenuItem ("Assets/Export Asset Pack...", false, 31)]
-		static void ExportAssetPack()
+		static void ExportAssetPack() => ExportPack(false);
+
+		[MenuItem ("Assets/Export Asset Pack (Flattened)...", true)]
+		static bool ExportFlattenedAssetPackValidate() => SelectedMeshAssets().Count > 0 || SelectedSpriteAssets().Count > 0;
+
+		// As Export Asset Pack, but each prefab and model a mesh, as Export Meshes exports it (an
+		// instance at the origin), for a game without scenes. Scenes aren't exported.
+		[MenuItem ("Assets/Export Asset Pack (Flattened)...", false, 32)]
+		static void ExportFlattenedAssetPack() => ExportPack(true);
+
+		private static void ExportPack(bool flatten)
 		{
+			var title = flatten ? "Export Asset Pack (Flattened)" : "Export Asset Pack";
 			var assets = SelectedMeshAssets();
 			var spriteAssets = SelectedSpriteAssets();
-			if (assets.Count == 0 && spriteAssets.Count == 0) return;
+			var sceneAssets = flatten ? new List<SceneAsset>() : SelectedScenes();
+			var selected = assets.Count + spriteAssets.Count + sceneAssets.Count;
+			if (selected == 0) return;
 			var last = EditorPrefs.GetString(PackFilePref, "");
-			var fileName = EditorUtility.SaveFilePanel($"Export {assets.Count + spriteAssets.Count} assets as an asset pack", last.Length > 0 ? Path.GetDirectoryName(last) : "",
+			var fileName = EditorUtility.SaveFilePanel($"Export {selected} assets as an asset pack", last.Length > 0 ? Path.GetDirectoryName(last) : "",
 				last.Length > 0 ? Path.GetFileNameWithoutExtension(last) : "assets", "srpack");
 			if (string.IsNullOrEmpty(fileName)) return;
 			EditorPrefs.SetString(PackFilePref, fileName);
@@ -2082,43 +2730,90 @@ namespace Editor
 			var headerName = Path.Combine(headerFolder, packName + "_assets.h");
 
 			var meshes = new List<PackMesh>();
-			var scene = EditorSceneManager.NewPreviewScene();
+			var prefabs = new List<PackPrefab>();
+			var scenes = new List<PackScene>();
+			var preview = EditorSceneManager.NewPreviewScene();
 			try
 			{
+				var sprites = CollectSprites(spriteAssets);
+				var builder = new PrefabBuilder(meshes, sprites);
 				for (int i = 0; i < assets.Count; ++i)
 				{
 					var asset = assets[i];
-					EditorUtility.DisplayProgressBar("Export Asset Pack", $"{asset.name} ({i + 1} of {assets.Count})", (float)i / assets.Count);
-					var instance = (GameObject)PrefabUtility.InstantiatePrefab(asset, scene);
+					EditorUtility.DisplayProgressBar(title, $"{asset.name} ({i + 1} of {assets.Count + sceneAssets.Count})", (float)i / (assets.Count + sceneAssets.Count));
+					var instance = (GameObject)PrefabUtility.InstantiatePrefab(asset, preview);
 					try
 					{
-						instance.transform.localPosition = Vector3.zero;
-						var mesh = MeshExporter.CreateSimpleMesh(instance.transform);
 						var name = MeshFileName(asset.name);
-						if (meshes.Exists(m => m.Name == name)) { throw new System.InvalidOperationException($"two selected assets are named '{name}': rename one."); }
-						meshes.Add(new PackMesh { Name = name, Mesh = mesh, Order = OrderVertices(mesh) });
+						if (flatten)
+						{
+							instance.transform.localPosition = Vector3.zero;
+							var mesh = MeshExporter.CreateSimpleMesh(instance.transform);
+							if (meshes.Exists(m => m.Name == name)) { throw new System.InvalidOperationException($"two selected assets are named '{name}': rename one."); }
+							meshes.Add(new PackMesh { Name = name, Mesh = mesh, Order = OrderVertices(mesh) });
+						}
+						else
+						{
+							if (prefabs.Exists(p => p.Name == name)) { throw new System.InvalidOperationException($"two selected assets are named '{name}': rename one."); }
+							prefabs.Add(builder.Prefab(name, instance.transform));
+						}
 					}
 					finally
 					{
 						Object.DestroyImmediate(instance);
 					}
 				}
-				var sprites = CollectSprites(spriteAssets);
-				var (pack, ids) = BuildPack(meshes, sprites, packName.ToUpper(), Path.GetFileName(fileName));
+				for (int i = 0; i < sceneAssets.Count; ++i)
+				{
+					var sceneAsset = sceneAssets[i];
+					EditorUtility.DisplayProgressBar(title, $"{sceneAsset.name} ({assets.Count + i + 1} of {assets.Count + sceneAssets.Count})", (float)(assets.Count + i) / (assets.Count + sceneAssets.Count));
+					var name = MeshFileName(sceneAsset.name);
+					if (scenes.Exists(s => s.Name == name)) { throw new System.InvalidOperationException($"two selected scenes are named '{name}': rename one."); }
+					scenes.Add(ExportScene(builder, name, AssetDatabase.GetAssetPath(sceneAsset)));
+				}
+				// The selected prefabs, then the scenes' environments.
+				var packPrefabs = new List<PackPrefab>(prefabs);
+				foreach (var scene in scenes) { packPrefabs.Add(scene.Environment); }
+				var (pack, ids) = BuildPack(meshes, sprites, packPrefabs, scenes, builder.NodeNames, packName.ToUpper(), Path.GetFileName(fileName));
 				File.WriteAllBytes(fileName, pack);
 				File.WriteAllText(headerName, ids);
-				Debug.Log($"Export Asset Pack: {meshes.Count} meshes, {sprites.Count} sprites, {pack.Length} bytes, into {fileName}, ids in {headerName}.");
+				foreach (var p in packPrefabs)
+				{
+					Debug.Log($"{title}: {(p.Name != null ? $"prefab '{p.Name}'" : $"scene '{scenes.Find(s => s.Environment == p).Name}'")}: {p.Nodes.Count} nodes, the instance's group included, {p.Folded} groups folded away.");
+				}
+				Debug.Log($"{title}: {meshes.Count} meshes, {sprites.Count} sprites, {prefabs.Count} prefabs, {scenes.Count} scenes, {pack.Length} bytes, into {fileName}, ids in {headerName}.");
 			}
 			catch (System.Exception e)
 			{
 				// Nothing is written unless every asset is.
 				Debug.LogError($"The asset pack wasn't exported: {e}");
-				EditorUtility.DisplayDialog("Export Asset Pack", $"The asset pack wasn't exported, and its files are unchanged:\n\n{e.Message}", "OK");
+				EditorUtility.DisplayDialog(title, $"The asset pack wasn't exported, and its files are unchanged:\n\n{e.Message}", "OK");
 			}
 			finally
 			{
 				EditorUtility.ClearProgressBar();
-				EditorSceneManager.ClosePreviewScene(scene);
+				EditorSceneManager.ClosePreviewScene(preview);
+			}
+		}
+
+		// A scene of the scene at path, opened beside the open ones if it isn't, and made active
+		// while it is exported, for its RenderSettings: its fog, and the ambient colour that
+		// materials take. Nothing in it is changed, and it is closed again if it was opened.
+		private static PackScene ExportScene(PrefabBuilder builder, string name, string path)
+		{
+			var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
+			bool opened = !scene.isLoaded;
+			if (opened) { scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive); }
+			var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+			try
+			{
+				UnityEngine.SceneManagement.SceneManager.SetActiveScene(scene);
+				return builder.Scene(name, scene);
+			}
+			finally
+			{
+				UnityEngine.SceneManagement.SceneManager.SetActiveScene(active);
+				if (opened) { EditorSceneManager.CloseScene(scene, true); }
 			}
 		}
 
@@ -2328,6 +3023,8 @@ namespace Editor
 				sb.Append("    .culling = SR_3D_CULL_BACK,\n");
 				// Corrected, unless the material's name is tagged AffineTexturesTag
 				sb.Append(material.AffineTextures ? "    .perspective = SR_3D_PERSPECTIVE_AFFINE,\n" : "    .perspective = SR_3D_PERSPECTIVE_CORRECT,\n");
+				// Its render queue less its queue's base (RenderQueueLayer)
+				if (material.Layer != 0) { sb.Append($"    .layer = {material.Layer},\n"); }
 				sb.Append("};\n");
 			}
 
