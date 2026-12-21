@@ -20,7 +20,9 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   include path, so one named like another header (Mini Forest's `platform` as `platform.h`) hides it
   from every build: rename the export (`platform_tile.h`).
 - A material's texture is baked into triangle colours only when its name has
-  `(Bake Vertex Colors)`; untagged, an untextured export draws white.
+  `(Bake Vertex Colors)`; untagged, an untextured export draws white. `(Ignore Vertex Colors)`
+  drops a model's unused vertex colours, which Unity's importer can't, and past 256 colours
+  refuse to export.
 - Textures are exported top row first, as the library's images are, and texcoords' v as
   1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first. A sprite's rect
   is converted the same way (`SingleSprite`).

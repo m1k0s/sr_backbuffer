@@ -20,27 +20,27 @@ extern "C" {
  *
  *  - **Prefabs** (sr_3d_prefab_t) are templates, read-only: the nodes and animations of a game
  *    element, such as a goblin, or of a whole environment.
- *  - **Scenes** (sr_3d_scene_t) are a prefab, the environment, with the camera, fog and clear it is
- *    drawn with.
+ *  - **Scenes** (sr_3d_scene_t) combine an environment prefab with the camera, fog and clear
+ *    settings used to draw it.
  *  - **Worlds** (sr_3d_world_t) hold nodes as the game changes them. A handle
  *    (sr_3d_world_node_handle_t) names a node of a world. A handle kept after its node has gone is
  *    caught rather than naming another node.
  *
- *  The names say which is which: what begins with sr_3d_world_ is live, and the header's other
- *  types are read-only. Functions that begin with sr_3d_world_node_ act on one node, and the other
- *  sr_3d_world_ ones on a whole world or an instance in it.
+ *  Names beginning with sr_3d_world_ refer to live data; the other types are read-only. Functions
+ *  beginning with sr_3d_world_node_ act on one node. The other sr_3d_world_ functions act on a
+ *  whole world or an instance.
  *
  *  - **The tree**: a prefab is instantiated (sr_3d_world_instantiate()) under any node of a world,
  *    as many times as needed. Nodes are added, removed, moved to other parents, walked and found.
  *  - **Places**: each node is placed in its parent's space, or on a bone of its parent's skin, to
  *    move with a hand. sr_3d_world_node_transform() gives where that puts it in the world.
  *  - **Animation**: an instance's nodes have animators of their own, which play the clips of its
- *    prefab's animations. sr_3d_world_advance() moves them all on and writes what they animate into
- *    the nodes, before the game's own changes. An animation can pose a skin too.
+ *    prefab's animations. sr_3d_world_advance() advances them and writes their animated values
+ *    into the nodes before the game makes its own changes. An animation can also pose a skin.
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
- *    of its cameras sees them, lit, fogged and faded. It orders them by layer, with what blends
- *    after what is opaque and from back to front. It clears to a colour or an image first, or
- *    draws over what is drawn.
+ *    of its cameras sees them, with lighting, fog and fading. It orders them by layer, drawing
+ *    opaque objects first and blended objects from back to front. It can clear to a colour or
+ *    image first, or draw over the existing contents.
  *  - **Picking**: sr_3d_world_pick() finds the node at a point of the last draw.
  *
  *  It needs sr_backbuffer.h and sr_3d.h. Define SR_3D_SCENE_IMPLEMENTATION before including it in
@@ -65,7 +65,7 @@ extern "C" {
  *  draw_hud(display->backbuffer);
  *  sr_display_present(display);
  *
- *  // It drops the sword where it is, then goes.
+ *  // Detach the sword in place, then remove the goblin.
  *  sr_3d_world_node_reparent(world, sword, world->root, .in_place = true);
  *  sr_3d_world_node_remove(world, goblin);
  *
@@ -113,12 +113,14 @@ extern "C" {
 #define SR_3D_NODE_SKIN_POSED_BY_ANIMATION 8
 
 /**
- *  A node of a prefab: where it is in its parent's space, and at most one thing that it holds.
- *  What would hold two, such as a lamp's mesh and its light, is two nodes, one the other's child.
+ *  A node of a prefab: its placement in its parent's space and, optionally, one thing it holds.
+ *  To attach two things, such as a lamp's mesh and light, use two nodes and make one a child of the
+ *  other.
  *  It is read-only, as its prefab is: a world's nodes are sr_3d_world_node_t.
  *
- *  A field left 0 is its default, so a node sets only what it needs: one with a kind and an object
- *  alone is drawn where its instance is, opaque and in every scope.
+ *  Fields set to 0 take their default values, so a node need only set what it uses. For example, a
+ *  node with only its kind and object set is drawn at its instance's placement, opaque and in every
+ *  scope.
  *
  *  It has no pointers, so that an asset pack's nodes are read in place: what it holds is an index.
  *  Its layout is the packs' format (sr_assets.h).
@@ -209,15 +211,15 @@ typedef struct
 } sr_3d_node_channel_t;
 
 /**
- *  An animation of a prefab's nodes: channels that share their key frames, and clips that are runs
- *  of those frames, as a mesh's clips are of its skin's. A key frame holds every channel's values,
- *  one channel after another. One animation can change many nodes: the node that it is played on is
- *  where its clips are started from, not all that it changes. No two animations of a prefab should
- *  change the same property of a node.
+ *  An animation of a prefab's nodes. Its channels share key frames, and its clips select runs of
+ *  those frames, as a mesh's clips select frames of its skin. Each key frame stores the values for
+ *  every channel, one after another. An animation can change many nodes; the node it is played on
+ *  determines where its clips start, not which nodes they change. No two animations of a prefab
+ *  should change the same property of a node.
  *
- *  One with no channels and no clips plays those of the mesh whose skin it poses
- *  (SR_3D_NODE_SKIN_POSED_BY_ANIMATION), so a character's needs only its node. If it poses several
- *  skins, the first in the prefab's order gives the clips.
+ *  An animation with no channels or clips can use the clips of the mesh whose skin it poses
+ *  (SR_3D_NODE_SKIN_POSED_BY_ANIMATION). A character then needs only this animation node. If the
+ *  animation poses several skins, the first skin in prefab order supplies the clips.
  *  @code
  *  channels:  node 3 translation | node 3 rotation | node 5 fade
  *  frame 0:   x y z              | x y z w         | a              values_count = 8
@@ -228,12 +230,12 @@ typedef struct
 {
     const sr_3d_node_channel_t* channels;   ///< What the values change, or NULL with no channels.
     const int32_t* frames;                  ///< The key frames: frames_count * values_count values.
-    const sr_3d_animation_clip_t* clips;    ///< The clips, runs of the key frames, or NULL with no channels for those of the mesh whose skin it poses. A new instance plays the first from the start, so make it the resting one: a door shut, not opening.
+    const sr_3d_animation_clip_t* clips;    ///< The animation's clips, or NULL with no channels to use those of the mesh whose skin it poses. A new instance starts the first clip at its beginning, so make it the resting pose, such as a closed door.
     uint16_t channels_count;                ///< How many channels there are, or 0 for an animation that only poses skins.
     uint16_t values_count;                  ///< How many values a key frame has: the sum of its channels'.
     uint16_t frames_count;                  ///< How many key frames there are, or 0 with no clips of its own.
-    uint16_t clips_count;                   ///< How many clips there are. 0 with no channels for those of the mesh whose skin it poses, and 0 with channels plays nothing.
-    uint16_t node;                          ///< The node that it is played on, at most one animation a node, or 0 for the instance's group.
+    uint16_t clips_count;                   ///< How many clips there are. With no channels, 0 uses the clips of the mesh whose skin it poses; with channels, 0 means no clips play.
+    uint16_t node;                          ///< The node this animation is played on. A node can have at most one animation; 0 means the instance's group.
 } sr_3d_prefab_animation_t;
 
 /**
@@ -242,9 +244,9 @@ typedef struct
  *  instance. A prefab is read-only: a const struct in a header, or one a pack holds. It must stay
  *  valid while any world has nodes of it.
  *
- *  Node 0 stands for the group that holds the instance, which is the game's to place: it is left all
- *  0. So where an index of 0 can be given, it means the group or no node. Nodes index what they hold
- *  in the prefab's tables, and several can hold the same:
+ *  Node 0 is the group that holds the instance; leave it all 0 so the game can place it. Where an
+ *  index of 0 is allowed, it means either the group or no node. Each node refers to its object by
+ *  an index into the relevant prefab table, and multiple nodes can refer to the same object:
  *  @code
  *  enum { MESH_CRATE, MESH_LID, MESHES_COUNT };
  *  static const sr_3d_mesh_t* const meshes[MESHES_COUNT] = { &crate_mesh, &lid_mesh };
@@ -315,10 +317,10 @@ typedef struct
 } sr_3d_world_animator_t;
 
 /**
- *  A node of a world, from sr_3d_world_node(). The fields are the caller's to change, whenever it
- *  likes, but for what a clip animates, which sr_3d_world_advance() writes over, and for those
- *  that say they are to read, or internal. They are in the order that a draw reads them, as a
- *  world is often larger than a cache.
+ *  A world node, returned by sr_3d_world_node(). The caller may change its fields, except for
+ *  fields animated by a clip (which sr_3d_world_advance() overwrites), fields marked read-only and
+ *  internal fields. The fields are ordered as a draw reads them, since a world is often larger
+ *  than the cache.
  */
 typedef struct
 {
@@ -331,7 +333,7 @@ typedef struct
     sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     uint8_t fade;                           ///< How far it is faded out, from 0 for opaque to 255 for invisible. Its ancestors fade it too: what each leaves of it is multiplied.
     bool visible;                           ///< False hides it and its subtree. They can still be picked, so each draw still works out where they are: clear pickable too to save that (sr_3d_world_draw()).
-    bool pickable;                          ///< False leaves it and its subtree out of picks, which what is visible has no part in.
+    bool pickable;                          ///< False excludes this node and its subtree from picking, regardless of visibility.
     uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_WORLD_NODE_NO_BONE.
     uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, how opaque its fade and its ancestors' leave it, to 255. 0 for a hidden one, and between draws.
@@ -470,18 +472,19 @@ typedef struct
 } sr_3d_world_node_reparent_args_t;
 
 /**
- *  Puts a node and its subtree under another parent, as its first child. It stays a node of the
+ *  Puts a node and its subtree under another parent, as its first child. It remains part of the
  *  instance it was made in, for sr_3d_world_instance_node() and sr_3d_world_node_find(). It takes
- *  its new parent's visibility, fade and bone's pose, and leaves its old one's. A clip that
- *  animates it goes on, in the new parent's space.
+ *  its new parent's visibility, fade and bone pose, and no longer inherits those from its old
+ *  parent. Any clip animating the node continues in the new parent's space.
  *  - **By default** the node keeps its placement, which is then in the new parent's space, so it
  *    moves in the world: a sword at the identity goes into the hand it is put under.
  *  - **In place** it stays where it is in the world, as the placements and poses are now, and its
  *    placement changes to suit: a sword is dropped where the hand had it. A clip that animates its
  *    placement writes over that at the next sr_3d_world_advance().
- *  - **What a placement can't hold**: a node turned within a parent whose scale isn't uniform is
- *    sheared. In place, its position is still exact but for rounding, and its rotation and scale
- *    are close. Under a parent whose scale has rounded to nothing it keeps its placement.
+ *  - **Limits of a placement**: turning a node under a parent with non-uniform scale can shear its
+ *    transform. In-place reparenting preserves its position, except for rounding, but its rotation
+ *    and scale are approximate. If the parent's scale has rounded to zero, the node keeps its
+ *    placement.
  *
  *  It allocates nothing.
  *  @param world    the world.
@@ -589,9 +592,9 @@ sr_3d_world_node_handle_t sr_3d_world_node_find(const sr_3d_world_t* world, sr_3
 sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3d_world_node_handle_t within, sr_3d_world_node_handle_t node, bool skip_children);
 
 /**
- *  Gives a node's transform to world space from the placements and poses as they are now, for a
- *  node wanted before the draw, such as one that a camera follows. It is exactly what a draw would
- *  make of them. A hidden node has one too.
+ *  Computes a node's transform in world space from the current placements and poses. Use it when
+ *  the transform is needed before drawing, for example to position a camera that follows the node.
+ *  It gives the same transform as a draw would; hidden nodes have transforms too.
  *  @code
  *  world = parent's world * placement            // in its parent's space
  *  world = parent's world * bone * placement     // on a bone, in the parent's pose
@@ -605,9 +608,9 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
 void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform);
 
 /**
- *  Moves every animator of a world on (sr_3d_animator_advance()), then writes the values its clip
- *  has at its time into the nodes that it animates. Call it once a frame, before the game's own
- *  changes to nodes.
+ *  Advances every animator in the world (sr_3d_animator_advance()), then writes each clip's current
+ *  values into the nodes it animates. Call it once per frame, before the game makes its own changes
+ *  to nodes.
  *  @code
  *  sr_3d_world_advance(world, seconds);
  *  const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, door);
@@ -635,8 +638,9 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
 void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds);
 
 /**
- *  Plays a clip on a node's animator, as sr_3d_animator_play() does, and writes it into the nodes at
- *  once, so that a clip played after sr_3d_world_advance() shows in the same frame.
+ *  Plays a clip on a node's animator, as sr_3d_animator_play() does, then immediately writes its
+ *  values into the animated nodes. This lets a clip played after sr_3d_world_advance() appear in
+ *  the same frame.
  *  @param world            the world.
  *  @param node             the node that the animation is played on: sr_3d_prefab_animation_t::node,
  *                          or the instance.
@@ -648,11 +652,12 @@ void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds);
 void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
 
 /**
- *  Gives a node's animator, to read its events, clip and time, to set its speed or pause it, or
- *  for sr_3d_animator_passed(), sr_3d_animator_finished() and sr_3d_animator_seek(). What it
- *  changes shows from the next sr_3d_world_advance(). Play clips with sr_3d_world_node_play(), not
- *  sr_3d_animator_play(), which the skins that it poses would not blend with. The pointer stays
- *  valid until the node is removed or the world is destroyed.
+ *  Returns a node's animator so the caller can read its events, clip and time; change its speed or
+ *  paused state; or call sr_3d_animator_passed(), sr_3d_animator_finished() or
+ *  sr_3d_animator_seek(). Changes to the animator take effect at the next sr_3d_world_advance().
+ *  Use sr_3d_world_node_play(), not sr_3d_animator_play(), to play clips; calling the latter
+ *  directly will leave any skins posed by this animator out of sync with its blend. The pointer
+ *  stays valid until the node is removed or the world is destroyed.
  *  @param world    the world.
  *  @param node     the node that the animation is played on: sr_3d_prefab_animation_t::node, or the
  *                  instance.
@@ -689,17 +694,18 @@ typedef struct
  *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
  *    ancestors', doesn't change what it sees but for where it puts the camera.
  *  - **The light**: the first visible directional light whose scope shares a bit with the camera's.
- *    An instance's come in its prefab's order, instances in no particular order. It lights the
- *    nodes whose scope shares a bit with its own. Other nodes, or all of them without such a light,
- *    have their materials' ambient colours alone.
+ *    Within each instance, lights are considered in prefab order; the order among instances is
+ *    unspecified. The selected light illuminates nodes whose scope shares a bit with its own.
+ *    Other nodes, or all nodes when no such light is selected, have only their materials' ambient
+ *    colours.
  *  - **The order**: by layer, lowest first (sr_3d_material_t::layer, sr_3d_sprite_t::layer). In a
  *    layer what is opaque is drawn first, then what blends (sr_3d_material_blends()) from back to
  *    front. A mesh whose materials differ in layer, or in whether they blend, is drawn in parts,
  *    each in its own place in the order: a car's body before a tree behind it, then its windows
  *    with the tree seen through them. Everything in a node that fades blends. Distance is along
- *    the camera's view to the node's origin, one for the whole node, so large blended meshes that
- *    reach past each other can still come out wrong. What is left equal is drawn in an instance's
- *    prefab's order, but in no particular order among instances and added nodes.
+ *    the camera's view to each node's origin, using one depth for the whole node. Large blended
+ *    meshes that extend past each other can therefore be drawn in the wrong order. Ties follow
+ *    prefab order within an instance; the order among instances and added nodes is unspecified.
  *  - **The clear**: SR_3D_SCENE_CLEAR_COLOR starts a frame, with the background image stretched to
  *    the whole backbuffer as sr_3d_clear() does, whatever its size. SR_3D_SCENE_CLEAR_Z_BUFFER
  *    draws the world over what is drawn already, whatever its depth. SR_3D_SCENE_CLEAR_NONE draws
@@ -710,8 +716,8 @@ typedef struct
  *    frame is presented.
  *
  *  It sets sr_3d_world_node_t::world, sr_3d_world_t::drawn_camera and sr_3d_world_t::drawn_light.
- *  What the world doesn't hold can be drawn after it with those and sr_3d_world_t::fog. The world
- *  itself allocates nothing.
+ *  Objects not held by the world can be drawn afterwards using those values and
+ *  sr_3d_world_t::fog. The world itself allocates nothing.
  *  @param world        the world. Its camera is a camera node, unless args has a camera.
  *  @param backbuffer   the target: a pixmap, or a display's backbuffer.
  *  @param args         the z-buffer and the optional arguments (sr_3d_world_draw_args_t).
@@ -760,8 +766,8 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *    are picked where they were. A node added since, or that was neither visible nor pickable, isn't
  *    picked until the next draw. Poses and sprites' frames are read as they
  *    are now, so pick before changing them for the next frame.
- *  - **The nearest** is by depth alone: layers and materials that don't test depth don't count.
- *    What blends is picked as what is opaque is.
+ *  - **Nearest hit** is determined by depth alone; layers and materials that don't test depth do
+ *    not affect it. Blended objects are picked as though they were opaque.
  *
  *  It works through every node, and allocates nothing.
  *  @param world    the world. If it has never been drawn nothing is picked.
@@ -769,9 +775,10 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *  @param x        the column in the last draw's viewport, in pixels. A whole number is a pixel's
  *                  centre.
  *  @param y        the row, in pixels from 0 at the top.
- *  @param hit      the hit: its t the farthest wanted, SR_FIXED_MAX for any, then if a node was
- *                  met nearer, all of it set. So one hit can be taken through several worlds drawn
- *                  with one camera to find the nearest of all. NULL if only the node is wanted.
+ *  @param hit      optional hit details. On input, hit->t is the maximum distance to search; use
+ *                  SR_FIXED_MAX for any distance. If a nearer node is found, all hit fields are
+ *                  set. The same hit can be passed through several worlds drawn with one camera
+ *                  to find the nearest result. Pass NULL if only the node handle is needed.
  *  @return the node picked, or SR_3D_WORLD_NODE_NONE with the hit as it was.
  */
 sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
