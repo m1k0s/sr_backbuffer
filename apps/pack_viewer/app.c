@@ -63,7 +63,7 @@ static sr_3d_node_t mesh_prefab_nodes[2];
 static sr_3d_prefab_animation_t mesh_prefab_animation;
 static sr_3d_prefab_t mesh_prefab;
 
-// The light given to a prefab or a mesh that has none: white, from above, in front and right.
+// The light given to a prefab or a mesh that has none: white, from the side the camera starts on.
 static const sr_3d_node_light_t viewer_light_object = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
 
 // The orbit camera: degrees round and up, how far from its target, and how large what it frames
@@ -76,6 +76,10 @@ static sr_fixed_t radius;
 static sr_fixed_t target[3];
 #define PITCH_MAX SR_INT32_TO_FIXED(89)
 #define FOVY SR_INT32_TO_FIXED(50)
+
+// Where the camera starts: in front, a little to the side, as models face -z, and a little above.
+#define YAW_START SR_INT32_TO_FIXED(-150)
+#define PITCH_START SR_INT32_TO_FIXED(20)
 
 // The animation panel's choices, kept between plays.
 static nk_bool play_once;
@@ -224,9 +228,8 @@ static void frame_world(void)
         if (radius < SR_FIXED_1 / 16) { radius = SR_FIXED_1 / 16; }
     }
     distance = radius * 3;
-    // From in front, a little to the side: models face -z.
-    yaw = SR_INT32_TO_FIXED(-150);
-    pitch = SR_INT32_TO_FIXED(20);
+    yaw = YAW_START;
+    pitch = PITCH_START;
 }
 
 // Moves the camera nearer (scale under 1) or further (over 1), within reach of what it frames.
@@ -301,14 +304,14 @@ static void show_none(void)
     scene_camera = false;
 }
 
-// Adds the viewer's light, turned to shine down from in front and to the right.
+// Adds the viewer's light, shining from above and to the right of where the camera starts.
 static void add_viewer_light(void)
 {
     viewer_light = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &viewer_light_object, world->root);
     if (viewer_light == SR_3D_WORLD_NODE_NONE) { return; }
     sr_3d_quaternion_t down, round;
-    sr_3d_quaternion_rotation(&down, SR_INT32_TO_FIXED(-50), SR_FIXED_1, 0, 0);
-    sr_3d_quaternion_rotation(&round, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
+    sr_3d_quaternion_rotation(&down, -PITCH_START - SR_INT32_TO_FIXED(20), SR_FIXED_1, 0, 0);
+    sr_3d_quaternion_rotation(&round, YAW_START + SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
     sr_3d_quaternion_multiply(&sr_3d_world_node(world, viewer_light)->placement.rotation, &round, &down);
 }
 
