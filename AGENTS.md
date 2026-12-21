@@ -104,7 +104,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out
   in floats. Run the app too when a change affects rendering, and see it with
   `--snap FILE.png`, or motion with `--record FILE` (each platform's notes), never a screen
-  capture. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it.
+  capture. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it
+  (`-c H W --cropOffset 1 1` for the top left: `0 0` crops the centre). The Mac has no `timeout`.
 - The Mac's Pythons (Apple's `python3` and MacPorts') have PyYAML: read YAML such as
   `build.yml` with `python3` and `import yaml`, not Ruby. The repo's tools stay on the standard
   library, which the runners have.

@@ -576,16 +576,18 @@ def across_placements(runs):
 
 def entry_times(runs):
     # Each entry timed in every run: (median, spread in %, the medians of its record and replay
-    # parts or None).
+    # parts or None), over all its times when a run prints it more than once.
     times = collections.defaultdict(list)
-    for _, lines in runs:
+    timed_in = collections.defaultdict(set)
+    for run, (_, lines) in enumerate(runs):
         for line in lines:
             match = timed.match(line)
             if match:
                 times[match.group(1)].append(tuple(float(v) for v in match.groups()[1:] if v is not None))
+                timed_in[match.group(1)].add(run)
     out = {}
     for entry, values in times.items():
-        if len(values) == len(runs):
+        if len(timed_in[entry]) == len(runs):
             whole = sorted(v[0] for v in values)
             middle = median(whole)
             parts = None

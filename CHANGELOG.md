@@ -857,6 +857,8 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- On macOS, `--snap` and `--record` no longer wait for the screen to refresh, so they finish while
+  it is asleep or locked, or the app is hidden, rather than wait for ever.
 - `MeshExporter.cs` exports big scenes in minutes rather than hours. Stripping cost about the cube of
   a submesh's triangles; one past 1600 is now stripped from a few starts each strip, linearly,
   within half a percent of the bytes, and smaller ones strip as before, about ten times faster.
