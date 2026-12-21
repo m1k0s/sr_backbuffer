@@ -10,7 +10,8 @@
 // The world fills the window, with Nuklear's windows over it:
 // - Pack: which pack, and its scenes, prefabs and meshes. One is shown at a time, in a world of
 //   its own: a scene as it is, a prefab in an empty world, a mesh as a prefab of one node so that
-//   a skin plays its clips. Prefabs and meshes have the viewer's own light when they have none.
+//   a skin plays its clips, with that node selected. Prefabs and meshes have the viewer's own
+//   light when they have none.
 // - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world.
 // - Inspector: the node selected, what it holds, a light's colour, and its placement, editable: type
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
@@ -53,6 +54,7 @@ static char pack_error[128];
 static bool shown;
 static sr_assets_type_t shown_type;
 static uint32_t shown_id;
+static uint32_t shown_count;           // how many assets have been, which tells their hierarchies apart
 static sr_3d_world_t* world;
 static sr_3d_world_node_handle_t selected;
 static sr_3d_world_node_handle_t viewer_light;
@@ -497,11 +499,13 @@ static void show(sr_assets_type_t type, uint32_t id)
             world->background_color[0] = 30;
             world->background_color[1] = 34;
             world->background_color[2] = 46;
-            if (sr_3d_world_instantiate(world, &shown_prefab, world->root) == SR_3D_WORLD_NODE_NONE)
+            const sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, &shown_prefab, world->root);
+            if (instance == SR_3D_WORLD_NODE_NONE)
             {
                 sr_3d_world_destroy(world);
                 world = NULL;
             }
+            else if (type == SR_ASSETS_TYPE_MESH) { selected = sr_3d_world_instance_node(world, instance, 1); }
         }
         if (world != NULL && prefab->lights_count == 0) { add_viewer_light(); }
     }
@@ -511,6 +515,7 @@ static void show(sr_assets_type_t type, uint32_t id)
         return;
     }
     shown = true;
+    ++shown_count;
     shown_type = type;
     shown_id = id;
     scene_camera = world->camera != SR_3D_WORLD_NODE_NONE;
@@ -751,7 +756,10 @@ static void hierarchy_node(sr_3d_world_node_handle_t handle, bool top)
     bool open = false;
     if (node->first_child != SR_3D_WORLD_NODE_NONE)
     {
-        open = nk_tree_element_push_id(&nk, NK_TREE_NODE, text, top ? NK_MAXIMIZED : NK_MINIMIZED, &chosen, (int)(handle & 0x7fffffffu));
+        // Nodes start closed but for the first, and in a mesh's world, whose node is selected.
+        const uint32_t key[2] = { shown_count, handle };
+        const enum nk_collapse_states state = top || shown_type == SR_ASSETS_TYPE_MESH ? NK_MAXIMIZED : NK_MINIMIZED;
+        open = nk_tree_element_push_hashed(&nk, NK_TREE_NODE, text, state, &chosen, (const char*)key, (int)sizeof(key), 0);
     }
     else
     {
