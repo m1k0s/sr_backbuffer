@@ -3,7 +3,8 @@
 
     tools/assets/check_make_pack.py
 
-- scene_raid's pack and ids are what its header makes, so neither was left behind by a change.
+- scene_raid's pack and ids are what its header makes, so neither was left behind by a change, and
+  pack_viewer's packs are what the commands in make_pack.py's docstring make, with their names.
 - A header of a listed mesh and sprite, a prefab of two animations and a scene without a camera packs,
   gives the ids it should, its clips' indices named for the prefab and the scene alike, matches itself (--compare), is drawn (--view) and listed (--dump).
 - What make_pack.py refuses: a node's name that no node has, a node's id without a name, too few names
@@ -21,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAID = os.path.join(REPO, "apps/scene_raid")
+VIEWER = os.path.join(REPO, "apps/pack_viewer/resources")
 
 # @DOOR@ and @LAMP@ are filled in with the hashes of their names.
 HEADER = """
@@ -144,6 +146,25 @@ def check_raid(folder):
         check(read(ids) == read(os.path.join(RAID, "raid_assets.h")).replace(b"\r\n", b"\n"), f"raid_assets.h {again}")
 
 
+def check_viewer(folder):
+    """pack_viewer's packs, made with --names, each with some names it must hold."""
+    raid = [os.path.join(RAID, "prefabs/raid.h"), os.path.join(REPO, "apps/content/meshes/character_male_g.h")]
+    ruin_dash_folder = os.path.join(REPO, "apps/ruin_dash/make_pack_reference")
+    ruin_dash = sorted(os.path.join(ruin_dash_folder, name) for name in os.listdir(ruin_dash_folder) if name.endswith(".h"))
+    packs = (("RAID", "raid.srpack", raid, (b"hand", b"gate/opening", b"character_male_g/walk", b"yard")),
+             ("RUIN_DASH", "ruin_dash.srpack", ruin_dash, (b"tent", b"character_archer")))
+    for prefix, name, headers, names in packs:
+        pack = os.path.join(folder, name)
+        status, output = make_pack("--names", prefix, pack, "-", *headers)
+        check(status == 0, f"pack_viewer's {name} isn't made:\n{output}")
+        if status != 0:
+            continue
+        made = read(pack)
+        check(made == read(os.path.join(VIEWER, name)), f"apps/pack_viewer/resources/{name} differs from what its command in make_pack.py makes: run it")
+        for wanted in names:
+            check(b"\0" + wanted + b"\0" in made, f"pack_viewer's {name} has no name {wanted.decode()}")
+
+
 def check_sample(folder):
     good = sample()
     status, output, header, pack, ids = make_sample(folder, good)
@@ -173,7 +194,7 @@ def check_sample(folder):
 
 def main():
     # Each compiles the libraries: at once, each in a folder of its own.
-    checks = [check_raid, check_sample] + [lambda folder, refusal=refusal: check_refusal(folder, refusal) for refusal in REFUSALS]
+    checks = [check_raid, check_viewer, check_sample] + [lambda folder, refusal=refusal: check_refusal(folder, refusal) for refusal in REFUSALS]
     with tempfile.TemporaryDirectory() as folder:
         folders = [os.path.join(folder, str(i)) for i in range(len(checks))]
         for path in folders:

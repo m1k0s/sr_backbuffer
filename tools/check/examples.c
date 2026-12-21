@@ -4,7 +4,8 @@
 // the clock fixed at 0 and moved on a 60th of a second a frame (desktop_clock_fix) and the same
 // keys pressed in every run (script), then app_cleanup; and hashes the screen after each frame
 // (64-bit FNV-1a over its pixels). A frame that sends nothing hashes as the one before it. Run
-// it from the folder holding the apps/ it was built from, where it finds the app's resources.
+// it from the folder holding the apps/ it was built from. It reads the app's resources from the
+// copy that the build put beside it, as a desktop build does, with their manifest.txt.
 //
 //   <example> --hashes        prints a line per second: the example, the second, its frames'
 //                             hashes folded
@@ -178,10 +179,14 @@ int main(int argc, char* argv[])
         return 2;
     }
     desktop_app_name(argv[0], example.name, sizeof(example.name));
-    // The app's own resources, in the tree it was built from, the working directory; no folder
-    // to write to, so that what a run saves (a best score) can't change the next.
+    // The app's own resources, which the build copied beside it with their manifest.txt from the
+    // tree it was built from; no folder to write to, so that what a run saves (a best score)
+    // can't change the next.
     char resources[DESKTOP_PATH_SIZE];
-    snprintf(resources, sizeof(resources), "apps/%s/resources", example.name);
+    const char* slash = strrchr(argv[0], '/');
+    const char* backslash = strrchr(argv[0], '\\');
+    if (slash == NULL || (backslash != NULL && backslash > slash)) { slash = backslash; }
+    snprintf(resources, sizeof(resources), "%.*s/resources", slash != NULL ? (int)(slash - argv[0]) : 1, slash != NULL ? argv[0] : ".");
     desktop_files_init(resources, NULL, NULL);
 
     app_config_t config;
