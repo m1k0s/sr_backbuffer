@@ -5,7 +5,9 @@ partition and reads in place (platforms/esp32/src/files_esp32.cpp):
     tools/pack_resources.py apps/hello_platform/resources resources.bin [--max BYTES]
 
 Every file under the folder, by its path from it with / between folders, but hidden ones (a
-name starting with ".", such as .DS_Store). Little-endian, offsets from the pack's start:
+name starting with ".", such as .DS_Store), and manifest.txt, which lists them all, one a line in
+the same order, as the desktops' build writes it (tools/build/build.c's write_manifest): an app
+can't list a folder (platform.h). Little-endian, offsets from the pack's start:
 
     header      magic "SRPK", version, file count, the pack's size: 4 bytes each
     entries     per file, sorted by name's UTF-8 bytes (for a binary search): its name's
@@ -46,9 +48,16 @@ def files(folder):
     return sorted(found, key=lambda item: item[0].encode("utf-8"))
 
 
+MANIFEST = "manifest.txt"
+
+
 def pack(folder):
-    """The pack of a folder's files, as bytes."""
+    """The pack of a folder's files and their manifest, as bytes."""
     listed = files(folder)
+    if any(name == MANIFEST for name, _ in listed):
+        sys.exit("pack_resources.py: %s/%s is the build's: an app's resources can't have one" % (folder, MANIFEST))
+    manifest = "".join(name + "\n" for name, _ in listed).encode("utf-8")
+    listed = sorted(listed + [(MANIFEST, None)], key=lambda item: item[0].encode("utf-8"))
     names = b""
     name_offsets = []
     start = 16 + 16 * len(listed)
@@ -59,8 +68,11 @@ def pack(folder):
     data[start:start + len(names)] = names
     entries = b""
     for (name, path), name_offset in zip(listed, name_offsets):
-        with open(path, "rb") as f:
-            content = f.read()
+        if path is None:
+            content = manifest
+        else:
+            with open(path, "rb") as f:
+                content = f.read()
         offset = len(data)
         data += content
         data += bytes(padded(len(data)) - len(data))

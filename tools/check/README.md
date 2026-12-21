@@ -150,7 +150,8 @@ It writes them to `build/regression/show` and lists each with its angle and pan.
 
 `examples.c` is a platform without a window for the examples in `apps/` that `examples.txt`
 names. Each is built with it into an executable of its own, in the `esp32` configuration's
-defines, and run for 6 seconds of its clock: the clock starts at 0 and moves on a 60th of a
+defines, its resources copied beside it as a desktop build copies them, and run for 6 seconds of
+its clock: the clock starts at 0 and moves on a 60th of a
 second a frame, and the same keys are pressed in every run (space each second, then the
 arrows), so that the games start and play. Its frames are hashed, a line per example and
 second in `golden/examples.txt`. `regression.sh` and `regression.bat` check them by default,

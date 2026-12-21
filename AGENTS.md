@@ -35,7 +35,7 @@ same shared code behind a thin platform layer:
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `hello_platform/`, `orbit_camera/`,
   `animation_viewer/`, `animated_crate/`, `procedural_worlds/`: one-file examples; `scene_raid/`
-  one file and its pack.
+  one file and its pack; `pack_viewer/` the desktops' viewer of the packs in its `resources/`.
   `alien_march/`, `alien_march_3d/` (one game, `game.h`, in 2D and 3D) and `ruin_dash/`: games.
   `power_test/`: a board's current on a USB meter.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
@@ -178,8 +178,11 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
   each header's `@file` block a summary of everything it offers.
 - API docs are written for the caller: the contract (ranges, units, what happens at the edges,
   who owns what and what must stay valid until when), not how it is done, which goes in a
-  comment by the definition. Plain, short sentences: few parentheses, no dashes, no comma
-  before "and". A diagram (`@code` ASCII) where words get long. Prose wraps at 100 columns;
+  comment by the definition. Write them as a manual would: whole sentences, each with its own
+  subject and verb. A function's summary starts with a verb (Returns, Writes, Computes); a
+  parameter says what it is, and "optional. Pass NULL if …" where it may be NULL. Name the
+  thing again rather than chaining "it", "one" and "that"; split a sentence rather than join
+  clauses with colons. A diagram (`@code` ASCII) where words get long. Prose wraps at 100 columns;
   `///<` comments line up within each struct at a tab stop past its longest member.
   `lib/backbuffer/backbuffer.dox` builds the docs without warnings.
 - `if (false) { ... }` blocks are deliberately disabled alternatives, kept compiling: don't

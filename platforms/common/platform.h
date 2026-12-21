@@ -197,7 +197,7 @@ const char* platform_clipboard_get(uint32_t* length);
  */
 typedef enum
 {
-    PLATFORM_FILES_RESOURCES,   ///< Read only: the files that ship with the app, from `apps/<app>/resources/`.
+    PLATFORM_FILES_RESOURCES,   ///< Read-only. The files shipped with the app, copied from `apps/<app>/resources/`. The build adds manifest.txt, which lists them because an app cannot list a folder. It has one name per line, in byte order, as platform_file_open() takes it. An app's own resources must not include a manifest.txt.
     PLATFORM_FILES_DATA,        ///< The app's own files, which it can't make again, such as settings and saves: kept between runs and backed up where the platform backs up, so keep them small.
     PLATFORM_FILES_CACHE        ///< Files the app can make or download again: never backed up, and the system may delete them while the app isn't running.
 } platform_files_t;

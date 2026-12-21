@@ -26,7 +26,8 @@ extern "C" {
  *    frames, pixels, glyphs, nodes) stay in the pack and are read in place.
  *  - **Finding:** sr_assets_get() gives an asset by type and id. An id is a hash of the asset's
  *    name (sr_assets_hash()), so it can be a constant the exporter generates or a name hashed as
- *    the program runs.
+ *    the program runs. sr_assets_count() and sr_assets_at() list the named assets of a type, for
+ *    example to show a pack's contents in a viewer.
  *  - **Sharing:** assets in a pack refer to each other, so submeshes share materials, and
  *    materials, sprite sheets and fonts share textures. Prefabs share the meshes and sprites that
  *    their nodes hold, and scenes their environments.
@@ -75,7 +76,8 @@ typedef enum
     SR_ASSETS_TYPE_CLIP = 5,        ///< An animation clip of a mesh (sr_3d_animation_clip_t), named "<mesh>/<clip>".
     SR_ASSETS_TYPE_FONT = 6,        ///< A font (sr_font_t): its glyphs, and a pixmap or bitmap font's image a texture.
     SR_ASSETS_TYPE_PREFAB = 7,      ///< A prefab (sr_3d_prefab_t), with its nodes, their cameras and lights, and its animations. Its clips are found by their index.
-    SR_ASSETS_TYPE_SCENE = 8        ///< A scene (sr_3d_scene_t), with its fog.
+    SR_ASSETS_TYPE_SCENE = 8,       ///< A scene (sr_3d_scene_t), with its fog.
+    SR_ASSETS_TYPE_NAMES = 9        ///< Not an asset type. This section holds the names of the pack's ids, if the pack was written with names (sr_assets_name()). sr_assets_get() returns NULL for this type.
 } sr_assets_type_t;
 
 /** A loaded pack: see sr_assets_load(). Its fields are internal. */
@@ -125,12 +127,58 @@ void sr_assets_unload(sr_assets_t* assets);
 const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint32_t id);
 
 /**
+ *  Returns how many named assets of a type a pack holds. Use it with sr_assets_at() to list a
+ *  pack's contents, for example in a viewer or a tool. Assets without a name, which are reached
+ *  only through other assets, are not counted.
+ *  @param assets   the pack.
+ *  @param type     the asset type.
+ *  @return the number of named assets, or 0 if the pack has none of that type or this build does
+ *          not know the type.
+ */
+uint32_t sr_assets_count(const sr_assets_t* assets, sr_assets_type_t type);
+
+/**
+ *  Returns the named asset at an index among the assets of its type. The assets are in order of
+ *  increasing id.
+ *  @code
+ *  for (uint32_t i = 0; i < sr_assets_count(forest, SR_ASSETS_TYPE_PREFAB); ++i)
+ *  {
+ *      uint32_t id;
+ *      const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_at(forest, SR_ASSETS_TYPE_PREFAB, i, &id);
+ *  }
+ *  @endcode
+ *  @param assets   the pack.
+ *  @param type     the asset type. The asset is the struct that sr_assets_type_t names for it.
+ *  @param index    the asset's index, less than sr_assets_count().
+ *  @param[out] id  optional. Receives the asset's id. Pass NULL if it isn't needed. It is not
+ *                  changed when the function returns NULL.
+ *  @return the asset, as sr_assets_get() returns it, or NULL if index is not less than
+ *          sr_assets_count().
+ */
+const void* sr_assets_at(const sr_assets_t* assets, sr_assets_type_t type, uint32_t index, uint32_t* id);
+
+/**
  *  An asset's id: the 32-bit FNV-1a hash of its name. The exporter writes the same values as
  *  constants, and refuses names of one type whose ids are the same.
  *  @param name the name, nul terminated: its bytes, so UTF-8 names hash as written.
  *  @return the id.
  */
 uint32_t sr_assets_hash(const char* name);
+
+/**
+ *  Returns the name that an id was made from by sr_assets_hash(). A pack holds names only if it
+ *  was written with them (sr_assets_write_args_t::names). It then has a name for each of its
+ *  assets and for any other ids it was written with, such as node ids. Viewers and tools use the
+ *  names; games find assets by id and don't need them.
+ *  @code
+ *  const char* name = sr_assets_name(forest, node->id);   // "fence_gate", or NULL
+ *  @endcode
+ *  @param assets   the pack.
+ *  @param id       the id to look up.
+ *  @return the null-terminated name, valid until sr_assets_unload(), or NULL if the pack has no
+ *          names or no name for this id.
+ */
+const char* sr_assets_name(const sr_assets_t* assets, uint32_t id);
 
 // SR_DOCS: backbuffer.dox documents the writer, leaving SR_ASSETS_WRITER undefined so that it
 // documents the switch too.
@@ -164,6 +212,29 @@ typedef struct
  *  @return false if two entries of a type have the same id, or memory runs out.
  */
 bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_allocator_t allocator, void** pack, uint32_t* size);
+
+/** Optional arguments for sr_assets_write_with_args(). */
+typedef struct
+{
+    bool names;                     ///< True to store the names of the pack's ids for sr_assets_name(): each entry's name and the names in extra_names. The default, false, stores no names.
+    const char* const* extra_names; ///< More names to store, for ids that are not entries' ids, such as node ids. Each is stored under its sr_assets_hash(). NULL for none.
+    uint32_t extra_names_count;     ///< The number of names in extra_names.
+} sr_assets_write_args_t;
+
+/**
+ *  Writes a pack as sr_assets_write() does, with the options in args. A name that appears more
+ *  than once, for example in entries of different types or in extra_names as well, is stored once.
+ *  @param entries      the assets, as for sr_assets_write().
+ *  @param count        the number of entries.
+ *  @param allocator    the allocator for the pack and for the memory used while writing.
+ *  @param[out] pack    receives the pack, which the caller frees through the allocator, or NULL
+ *                      on failure.
+ *  @param[out] size    receives the pack's size in bytes, or 0 on failure.
+ *  @param args         the options.
+ *  @return false if sr_assets_write() would fail, or if two different names have the same hash.
+ */
+bool sr_assets_write_with_args(const sr_assets_entry_t* entries, uint32_t count, sr_allocator_t allocator, void** pack, uint32_t* size,
+    sr_assets_write_args_t args);
 
 #endif // SR_ASSETS_WRITER
 
@@ -418,6 +489,16 @@ typedef struct
     uint8_t reserved[2];            // 0.
 } sr_assets_file_scene_t;
 
+// A name, in the names section (SR_ASSETS_TYPE_NAMES): its records are these, in increasing order
+// of hash, each hash once, and its ids_count and ids_offset are 0. Packs written without names
+// have no such section.
+typedef struct
+{
+    uint32_t hash;              // sr_assets_hash() of the name.
+    uint32_t offset;            // Where its bytes are: length of them, then a 0.
+    uint32_t length;            // How many bytes it has, its 0 not counted.
+} sr_assets_file_name_t;
+
 // The records' sizes are the format's: a change to one is a new version, but for fields added at its
 // end, which the loader reads only from sections whose records have them.
 typedef char sr_assets_check_header_[sizeof(sr_assets_file_header_t) == 32 ? 1 : -1];
@@ -433,6 +514,7 @@ typedef char sr_assets_check_font_[sizeof(sr_assets_file_font_t) == 28 ? 1 : -1]
 typedef char sr_assets_check_prefab_[sizeof(sr_assets_file_prefab_t) == 36 ? 1 : -1];
 typedef char sr_assets_check_animation_[sizeof(sr_assets_file_animation_t) == 24 ? 1 : -1];
 typedef char sr_assets_check_scene_[sizeof(sr_assets_file_scene_t) == 28 ? 1 : -1];
+typedef char sr_assets_check_name_[sizeof(sr_assets_file_name_t) == 12 ? 1 : -1];
 // A font's glyphs are read in place: sr_glyph_t's fields, 2 bytes each, in the order they're stored.
 typedef char sr_assets_check_glyph_[sizeof(sr_glyph_t) == 14 && offsetof(sr_glyph_t, x) == 0 && offsetof(sr_glyph_t, y) == 2 &&
     offsetof(sr_glyph_t, width) == 4 && offsetof(sr_glyph_t, height) == 6 && offsetof(sr_glyph_t, x_advance) == 8 &&
@@ -454,7 +536,8 @@ typedef char sr_assets_check_channel_[sizeof(sr_3d_node_channel_t) == 4 && offse
 typedef char sr_assets_check_fog_[sizeof(sr_3d_fog_t) == 12 && offsetof(sr_3d_fog_t, color) == 0 && offsetof(sr_3d_fog_t, near_distance) == 4 &&
     offsetof(sr_3d_fog_t, far_distance) == 8 ? 1 : -1];
 
-// The types this build knows: SR_ASSETS_TYPE_SCENE is the last.
+// The types of asset this build knows: SR_ASSETS_TYPE_SCENE is the last. The names section,
+// which holds no assets, is loaded apart from them.
 #define SR_ASSETS_TYPES 9
 
 // A type's assets: its section's records and ids, and the structs made of them.
@@ -473,6 +556,10 @@ struct sr_assets_t
 {
     sr_allocator_t allocator;
     sr_assets_section_t sections[SR_ASSETS_TYPES];
+    const uint8_t* pack;            // The pack's bytes, which names' offsets are from.
+    const uint8_t* names;           // The names section's records, or NULL for none.
+    uint32_t name_record_size;
+    uint32_t names_count;
 };
 
 // The structs each type makes, in the order the block holds them.
@@ -1198,6 +1285,31 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
     return true;
 }
 
+// Checks the names section and keeps its records. Each name's bytes and its 0 must be in the pack,
+// which a constant-time check per name says; a name that doesn't hash to its id is only wrong, not
+// unsafe, so it isn't hashed.
+static bool sr_assets_load_names(const sr_assets_pack_t* pack, const sr_assets_file_section_t* entry, sr_assets_t* assets)
+{
+    const void* records;
+    if (entry->record_size < sizeof(sr_assets_file_name_t) || (entry->record_size & 3u) != 0 || entry->ids_count != 0 || entry->ids_offset != 0 ||
+        entry->count == 0 || !sr_assets_array(pack, entry->records_offset, entry->count, entry->record_size, 4, false, &records))
+    {
+        return false;
+    }
+    for (uint32_t i = 0; i < entry->count; ++i)
+    {
+        const sr_assets_file_name_t* name = (const sr_assets_file_name_t*)(const void*)((const uint8_t*)records + (size_t)i * entry->record_size);
+        const uint64_t end = (uint64_t)name->offset + name->length;
+        if (name->offset == 0 || end >= pack->size || pack->data[end] != 0) { return false; }
+        if (i > 0 && name->hash <= ((const sr_assets_file_name_t*)(const void*)((const uint8_t*)records + (size_t)(i - 1u) * entry->record_size))->hash) { return false; }
+    }
+    assets->pack = pack->data;
+    assets->names = (const uint8_t*)records;
+    assets->name_record_size = entry->record_size;
+    assets->names_count = entry->count;
+    return true;
+}
+
 // Rounds a size up to the block's alignment, which every struct in it is aligned to.
 #define SR_ASSETS_ALIGN(n) (((uint64_t)(n) + 15u) & ~(uint64_t)15u)
 
@@ -1221,6 +1333,11 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     for (uint32_t i = 0; i < header->sections_count; ++i)
     {
         const sr_assets_file_section_t* entry = (const sr_assets_file_section_t*)directory + i;
+        if (entry->type == SR_ASSETS_TYPE_NAMES)
+        {
+            if (found.names != NULL || !sr_assets_load_names(&pack, entry, &found)) { return NULL; }
+            continue;
+        }
         if (entry->type >= SR_ASSETS_TYPES) { continue; }
         const uint32_t type = entry->type;
         const void* records;
@@ -1339,6 +1456,37 @@ const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint
     return NULL;
 }
 
+const char* sr_assets_name(const sr_assets_t* assets, uint32_t id)
+{
+    assert(assets != NULL);
+    uint32_t first = 0;
+    uint32_t end = assets->names_count;
+    while (first < end)
+    {
+        const uint32_t middle = first + (end - first) / 2u;
+        const sr_assets_file_name_t* name = (const sr_assets_file_name_t*)(const void*)(assets->names + (size_t)middle * assets->name_record_size);
+        if (name->hash == id) { return (const char*)assets->pack + name->offset; }
+        if (name->hash < id) { first = middle + 1u; } else { end = middle; }
+    }
+    return NULL;
+}
+
+uint32_t sr_assets_count(const sr_assets_t* assets, sr_assets_type_t type)
+{
+    assert(assets != NULL);
+    return (uint32_t)type < SR_ASSETS_TYPES ? assets->sections[type].ids_count : 0;
+}
+
+const void* sr_assets_at(const sr_assets_t* assets, sr_assets_type_t type, uint32_t index, uint32_t* id)
+{
+    assert(assets != NULL);
+    if ((uint32_t)type >= SR_ASSETS_TYPES) { return NULL; }
+    const sr_assets_section_t* section = &assets->sections[type];
+    if (index >= section->ids_count) { return NULL; }
+    if (id != NULL) { *id = section->ids[index].hash; }
+    return section->objects + (size_t)section->ids[index].index * section->object_size;
+}
+
 #if SR_ASSETS_WRITER
 
 #include <stdlib.h>
@@ -1365,11 +1513,19 @@ typedef struct
     bool failed;
     sr_assets_writer_list_t objects[SR_ASSETS_TYPES];    // const void*: each type's structs, in record order.
     sr_assets_writer_list_t ids[SR_ASSETS_TYPES];        // sr_assets_file_id_t.
+    sr_assets_writer_list_t names;                              // sr_assets_writer_name_t: what the names section holds, if it is written.
     uint32_t* first_clips;                                      // Each mesh's first clip, then each prefab's.
     uint8_t* data;                                              // The pack as it is written.
     uint32_t size;
     uint32_t capacity;
 } sr_assets_writer_t;
+
+// A name to write, and its hash.
+typedef struct
+{
+    uint32_t hash;
+    const char* text;
+} sr_assets_writer_name_t;
 
 // Room for one more item of item_size bytes, or NULL if memory ran out.
 static void* sr_assets_writer_grow(sr_assets_writer_t* writer, sr_assets_writer_list_t* list, uint32_t item_size)
@@ -1656,6 +1812,58 @@ static int sr_assets_writer_compare(const void* a, const void* b)
     return x < y ? -1 : x > y ? 1 : 0;
 }
 
+static int sr_assets_writer_compare_names(const void* a, const void* b)
+{
+    const uint32_t x = ((const sr_assets_writer_name_t*)a)->hash;
+    const uint32_t y = ((const sr_assets_writer_name_t*)b)->hash;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
+// Adds a name to write. Its hash is worked out as the pack is written.
+static void sr_assets_writer_add_name(sr_assets_writer_t* writer, const char* text)
+{
+    sr_assets_writer_name_t* name = (sr_assets_writer_name_t*)sr_assets_writer_grow(writer, &writer->names, sizeof(sr_assets_writer_name_t));
+    if (name != NULL) { *name = (sr_assets_writer_name_t){ sr_assets_hash(text), text }; }
+}
+
+// Sorts the names by hash and keeps each once: false if two different names have the same hash.
+static bool sr_assets_writer_sort_names(sr_assets_writer_t* writer)
+{
+    sr_assets_writer_name_t* names = (sr_assets_writer_name_t*)writer->names.items;
+    if (names == NULL) { return true; }
+    qsort(names, writer->names.count, sizeof(*names), sr_assets_writer_compare_names);
+    uint32_t kept = 1;
+    for (uint32_t i = 1; i < writer->names.count; ++i)
+    {
+        if (names[i].hash != names[kept - 1u].hash) { names[kept++] = names[i]; }
+        else if (strcmp(names[i].text, names[kept - 1u].text) != 0) { return false; }
+    }
+    writer->names.count = kept;
+    return true;
+}
+
+// Writes the names section's records and their bytes, after everything else.
+static void sr_assets_writer_names(sr_assets_writer_t* writer, uint32_t section_offset)
+{
+    const uint32_t count = writer->names.count;
+    const sr_assets_writer_name_t* names = (const sr_assets_writer_name_t*)writer->names.items;
+    const uint32_t records = sr_assets_writer_reserve(writer, (size_t)count * sizeof(sr_assets_file_name_t));
+    size_t bytes = 0;
+    for (uint32_t i = 0; i < count; ++i) { bytes += strlen(names[i].text) + 1u; }
+    uint32_t text = sr_assets_writer_reserve(writer, bytes);
+    if (writer->failed) { return; }
+    const sr_assets_file_section_t section = { SR_ASSETS_TYPE_NAMES, (uint16_t)sizeof(sr_assets_file_name_t), count, records, 0, 0 };
+    memcpy(writer->data + section_offset, &section, sizeof(section));
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const uint32_t length = (uint32_t)strlen(names[i].text);
+        const sr_assets_file_name_t record = { names[i].hash, text, length };
+        memcpy(writer->data + records + (size_t)i * sizeof(record), &record, sizeof(record));
+        memcpy(writer->data + text, names[i].text, (size_t)length + 1u);
+        text += length + 1u;
+    }
+}
+
 // Writes the records of every section, and the arrays they point to, into the pack.
 static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t* records_offsets)
 {
@@ -1741,11 +1949,12 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
 }
 
 // Lays the pack out: the header, the sections, their records and ids, then the arrays.
-static void sr_assets_writer_layout(sr_assets_writer_t* writer)
+static void sr_assets_writer_layout(sr_assets_writer_t* writer, bool names)
 {
     const uint32_t header = sr_assets_writer_reserve(writer, sizeof(sr_assets_file_header_t));
     SR_UNUSED(header);
-    const uint32_t sections = sr_assets_writer_reserve(writer, SR_ASSETS_TYPES * sizeof(sr_assets_file_section_t));
+    const uint32_t sections_count = SR_ASSETS_TYPES + (names ? 1u : 0u);
+    const uint32_t sections = sr_assets_writer_reserve(writer, sections_count * sizeof(sr_assets_file_section_t));
     uint32_t records_offsets[SR_ASSETS_TYPES];
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type)
     {
@@ -1758,6 +1967,7 @@ static void sr_assets_writer_layout(sr_assets_writer_t* writer)
         memcpy(writer->data + sections + type * sizeof(section), &section, sizeof(section));
     }
     sr_assets_writer_records(writer, records_offsets);
+    if (names) { sr_assets_writer_names(writer, sections + SR_ASSETS_TYPES * (uint32_t)sizeof(sr_assets_file_section_t)); }
     if (writer->failed) { return; }
     // The pack's end is 16-byte aligned, so that packs can be joined.
     sr_assets_writer_reserve(writer, 0);
@@ -1767,14 +1977,21 @@ static void sr_assets_writer_layout(sr_assets_writer_t* writer)
     file_header.version = SR_ASSETS_FORMAT_VERSION;
     file_header.fixed_shift = SR_FIXED_SHIFT;
     file_header.size = writer->size;
-    file_header.sections_count = SR_ASSETS_TYPES;
+    file_header.sections_count = sections_count;
     file_header.sections_offset = sections;
     memcpy(writer->data, &file_header, sizeof(file_header));
 }
 
 bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_allocator_t allocator, void** pack, uint32_t* size)
 {
+    return sr_assets_write_with_args(entries, count, allocator, pack, size, (sr_assets_write_args_t){ .names = false });
+}
+
+bool sr_assets_write_with_args(const sr_assets_entry_t* entries, uint32_t count, sr_allocator_t allocator, void** pack, uint32_t* size,
+    sr_assets_write_args_t args)
+{
     assert(entries != NULL || count == 0);
+    assert(args.extra_names != NULL || args.extra_names_count == 0);
     assert(pack != NULL && size != NULL);
     *pack = NULL;
     *size = 0;
@@ -1861,14 +2078,25 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
         qsort(ids, writer.ids[type].count, sizeof(*ids), sr_assets_writer_compare);
         for (uint32_t i = 1; i < writer.ids[type].count; ++i) { if (ids[i].hash == ids[i - 1].hash) { written = false; } }
     }
+    if (args.names)
+    {
+        for (uint32_t i = 0; i < count; ++i) { sr_assets_writer_add_name(&writer, entries[i].name); }
+        for (uint32_t i = 0; i < args.extra_names_count; ++i)
+        {
+            assert(args.extra_names[i] != NULL);
+            sr_assets_writer_add_name(&writer, args.extra_names[i]);
+        }
+        written = written && !writer.failed && sr_assets_writer_sort_names(&writer);
+    }
 
-    if (written) { sr_assets_writer_layout(&writer); }
+    if (written) { sr_assets_writer_layout(&writer, args.names && writer.names.count != 0); }
     written = written && !writer.failed;
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type)
     {
         if (writer.objects[type].items != NULL) { allocator.free(allocator.data, writer.objects[type].items); }
         if (writer.ids[type].items != NULL) { allocator.free(allocator.data, writer.ids[type].items); }
     }
+    if (writer.names.items != NULL) { allocator.free(allocator.data, writer.names.items); }
     if (writer.first_clips != NULL) { allocator.free(allocator.data, writer.first_clips); }
     if (!written)
     {
