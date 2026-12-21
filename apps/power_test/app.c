@@ -16,7 +16,7 @@
 
 #include <stdio.h>
 #include "sr_backbuffer.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "app.h"
 #include "platform.h"
 
@@ -49,7 +49,7 @@ static const phase_t phases[] =
 #define PHASE_COUNT ((uint32_t)(sizeof(phases) / sizeof(phases[0])))
 
 static sr_display_t* display;
-static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
+static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static uint32_t pass;               // 1 for the first pass through the phases
 static uint32_t phase;              // the phase showing, or PHASE_COUNT once they are done
 static uint32_t phase_start_ms;
@@ -183,5 +183,5 @@ void app_event(const app_event_t* event)
 // The other single headers' code: compiled once, in this file, after the app so that its own
 // code can't lean on what the implementations include. The library's is apps/shared's, which
 // sources.txt names: compiled once for every app, and cached across them.
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"

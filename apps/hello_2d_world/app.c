@@ -6,7 +6,7 @@
 // backbuffer's size changes (APP_EVENT_RESIZED) for what depends on it. A frame only draws.
 
 #include "sr_backbuffer.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "app.h"
 #include "platform.h"
 
@@ -14,7 +14,7 @@ static const char text[] = "Hello, 2D world!";
 #define TEXT_LENGTH (sizeof(text) - 1)
 
 static sr_display_t* display;
-static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
+static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static int16_t text_width;
 static int16_t text_height;
 
@@ -103,5 +103,5 @@ void app_event(const app_event_t* event)
 // can't lean on what the implementations include.
 #define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"

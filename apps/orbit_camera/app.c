@@ -23,7 +23,7 @@
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 // The teapot, as exported (its own red glaze): 6.4 long and 3.15 tall, its base at y = 0.
 #include "utah_teapot.h"
 #include "app.h"
@@ -76,7 +76,7 @@ static const sr_fixed_t target[3] = { 0, SR_FLOAT_TO_FIXED(1.575f), 0 };
 #define PITCH_MAX SR_INT32_TO_FIXED(80)
 
 static sr_display_t* display;
-static const sr_font_t* const font = &noto_sans_regular_8pt_7b;
+static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static int16_t text_width;
 static int16_t text_height;
 static sr_3d_light_t light;
@@ -401,7 +401,7 @@ void app_event(const app_event_t* event)
 // The other single headers' code: compiled once, in this file, after the app so that its own
 // code can't lean on what the implementations include. The library's is apps/shared's, which
 // sources.txt names: compiled once for every app, and cached across them.
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"
 #define UTAH_TEAPOT_IMPLEMENTATION
 #include "utah_teapot.h"

@@ -32,13 +32,11 @@
 // platform's threads before the overlay.
 //
 // Everything is laid out from the backbuffer's size, inside the screen's safe area (a board's
-// rounded corners), so it works at any size and on a banded display: the text is Free Sans from
-// SMALL_HEIGHT rows up, and the smaller Minogram below. Nothing is allocated after a resize.
+// rounded corners), so it works at any size and on a banded display. Nothing is allocated after a resize.
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
-#include "minogram_6x10.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "app.h"
 #include "platform.h"
 #include <stdarg.h>
@@ -59,9 +57,6 @@ static const char* const clip_names[CHARACTER_MALE_G_CLIP_COUNT] = { CHARACTER_M
 #define TRANSITION_TIME SR_FLOAT_TO_FIXED(0.2f)
 #define HOLD_MS 500
 #define END_HOLD_TIME SR_FIXED_1
-
-// Below this many rows, the text is in the smaller font.
-#define SMALL_HEIGHT 240
 
 // How far a press moves before it's a drag rather than a tap, in pixels.
 #define TAP_SLOP 6
@@ -126,7 +121,7 @@ typedef enum
 static const char* const mode_names[MODE_COUNT] = { "normal", "1/4 speed", "key frames" };
 
 static sr_display_t* display;
-static const sr_font_t* font;
+static const sr_font_t* font = &proggy_clean_8pt_7b;
 static const sr_3d_mesh_t* character;
 static sr_3d_light_t light;
 static sr_3d_z_buffer_t* z_buffer;
@@ -368,8 +363,6 @@ static void resize(const sr_backbuffer_t* backbuffer)
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
     sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(40), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 16, SR_INT32_TO_FIXED(20));
-
-    font = backbuffer->height >= SMALL_HEIGHT ? &noto_sans_regular_8pt_7b : &minogram_6x10;
 
     // The names side by side, two spaces' width apart.
     int16_t space_width, height;
@@ -819,9 +812,7 @@ void app_event(const app_event_t* event)
 // The other single headers' code: compiled once, in this file, after the app so that its own
 // code can't lean on what the implementations include. The library's is apps/shared's, which
 // sources.txt names: compiled once for every app, and cached across them.
-#define MINOGRAM_6X10_IMPLEMENTATION
-#include "minogram_6x10.h"
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+#include "proggy_clean_8pt_7b.h"
 #define CHARACTER_MALE_G_IMPLEMENTATION
 #include "character_male_g.h"
