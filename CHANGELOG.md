@@ -828,6 +828,12 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `MeshExporter.cs` exports big scenes in minutes rather than hours. Stripping cost about the cube of
+  a submesh's triangles; one past 1600 is now stripped from a few starts each strip, linearly,
+  within half a percent of the bytes, and smaller ones strip as before, about ten times faster.
+  An export reads each texture once rather than once a mesh. It lists every texture it can't read
+  before it starts and offers to turn on their Read/Write, rather than stopping at each as it
+  reaches it, and an asset pack's export shows each mesh and can be cancelled.
 - On a banded display, clearing a z-buffer between two passes of a frame, with
   `sr_3d_z_buffer_clear()` or a second full `sr_3d_clear()`, to far or to a staged `.depth`, draws
   what a pixmap does. The z-buffer was cleared before the first pass was drawn, so the second was
