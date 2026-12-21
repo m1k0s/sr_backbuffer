@@ -51,7 +51,7 @@ namespace Editor
 		public class SimpleTexture
 		{
 			// The texture it was made from: an asset pack stores a texture once however many
-			// meshes use it, though each mesh's export makes its own SimpleTexture.
+			// meshes use it. An export reads each texture once (ForgetTextures).
 			public Object Source;
 			public string Name;
 			public int Width;
@@ -228,7 +228,87 @@ namespace Editor
 		private static void Reset()
 		{
 			MaterialPool.Clear();
+		}
+
+		// Forgets the textures read so far. Each export reads a texture once, however many of
+		// its meshes use it, and starts and ends with this, so that the next reads it again.
+		internal static void ForgetTextures()
+		{
 			TexturePool.Clear();
+		}
+
+		// Adds the textures an export of renderer reads: its sprite's, or its materials' diffuse
+		// maps.
+		internal static void AddTextures(Renderer renderer, HashSet<Texture2D> into)
+		{
+			if (renderer is SpriteRenderer spriteRenderer)
+			{
+				if (spriteRenderer.sprite != null) { into.Add(spriteRenderer.sprite.texture); }
+				return;
+			}
+			foreach (var material in renderer.sharedMaterials) { AddTextures(material, into); }
+		}
+
+		internal static void AddTextures(Material material, HashSet<Texture2D> into)
+		{
+			if (material != null && DiffuseTexture(material) is Texture2D map) { into.Add(map); }
+		}
+
+		// Checks before an export starts that it can read textures, which it would otherwise
+		// refuse one at a time as it reached them, and offers to turn on Read/Write in the import
+		// settings of those it can't. Returns whether to export.
+		internal static bool ReadableTextures(string title, HashSet<Texture2D> textures)
+		{
+			var importers = new List<TextureImporter>();
+			var byHand = new List<string>();
+			var paths = new List<string>();
+			foreach (var texture in textures)
+			{
+				if (texture == null || texture.isReadable) continue;
+				var path = AssetDatabase.GetAssetPath(texture);
+				if (AssetImporter.GetAtPath(path) is TextureImporter importer)
+				{
+					importers.Add(importer);
+					paths.Add(path);
+				}
+				else { byHand.Add($"'{texture.name}' ({(path.Length > 0 ? path : "not an asset")})"); }
+			}
+			string List(List<string> lines)
+			{
+				lines.Sort(System.StringComparer.Ordinal);
+				var list = string.Join("\n", lines.GetRange(0, Mathf.Min(lines.Count, 20)));
+				return lines.Count > 20 ? list + $"\n... and {lines.Count - 20} more" : list;
+			}
+			if (byHand.Count > 0)
+			{
+				Debug.LogError($"{title}: these textures aren't readable, and have no import settings to make them so: {string.Join(", ", byHand)}");
+				EditorUtility.DisplayDialog(title, $"{byHand.Count} textures aren't readable, and have no import settings to make them so:\n\n{List(byHand)}", "OK");
+				return false;
+			}
+			if (importers.Count == 0) return true;
+
+			// A scene that isn't open is checked by what it references (AddSceneTextures), which
+			// can be more than it draws: it may export without some of them.
+			int choice = EditorUtility.DisplayDialogComplex(title,
+				$"{importers.Count} textures the export reads aren't readable. Turn on Read/Write in their import settings?\n\n{List(new List<string>(paths))}",
+				"Turn On Read/Write", "Cancel", "Export As They Are");
+			if (choice == 1) return false;
+			if (choice == 2) return true;
+			AssetDatabase.StartAssetEditing();
+			try
+			{
+				foreach (var importer in importers)
+				{
+					importer.isReadable = true;
+					importer.SaveAndReimport();
+				}
+			}
+			finally
+			{
+				AssetDatabase.StopAssetEditing();
+			}
+			Debug.Log($"{title}: turned on Read/Write for {string.Join(", ", paths)}.");
+			return true;
 		}
 
 		// The material's diffuse map: URP's _BaseMap, else the built-in pipeline's _MainTex. Null if
@@ -1506,6 +1586,10 @@ namespace Editor
 			var meshName = MeshFileName(Selection.gameObjects[0].name);
 			var fileName = EditorUtility.SaveFilePanel("Export .h file", SyncedMeshFolder(meshName), meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
+			var textures = new HashSet<Texture2D>();
+			foreach (var renderer in Selection.gameObjects[0].GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, textures); }
+			if (!MeshExporter.ReadableTextures("Export Mesh", textures)) return;
+			MeshExporter.ForgetTextures();
 			try
 			{
 				WriteMesh(Selection.gameObjects[0].transform, fileName);
@@ -1514,6 +1598,10 @@ namespace Editor
 			{
 				Debug.LogError($"'{Selection.gameObjects[0].name}' wasn't exported: {e}");
 				EditorUtility.DisplayDialog("Export Mesh", $"'{Selection.gameObjects[0].name}' wasn't exported:\n\n{e.Message}", "OK");
+			}
+			finally
+			{
+				MeshExporter.ForgetTextures();
 			}
 		}
 
@@ -1581,7 +1669,14 @@ namespace Editor
 				if (existing.Count > 20) { list += $"\n... and {existing.Count - 20} more"; }
 				if (!EditorUtility.DisplayDialog("Export Meshes", $"Replace {existing.Count} files in {folder}, or the folder named? Hand edits in them are lost.\n\n{list}", "Replace", "Cancel")) return;
 			}
+			var textures = new HashSet<Texture2D>();
+			foreach (var asset in assets)
+			{
+				foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, textures); }
+			}
+			if (!MeshExporter.ReadableTextures("Export Meshes", textures)) return;
 
+			MeshExporter.ForgetTextures();
 			var scene = EditorSceneManager.NewPreviewScene();
 			int exported = 0;
 			var failures = new List<string>();
@@ -1618,6 +1713,7 @@ namespace Editor
 			{
 				EditorUtility.ClearProgressBar();
 				EditorSceneManager.ClosePreviewScene(scene);
+				MeshExporter.ForgetTextures();
 			}
 			Debug.Log($"Export Meshes: {exported} of {assets.Count} exported into {folder}.");
 			if (failures.Count > 0)
@@ -2029,6 +2125,8 @@ namespace Editor
 			public readonly SortedDictionary<string, uint> NodeNames = new (System.StringComparer.Ordinal);
 			private readonly Dictionary<string, PackMesh> meshesByKey = new ();
 			private readonly Dictionary<Sprite, PackSprite> spritesBySprite = new ();
+			// Called with a mesh's name before it is made, for progress; may throw to stop.
+			public System.Action<string> MeshStarted;
 
 			// Adds to the pack's meshes and sprites, those already there kept.
 			public PrefabBuilder(List<PackMesh> meshes, List<PackSprite> sprites)
@@ -2616,6 +2714,7 @@ namespace Editor
 				}
 				if (!meshesByKey.TryGetValue(key, out var pm))
 				{
+					MeshStarted?.Invoke(name);
 					var simple = MeshExporter.CreateSimpleMesh(t, animated?.Root.gameObject, animated != null ? animated.Clips : new List<AnimationClip>());
 					pm = new PackMesh { Name = UniqueMeshName(name), Mesh = simple, Order = OrderVertices(simple) };
 					meshesByKey.Add(key, pm);
@@ -3188,18 +3287,44 @@ namespace Editor
 			var headerFolder = Path.GetFileName(folder) == "resources" ? Path.GetDirectoryName(folder) : folder;
 			var headerName = Path.Combine(headerFolder, packName + "_assets.h");
 
+			var textures = new HashSet<Texture2D>();
+			foreach (var asset in assets)
+			{
+				foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, textures); }
+			}
+			foreach (var asset in spriteAssets)
+			{
+				if (asset is Sprite sprite) { textures.Add(sprite.texture); }
+				else if (asset is Texture2D map) { textures.Add(map); }
+			}
+			foreach (var sceneAsset in sceneAssets) { AddSceneTextures(AssetDatabase.GetAssetPath(sceneAsset), textures); }
+			if (!MeshExporter.ReadableTextures(title, textures)) return;
+
 			var meshes = new List<PackMesh>();
 			var prefabs = new List<PackPrefab>();
 			var scenes = new List<PackScene>();
+			MeshExporter.ForgetTextures();
 			var preview = EditorSceneManager.NewPreviewScene();
+			// The asset being exported, and how far through the selection it is.
+			string exporting = "";
+			float done = 0.0f;
+			void Progress(string what)
+			{
+				if (EditorUtility.DisplayCancelableProgressBar(title, what, done)) { throw new System.OperationCanceledException(); }
+			}
 			try
 			{
 				var sprites = CollectSprites(spriteAssets);
-				var builder = new PrefabBuilder(meshes, sprites);
+				var builder = new PrefabBuilder(meshes, sprites)
+				{
+					MeshStarted = name => Progress($"{exporting}: mesh '{name}', {meshes.Count + 1} in the pack")
+				};
 				for (int i = 0; i < assets.Count; ++i)
 				{
 					var asset = assets[i];
-					EditorUtility.DisplayProgressBar(title, $"{asset.name} ({i + 1} of {assets.Count + sceneAssets.Count})", (float)i / (assets.Count + sceneAssets.Count));
+					exporting = $"{asset.name} ({i + 1} of {assets.Count + sceneAssets.Count})";
+					done = (float)i / (assets.Count + sceneAssets.Count);
+					Progress(exporting);
 					var instance = (GameObject)PrefabUtility.InstantiatePrefab(asset, preview);
 					try
 					{
@@ -3225,7 +3350,9 @@ namespace Editor
 				for (int i = 0; i < sceneAssets.Count; ++i)
 				{
 					var sceneAsset = sceneAssets[i];
-					EditorUtility.DisplayProgressBar(title, $"{sceneAsset.name} ({assets.Count + i + 1} of {assets.Count + sceneAssets.Count})", (float)(assets.Count + i) / (assets.Count + sceneAssets.Count));
+					exporting = $"{sceneAsset.name} ({assets.Count + i + 1} of {assets.Count + sceneAssets.Count})";
+					done = (float)(assets.Count + i) / (assets.Count + sceneAssets.Count);
+					Progress(exporting);
 					var name = MeshFileName(sceneAsset.name);
 					if (scenes.Exists(s => s.Name == name)) { throw new System.InvalidOperationException($"two selected scenes are named '{name}': rename one."); }
 					scenes.Add(ExportScene(builder, name, AssetDatabase.GetAssetPath(sceneAsset)));
@@ -3242,6 +3369,10 @@ namespace Editor
 				}
 				Debug.Log($"{title}: {meshes.Count} meshes, {sprites.Count} sprites, {prefabs.Count} prefabs, {scenes.Count} scenes, {pack.Length} bytes, into {fileName}, ids in {headerName}.");
 			}
+			catch (System.OperationCanceledException)
+			{
+				Debug.LogWarning($"{title}: cancelled; the asset pack's files are unchanged.");
+			}
 			catch (System.Exception e)
 			{
 				// Nothing is written unless every asset is.
@@ -3252,6 +3383,36 @@ namespace Editor
 			{
 				EditorUtility.ClearProgressBar();
 				EditorSceneManager.ClosePreviewScene(preview);
+				MeshExporter.ForgetTextures();
+			}
+		}
+
+		// Adds the textures an export of the scene at path may read (MeshExporter.AddTextures):
+		// its renderers' if it is open, else those of the models, prefabs, materials and sprites
+		// it references, which can be more than it draws, such as its skybox's.
+		private static void AddSceneTextures(string path, HashSet<Texture2D> into)
+		{
+			var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
+			if (scene.isLoaded)
+			{
+				foreach (var root in scene.GetRootGameObjects())
+				{
+					foreach (var renderer in root.GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, into); }
+				}
+				return;
+			}
+			foreach (var dependency in AssetDatabase.GetDependencies(path, true))
+			{
+				var type = AssetDatabase.GetMainAssetTypeAtPath(dependency);
+				if (type == typeof(Material)) { MeshExporter.AddTextures(AssetDatabase.LoadAssetAtPath<Material>(dependency), into); }
+				else if (type == typeof(GameObject))
+				{
+					foreach (var renderer in AssetDatabase.LoadAssetAtPath<GameObject>(dependency).GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, into); }
+				}
+				else if (AssetImporter.GetAtPath(dependency) is TextureImporter { textureType: TextureImporterType.Sprite })
+				{
+					into.Add(AssetDatabase.LoadAssetAtPath<Texture2D>(dependency));
+				}
 			}
 		}
 
@@ -3262,6 +3423,7 @@ namespace Editor
 		{
 			var meshes = new List<PackMesh>();
 			var sprites = new List<PackSprite>();
+			MeshExporter.ForgetTextures();
 			var builder = new PrefabBuilder(meshes, sprites);
 			var prefabs = roots.ConvertAll(r => builder.Prefab(r.name, r.root));
 			var packScenes = scenes.ConvertAll(s => builder.Scene(s.name, s.scene));

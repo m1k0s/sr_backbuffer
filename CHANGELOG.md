@@ -10,6 +10,23 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Listing a pack's assets: `sr_assets_count()` returns how many named assets of a type a pack
+  holds, and `sr_assets_at()` returns each of them with its id, in order of id. Viewers and tools
+  use them to show what a pack contains.
+- Optional names in asset packs, off by default. `sr_assets_write_with_args(..., .names = true)`
+  stores the names of a pack's ids, both the entries' names and any `extra_names`, such as node
+  names. `sr_assets_name()` looks a name up by its id. `make_pack.py --names` writes names and
+  names a prefab's or scene's own clips `<prefab>/<clip>`; passing `-` as IDS writes no ids
+  header. Packs without names are unchanged, and older builds load packs with names by skipping
+  the names.
+- An app's resources now include a list of themselves. Every build adds `manifest.txt` to them
+  (`build.c` on the desktops, `pack_resources.py` on the boards), with one file name per line,
+  because an app cannot list a folder. An app's own `resources/` must not contain a
+  `manifest.txt`.
+- `pack_viewer`, a desktop app for inspecting the asset packs in its resources. It shows their
+  scenes, prefabs and meshes with their animations, a hierarchy of the world's nodes and an
+  inspector for editing a node, in Nuklear windows over an orbit camera. Packs written with names
+  show them; other packs show ids.
 - `MeshExporter.cs`: a material tagged `(Ignore Vertex Colors)` draws white rather than in its
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour
@@ -831,6 +848,12 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `MeshExporter.cs` exports big scenes in minutes rather than hours. Stripping cost about the cube of
+  a submesh's triangles; one past 1600 is now stripped from a few starts each strip, linearly,
+  within half a percent of the bytes, and smaller ones strip as before, about ten times faster.
+  An export reads each texture once rather than once a mesh. It lists every texture it can't read
+  before it starts and offers to turn on their Read/Write, rather than stopping at each as it
+  reaches it, and an asset pack's export shows each mesh and can be cancelled.
 - On a banded display, clearing a z-buffer between two passes of a frame, with
   `sr_3d_z_buffer_clear()` or a second full `sr_3d_clear()`, to far or to a staged `.depth`, draws
   what a pixmap does. The z-buffer was cleared before the first pass was drawn, so the second was

@@ -2,7 +2,7 @@
 """Makes an asset pack (lib/sr_assets) of generated headers of meshes, fonts, prefabs and scenes, with
 the header of its ids.
 
-    tools/assets/make_pack.py PREFIX PACK IDS HEADER...
+    tools/assets/make_pack.py [--names] PREFIX PACK IDS HEADER...
     tools/assets/make_pack.py FOREST apps/forest/resources/forest.srpack \\
         apps/forest/forest_assets.h apps/content/meshes/character_male_g.h apps/forest/meshes/*.h
     tools/assets/make_pack.py RUIN_DASH apps/ruin_dash/resources/ruin_dash_fonts.srpack \\
@@ -40,6 +40,21 @@ environment is listed as a prefab only if the game looks it up. What a prefab ho
 only if a header given lists it: pass the header of a mesh that a prefab's header only includes. The
 names and the ids of the nodes must match, and no name may stand for two values: it fails, saying
 which, and writes nothing.
+
+With --names before PREFIX, the pack holds the names of its ids too (sr_assets_name()), for a viewer:
+its assets' names, its nodes' (<NAME>_NODE_NAMES), and those of the clips of each prefab's and scene's
+animations, which become clips named <prefab>/<clip> or <scene>/<clip> (<clip> its index without
+names) so that they have ids to name. Games don't need them, so packs are made without. IDS can be -
+to write no ids header, as for pack_viewer's packs, which are made so:
+
+    tools/assets/make_pack.py --names RAID apps/pack_viewer/resources/raid.srpack - \\
+        apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
+    cd apps/ruin_dash/make_pack_reference && ../../../tools/assets/make_pack.py --names RUIN_DASH \\
+        ../../pack_viewer/resources/ruin_dash.srpack - character_archer.h fence.h flag.h ladder.h \\
+        plant.h rocks_high.h rocks_low.h stones.h target.h tent.h tree.h tree_high.h \\
+        weapon_arrow.h weapon_bow.h
+
+with the headers in byte order, which a shell's * needn't give.
 
 It writes a C program that includes the headers and sr_assets.h with its writer, builds it with
 the host's compiler (cc, or CC) in the boards' pixel format, SR_PIXEL_RGB565_SWAPPED, so that the
@@ -215,6 +230,14 @@ static void add_mesh(const char* name, const sr_3d_mesh_t* mesh, const char* con
         define("CLIP", clip);
     }
 }
+// Adds a prefab's or a scene's own clips, with names, so that the pack can name them: only with NAMES.
+static void add_own_clip(const char* name, const sr_3d_animation_clip_t* clip, const char* const* clip_names, uint32_t clips_count, uint32_t index)
+{
+    if (!NAMES) { return; }
+    char number[12];
+    snprintf(number, sizeof(number), "%u", (unsigned)index);
+    add(SR_ASSETS_TYPE_CLIP, join(name, "/", index < clips_count ? clip_names[index] : number), clip);
+}
 // The prefabs whose nodes' ids are checked: those listed and the scenes' environments.
 static const sr_3d_prefab_t* prefabs[MAXIMUM];
 static uint32_t prefabs_count;
@@ -254,6 +277,7 @@ static void define_clips(const char* kind, const char* name, const sr_3d_prefab_
         for (uint32_t j = 0; j < own; ++j, ++clips)
         {
             if (clips < clips_count) { define_value(kind, join(clip, "_", clip_names[clips]), "%u", j); }
+            if (j < animation->clips_count) { add_own_clip(name, &animation->clips[j], clip_names, clips_count, clips); }
         }
     }
     if (clip_names != NULL && clips != clips_count)
@@ -279,9 +303,14 @@ static void add_scene(const char* name, const sr_3d_scene_t* scene, const char* 
         define_clips("SCENE", name, scene->environment, clip_names, clips_count);
     }
 }
+// The nodes' names, which the pack names with NAMES.
+static const char* const* node_names;
+static uint32_t node_names_count;
 // Defines the nodes' names, each of which must be some node's, as each node's id must be a name's.
 static void add_node_names(const char* const* names, uint32_t names_count)
 {
+    node_names = names;
+    node_names_count = names_count;
     for (uint32_t i = 0; i < names_count; ++i)
     {
         bool found = false;
@@ -309,7 +338,12 @@ static int write_pack(const char* path)
     const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
     void* pack;
     uint32_t size;
-    if (!sr_assets_write(entries, count, allocator, &pack, &size)) { fprintf(stderr, "make_pack: two assets have the same id\n"); return 1; }
+    const sr_assets_write_args_t args = { .names = NAMES, .extra_names = node_names, .extra_names_count = node_names_count };
+    if (!sr_assets_write_with_args(entries, count, allocator, &pack, &size, args))
+    {
+        fprintf(stderr, "make_pack: two assets have the same id%s\n", NAMES ? ", or two names the same hash" : "");
+        return 1;
+    }
     sr_assets_t* assets = sr_assets_load(pack, size, allocator);
     if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load: an asset breaks what its struct asks\n"); return 1; }
     sr_assets_unload(assets);
@@ -321,10 +355,10 @@ static int write_pack(const char* path)
 """
 
 
-def program(prefix, pack, ids, headers):
+def program(prefix, pack, ids, headers, names=False):
     """The program that writes the pack and the ids header to the two paths it is given."""
     guard = header_name(ids).upper() + "_H_"
-    lines = prelude(headers) + [f'#define PREFIX "{prefix}"', MAKE]
+    lines = prelude(headers) + [f'#define PREFIX "{prefix}"', f"#define NAMES {'true' if names else 'false'}", MAKE]
     lines += [
         "int main(int argc, char** argv)",
         "{",
@@ -1336,17 +1370,24 @@ def main():
             sys.exit(view(arguments[0], arguments[1], arguments[2] if len(arguments) == 3 else None, seconds))
     if len(sys.argv) >= 4 and sys.argv[1] == "--compare":
         sys.exit(build_and_run(compare_program(os.path.abspath(sys.argv[2]), sys.argv[3:]), sys.argv[3:]))
-    if len(sys.argv) < 5:
+    arguments = sys.argv[1:]
+    names = arguments[:1] == ["--names"]
+    if names:
+        del arguments[0]
+    if len(arguments) < 4:
         sys.exit(__doc__)
-    prefix, pack, ids = sys.argv[1], os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
-    headers = sys.argv[4:]
+    prefix, pack, ids = arguments[0], os.path.abspath(arguments[1]), arguments[2]
+    headers = arguments[3:]
+    # Without an ids header, its guard is named after the pack.
+    ids = None if ids == "-" else os.path.abspath(ids)
     with tempfile.TemporaryDirectory() as folder:
         made = [os.path.join(folder, "pack"), os.path.join(folder, "ids")]
-        result = build_and_run(program(prefix, pack, ids, headers), headers, made)
+        result = build_and_run(program(prefix, pack, ids or pack, headers, names), headers, made)
         if result == 0:
             os.makedirs(os.path.dirname(pack), exist_ok=True)
             shutil.copyfile(made[0], pack)
-            shutil.copyfile(made[1], ids)
+            if ids is not None:
+                shutil.copyfile(made[1], ids)
     sys.exit(result)
 
 

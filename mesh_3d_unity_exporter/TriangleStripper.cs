@@ -16,7 +16,10 @@ namespace Editor
 	///
 	/// It is greedy, but tries hard: several strategies (where to start each strip, and which
 	/// way to go when there is a choice), each strip grown from every possible start and
-	/// orientation, keeping the cheapest result overall.
+	/// orientation, keeping the cheapest result overall. That costs about the square of the
+	/// triangles for each strip, so past ExhaustiveTriangles each strip is grown only from a few
+	/// of the least connected triangles, next to the strips already made, which costs about as
+	/// much as the triangles.
 	///
 	/// Free of Unity types, so that it can be tested outside the editor.
 	/// </summary>
@@ -27,6 +30,16 @@ namespace Editor
 		// makes, degenerate ones included.
 		private const int VertexBytes = 2;
 		private const int StripBytes = 2;
+
+		// The most triangles a submesh strips trying every start for every strip: the teapot's
+		// 1560, the most of any mesh in the repository, so that they re-export as they are, takes
+		// a second and a half.
+		private const int ExhaustiveTriangles = 1600;
+
+		// How many of the least connected triangles each strip is grown from past
+		// ExhaustiveTriangles: 16 strips the repository's meshes within half a percent of the
+		// bytes trying every start does, and 150000 triangles in about two seconds.
+		private const int BoundedStarts = 16;
 
 		/// <summary>
 		/// Strips the triangles; each one's vertices are in front-face order. triangleBytes is
@@ -56,13 +69,14 @@ namespace Editor
 			}
 
 			var stripper = new Stripper(tris);
+			var starts = tris.Length <= ExhaustiveTriangles ? new[] { Starts.All, Starts.LeastConnected } : new[] { Starts.FewLeastConnected };
 			List<List<int>> best = null;
 			int bestBytes = int.MaxValue;
-			foreach (bool allStarts in new[] { true, false })
+			foreach (var start in starts)
 			{
 				foreach (bool preferLowValence in new[] { false, true })
 				{
-					var strips = stripper.Run(allStarts, preferLowValence);
+					var strips = stripper.Run(start, preferLowValence);
 					int bytes = Bytes(strips, triangleBytes);
 					if (bytes < bestBytes)
 					{
@@ -93,24 +107,39 @@ namespace Editor
 			return (i & 1) == 0 ? (strip[i], strip[i + 1], strip[i + 2]) : (strip[i + 1], strip[i], strip[i + 2]);
 		}
 
-		private static bool SameWinding((int, int, int) t, int[] tri)
+		private static bool SameWinding(int x, int y, int z, int[] tri)
 		{
 			for (int r = 0; r < 3; ++r)
 			{
-				if (t.Item1 == tri[r] && t.Item2 == tri[(r + 1) % 3] && t.Item3 == tri[(r + 2) % 3]) return true;
+				if (x == tri[r] && y == tri[(r + 1) % 3] && z == tri[(r + 2) % 3]) return true;
 			}
 			return false;
+		}
+
+		// Which free triangles each strip is grown from: every one, those least connected, or a
+		// few of those least connected (BoundedStarts), the ones next to the last strip first.
+		private enum Starts { All, LeastConnected, FewLeastConnected }
+
+		// A long's own hash is its halves xored, the same for every edge whose two vertex ids
+		// xor alike, which neighbouring vertices often do: lookups then walk long chains, and
+		// stripping takes about the square of the triangles.
+		private sealed class EdgeComparer : IEqualityComparer<long>
+		{
+			public bool Equals(long x, long y) => x == y;
+			public int GetHashCode(long key) => (int)(((ulong)key * 0x9E3779B97F4A7C15UL) >> 32);
 		}
 
 		private sealed class Stripper
 		{
 			private readonly int[][] _tris;
 			// Directed edge (a << 32 | b) to the triangles that have it
-			private readonly Dictionary<long, List<int>> _edges = new ();
+			private readonly Dictionary<long, List<int>> _edges = new (new EdgeComparer());
 			private bool[] _used;
 			// Triangles taken by the strip being grown, marked with the current trial's number
 			private readonly int[] _taken;
 			private int _trial;
+			// The free triangles across the edge Grow leaves by, reused
+			private readonly List<int> _across = new ();
 
 			public Stripper(int[][] tris)
 			{
@@ -131,30 +160,41 @@ namespace Editor
 
 			private bool Free(int t) => !_used[t] && _taken[t] != _trial;
 
-			// The free triangles other than t across the edge a-b (either direction: the
-			// winding check when one is added to a strip sorts out which can be used)
-			private IEnumerable<int> Across(int t, int a, int b)
+			// Puts into across the free triangles other than t across the edge a-b, b-a's first
+			// (either direction: the winding check when one is added to a strip sorts out which
+			// can be used)
+			private void Across(int t, int a, int b, List<int> across)
 			{
+				across.Clear();
 				if (_edges.TryGetValue(Key(b, a), out var list))
 				{
-					foreach (int n in list) if (n != t && Free(n)) yield return n;
+					foreach (int n in list) if (n != t && Free(n)) across.Add(n);
 				}
 				if (_edges.TryGetValue(Key(a, b), out list))
 				{
-					foreach (int n in list) if (n != t && Free(n)) yield return n;
+					foreach (int n in list) if (n != t && Free(n)) across.Add(n);
 				}
+			}
+
+			private int CountAcross(int t, int a, int b)
+			{
+				int count = 0;
+				if (_edges.TryGetValue(Key(b, a), out var list))
+				{
+					foreach (int n in list) if (n != t && Free(n)) ++count;
+				}
+				if (_edges.TryGetValue(Key(a, b), out list))
+				{
+					foreach (int n in list) if (n != t && Free(n)) ++count;
+				}
+				return count;
 			}
 
 			// Number of free triangles adjacent to t
 			private int Valence(int t)
 			{
 				var tri = _tris[t];
-				int count = 0;
-				for (int e = 0; e < 3; ++e)
-				{
-					foreach (int _ in Across(t, tri[e], tri[(e + 1) % 3])) ++count;
-				}
-				return count;
+				return CountAcross(t, tri[0], tri[1]) + CountAcross(t, tri[1], tri[2]) + CountAcross(t, tri[2], tri[0]);
 			}
 
 			private static int Third(int[] tri, int a, int b)
@@ -163,11 +203,16 @@ namespace Editor
 				return -1;
 			}
 
-			public List<List<int>> Run(bool allStarts, bool preferLowValence)
+			public List<List<int>> Run(Starts starts, bool preferLowValence)
 			{
 				_used = new bool[_tris.Length];
 				Array.Clear(_taken, 0, _taken.Length);
 				_trial = 0;
+				return starts == Starts.FewLeastConnected ? RunBounded(preferLowValence) : RunExhaustive(starts == Starts.All, preferLowValence);
+			}
+
+			private List<List<int>> RunExhaustive(bool allStarts, bool preferLowValence)
+			{
 				var strips = new List<List<int>>();
 				int remaining = _tris.Length;
 				var valences = new int[_tris.Length];
@@ -196,8 +241,7 @@ namespace Editor
 						{
 							var stripTris = new List<int>();
 							var strip = Grow(t, r, preferLowValence, stripTris);
-							// Bytes saved over drawing each triangle as a strip of its own
-							int score = stripTris.Count * (3 * VertexBytes + StripBytes) - (strip.Count * VertexBytes + StripBytes);
+							int score = Score(strip, stripTris);
 							if (score > bestScore || (score == bestScore && valences[t] < bestValence))
 							{
 								best = strip;
@@ -211,6 +255,99 @@ namespace Editor
 					foreach (int t in bestTris) _used[t] = true;
 					remaining -= bestTris.Count;
 					strips.Add(best);
+				}
+
+				return strips;
+			}
+
+			// Bytes a strip saves over drawing each of its triangles as a strip of its own
+			private static int Score(List<int> strip, List<int> stripTris) => stripTris.Count * (3 * VertexBytes + StripBytes) - (strip.Count * VertexBytes + StripBytes);
+
+			// Each strip grown from BoundedStarts of the least connected free triangles, those
+			// whose valence fell last first, which are next to the strip made last. The valences
+			// are kept as triangles are used rather than counted again for each strip, and each
+			// free triangle is on the stack of its valence (3 or more together); a stack's other
+			// entries are stale, and skipped when they come to the top.
+			private List<List<int>> RunBounded(bool preferLowValence)
+			{
+				const int stacks = 4;
+				var strips = new List<List<int>>();
+				int remaining = _tris.Length;
+				var valences = new int[_tris.Length];
+				var byValence = new List<int>[stacks];
+				for (int v = 0; v < stacks; ++v) byValence[v] = new List<int>();
+				int StackOf(int valence) => Math.Min(valence, stacks - 1);
+
+				++_trial;
+				for (int t = _tris.Length - 1; t >= 0; --t)
+				{
+					valences[t] = Valence(t);
+					byValence[StackOf(valences[t])].Add(t);
+				}
+
+				var candidates = new List<int>();
+				var across = new List<int>();
+				while (remaining > 0)
+				{
+					// The first BoundedStarts free triangles of the lowest stack that has any
+					candidates.Clear();
+					for (int v = 0; v < stacks && candidates.Count == 0; ++v)
+					{
+						var stack = byValence[v];
+						while (stack.Count > 0 && candidates.Count < BoundedStarts)
+						{
+							int t = stack[stack.Count - 1];
+							stack.RemoveAt(stack.Count - 1);
+							if (!_used[t] && StackOf(valences[t]) == v) candidates.Add(t);
+						}
+					}
+
+					List<int> best = null;
+					List<int> bestTris = null;
+					int bestScore = int.MinValue;
+					foreach (int t in candidates)
+					{
+						for (int r = 0; r < 3; ++r)
+						{
+							var stripTris = new List<int>();
+							var strip = Grow(t, r, preferLowValence, stripTris);
+							int score = Score(strip, stripTris);
+							if (score > bestScore)
+							{
+								best = strip;
+								bestTris = stripTris;
+								bestScore = score;
+							}
+						}
+					}
+
+					foreach (int t in bestTris) _used[t] = true;
+					remaining -= bestTris.Count;
+					strips.Add(best);
+
+					// The candidates not used go back as they were, then the neighbours whose
+					// valence fell go on top.
+					for (int i = candidates.Count - 1; i >= 0; --i)
+					{
+						int t = candidates[i];
+						if (!_used[t]) byValence[StackOf(valences[t])].Add(t);
+					}
+					++_trial;
+					foreach (int t in bestTris)
+					{
+						var tri = _tris[t];
+						for (int e = 0; e < 3; ++e)
+						{
+							Across(t, tri[e], tri[(e + 1) % 3], across);
+							foreach (int n in across)
+							{
+								int valence = Valence(n);
+								if (valence == valences[n]) continue;
+								valences[n] = valence;
+								byValence[StackOf(valence)].Add(n);
+							}
+						}
+					}
 				}
 
 				return strips;
@@ -236,16 +373,18 @@ namespace Editor
 					int bestNext = -1;
 					bool bestSwap = false;
 					int bestValence = int.MaxValue;
-					foreach (bool swap in new[] { false, true })
+					for (int s = 0; s < 2; ++s)
 					{
-						foreach (int next in Across(last, swap ? a : b, c))
+						bool swap = s == 1;
+						int p = swap ? a : b;
+						Across(last, p, c, _across);
+						foreach (int next in _across)
 						{
-							int w = Third(_tris[next], swap ? a : b, c);
-							var trial = swap ? new List<int> { a, c, w } : new List<int> { b, c, w };
+							int w = Third(_tris[next], p, c);
 							// The parity the new triangle lands on: a swap shifts it by one
 							int index = swap ? n - 1 : n - 2;
-							var drawn = (index & 1) == 0 ? (trial[0], trial[1], trial[2]) : (trial[1], trial[0], trial[2]);
-							if (!SameWinding(drawn, _tris[next])) continue;
+							bool drawn = (index & 1) == 0 ? SameWinding(p, c, w, _tris[next]) : SameWinding(c, p, w, _tris[next]);
+							if (!drawn) continue;
 
 							int valence = preferLowValence ? Valence(next) : 0;
 							// Without the valence preference, a plain continuation beats a swap
