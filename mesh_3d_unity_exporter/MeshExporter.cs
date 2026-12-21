@@ -2348,22 +2348,29 @@ namespace Editor
 					if (!wasSampling) { AnimationMode.StopAnimationMode(); }
 				}
 
-				// The channels, in the nodes' order.
+				// A blend comes within the skins' tolerance of the subtree's size, at that distance
+				// from each node; and a node has a channel of what moves it further from its rest.
+				var bounds = new Bounds(animated.Root.position, Vector3.zero);
+				foreach (var renderer in animated.Root.GetComponentsInChildren<Renderer>(true)) { bounds.Encapsulate(renderer.bounds); }
+				var size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+				if (size <= 0.0f) { size = 1.0f; }
+				var tolerance = MeshExporter.PositionTolerance * size;
+
+				// The channels, in the nodes' order. A placement decomposed from a matrix, as a node's
+				// on a bone is, is never quite its rest, which counts only beyond the tolerance.
 				var channels = new List<(int moved, byte property)>();
 				for (int i = 0; i < moved.Count; ++i)
 				{
-					var at = PlacementValues(rest.Places[i], null);
+					var at = rest.Places[i];
 					bool translated = false, turned = false, scaled = false, shown = false;
 					foreach (var (poses, _, _) in clips)
 					{
 						foreach (var pose in poses)
 						{
-							var v = PlacementValues(pose.Places[i], null);
-							translated |= v[0] != at[0] || v[1] != at[1] || v[2] != at[2];
-							bool same = v[3] == at[3] && v[4] == at[4] && v[5] == at[5] && v[6] == at[6];
-							bool opposite = v[3] == -at[3] && v[4] == -at[4] && v[5] == -at[5] && v[6] == -at[6];
-							turned |= !same && !opposite;
-							scaled |= v[7] != at[7] || v[8] != at[8] || v[9] != at[9];
+							var p = pose.Places[i];
+							translated |= (p.Position - at.Position).magnitude > tolerance;
+							turned |= Quaternion.Angle(p.Rotation.normalized, at.Rotation.normalized) * Mathf.Deg2Rad * size > tolerance;
+							scaled |= (p.Scale - at.Scale).magnitude * size > tolerance;
 							shown |= pose.Shows[i] != rest.Shows[i];
 						}
 					}
@@ -2374,13 +2381,6 @@ namespace Editor
 				}
 				if (channels.Count == 0) return null;
 
-				// A blend comes within the skins' tolerance of the subtree's size, at that distance
-				// from each node.
-				var bounds = new Bounds(animated.Root.position, Vector3.zero);
-				foreach (var renderer in animated.Root.GetComponentsInChildren<Renderer>(true)) { bounds.Encapsulate(renderer.bounds); }
-				var size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
-				if (size <= 0.0f) { size = 1.0f; }
-				var tolerance = MeshExporter.PositionTolerance * size;
 				bool Reproduces(Pose a, Pose b, float weight, Pose middle)
 				{
 					foreach (var (i, property) in channels)
