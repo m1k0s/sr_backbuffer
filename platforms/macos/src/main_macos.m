@@ -42,6 +42,7 @@ static bool vsync = true;               // the config's: wait for the display li
 static bool follow = false;             // the config's resize is APP_RESIZE_FOLLOW
 static bool quitting = false;           // the app called platform_quit
 static bool suspended = false;          // the window is minimised or the app hidden: no frames
+static bool taking_frames = false;      // --snap or --record: frames wait for nothing
 static bool frame_due = false;          // the display link has fired since the last frame
 static bool started = false;            // app_init has returned: focus changes reach the app
 static bool focused = false;            // the window is key, which it becomes before app_init
@@ -126,10 +127,10 @@ static void wake_main_loop(void)
     return NO;
 }
 
-// Minimised or hidden: no frames until it's back.
+// Minimised or hidden: no frames until it's back, but for a snapshot's or a recording's.
 static void set_suspended(bool hidden)
 {
-    if (hidden == suspended) { return; }
+    if (taking_frames || hidden == suspended) { return; }
     suspended = hidden;
     desktop_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
     wake_main_loop();
@@ -952,7 +953,10 @@ int main(int argc, const char* argv[])
         [NSApp finishLaunching];
 
         sr_display_t* display = create_display(&config);
-        desktop_snapshot(display, argc, argv);
+        // The display link doesn't fire while the screen is asleep or locked.
+        taking_frames = desktop_snapshot(display, argc, argv);
+        vsync = vsync && !taking_frames;
+        suspended = suspended && !taking_frames;
         app_init(display);
         // The window became key as it was made: the app hears of it now.
         started = true;

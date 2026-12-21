@@ -174,7 +174,11 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // started with open is /. What went wrong (no file name, a file it can't write, both options, a
 // size it can't make, a build without REPORT_SNAPSHOT) goes to platform_log, and the app quits
 // all the same.
-void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
+//
+// Returns whether it takes a snapshot or a recording. A platform whose wait for the screen or
+// for a hidden window may never end, as on a Mac whose screen is asleep, then runs frames without
+// it: the fixed clock makes the same frames however fast they run.
+bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
 
 // With --snap-size WxH, makes the backbuffer W by H as the app starts and keeps it so, whatever
 // the window and the display it is on: the config's size, and APP_RESIZE_FIXED. Pass it whenever

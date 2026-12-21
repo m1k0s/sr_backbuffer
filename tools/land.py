@@ -12,7 +12,8 @@
 #                                              land it if master is still at SHA, then close
 #                                              issue N (--close again for another)
 #   tools/land.py BRANCH -F FILE --keep        land it, keeping its worktree, its branch and its
-#                                              CI branches, for more work
+#                                              CI branches, for more work; runs in the worktree
+#                                              too, for a session that can't leave it
 #   tools/land.py BRANCH -F FILE --no-ci       land it without a passing CI run: only when the
 #                                              user says so
 #   tools/land.py BRANCH --drop                clean up without landing: a prototype not kept
@@ -25,11 +26,12 @@
 # commits are a work in progress, and master's merge commit is the one signed.
 #
 # The preview runs anywhere. Landing runs in the main checkout, on master: a session isolated in
-# a worktree leaves it first (ExitWorktree). It checks before it changes anything: BRANCH's worktree has nothing
+# a worktree leaves it first (ExitWorktree), or lands with --keep, which removes nothing. It checks before it changes anything: BRANCH's worktree has nothing
 # uncommitted, no commit message (the merge's nor BRANCH's) names an issue number, and BRANCH's tip passed tools/ci.py (its tree is in ci_passed.txt, which ci.py
 # writes), unless BRANCH changes only notes and docs (*.md, docs/, .claude/). Nothing in the main
 # checkout may be in the merge's way: an untracked or ignored file where BRANCH adds one, or an
-# uncommitted change to a file BRANCH changes. With --master, master must be at that commit, the
+# uncommitted change to a file BRANCH changes. Nor may anything be
+# staged there: git then refuses any merge. With --master, master must be at that commit, the
 # one the preview names: others land while the user reads. Then it merges,
 # always as a merge commit, signed, so it waits for Touch ID; pushes master to `local`; deletes
 # the checkout's CI branches there that exist (wip/<checkout> and board/<env>/<checkout>, as
@@ -197,8 +199,11 @@ def in_the_way(branch):
     found = git('--literal-pathspecs', '-c', 'core.quotePath=false', 'ls-files', '--others', '--', *added,
                 cwd=main).splitlines() if added else []
     edited = git('-c', 'core.quotePath=false', 'diff', '--no-renames', '--name-only', 'HEAD', cwd=main).splitlines()
+    # Git refuses to merge with anything staged, whichever files the merge changes.
+    staged = git('-c', 'core.quotePath=false', 'diff', '--cached', '--no-renames', '--name-only', cwd=main).splitlines()
     return [f'{f} (not in git)' for f in found] + \
-        [f'{f} (uncommitted changes)' for f in sorted(set(edited) & set(changed_files(branch)))]
+        [f'{f} (staged)' for f in staged] + \
+        [f'{f} (uncommitted changes)' for f in sorted(set(edited) & set(changed_files(branch)) - set(staged))]
 
 
 def issues(*arguments, text=None):
@@ -234,8 +239,8 @@ if args.drop and (args.keep or args.message or args.file or args.no_ci):
 # The main checkout, on master. The preview, without a message, runs anywhere.
 repo = main
 previewing = not args.drop and not (args.message or args.file)
-if not previewing and git('rev-parse', '--path-format=absolute', '--git-dir') != common:
-    sys.exit('land.py: run it from the main checkout, not a worktree (ExitWorktree first)')
+if not previewing and not args.keep and git('rev-parse', '--path-format=absolute', '--git-dir') != common:
+    sys.exit('land.py: run it from the main checkout, not a worktree (ExitWorktree first), or with --keep')
 if git('branch', '--show-current', cwd=repo) != 'master':
     sys.exit('land.py: the main checkout is not on master')
 if git('rev-parse', '--verify', '-q', f'refs/heads/{args.branch}', cwd=repo, check=False).returncode != 0:
