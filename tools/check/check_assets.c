@@ -12,6 +12,8 @@
 #define sr_assets_at check_assets_at
 #define sr_assets_hash check_assets_hash
 #define sr_assets_write check_assets_write
+#define sr_assets_write_with_args check_assets_write_with_args
+#define sr_assets_name check_assets_name
 #define SR_ASSETS_IMPLEMENTATION
 #define SR_ASSETS_WRITER 1
 #include "sr_assets.h"
@@ -254,6 +256,77 @@ static void* pack_at(uint32_t offset)
     return pack + offset;
 }
 
+// A pack written with names: without them it is the pack written by sr_assets_write(), byte for
+// byte; with them, each is found by its hash once, and a names section that would read outside the
+// pack, or is out of order, doesn't load.
+static void check_names(void)
+{
+    static const char* const extra_names[] = { "camera", "scene", "camera" };
+    void* plain = NULL;
+    uint32_t plain_size = 0;
+    expect(sr_assets_write_with_args(entries, ENTRIES_COUNT, assets_allocator, &plain, &plain_size, (sr_assets_write_args_t){ .names = false }) &&
+        plain_size == pack_size && memcmp(plain, pack, pack_size) == 0, "a pack written without names that isn't sr_assets_write()'s");
+    assets_free((sr_handle_t){ NULL }, plain);
+
+    void* named = NULL;
+    uint32_t named_size = 0;
+    const sr_assets_write_args_t args = { .names = true, .extra_names = extra_names, .extra_names_count = 3 };
+    const int32_t blocks_before = live_blocks;  // The pack being checked.
+    for (int32_t i = 0; named == NULL && i < 1000; ++i)
+    {
+        countdown = i;
+        const bool right = sr_assets_write_with_args(entries, ENTRIES_COUNT, assets_allocator, &named, &named_size, args);
+        expect(right == (named != NULL) && right == (countdown >= 0), "a write of names with an allocation failing");
+        expect(live_blocks == blocks_before + (right ? 1 : 0), "a write of names that leaves memory allocated");
+    }
+    countdown = INT32_MAX;
+    if (named == NULL)
+    {
+        expect(false, "a pack with names isn't written");
+        return;
+    }
+    sr_assets_t* assets = sr_assets_load(named, named_size, assets_allocator);
+    expect(assets != NULL, "a pack with names doesn't load");
+    if (assets != NULL)
+    {
+        const char* scene_name = sr_assets_name(assets, sr_assets_hash("scene"));
+        const char* camera_name = sr_assets_name(assets, sr_assets_hash("camera"));
+        expect(scene_name != NULL && strcmp(scene_name, "scene") == 0 && camera_name != NULL && strcmp(camera_name, "camera") == 0 &&
+            sr_assets_name(assets, sr_assets_hash("posed")) != NULL && sr_assets_name(assets, sr_assets_hash("missing")) == NULL, "a pack's names");
+        expect(sr_assets_get(assets, SR_ASSETS_TYPE_NAMES, sr_assets_hash("scene")) == NULL && sr_assets_count(assets, SR_ASSETS_TYPE_NAMES) == 0,
+            "a pack's names as an asset");
+        sr_assets_unload(assets);
+    }
+    assets = sr_assets_load(pack, pack_size, assets_allocator);
+    expect(assets != NULL && sr_assets_name(assets, sr_assets_hash("scene")) == NULL, "a name in a pack without names");
+    sr_assets_unload(assets);
+
+    // Damaged, through the globals that expect_load() loads.
+    uint8_t* const saved = pack;
+    const uint32_t saved_size = pack_size;
+    pack = (uint8_t*)named;
+    pack_size = named_size;
+    sr_assets_file_section_t* section = pack_section(SR_ASSETS_TYPE_NAMES);
+    expect(section->type == SR_ASSETS_TYPE_NAMES && section->count == ENTRIES_COUNT + 1u, "a pack's names section");
+    sr_assets_file_name_t* name = (sr_assets_file_name_t*)pack_at(section->records_offset);
+    REFUSED(section->record_size, uint16_t, sizeof(sr_assets_file_name_t) - 4u);
+    REFUSED(section->ids_count, uint32_t, 1);
+    REFUSED(section->count, uint32_t, named_size);
+    REFUSED(name[0].offset, uint32_t, 0);
+    REFUSED(name[0].offset, uint32_t, named_size - name[0].length);
+    REFUSED(name[0].length, uint32_t, name[0].length + 1u);
+    REFUSED(name[1].hash, uint32_t, name[0].hash);
+    // Just within: an empty name, its 0 another's.
+    const uint32_t empty_offset = name[1].offset + name[1].length;
+    sr_assets_file_name_t empty_name = name[0];
+    empty_name.offset = empty_offset;
+    empty_name.length = 0;
+    expect_load(true, &name[0].offset, &empty_name.offset, 2 * sizeof(uint32_t), "an empty name");
+    pack = saved;
+    pack_size = saved_size;
+    assets_free((sr_handle_t){ NULL }, named);
+}
+
 // Each check of a load, by a pack that fails it alone, and what is just within some.
 static void check_damaged(void)
 {
@@ -475,6 +548,7 @@ bool check_assets(void)
         check_loaded(assets);
         sr_assets_unload(assets);
         check_damaged();
+        check_names();
 
         const sr_assets_file_section_t* prefabs = pack_section(SR_ASSETS_TYPE_PREFAB);
         const sr_assets_file_prefab_t file = *(const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset);
