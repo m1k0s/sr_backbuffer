@@ -18,13 +18,13 @@ namespace Editor
 		// component or Animator on the selection, in its order, so an app's export can hold only
 		// the clips it plays, or else every clip of the model the selection was instantiated
 		// from.
-		private const float SampleRate = 15.0f;
+		internal const float SampleRate = 15.0f;
 
 		// A key frame is dropped when blending the bones of the frames kept either side of it
 		// puts every skinned position within this fraction of the mesh's size of where the
 		// frame's own bones put it, and every normal within NormalTolerance (normals run from -1
 		// to 1).
-		private const float PositionTolerance = 1.0f / 256.0f;
+		internal const float PositionTolerance = 1.0f / 256.0f;
 		private const float NormalTolerance = 0.02f;
 
 		private static readonly Dictionary<Material, SimpleMaterial> MaterialPool = new ();
@@ -820,8 +820,9 @@ namespace Editor
 
 		// Samples clip at SampleRate and keeps the frames that blending can't reproduce: always the
 		// first, and the last unless the clip loops, when the library blends its last kept frame
-		// into its first instead. A clip loops when it is set to or ends where it starts.
-		private static SimpleClip BakeClip(GameObject root, AnimationClip clip, List<Source> sources, List<Bone> bones, Mesh baked, float tolerance, List<Frame> frames)
+		// into its first instead. A clip loops when it is set to, or unless loopsAsSet, when it
+		// ends where it starts.
+		private static SimpleClip BakeClip(GameObject root, AnimationClip clip, List<Source> sources, List<Bone> bones, Mesh baked, float tolerance, List<Frame> frames, bool loopsAsSet)
 		{
 			var length = clip.length;
 			int intervals = length > 0.0f ? Mathf.Max(1, Mathf.RoundToInt(length * SampleRate)) : 0;
@@ -838,7 +839,7 @@ namespace Editor
 			}
 
 			int last = intervals;
-			bool loops = intervals > 0 && (clip.isLooping || Reproduces(samples[0], samples[0], 0.0f, samples[last], tolerance, sources));
+			bool loops = intervals > 0 && (clip.isLooping || (!loopsAsSet && Reproduces(samples[0], samples[0], 0.0f, samples[last], tolerance, sources)));
 			if (loops) { samples[last] = samples[0]; }
 
 			// From each kept frame, reach as far as blending to it reproduces every frame between.
@@ -977,17 +978,21 @@ namespace Editor
 		// The mesh under t, every MeshFilter and SkinnedMeshRenderer in it, in model space. With
 		// clips (FindClips) and a SkinnedMeshRenderer or a mesh that moves with them, a skin with
 		// key frames baked from every clip; otherwise one frame, as the meshes are posed.
-		public static SimpleMesh CreateSimpleMesh(Transform t) => CreateSimpleMesh(t, null, true, true);
-
-		// The mesh as above, in space's own space (SpaceRoot), or world space for null; of t's own
-		// MeshFilter or SkinnedMeshRenderer alone unless children; and as it is posed, without
-		// clips, unless clips.
-		public static SimpleMesh CreateSimpleMesh(Transform t, Transform space, bool children, bool clips)
+		public static SimpleMesh CreateSimpleMesh(Transform t)
 		{
-			SpaceRoot = space;
+			SpaceRoot = null;
+			return CreateSimpleMeshInSpace(t, true, t.gameObject, null, false);
+		}
+
+		// t's own MeshFilter's or SkinnedMeshRenderer's mesh, in t's own space (SpaceRoot). With
+		// clips, sampled on clipRoot, a skin with key frames baked from each, looping as the clip
+		// is set to; with none, as it is posed.
+		public static SimpleMesh CreateSimpleMesh(Transform t, GameObject clipRoot, List<AnimationClip> clips)
+		{
+			SpaceRoot = t;
 			try
 			{
-				return CreateSimpleMeshInSpace(t, children, clips);
+				return CreateSimpleMeshInSpace(t, false, clipRoot, clips, true);
 			}
 			finally
 			{
@@ -995,7 +1000,8 @@ namespace Editor
 			}
 		}
 
-		private static SimpleMesh CreateSimpleMeshInSpace(Transform t, bool children, bool withClips)
+		// clips null for FindClips' on clipRoot.
+		private static SimpleMesh CreateSimpleMeshInSpace(Transform t, bool children, GameObject clipRoot, List<AnimationClip> withClips, bool loopsAsSet)
 		{
 			SimpleMesh mesh = new SimpleMesh
 			{
@@ -1008,7 +1014,7 @@ namespace Editor
 			var frames = new List<Frame> { SampleFrame(sources, baked, null) };
 
 			bool skinned = sources.Exists(s => s.Skin != null);
-			var clips = withClips ? FindClips(t.gameObject, skinned) : new List<AnimationClip>();
+			var clips = withClips ?? FindClips(clipRoot, skinned);
 			if (clips.Count > 0)
 			{
 				var bones = CreateSkin(sources);
@@ -1045,7 +1051,7 @@ namespace Editor
 					foreach (var clip in clips)
 					{
 						int firstFrame = frames.Count;
-						mesh.Clips.Add(BakeClip(t.gameObject, clip, sources, bones, baked, tolerance, frames));
+						mesh.Clips.Add(BakeClip(clipRoot, clip, sources, bones, baked, tolerance, frames, loopsAsSet));
 						// How far the library's two bones a vertex put it from Unity's own skinning
 						// (up to four), in the clip's key frames: large at a joint that twists.
 						float worst = 0.0f;
@@ -1901,7 +1907,7 @@ namespace Editor
 
 		// sr_3d_node_t::kind and ::flags.
 		private const byte NodeKindMesh = 1, NodeKindSprite = 2, NodeKindCamera = 3, NodeKindLight = 4;
-		private const byte NodeHidden = 1, NodeOnBone = 4;
+		private const byte NodeHidden = 1, NodeOnBone = 4, NodeFollowsAnimation = 8;
 
 		// A prefab's node: sr_3d_node_t, in Unity's space until it is written. User names it in
 		// messages.
@@ -1910,8 +1916,24 @@ namespace Editor
 			public string User;
 			public Placement Placement;
 			public uint Id, Scope;
-			public int Object, Parent;
+			public int Object, Parent, Animation;
 			public byte Kind, Flags, Bone;
+		}
+
+		// sr_3d_node_channel_t::property.
+		private const byte ChannelTranslation = 0, ChannelRotation = 1, ChannelScale = 2, ChannelVisible = 3;
+
+		// A prefab's animation: sr_3d_prefab_animation_t, its key frames' values as the nodes hold
+		// them. With no channels it has no clips either, and plays its skins' meshes'. ClipNames
+		// are its clips' names for the ids header, its skins' when it has no clips of its own.
+		private sealed class PackAnimation
+		{
+			public int Node;
+			public readonly List<(int node, byte property)> Channels = new ();
+			public readonly List<int[]> Frames = new ();
+			public readonly List<MeshExporter.SimpleClip> Clips = new ();
+			public List<string> ClipNames = new ();
+			public uint FirstClip;
 		}
 
 		// sr_3d_node_camera_t, and sr_3d_node_light_t, as Unity's values.
@@ -1931,8 +1953,8 @@ namespace Editor
 		}
 
 		// A prefab going into a pack: its nodes, the first left all 0 for the instance's group,
-		// and the meshes, sprites, cameras and lights they hold. A scene's environment has no name,
-		// so no id.
+		// the meshes, sprites, cameras and lights they hold, and its animations. A scene's
+		// environment has no name, so no id.
 		private sealed class PackPrefab
 		{
 			public string Name;
@@ -1941,6 +1963,7 @@ namespace Editor
 			public readonly List<PackSprite> Sprites = new ();
 			public readonly List<PackCamera> Cameras = new ();
 			public readonly List<PackLight> Lights = new ();
+			public readonly List<PackAnimation> Animations = new ();
 			// The camera nodes, with their cameras, for a scene to choose its own from.
 			public readonly List<(int node, Camera camera)> CameraNodes = new ();
 			public int Folded;
@@ -1969,12 +1992,16 @@ namespace Editor
 		// A GameObject is a node holding its MeshFilter's or SkinnedMeshRenderer's mesh, in its own
 		// space, else its SpriteRenderer's sprite, else its Camera, else its Light; any more of those
 		// it has are nodes under it. A disabled renderer or light, which Unity doesn't draw or light
-		// with, is left out; a disabled camera is kept, for the game to switch to. One with an Animator
-		// or an Animation whose meshes have a skin or clips is a mesh node of its whole subtree, skin
-		// and clips included, as a flattened export takes it, and its tagged GameObjects nodes under it
-		// on its bones (AddTagged). A GameObject with none of these is a group. Its node's id is the
-		// hash of its name if it is tagged, else 0, and its scope the bit of its layer. An inactive one
-		// is hidden; one tagged EditorOnly is left out with its subtree, as a build leaves it out.
+		// with, is left out; a disabled camera is kept, for the game to switch to. A GameObject with
+		// none of these is a group. Its node's id is the hash of its name if it is tagged, else 0, and
+		// its scope the bit of its layer. An inactive one is hidden; one tagged EditorOnly is left out
+		// with its subtree, as a build leaves it out.
+		//
+		// An Animator or Animation with clips makes an animation on its node, of every clip, sampled
+		// on what it moves (SampleAnimation): each node under it, down to the next Animator, gets
+		// channels of what its clips change. Its skins' meshes have key frames of the same clips,
+		// and their nodes SR_3D_NODE_FOLLOWS_ANIMATION. Their bones aren't nodes: a GameObject under
+		// one is a node on that bone of the first skin with it (AddOnBone).
 		//
 		// A group that a game can't find, being untagged, and that changes nothing, being active, is
 		// folded away, its placement multiplied into its children's, as each node costs each draw its
@@ -2000,7 +2027,7 @@ namespace Editor
 			public PackPrefab Prefab(string name, Transform root)
 			{
 				var prefab = new PackPrefab { Name = name };
-				Add(prefab, root, 0, Placement.Identity, true);
+				Add(prefab, root, 0, Placement.Identity, () => Placement.Identity, true, null);
 				return prefab;
 			}
 
@@ -2010,7 +2037,7 @@ namespace Editor
 			public PackScene Scene(string name, UnityEngine.SceneManagement.Scene scene)
 			{
 				var environment = new PackPrefab();
-				foreach (var root in scene.GetRootGameObjects()) { Add(environment, root.transform, 0, Placement.Identity, false); }
+				foreach (var root in scene.GetRootGameObjects()) { Add(environment, root.transform, 0, Placement.Identity, () => Placement.Identity, false, null); }
 				var packScene = new PackScene { Name = name, Environment = environment };
 				var chosen = environment.CameraNodes.Find(c => c.camera.CompareTag("MainCamera"));
 				if (chosen.camera == null && environment.CameraNodes.Count > 0) { chosen = environment.CameraNodes[0]; }
@@ -2054,101 +2081,393 @@ namespace Editor
 				return packScene;
 			}
 
-			// Adds t and its subtree under parent, outer being what folded groups above it leave to
-			// be multiplied in.
-			private void Add(PackPrefab prefab, Transform t, int parent, Placement outer, bool dropPosition)
+			// An Animator's or Animation's subtree while it is added: its clips, what they can move,
+			// and its skins' skeleton.
+			private sealed class AnimatedRoot
 			{
-				if (t.CompareTag("EditorOnly")) return;
-				var local = Placement.Local(t);
-				if (dropPosition) { local = new Placement(Vector3.zero, local.Rotation, local.Scale); }
-				var placement = outer.Then(local);
-				var go = t.gameObject;
-				bool tagged = !t.CompareTag("Untagged");
-				bool animated = Animated(t);
-				var meshFilter = t.GetComponent<MeshFilter>();
-				var skin = t.GetComponent<SkinnedMeshRenderer>();
-				var meshRenderer = t.GetComponent<MeshRenderer>();
-				bool hasMesh = animated || (meshFilter != null && meshFilter.sharedMesh != null && meshRenderer != null && meshRenderer.enabled) ||
-					(skin != null && skin.sharedMesh != null && skin.enabled);
-				var spriteRenderer = t.GetComponent<SpriteRenderer>();
-				bool hasSprite = spriteRenderer != null && spriteRenderer.sprite != null && spriteRenderer.enabled;
-				var camera = t.GetComponent<Camera>();
-				var light = ExportedLight(t.GetComponent<Light>());
-
-				if (!hasMesh && !hasSprite && camera == null && light == null && !tagged && go.activeSelf && CanFold(t, placement))
-				{
-					++prefab.Folded;
-					for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), parent, placement, false); }
-					return;
-				}
-
-				var scope = 1u << go.layer;
-				int index = AddNode(prefab, t.name, parent, placement, scope, tagged ? t.name : null, go.activeSelf ? (byte)0 : NodeHidden);
-				var objects = new List<(byte kind, int index)>();
-				if (hasMesh) { objects.Add((NodeKindMesh, MeshObject(prefab, t, animated, !animated && skin != null && skin.sharedMesh != null && skin.enabled))); }
-				if (hasSprite) { objects.Add((NodeKindSprite, SpriteObject(prefab, spriteRenderer))); }
-				if (camera != null) { objects.Add((NodeKindCamera, CameraObject(prefab, camera))); }
-				if (light != null) { objects.Add((NodeKindLight, LightObject(prefab, light))); }
-				for (int i = 0; i < objects.Count; ++i)
-				{
-					int node = i == 0 ? index : AddNode(prefab, t.name, index, Placement.Identity, scope, null, 0);
-					prefab.Nodes[node].Kind = objects[i].kind;
-					prefab.Nodes[node].Object = objects[i].index;
-					if (objects[i].kind == NodeKindCamera) { prefab.CameraNodes.Add((node, camera)); }
-				}
-				if (animated)
-				{
-					var mesh = prefab.Meshes[objects[0].index].Mesh;
-					for (int i = 0; i < t.childCount; ++i) { AddTagged(prefab, t, t.GetChild(i), index, mesh, false); }
-					return;
-				}
-				for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), index, Placement.Identity, false); }
+				public Transform Root;
+				public List<AnimationClip> Clips;
+				public int Node;
+				// The nodes its clips can move: each one's placement and whether it shows, as the
+				// GameObjects are posed now.
+				public readonly List<(int node, System.Func<Placement> place, System.Func<bool> shows, string user)> Moved = new ();
+				// Each bone's Transform, with the node of the first skin that has it, its mesh and the
+				// bone's index in it.
+				public readonly Dictionary<Transform, (int node, MeshExporter.SimpleMesh mesh, int bone)> Bones = new ();
+				// The skins' bones, and the Transforms between them and Root that hold nothing and
+				// aren't tagged. None is a node: the skins' key frames move them.
+				public readonly HashSet<Transform> Skeleton = new ();
+				// Skeleton Transforms reached while the skins' nodes are made, whose subtrees are
+				// added once they all are.
+				public readonly List<Transform> Deferred = new ();
+				// The nodes whose skins its clips pose.
+				public readonly List<int> Skins = new ();
 			}
 
-			// Adds d, under an animated mesh's GameObject meshRoot, as a node under the mesh's node if
-			// it is tagged, for a game to find, and then its subtree: each node on the nearest bone
-			// at or above it (SR_3D_NODE_ON_BONE), placed in the mesh's space against the mesh at
-			// rest, so that it follows the bone as the skin is posed; or in the mesh's space if
-			// none is a bone. Nothing else under the mesh is a node: what it draws is the mesh's,
-			// and its cameras, lights and sprites are left out, with a warning. hidden says that
-			// a GameObject above d, under meshRoot, is inactive.
-			private void AddTagged(PackPrefab prefab, Transform meshRoot, Transform d, int meshNode, MeshExporter.SimpleMesh mesh, bool hidden)
+			// Adds t and its subtree under parent. outer is what folded groups above it leave to be
+			// multiplied in, and outerNow gives it as the GameObjects are posed now. dropPosition
+			// leaves out t's position at rest, from its clips' positions too. animated is the
+			// subtree of the Animator above t, or null.
+			private void Add(PackPrefab prefab, Transform t, int parent, Placement outer, System.Func<Placement> outerNow, bool dropPosition, AnimatedRoot animated)
 			{
-				if (d.CompareTag("EditorOnly")) return;
-				hidden |= !d.gameObject.activeSelf;
-				foreach (var c in d.GetComponents<Component>())
+				if (t.CompareTag("EditorOnly")) return;
+				if (animated != null && animated.Skeleton.Contains(t))
 				{
-					if (c is Camera || c is Light || c is SpriteRenderer)
+					animated.Deferred.Add(t);
+					return;
+				}
+				var rest = dropPosition ? t.localPosition : Vector3.zero;
+				Placement LocalNow() => new (t.localPosition - rest, t.localRotation, t.localScale);
+				var placement = outer.Then(LocalNow());
+				System.Func<Placement> placementNow = () => outerNow().Then(LocalNow());
+				var objects = new Objects(t, true);
+				var clips = AnimatorClips(t);
+
+				if (clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && CanFold(t, placement))
+				{
+					++prefab.Folded;
+					for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), parent, placement, placementNow, false, animated); }
+					return;
+				}
+
+				if (clips != null) { animated = NewAnimatedRoot(t, clips); }
+				int index = AddObjects(prefab, t, parent, placement, t.gameObject.activeSelf ? (byte)0 : NodeHidden, objects, animated);
+				if (animated != null) { animated.Moved.Add((index, placementNow, () => t.gameObject.activeSelf, t.name)); }
+				if (clips != null) { animated.Node = index; }
+				for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), index, Placement.Identity, () => Placement.Identity, false, animated); }
+				if (clips != null) { Finish(prefab, animated); }
+			}
+
+			// The Animator's subtree of root, whose skins' bones and the Transforms that only place
+			// them are its skeleton: those of the skins under no nearer Animator, up to one.
+			private static AnimatedRoot NewAnimatedRoot(Transform root, List<AnimationClip> clips)
+			{
+				var animated = new AnimatedRoot { Root = root, Clips = clips };
+				static bool HasAnimator(Transform t) => t.GetComponent<Animator>() != null || t.GetComponent<Animation>() != null;
+				foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+				{
+					if (skin.sharedMesh == null) continue;
+					var nearest = skin.transform;
+					while (nearest != root && !HasAnimator(nearest)) { nearest = nearest.parent; }
+					if (nearest != root) continue;
+					foreach (var bone in skin.bones)
 					{
-						Debug.LogWarning($"'{d.name}' is under '{meshRoot.name}', which is animated and exported as one mesh, skin and clips included: its {c.GetType().Name} is left out.");
+						if (bone == null || bone == root || !bone.IsChildOf(root) || HasAnimator(bone)) continue;
+						animated.Skeleton.Add(bone);
+						for (var a = bone.parent; a != root && !HasAnimator(a); a = a.parent)
+						{
+							if (!new Objects(a, false).Any && a.CompareTag("Untagged")) { animated.Skeleton.Add(a); }
+						}
 					}
 				}
-				if (!d.CompareTag("Untagged"))
+				return animated;
+			}
+
+			// Adds what is under s, a Transform of an animated subtree's skeleton: s itself as a
+			// node on its bone if it holds anything or is tagged, and else its children, those of
+			// the skeleton alike and the rest on their bones (AddOnBone).
+			private void AddSkeleton(PackPrefab prefab, AnimatedRoot animated, Transform s)
+			{
+				if (s.CompareTag("EditorOnly")) return;
+				var objects = new Objects(s, true);
+				if (objects.Any || !s.CompareTag("Untagged"))
 				{
-					// The nearest bone; and its transform at rest in the mesh's space times d's from it.
-					int bone = -1;
-					for (var a = d; a != meshRoot && bone < 0; a = a.parent) { bone = mesh.BoneTransforms.IndexOf(a); }
-					var m = bone >= 0 ? mesh.BoneFromRest[bone].inverse * mesh.BoneTransforms[bone].worldToLocalMatrix * d.localToWorldMatrix
-						: meshRoot.worldToLocalMatrix * d.localToWorldMatrix;
-					var placement = new Placement(m.GetColumn(3), m.rotation, m.lossyScale);
-					var rebuilt = Matrix4x4.TRS(placement.Position, placement.Rotation, placement.Scale);
-					for (int i = 0; i < 16; ++i)
+					AddOnBone(prefab, animated, s, objects);
+					return;
+				}
+				for (int i = 0; i < s.childCount; ++i) { AddUnderSkeleton(prefab, animated, s.GetChild(i)); }
+			}
+
+			private void AddUnderSkeleton(PackPrefab prefab, AnimatedRoot animated, Transform c)
+			{
+				if (animated.Skeleton.Contains(c)) { AddSkeleton(prefab, animated, c); }
+				else if (!c.CompareTag("EditorOnly")) { AddOnBone(prefab, animated, c, new Objects(c, true)); }
+			}
+
+			// Adds d, under an animated subtree's skeleton, as a node under the node of the first skin
+			// with the nearest bone at or above it, on that bone (SR_3D_NODE_ON_BONE), placed in the
+			// skin's mesh's space against the mesh at rest, so that it moves with the bone as the
+			// skin is posed; or under the subtree's root node if no skin has such a bone. Then its
+			// subtree, as Add adds one. A group that changes nothing is folded away, its children each
+			// on their own bone. It is hidden if it or a GameObject above it, under the root, is
+			// inactive, as Unity hides it.
+			private void AddOnBone(PackPrefab prefab, AnimatedRoot animated, Transform d, Objects objects)
+			{
+				if (!objects.Any && d.CompareTag("Untagged") && d.gameObject.activeSelf && !animated.Skeleton.Contains(d))
+				{
+					++prefab.Folded;
+					for (int i = 0; i < d.childCount; ++i) { AddUnderSkeleton(prefab, animated, d.GetChild(i)); }
+					return;
+				}
+				int parent = animated.Node, bone = -1;
+				var root = animated.Root;
+				System.Func<Matrix4x4> fromWorld = () => root.worldToLocalMatrix;
+				for (var a = d; a != root && bone < 0; a = a.parent)
+				{
+					if (!animated.Bones.TryGetValue(a, out var found)) continue;
+					parent = found.node;
+					bone = found.bone;
+					var boneTransform = a;
+					var fromRest = found.mesh.BoneFromRest[bone].inverse;
+					fromWorld = () => fromRest * boneTransform.worldToLocalMatrix;
+				}
+				if (bone > 255) { throw new System.InvalidOperationException($"'{d.name}' hangs from bone {bone} of '{prefab.Nodes[parent].User}': a node's bone is under 256."); }
+				bool Shows()
+				{
+					for (var a = d; a != root; a = a.parent) { if (!a.gameObject.activeSelf) return false; }
+					return true;
+				}
+				var placement = PlacementOf(fromWorld() * d.localToWorldMatrix, d.name);
+				int node = AddObjects(prefab, d, parent, placement, Shows() ? (byte)0 : NodeHidden, objects, animated);
+				if (bone >= 0)
+				{
+					prefab.Nodes[node].Flags |= NodeOnBone;
+					prefab.Nodes[node].Bone = (byte)bone;
+				}
+				animated.Moved.Add((node, () => PlacementOf(fromWorld() * d.localToWorldMatrix, null), Shows, d.name));
+				for (int i = 0; i < d.childCount; ++i)
+				{
+					var c = d.GetChild(i);
+					if (animated.Skeleton.Contains(c)) { AddSkeleton(prefab, animated, c); }
+					else { Add(prefab, c, node, Placement.Identity, () => Placement.Identity, false, animated); }
+				}
+			}
+
+			// A transform's placement. user names it in a warning if it shears, which no placement
+			// holds, or is null for none.
+			private static Placement PlacementOf(Matrix4x4 m, string user)
+			{
+				var placement = new Placement(m.GetColumn(3), m.rotation, m.lossyScale);
+				if (user == null) return placement;
+				var rebuilt = Matrix4x4.TRS(placement.Position, placement.Rotation, placement.Scale);
+				for (int i = 0; i < 16; ++i)
+				{
+					if (Mathf.Abs(rebuilt[i] - m[i]) > 1e-3f * Mathf.Max(1.0f, Mathf.Abs(m[i])))
 					{
-						if (Mathf.Abs(rebuilt[i] - m[i]) > 1e-3f * Mathf.Max(1.0f, Mathf.Abs(m[i])))
+						Debug.LogWarning($"'{user}' is sheared against its bone, which a placement can't hold: its shear is left out.");
+						break;
+					}
+				}
+				return placement;
+			}
+
+			// The subtree's skeleton, deferred until its skins' nodes are made, then its animation:
+			// one on its root's node, if its clips move a node or pose a skin, which each of its
+			// skins' nodes follows (SR_3D_NODE_FOLLOWS_ANIMATION).
+			private void Finish(PackPrefab prefab, AnimatedRoot animated)
+			{
+				for (int i = 0; i < animated.Deferred.Count; ++i) { AddSkeleton(prefab, animated, animated.Deferred[i]); }
+				var animation = SampleAnimation(animated);
+				if (animation == null && animated.Skins.Count == 0)
+				{
+					Debug.LogWarning($"'{animated.Root.name}': its clips move nothing that is exported, so it has no animation.");
+					return;
+				}
+				animation ??= new PackAnimation();
+				animation.Node = animated.Node;
+				animation.ClipNames = animated.Clips.ConvertAll(c => c.name);
+				foreach (var skin in animated.Skins)
+				{
+					prefab.Nodes[skin].Flags |= NodeFollowsAnimation;
+					prefab.Nodes[skin].Animation = prefab.Animations.Count;
+				}
+				prefab.Animations.Add(animation);
+				var values = animation.Frames.Count > 0 ? animation.Frames[0].Length : 0;
+				Debug.Log($"'{animated.Root.name}': {animated.Clips.Count} clips, {animation.Channels.Count} channels of {values} values, {animation.Frames.Count} key frames, {animated.Skins.Count} skins posed by them.");
+			}
+
+			// A node's sampled pose: its placement and whether it shows.
+			private sealed class Pose
+			{
+				public Placement[] Places;
+				public bool[] Shows;
+			}
+
+			// The channels of what animated's clips move, each clip sampled at the skins' rate on its
+			// root, with the key frames a blend of their neighbours doesn't reproduce: always the
+			// first, and the last unless the clip loops, as it is set to. A property is a channel if a
+			// clip changes it from its value at rest. Null if the clips move nothing.
+			private static PackAnimation SampleAnimation(AnimatedRoot animated)
+			{
+				var moved = animated.Moved;
+				Pose Sample()
+				{
+					var pose = new Pose { Places = new Placement[moved.Count], Shows = new bool[moved.Count] };
+					for (int i = 0; i < moved.Count; ++i)
+					{
+						pose.Places[i] = moved[i].place();
+						pose.Shows[i] = moved[i].shows();
+					}
+					return pose;
+				}
+
+				var rest = Sample();
+				var clips = new List<(List<Pose> poses, List<float> times, int intervals)>();
+				bool wasSampling = AnimationMode.InAnimationMode();
+				if (!wasSampling) { AnimationMode.StartAnimationMode(); }
+				try
+				{
+					foreach (var clip in animated.Clips)
+					{
+						var length = clip.length;
+						int intervals = length > 0.0f ? Mathf.Max(1, Mathf.RoundToInt(length * MeshExporter.SampleRate)) : 0;
+						var poses = new List<Pose>();
+						var times = new List<float>();
+						for (int i = 0; i <= intervals; ++i)
 						{
-							Debug.LogWarning($"'{d.name}' is sheared against its bone, which a placement can't hold: its shear is left out.");
+							var time = intervals > 0 ? length * i / intervals : 0.0f;
+							AnimationMode.BeginSampling();
+							AnimationMode.SampleAnimationClip(animated.Root.gameObject, clip, time);
+							AnimationMode.EndSampling();
+							poses.Add(Sample());
+							times.Add(time);
+						}
+						clips.Add((poses, times, intervals));
+					}
+				}
+				finally
+				{
+					if (!wasSampling) { AnimationMode.StopAnimationMode(); }
+				}
+
+				// The channels, in the nodes' order.
+				var channels = new List<(int moved, byte property)>();
+				for (int i = 0; i < moved.Count; ++i)
+				{
+					var at = PlacementValues(rest.Places[i], null);
+					bool translated = false, turned = false, scaled = false, shown = false;
+					foreach (var (poses, _, _) in clips)
+					{
+						foreach (var pose in poses)
+						{
+							var v = PlacementValues(pose.Places[i], null);
+							translated |= v[0] != at[0] || v[1] != at[1] || v[2] != at[2];
+							bool same = v[3] == at[3] && v[4] == at[4] && v[5] == at[5] && v[6] == at[6];
+							bool opposite = v[3] == -at[3] && v[4] == -at[4] && v[5] == -at[5] && v[6] == -at[6];
+							turned |= !same && !opposite;
+							scaled |= v[7] != at[7] || v[8] != at[8] || v[9] != at[9];
+							shown |= pose.Shows[i] != rest.Shows[i];
+						}
+					}
+					if (translated) { channels.Add((i, ChannelTranslation)); }
+					if (turned) { channels.Add((i, ChannelRotation)); }
+					if (scaled) { channels.Add((i, ChannelScale)); }
+					if (shown) { channels.Add((i, ChannelVisible)); }
+				}
+				if (channels.Count == 0) return null;
+
+				// A blend comes within the skins' tolerance of the subtree's size, at that distance
+				// from each node.
+				var bounds = new Bounds(animated.Root.position, Vector3.zero);
+				foreach (var renderer in animated.Root.GetComponentsInChildren<Renderer>(true)) { bounds.Encapsulate(renderer.bounds); }
+				var size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+				if (size <= 0.0f) { size = 1.0f; }
+				var tolerance = MeshExporter.PositionTolerance * size;
+				bool Reproduces(Pose a, Pose b, float weight, Pose middle)
+				{
+					foreach (var (i, property) in channels)
+					{
+						Placement pa = a.Places[i], pb = b.Places[i], pm = middle.Places[i];
+						switch (property)
+						{
+						case ChannelTranslation:
+							if ((Vector3.LerpUnclamped(pa.Position, pb.Position, weight) - pm.Position).magnitude > tolerance) return false;
+							break;
+						case ChannelRotation:
+							// As the library blends: the short way round, brought back to unit length.
+							Quaternion qa = pa.Rotation.normalized, qb = pb.Rotation.normalized;
+							if (Quaternion.Dot(qa, qb) < 0.0f) { qb = new Quaternion(-qb.x, -qb.y, -qb.z, -qb.w); }
+							var q = new Quaternion(Mathf.LerpUnclamped(qa.x, qb.x, weight), Mathf.LerpUnclamped(qa.y, qb.y, weight),
+								Mathf.LerpUnclamped(qa.z, qb.z, weight), Mathf.LerpUnclamped(qa.w, qb.w, weight)).normalized;
+							if (Quaternion.Angle(q, pm.Rotation.normalized) * Mathf.Deg2Rad * size > tolerance) return false;
+							break;
+						case ChannelScale:
+							if ((Vector3.LerpUnclamped(pa.Scale, pb.Scale, weight) - pm.Scale).magnitude * size > tolerance) return false;
+							break;
+						default:
+							// Held until the next key frame.
+							if (middle.Shows[i] != a.Shows[i]) return false;
 							break;
 						}
 					}
-					if (bone > 255) { throw new System.InvalidOperationException($"'{d.name}' hangs from bone {bone} of '{meshRoot.name}': a node's bone is under 256."); }
-					int node = AddNode(prefab, d.name, meshNode, placement, 1u << d.gameObject.layer, d.name, hidden ? NodeHidden : (byte)0);
-					if (bone >= 0)
-					{
-						prefab.Nodes[node].Flags |= NodeOnBone;
-						prefab.Nodes[node].Bone = (byte)bone;
-					}
+					return true;
 				}
-				for (int i = 0; i < d.childCount; ++i) { AddTagged(prefab, meshRoot, d.GetChild(i), meshNode, mesh, hidden); }
+
+				var animation = new PackAnimation();
+				foreach (var (i, property) in channels) { animation.Channels.Add((moved[i].node, property)); }
+				// Each rotation the same way round as the one before it, so that a blend takes the
+				// short way.
+				var before = new int[channels.Count][];
+				for (int c = 0; c < animated.Clips.Count; ++c)
+				{
+					var clip = animated.Clips[c];
+					var (poses, times, intervals) = clips[c];
+					int last = intervals;
+					bool loops = intervals > 0 && clip.isLooping;
+					if (loops) { poses[last] = poses[0]; }
+					var kept = new List<int> { 0 };
+					for (int from = 0; from < last;)
+					{
+						int to = from + 1;
+						while (to < last)
+						{
+							bool spans = true;
+							for (int j = from + 1; j <= to && spans; ++j)
+							{
+								spans = Reproduces(poses[from], poses[to + 1], (times[j] - times[from]) / (times[to + 1] - times[from]), poses[j]);
+							}
+							if (!spans) break;
+							++to;
+						}
+						kept.Add(to);
+						from = to;
+					}
+					if (loops) { kept.RemoveAt(kept.Count - 1); }
+
+					var simpleClip = new MeshExporter.SimpleClip
+					{
+						Name = clip.name,
+						FirstFrame = animation.Frames.Count,
+						Duration = clip.length,
+						Loops = loops,
+						EvenlySpaced = kept.Count == (loops ? intervals : intervals + 1),
+						FramesPerSecond = intervals > 0 ? intervals / clip.length : MeshExporter.SampleRate,
+						SampledCount = loops ? intervals : intervals + 1
+					};
+					foreach (var k in kept)
+					{
+						var frame = new List<int>();
+						for (int n = 0; n < channels.Count; ++n)
+						{
+							var (i, property) = channels[n];
+							var v = PlacementValues(poses[k].Places[i], null);
+							switch (property)
+							{
+							case ChannelTranslation: frame.AddRange(new[] { v[0], v[1], v[2] }); break;
+							case ChannelRotation:
+								var q = new[] { v[3], v[4], v[5], v[6] };
+								if (before[n] != null && (long)q[0] * before[n][0] + (long)q[1] * before[n][1] + (long)q[2] * before[n][2] + (long)q[3] * before[n][3] < 0)
+								{
+									for (int x = 0; x < 4; ++x) { q[x] = -q[x]; }
+								}
+								before[n] = q;
+								frame.AddRange(q);
+								break;
+							case ChannelScale: frame.AddRange(new[] { v[7], v[8], v[9] }); break;
+							default: frame.Add(poses[k].Shows[i] ? 1 : 0); break;
+							}
+						}
+						animation.Frames.Add(frame.ToArray());
+						simpleClip.FrameTimes.Add(times[k]);
+					}
+					animation.Clips.Add(simpleClip);
+					Debug.Log($"'{animated.Root.name}', clip '{clip.name}': {clip.length:0.###} s, {kept.Count} of {simpleClip.SampledCount} frames kept{(loops ? ", looping" : "")}.");
+				}
+				if (animation.Frames.Count > ushort.MaxValue || animation.Frames[0].Length > ushort.MaxValue || channels.Count > ushort.MaxValue)
+				{
+					throw new System.InvalidOperationException($"'{animated.Root.name}': an animation holds at most {ushort.MaxValue} key frames, values and channels.");
+				}
+				return animation;
 			}
 
 			// Whether a group placed so can be folded into its children: whether placement scales
@@ -2164,20 +2483,71 @@ namespace Editor
 				return true;
 			}
 
-			// Whether t is exported as one animated mesh: whether it has an Animator or an Animation
-			// and meshes under it with a skin, or with clips (MeshExporter.FindClips) to move them.
-			// A model's Animator with no controller, which Unity adds to every model it imports,
-			// leaves its hierarchy as nodes.
-			private static bool Animated(Transform t)
+			// The clips of t's Animator or Animation (MeshExporter.FindClips), or null if it has
+			// none or no clips. A model's Animator with no controller, which Unity adds to every model
+			// it imports, has its model's clips if a skin is under it, and else none.
+			private static List<AnimationClip> AnimatorClips(Transform t)
 			{
-				if (t.GetComponent<Animator>() == null && t.GetComponent<Animation>() == null) return false;
-				bool meshes = false, skinned = false;
-				foreach (var renderer in t.GetComponentsInChildren<Renderer>(true))
+				if (t.GetComponent<Animator>() == null && t.GetComponent<Animation>() == null) return null;
+				bool skinned = System.Array.Exists(t.GetComponentsInChildren<SkinnedMeshRenderer>(true), s => s.sharedMesh != null);
+				var clips = MeshExporter.FindClips(t.gameObject, skinned);
+				return clips.Count > 0 ? clips : null;
+			}
+
+			// What a GameObject holds that becomes nodes: its MeshFilter's or SkinnedMeshRenderer's
+			// mesh, its SpriteRenderer's sprite, its Camera and its Light. A disabled renderer or
+			// light, which Unity doesn't draw or light with, is left out, and so is a light sr_3d has
+			// none of, with a warning if warn.
+			private readonly struct Objects
+			{
+				public readonly bool Mesh, Skinned;
+				public readonly SpriteRenderer Sprite;
+				public readonly Camera Camera;
+				public readonly Light Light;
+
+				public Objects(Transform t, bool warn)
 				{
-					if (renderer is SkinnedMeshRenderer s && s.sharedMesh != null) { meshes = skinned = true; }
-					else if (renderer is MeshRenderer && renderer.GetComponent<MeshFilter>() is MeshFilter f && f.sharedMesh != null) { meshes = true; }
+					var meshFilter = t.GetComponent<MeshFilter>();
+					var meshRenderer = t.GetComponent<MeshRenderer>();
+					var skin = t.GetComponent<SkinnedMeshRenderer>();
+					Skinned = skin != null && skin.sharedMesh != null && skin.enabled;
+					Mesh = Skinned || (meshFilter != null && meshFilter.sharedMesh != null && meshRenderer != null && meshRenderer.enabled);
+					var spriteRenderer = t.GetComponent<SpriteRenderer>();
+					Sprite = spriteRenderer != null && spriteRenderer.sprite != null && spriteRenderer.enabled ? spriteRenderer : null;
+					Camera = t.GetComponent<Camera>();
+					Light = ExportedLight(t.GetComponent<Light>(), warn);
 				}
-				return meshes && (skinned || MeshExporter.FindClips(t.gameObject, false).Count > 0);
+
+				public bool Any => Mesh || Sprite != null || Camera != null || Light != null;
+			}
+
+			// Adds t's node under parent, and a node under it for each of its objects after the first.
+			// A skin under an Animator is posed by its clips, and its bones are animated's.
+			private int AddObjects(PackPrefab prefab, Transform t, int parent, Placement placement, byte flags, Objects objects, AnimatedRoot animated)
+			{
+				var scope = 1u << t.gameObject.layer;
+				int index = AddNode(prefab, t.name, parent, placement, scope, t.CompareTag("Untagged") ? null : t.name, flags);
+				var held = new List<(byte kind, int index)>();
+				if (objects.Mesh) { held.Add((NodeKindMesh, MeshObject(prefab, t, objects.Skinned, objects.Skinned ? animated : null))); }
+				if (objects.Sprite != null) { held.Add((NodeKindSprite, SpriteObject(prefab, objects.Sprite))); }
+				if (objects.Camera != null) { held.Add((NodeKindCamera, CameraObject(prefab, objects.Camera))); }
+				if (objects.Light != null) { held.Add((NodeKindLight, LightObject(prefab, objects.Light))); }
+				for (int i = 0; i < held.Count; ++i)
+				{
+					int node = i == 0 ? index : AddNode(prefab, t.name, index, Placement.Identity, scope, null, 0);
+					prefab.Nodes[node].Kind = held[i].kind;
+					prefab.Nodes[node].Object = held[i].index;
+					if (held[i].kind == NodeKindCamera) { prefab.CameraNodes.Add((node, objects.Camera)); }
+				}
+				if (objects.Skinned && animated != null && prefab.Meshes[held[0].index].Mesh is var mesh && mesh.Skinned)
+				{
+					animated.Skins.Add(index);
+					for (int b = 0; b < mesh.BoneTransforms.Count; ++b)
+					{
+						if (!animated.Bones.ContainsKey(mesh.BoneTransforms[b])) { animated.Bones.Add(mesh.BoneTransforms[b], (index, mesh, b)); }
+					}
+				}
+				return index;
 			}
 
 			private int AddNode(PackPrefab prefab, string user, int parent, Placement placement, uint scope, string name, byte flags)
@@ -2193,14 +2563,14 @@ namespace Editor
 				return prefab.Nodes.Count - 1;
 			}
 
-			// The index in the prefab's meshes of t's mesh, in t's own space: its subtree's,
-			// with its skin and clips, if animated.
-			private int MeshObject(PackPrefab prefab, Transform t, bool animated, bool skinned)
+			// The index in the prefab's meshes of t's mesh, in t's own space: a skin with key frames
+			// of animated's clips, if it is under an Animator, and else as it is posed.
+			private int MeshObject(PackPrefab prefab, Transform t, bool skinned, AnimatedRoot animated)
 			{
 				string key, name;
-				if (animated || skinned)
+				if (skinned)
 				{
-					// Posed as t's subtree, or its skin, is now: its own.
+					// Posed as its skin is now, or by its Animator's clips: its own.
 					key = $"node {t.GetInstanceID()}";
 					name = t.name;
 				}
@@ -2213,7 +2583,7 @@ namespace Editor
 				}
 				if (!meshesByKey.TryGetValue(key, out var pm))
 				{
-					var simple = MeshExporter.CreateSimpleMesh(t, t, animated, animated);
+					var simple = MeshExporter.CreateSimpleMesh(t, animated?.Root.gameObject, animated != null ? animated.Clips : new List<AnimationClip>());
 					pm = new PackMesh { Name = UniqueMeshName(name), Mesh = simple, Order = OrderVertices(simple) };
 					meshesByKey.Add(key, pm);
 					Meshes.Add(pm);
@@ -2282,12 +2652,12 @@ namespace Editor
 			}
 
 			// The light, or null for none, one disabled, which lights nothing in Unity, or one of a
-			// type sr_3d has none of, with a warning.
-			private static Light ExportedLight(Light light)
+			// type sr_3d has none of, with a warning if warn.
+			private static Light ExportedLight(Light light, bool warn)
 			{
 				if (light == null || !light.enabled) return null;
 				if (light.type == LightType.Directional || light.type == LightType.Point || light.type == LightType.Spot) return light;
-				Debug.LogWarning($"Light '{light.name}' is a {light.type} light, which sr_3d has none of: it is left out.");
+				if (warn) { Debug.LogWarning($"Light '{light.name}' is a {light.type} light, which sr_3d has none of: it is left out."); }
 				return null;
 			}
 
@@ -2321,29 +2691,37 @@ namespace Editor
 		// A quaternion's component as sr_3d_quaternion_t's, 2.30.
 		private static int QuaternionComponent(float value) => (int)System.Math.Round((double)value * (1 << 30));
 
-		// A node's 64 bytes: sr_3d_node_t, right-handed (ToRightHanded), its rotation's z mirrored
-		// with it. Node 0 is all 0.
-		private static void WriteNode(BinaryWriter w, PackNode node)
+		// A placement's values as sr_3d_node_t holds them, and its channels: its position, its
+		// rotation, 2.30, and its scale, right-handed (ToRightHanded), the rotation's z mirrored with
+		// it. user names it in messages, or is null for no warning about a scale of 0.
+		private static int[] PlacementValues(Placement placement, string user)
 		{
-			if (node == null) { w.Write(new byte[64]); return; }
-			var user = $"Node '{node.User}'";
-			var position = MeshExporter.ToRightHanded(node.Placement.Position);
-			w.Write(CheckedFixed(position.x, user)); w.Write(CheckedFixed(position.y, user)); w.Write(CheckedFixed(position.z, user));
-			var q = node.Placement.Rotation.normalized;
-			w.Write(QuaternionComponent(-q.x)); w.Write(QuaternionComponent(-q.y)); w.Write(QuaternionComponent(q.z)); w.Write(QuaternionComponent(q.w));
+			var values = new int[10];
+			var position = MeshExporter.ToRightHanded(placement.Position);
+			for (int i = 0; i < 3; ++i) { values[i] = CheckedFixed(position[i], user ?? "A node in a clip"); }
+			var q = placement.Rotation.normalized;
+			values[3] = QuaternionComponent(-q.x); values[4] = QuaternionComponent(-q.y); values[5] = QuaternionComponent(q.z); values[6] = QuaternionComponent(q.w);
 			for (int i = 0; i < 3; ++i)
 			{
-				var scale = CheckedFixed(node.Placement.Scale[i], user);
+				var scale = CheckedFixed(placement.Scale[i], user ?? "A node in a clip");
 				if (scale == 0)
 				{
 					// No axis can scale to nothing: the least sr_fixed_t is near enough.
-					Debug.LogWarning($"{user} is scaled by {node.Placement.Scale[i]} along an axis, which is stored as 1/4096.");
-					scale = node.Placement.Scale[i] < 0.0f ? -1 : 1;
+					if (user != null) { Debug.LogWarning($"{user} is scaled by {placement.Scale[i]} along an axis, which is stored as 1/4096."); }
+					scale = placement.Scale[i] < 0.0f ? -1 : 1;
 				}
-				w.Write(scale);
+				values[7 + i] = scale;
 			}
+			return values;
+		}
+
+		// A node's 64 bytes: sr_3d_node_t (PlacementValues). Node 0 is all 0.
+		private static void WriteNode(BinaryWriter w, PackNode node)
+		{
+			if (node == null) { w.Write(new byte[64]); return; }
+			foreach (var v in PlacementValues(node.Placement, $"Node '{node.User}'")) { w.Write(v); }
 			w.Write(node.Id); w.Write(node.Scope);
-			w.Write((ushort)node.Object); w.Write((ushort)node.Parent); w.Write((ushort)0); w.Write((ushort)0);
+			w.Write((ushort)node.Object); w.Write((ushort)node.Parent); w.Write((ushort)0); w.Write((ushort)node.Animation);
 			w.Write(node.Bone); w.Write(node.Kind); w.Write(node.Flags); w.Write((byte)0);
 			w.Write(0u);
 		}
@@ -2374,10 +2752,24 @@ namespace Editor
 					w.Write(l.Scope); w.Write(l.Type); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
 				}
 			}));
+			// sr_assets_file_animation_t, each one's channels and key frames written first.
+			var animationRecords = new List<byte[]>();
+			foreach (var a in prefab.Animations)
+			{
+				var channels = pack.Array(Bytes(w => { foreach (var (node, property) in a.Channels) { w.Write((ushort)node); w.Write(property); w.Write((byte)0); } }));
+				var frames = pack.Array(Bytes(w => { foreach (var frame in a.Frames) { foreach (var v in frame) { w.Write(v); } } }));
+				animationRecords.Add(Bytes(w =>
+				{
+					w.Write(channels); w.Write(frames); w.Write(a.Clips.Count > 0 ? a.FirstClip : 0u);
+					w.Write((ushort)a.Channels.Count); w.Write((ushort)(a.Frames.Count > 0 ? a.Frames[0].Length : 0));
+					w.Write((ushort)a.Frames.Count); w.Write((ushort)a.Clips.Count); w.Write((ushort)a.Node); w.Write((ushort)0);
+				}));
+			}
+			var animations = pack.Array(Bytes(w => { foreach (var record in animationRecords) { w.Write(record); } }));
 			return Bytes(w =>
 			{
-				w.Write(nodes); w.Write(meshIndices); w.Write(spriteIndices); w.Write(cameras); w.Write(lights); w.Write(0u);
-				foreach (var count in new[] { prefab.Nodes.Count, prefab.Meshes.Count, prefab.Sprites.Count, prefab.Cameras.Count, prefab.Lights.Count, 0 }) { w.Write((ushort)count); }
+				w.Write(nodes); w.Write(meshIndices); w.Write(spriteIndices); w.Write(cameras); w.Write(lights); w.Write(animations);
+				foreach (var count in new[] { prefab.Nodes.Count, prefab.Meshes.Count, prefab.Sprites.Count, prefab.Cameras.Count, prefab.Lights.Count, prefab.Animations.Count }) { w.Write((ushort)count); }
 			});
 		}
 
@@ -2437,6 +2829,15 @@ namespace Editor
 				pm.FirstClip = (uint)clips.Count;
 				clips.AddRange(pm.Mesh.Clips);
 			}
+			// Then the prefabs' animations' clips, which have no names.
+			foreach (var p in prefabs)
+			{
+				foreach (var a in p.Animations)
+				{
+					a.FirstClip = (uint)clips.Count;
+					clips.AddRange(a.Clips);
+				}
+			}
 			var counts = new[] { textures.Count, sprites.Count, sprites.Count, materials.Count, meshes.Count, clips.Count, 0, prefabs.Count, scenes.Count };
 
 			// The names, each type's sorted by id; and the ids header.
@@ -2447,7 +2848,10 @@ namespace Editor
 			header.Append("// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and\n");
 			header.Append("// bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them. A\n");
 			header.Append("// sprite's sheet has the sprite's name.");
-			if (prefabs.Count > 0) { header.Append($" {prefix}_NODE_<NAME> is a tagged node's id."); }
+			if (prefabs.Count > 0)
+			{
+				header.Append($" {prefix}_NODE_<NAME> is a tagged node's id, and\n// {prefix}_PREFAB_<NAME>_CLIP_<CLIP> and {prefix}_SCENE_<NAME>_CLIP_<CLIP> a clip's index in its\n// animation, for sr_3d_world_node_play().");
+			}
 			header.Append("\n\n");
 			header.Append($"#ifndef {prefix}_ASSETS_H_\n#define {prefix}_ASSETS_H_\n\n");
 			void Name(int type, string kind, string name, int index)
@@ -2496,6 +2900,28 @@ namespace Editor
 				nodeMacros.Add(macro, name);
 				header.Append($"#define {macro} 0x{id:x8}u\n");
 			}
+			// Each animation's clips' indices, as make_pack.py defines them; a name for one value.
+			var clipMacros = new Dictionary<string, int>();
+			void ClipIndices(string kind, string owner, PackPrefab p)
+			{
+				foreach (var a in p.Animations)
+				{
+					var names = UniqueIdentifiers(a.ClipNames);
+					for (int c = 0; c < names.Count; ++c)
+					{
+						var macro = AssetMacro(prefix, kind, $"{owner}_CLIP_{names[c]}");
+						if (clipMacros.TryGetValue(macro, out var index))
+						{
+							if (index != c) { throw new System.InvalidOperationException($"Clip '{a.ClipNames[c]}' of {kind.ToLower()} '{owner}' is {macro}, both {index} and {c}: rename one, or order the clips alike."); }
+							continue;
+						}
+						clipMacros.Add(macro, c);
+						header.Append($"#define {macro} {c}\n");
+					}
+				}
+			}
+			foreach (var p in prefabs) { if (p.Name != null) { ClipIndices("PREFAB", p.Name, p); } }
+			foreach (var s in scenes) { ClipIndices("SCENE", s.Name, s.Environment); }
 			header.Append($"\n#endif // {prefix}_ASSETS_H_\n");
 			foreach (var list in ids) { list.Sort((a, b) => a.Item1.CompareTo(b.Item1)); }
 

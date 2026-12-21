@@ -8,7 +8,9 @@
 // The scene: a camera 6 back along Unity's -z, turned 20 degrees down about x, looking down +z
 // at a sprite left of the origin, which shows above the middle as the camera looks down; one
 // right of it, hidden; one far behind it, past the fog's end. The prefab: a tagged group, turned
-// 30 degrees about y, holding three sprites in a row and a light.
+// 30 degrees about y, holding three sprites in a row and a light; and an animation on the group of
+// two clips, "idle", at rest, and "spin", which turns the group about y and hides the middle sprite
+// for half of its second, looping.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -101,6 +103,37 @@ static class PackCheck
 		int group = Node(prefab, "Spawn Point", 0, Placement(new Vector3(0, 0.5f, 0), About(Vector3.up, 30.0f), new Vector3(1, 1, 1)), Hash("Spawn Point"), 0, 0);
 		for (int i = -1; i <= 1; ++i) { Node(prefab, $"Disc {i}", group, Placement(new Vector3(i * 1.2f, 0, 0), Quaternion.identity, Vector3.one), 0, 2, 0); }
 		Node(prefab, "Sun", group, Placement(Vector3.zero, About(Vector3.right, 50.0f), Vector3.one), 0, 4, 0);
+
+		// Its animation, as above: the group's rotation and the middle sprite's visibility, key
+		// frames as the exporter samples them (PlacementValues).
+		var animation = New("PackAnimation");
+		Set(animation, "Node", group);
+		var channels = (IList)Get(animation, "Channels");
+		channels.Add((group, (byte)1));
+		channels.Add((group + 2, (byte)3));
+		var values = E.GetMethod("PlacementValues", Any);
+		var frames = (IList)Get(animation, "Frames");
+		void Frame(float degrees, bool shows)
+		{
+			var v = (int[])values.Invoke(null, new object[] { Placement(new Vector3(0, 0.5f, 0), About(Vector3.up, 30.0f + degrees), Vector3.one), null });
+			frames.Add(new[] { v[3], v[4], v[5], v[6], shows ? 1 : 0 });
+		}
+		var clipType = exporter.GetNestedType("SimpleClip");
+		object Clip(string name, int first, float[] times, bool loops)
+		{
+			var clip = Activator.CreateInstance(clipType);
+			Set(clip, "Name", name); Set(clip, "FirstFrame", first); Set(clip, "Duration", 1.0f); Set(clip, "Loops", loops);
+			Set(clip, "FramesPerSecond", 4.0f); Set(clip, "EvenlySpaced", false); Set(clip, "SampledCount", times.Length);
+			foreach (var time in times) { ((List<float>)Get(clip, "FrameTimes")).Add(time); }
+			return clip;
+		}
+		Frame(0.0f, true);
+		for (int i = 0; i < 4; ++i) { Frame(i * 90.0f, i != 2); }
+		var clips = (IList)Get(animation, "Clips");
+		clips.Add(Clip("idle", 0, new[] { 0.0f }, false));
+		clips.Add(Clip("spin", 1, new[] { 0.0f, 0.25f, 0.5f, 0.75f }, true));
+		Set(animation, "ClipNames", new List<string> { "idle", "spin" });
+		((IList)Get(prefab, "Animations")).Add(animation);
 
 		// The scene, as above.
 		var environment = New("PackPrefab");

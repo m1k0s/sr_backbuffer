@@ -638,8 +638,8 @@ with every mesh, sprite and material they use:
 - A tagged GameObject's id is its name's hash, and others have none. An untagged, active group is
   folded into its children unless it scales unevenly above one that turns. Built (step 20).
 - Export Asset Pack (Flattened)... keeps the export of a prefab as one mesh, as `--flatten` does.
-  Until step 21, a GameObject with an Animator or Animation over a skin or clips is one mesh node,
-  its tagged GameObjects nodes on its bones.
+- An Animator's clips are one animation on its node, every node under it down to the next
+  Animator sampled together, as a skin's bones are, its skins following it. Built (step 21).
 
 **`make_pack.py`** packs prefab and scene headers, and `--view` draws a pack's scene.
 

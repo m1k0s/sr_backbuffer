@@ -24,7 +24,7 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   (`sr_assets_writer_565`).
   The two must round-trip exactly for 565-exact colours: `check.c`'s `3d_assets_pack` must
   match `3d_assets` in `pixel888` too.
-- `MeshExporter.cs` writes the same format, less fonts and prefabs' animations: change it with the
+- `MeshExporter.cs` writes the same format, less fonts: change it with the
   structs (`PackCheck.cs` loads its prefabs and scenes).
 - `tools/assets/make_pack.py` makes a pack and its ids header from generated mesh, font, prefab and
   scene headers, hand edits kept (Ruin Dash's fonts and scene_raid's `prefabs/raid.h`: the commands
