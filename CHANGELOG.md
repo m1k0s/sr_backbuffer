@@ -120,6 +120,19 @@ to the pixels drawn is listed under Changed.
   whose transform shears is split in two. Groups without a userID that nothing changes are folded
   into their children, and with `--fold` named ones too, as each node costs a draw its placing.
   Animation is dropped until nodes play it; `--flatten` converts as before, animation included. `make_pack.py --view` draws the scene.
+- `tools/assets/m3g_to_header.py` animates a scene's or a prefab's nodes rather than dropping
+  their animation: what of a node's translation, orientation, scale, visibility and alpha factor
+  changes becomes its channels, the node placed as it is at time 0, so a mesh that moves whole has
+  no skin and keeps its positions' precision and a node its non-uniform scale. Each node keeps
+  the key frames it needs, and nodes merge into one animation, played on the first of them,
+  while that costs at most a quarter more. Each AnimationController is a clip: controllers over
+  the same nodes, as a character's actions, are one animation's clips, on the nodes' common
+  ancestor, named after their userIDs in `<NAME>_PREFAB_CLIP_NAMES` (or `_SCENE_`); the others
+  play from instantiating. A SkinnedMesh's skin has its group's clips and follows its animation.
+  `make_pack.py --view --time SECONDS` draws worlds that far into their animations.
+- `make_pack.py` names a scene's clips, `<PREFIX>_SCENE_<NAME>_CLIP_<CLIP>`, from
+  `<NAME>_SCENE_CLIP_NAMES`, as a prefab's; an animation that only skins follow, whose mesh's clips
+  have no names, takes its turn in either list.
 - A desktop snapshot or recording takes `--snap-size WxH`, which keeps the backbuffer at that
   size for the whole run, whatever the window and the display it is on, so that an app that
   follows the window makes the same frames on every display.

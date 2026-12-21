@@ -1,7 +1,7 @@
 // The ids of the assets in raid.srpack, for sr_assets_get(), as tools/assets/make_pack.py
 // writes them: sr_assets_hash() of each asset's name.
-// RAID_NODE_<NAME> is a node's id, and RAID_PREFAB_<NAME>_CLIP_<CLIP> a clip's index, for
-// sr_3d_world_node_play().
+// RAID_NODE_<NAME> is a node's id, and RAID_PREFAB_<NAME>_CLIP_<CLIP> and RAID_SCENE_<NAME>_CLIP_<CLIP>
+// a clip's index, for sr_3d_world_node_play().
 
 #ifndef RAID_ASSETS_H_
 #define RAID_ASSETS_H_

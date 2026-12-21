@@ -382,8 +382,14 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
 
 - **An animation is on a node**, as Unity's Animator is on a GameObject, and instantiating gives
   that node an `sr_3d_animator_t`, unchanged, playing its first clip: a door and a fan play apart,
-  and so do two goblins. M3G plays a whole file on one world time: one animation, on the instance's
-  own group.
+  and so do two goblins. M3G's clip is an AnimationController: a character's actions are
+  controllers over the same nodes, which the game picks between by weight. Those are one
+  animation's clips, on the nodes' common ancestor, so that one play switches them all. A
+  controller that shares no node with another plays from instantiating as an animation's only
+  clip. One animation for a whole file would store every node's values at every key frame any
+  node needs: 17 MB for the corpus against 3.3 MB apart. So each node of a single clip keeps its
+  own key frames, and nodes are merged while that costs at most a quarter more, as each
+  animation costs an animator: in the files with most, that halves them.
 - **An animation's first clip is its resting one**, as it plays from the moment of instantiating: a
   door's is shut, not opening. Importers write Unity's default state first.
 - **`sr_3d_world_advance()`** advances every animator, then writes its channels into the nodes. A
@@ -609,7 +615,9 @@ typedef struct
 **`m3g_to_header.py`** writes a prefab a file, and a scene too when it holds a World:
 
 - A Mesh in its node's space, not flattened: one that several nodes use is written once. A rigid
-  mesh's node animation becomes channels, not a one-bone skin, and a sprite's node's alike.
+  mesh's node animation becomes channels, not a one-bone skin, and a sprite's node's alike. A
+  SkinnedMesh's skin has its group's clips and follows its animation. Clips are named after their
+  controllers' userIDs.
 - Sprites placed by their nodes. Crop animation is dropped: the corpus's slides the crop by
   fractions of a texel, which no sheet's frames hold, and none steps on a grid.
 - Cameras, the active one the scene's; the background; fog; every light.

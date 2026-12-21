@@ -29,12 +29,14 @@ A HEADER can hold prefabs and scenes (sr_3d_scene.h) too, or alone, which it lis
     #define RAID_NODE_NAMES "gate", "hand"          the names whose sr_assets_hash() its nodes' ids are
     #define GATE_PREFAB_CLIP_NAMES "shut", "open"   the gate's animations' clips, one animation after
                                                     another
+    #define YARD_SCENE_CLIP_NAMES "idle", "run"     the same for a scene's environment
 
 IDS then has <PREFIX>_PREFAB_<NAME> and <PREFIX>_SCENE_<NAME>, for sr_assets_get();
-<PREFIX>_NODE_<NAME>, a node's id; and <PREFIX>_PREFAB_<NAME>_CLIP_<CLIP>, which unlike the others
-is an index, for sr_3d_world_node_play(), from 0 in each animation. An animation without clips, which
-plays those of the mesh that follows it, gets that mesh's names. A scene's environment is listed as a
-prefab only if the game looks it up or plays its clips. What a prefab holds is packed, but has an id
+<PREFIX>_NODE_<NAME>, a node's id; and <PREFIX>_PREFAB_<NAME>_CLIP_<CLIP> and
+<PREFIX>_SCENE_<NAME>_CLIP_<CLIP>, which unlike the others are indices, for sr_3d_world_node_play(),
+from 0 in each animation. An animation without clips, which plays those of the mesh that follows
+it, gets that mesh's names, or if it has none, takes its turn in the list. A scene's environment is
+listed as a prefab only if the game looks it up. What a prefab holds is packed, but has an id
 only if a header given lists it: pass the header of a mesh that a prefab's header only includes. The
 names and the ids of the nodes must match, and no name may stand for two values: it fails, saying
 which, and writes nothing.
@@ -51,14 +53,15 @@ submeshes' materials, their textures' pixels and its clips included, a sprite's 
 image, a font's glyphs and image, a prefab's nodes, animations and what it holds, and a scene's
 environment. It prints what differs.
 
-    tools/assets/make_pack.py --view PACK PNG [IDS]
+    tools/assets/make_pack.py --view PACK PNG [IDS] [--time SECONDS]
 
 draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a cell, its bounding
 box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
 and its right; each sprite's first frame scaled to a cell; each named texture scaled to a cell;
 each font's characters from space to '~'. Above them, each scene across the sheet, through its own
 camera; and each prefab in a cell, as a mesh is, its own light lighting it if it has one. Both are as
-they are instantiated, at the start of their first clips. A scene without a camera is seen as a
+they are instantiated, at the start of their first clips, or with --time once their animations
+have played that many seconds. A scene without a camera is seen as a
 prefab is.
 Each is labelled with its name and id: names come from IDS, the ids header make_pack.py or
 MeshExporter.cs wrote, found beside the pack or in the folder above if not given.
@@ -215,51 +218,65 @@ static void add_mesh(const char* name, const sr_3d_mesh_t* mesh, const char* con
 // The prefabs whose nodes' ids are checked: those listed and the scenes' environments.
 static const sr_3d_prefab_t* prefabs[MAXIMUM];
 static uint32_t prefabs_count;
+// Defines the clips' indices of a prefab's animations, or a scene's environment's: kind_name_CLIP_clip,
+// from clip_names, which name each animation's clips in turn. One without clips of its own takes its
+// following mesh's names, or if that mesh has none, the next of clip_names, as many as its clips.
+static void define_clips(const char* kind, const char* name, const sr_3d_prefab_t* prefab, const char* const* clip_names, uint32_t clips_count)
+{
+    const char* clip = join(name, "_", "CLIP");
+    uint32_t clips = 0;
+    for (uint32_t i = 0; i < prefab->animations_count; ++i)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
+        uint32_t own = animation->clips_count;
+        if (animation->channels_count == 0 && animation->clips_count == 0)
+        {
+            // The clips of the first mesh that follows it.
+            const sr_3d_mesh_t* mesh = NULL;
+            for (uint32_t j = 0; j < prefab->nodes_count && mesh == NULL; ++j)
+            {
+                const sr_3d_node_t* node = &prefab->nodes[j];
+                if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0 && node->animation == i && node->kind == SR_3D_NODE_KIND_MESH && node->object < prefab->meshes_count)
+                {
+                    mesh = prefab->meshes[node->object];
+                }
+            }
+            bool named = false;
+            for (uint32_t j = 0; j < named_clips_count; ++j)
+            {
+                if (named_clips[j].mesh != mesh) { continue; }
+                named = true;
+                for (uint32_t k = 0; k < named_clips[j].count; ++k) { define_value(kind, join(clip, "_", named_clips[j].names[k]), "%u", k); }
+            }
+            own = named || mesh == NULL ? 0 : mesh->clips_count;
+        }
+        for (uint32_t j = 0; j < own; ++j, ++clips)
+        {
+            if (clips < clips_count) { define_value(kind, join(clip, "_", clip_names[clips]), "%u", j); }
+        }
+    }
+    if (clip_names != NULL && clips != clips_count)
+    {
+        fprintf(stderr, "make_pack: %s has %u clips to name, but names for %u\n", name, (unsigned)clips, (unsigned)clips_count);
+        failed = true;
+    }
+}
 static void add_prefab(const char* name, const sr_3d_prefab_t* prefab, const char* const* clip_names, uint32_t clips_count)
 {
     add(SR_ASSETS_TYPE_PREFAB, name, prefab);
     define("PREFAB", name);
     prefabs[prefabs_count++] = prefab;
-    const char* kind = join(name, "_", "CLIP");
-    uint32_t clips = 0;
-    for (uint32_t i = 0; i < prefab->animations_count; ++i)
-    {
-        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
-        if (animation->channels_count != 0 || animation->clips_count != 0)
-        {
-            for (uint32_t j = 0; j < animation->clips_count; ++j, ++clips)
-            {
-                if (clips < clips_count) { define_value("PREFAB", join(kind, "_", clip_names[clips]), "%u", j); }
-            }
-            continue;
-        }
-        // The clips of the first mesh that follows it.
-        const sr_3d_mesh_t* mesh = NULL;
-        for (uint32_t j = 0; j < prefab->nodes_count && mesh == NULL; ++j)
-        {
-            const sr_3d_node_t* node = &prefab->nodes[j];
-            if ((node->flags & SR_3D_NODE_FOLLOWS_ANIMATION) != 0 && node->animation == i && node->kind == SR_3D_NODE_KIND_MESH && node->object < prefab->meshes_count)
-            {
-                mesh = prefab->meshes[node->object];
-            }
-        }
-        for (uint32_t j = 0; j < named_clips_count; ++j)
-        {
-            if (named_clips[j].mesh != mesh) { continue; }
-            for (uint32_t k = 0; k < named_clips[j].count; ++k) { define_value("PREFAB", join(kind, "_", named_clips[j].names[k]), "%u", k); }
-        }
-    }
-    if (clip_names != NULL && clips != clips_count)
-    {
-        fprintf(stderr, "make_pack: prefab %s has %u clips of its own, but names for %u\n", name, (unsigned)clips, (unsigned)clips_count);
-        failed = true;
-    }
+    define_clips("PREFAB", name, prefab, clip_names, clips_count);
 }
-static void add_scene(const char* name, const sr_3d_scene_t* scene)
+static void add_scene(const char* name, const sr_3d_scene_t* scene, const char* const* clip_names, uint32_t clips_count)
 {
     add(SR_ASSETS_TYPE_SCENE, name, scene);
     define("SCENE", name);
-    if (scene->environment != NULL) { prefabs[prefabs_count++] = scene->environment; }
+    if (scene->environment != NULL)
+    {
+        prefabs[prefabs_count++] = scene->environment;
+        define_clips("SCENE", name, scene->environment, clip_names, clips_count);
+    }
 }
 // Defines the nodes' names, each of which must be some node's, as each node's id must be a name's.
 static void add_node_names(const char* const* names, uint32_t names_count)
@@ -318,8 +335,8 @@ def program(prefix, pack, ids, headers):
     ]
     if any(listed(header, "PREFABS") or listed(header, "SCENES") for header in headers):
         lines += [
-            '    fprintf(ids, "// %s_NODE_<NAME> is a node\'s id, and %s_PREFAB_<NAME>_CLIP_<CLIP> a clip\'s index, for\\n", PREFIX, PREFIX);',
-            '    fprintf(ids, "// sr_3d_world_node_play().\\n");',
+            '    fprintf(ids, "// %s_NODE_<NAME> is a node\'s id, and %s_PREFAB_<NAME>_CLIP_<CLIP> and %s_SCENE_<NAME>_CLIP_<CLIP>\\n", PREFIX, PREFIX, PREFIX);',
+            '    fprintf(ids, "// a clip\'s index, for sr_3d_world_node_play().\\n");',
         ]
     lines.append(f'    fprintf(ids, "\\n#ifndef {guard}\\n#define {guard}\\n\\n");')
     for header in headers:
@@ -351,7 +368,7 @@ def program(prefix, pack, ids, headers):
         for prefab in listed(header, "PREFABS"):
             lines += add_with_clips("prefab", prefab, f"{prefab.upper()}_PREFAB_CLIP_NAMES")
         for scene in listed(header, "SCENES"):
-            lines.append(f'    add_scene("{scene}", &{scene}_scene);')
+            lines += add_with_clips("scene", scene, f"{scene.upper()}_SCENE_CLIP_NAMES")
     lines.append("    static const char* const node_names[] = {")
     for header in headers:
         macro = f"{header_name(header).upper()}_NODE_NAMES"
@@ -369,7 +386,7 @@ def program(prefix, pack, ids, headers):
 
 
 def add_with_clips(kind, name, macro):
-    """The lines that add a mesh or a prefab, with its clips' names if its header has their macro."""
+    """The lines that add a mesh, a prefab or a scene, with its clips' names if its header has their macro."""
     return [
         f"#if defined({macro})",
         "    {",
@@ -734,9 +751,13 @@ static void view_world_box(const sr_3d_world_t* world, sr_fixed_t* center, sr_fi
         extents[i] = empty ? 0 : high[i] / 2 - low[i] / 2;
     }
 }
-// A world just made, through its camera, or one that it fills the view of.
+// How far worlds' animations are played before they are drawn: --time.
+static sr_fixed_t view_seconds;
+// A world just made, its animations played for view_seconds, through its camera, or one that it
+// fills the view of.
 static void view_world(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, sr_3d_world_t* world)
 {
+    sr_3d_world_advance(world, view_seconds);
     sr_3d_camera_t camera;
     if (world->camera == SR_3D_WORLD_NODE_NONE)
     {
@@ -791,7 +812,8 @@ static uint32_t view_characters(const sr_font_t* font, char* text)
 }
 int main(int argc, char** argv)
 {
-    if (argc != 3) { return 1; }
+    if (argc != 3 && argc != 4) { return 1; }
+    view_seconds = argc == 4 ? (sr_fixed_t)strtol(argv[3], NULL, 10) : 0;
     const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
     long size;
     sr_assets_t* assets = load_pack(argv[1], allocator, &size);
@@ -1263,7 +1285,7 @@ def dump(pack, ids):
     return build_and_run("\n".join(prelude([])) + "\n" + names_tables(pack, ids, True) + LOAD + DUMP, [], [os.path.abspath(pack)])
 
 
-def view(pack, png, ids):
+def view(pack, png, ids, seconds=0.0):
     """Draws a pack's scenes, prefabs, meshes, sprites, named textures and fonts on a sheet, written as a PNG. Names come from
     an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
     source = "\n".join(prelude([])) + "\n" + names_tables(pack, ids, False) + LOAD + VIEW
@@ -1271,7 +1293,7 @@ def view(pack, png, ids):
     from compare import read_ppm, write_png
     with tempfile.TemporaryDirectory() as folder:
         ppm = os.path.join(folder, "view.ppm")
-        result = build_and_run(source, [], [os.path.abspath(pack), ppm])
+        result = build_and_run(source, [], [os.path.abspath(pack), ppm, str(int(round(seconds * 4096)))])
         if result == 0:
             write_png(png, *read_ppm(ppm))
         return result
@@ -1302,8 +1324,15 @@ def build_and_run(source_text, headers, arguments=()):
 def main():
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--dump":
         sys.exit(dump(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None))
-    if len(sys.argv) in (4, 5) and sys.argv[1] == "--view":
-        sys.exit(view(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) == 5 else None))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--view":
+        arguments = sys.argv[2:]
+        seconds = 0.0
+        if "--time" in arguments:
+            at = arguments.index("--time")
+            seconds = float(arguments[at + 1])
+            del arguments[at:at + 2]
+        if len(arguments) in (2, 3):
+            sys.exit(view(arguments[0], arguments[1], arguments[2] if len(arguments) == 3 else None, seconds))
     if len(sys.argv) >= 4 and sys.argv[1] == "--compare":
         sys.exit(build_and_run(compare_program(os.path.abspath(sys.argv[2]), sys.argv[3:]), sys.argv[3:]))
     if len(sys.argv) < 5:

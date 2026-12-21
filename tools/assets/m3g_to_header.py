@@ -37,7 +37,21 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
   repeated or the colour outside the image, the image's alpha over the colour.
 - Fog: the scene's is the one most submeshes use; exponential fog becomes linear.
 - Layers: an Appearance's is its material's and its sprite's.
-- Animation is dropped, said once a file: --flatten keeps it, as skins.
+- Animation: each AnimationController is a clip, as content holds a character's actions, each on
+  a controller of its own over the same nodes: such controllers are a clip group's clips, played
+  one at a time, each on its own timeline, sampled as below with the group's others left out.
+  Controllers that share no node, or no property of one, play together as one clip.
+  <NAME>_PREFAB_CLIP_NAMES (or _SCENE_) names the clips, after their controllers' userIDs or else
+  clip<k>, for make_pack.py's clip indices. A node's animated translation, orientation, scale,
+  visibility and alpha factor become channels (sr_3d_node_channel_t) of what changes, the node
+  placed as at its first clip's start: a mesh moved whole has no skin and keeps its positions'
+  precision. A group of several clips is one animation, on its nodes' nearest common ancestor,
+  so that one sr_3d_world_node_play() switches them all. A group of one is split: each node keeps
+  the key frames that a blend of their neighbours doesn't reproduce within --tolerance of its
+  subtree's size, and nodes are merged into one animation, played on the first of them, while
+  that costs at most MERGE_BUDGET more values, as each costs an animator. A SkinnedMesh whose
+  bones move has a skin in its node's space with its group's clips, which follows its group's
+  animation (SR_3D_NODE_FOLLOWS_ANIMATION), or with none one of its own.
 
 --flatten flattens the scene instead, as for a caller without scenes: every Mesh the file's root
 objects reach, rendering enabled or animated, becomes an sr_3d mesh in the root's space, its nodes'
@@ -78,27 +92,29 @@ factor and its ancestors', becomes the material's transparency, unless a replaci
 its place. BLEND_ALPHA_ADD becomes SR_3D_BLEND_ADD. A mesh's submeshes are drawn by layer, its
 opaque ones before its blended ones in each. tools/assets/check_m3g.py checks these choices.
 
-Animation, flattened: a mesh that a node's animated translation, orientation, scale or visibility moves,
-or a SkinnedMesh whose bones move, gets a skin (sr_3d_skin_t) and one clip, the scene's world
-time from 0 as M3G's animate() plays it: every AnimationController, each track's weight, its
-KeyframeSequence's repeat mode and interpolation. A clip loops if every track does, over the
+Animation, flattened, and of a scene's skins: a mesh that a node's animated translation,
+orientation, scale or visibility moves, or a SkinnedMesh whose bones move, gets a skin
+(sr_3d_skin_t). Flattened, it has one clip, the world time from 0 as M3G's animate() plays it:
+every AnimationController, each track's weight, its KeyframeSequence's repeat mode and
+interpolation. In a scene, it has a clip for each of its clip group's, sampled alike. A clip loops if every track does, over the
 period they share; else it plays until the last change and holds. A moved mesh is one bone; a
 SkinnedMesh has a bone for each node its transforms reference and one for its own node, which
 vertices on no bone follow, each vertex on its two heaviest. A SkinnedMesh's positions are its
 pose as stored, or a hidden node's first visible pose; a moved mesh's are its largest visible
 pose; a hidden node's bones shrink to nothing. The sequences are sampled every SAMPLE_MS and the
 frames kept are those a blend of their neighbours doesn't reproduce within --tolerance of the
-mesh's size (0.005). Each clip plays in step with the file's others at the same time. A bone's
+mesh's size (0.005). Flattened, each clip plays in step with the file's others. A bone's
 translations are in the positions' steps, so a mesh that travels far has coarser positions; one
 that 16-bit steps can't reach, or a bone scaled by 8 or more, leaves the mesh as stored.
 
 Approximated or dropped, each said once a file: modulate blending (drawn opaque; a texture's
 alpha under the threshold, or 128, becomes the chroma key), vertex colours' alpha where it
 varies, the decal, blend and add texture functions (modulate), further texture units,
-non-uniform scales in animation (uniform), animation of anything but nodes' transforms and
-visibility (nodes' alpha factors, which keep their values as stored, morph weights, materials,
-cameras, lights, textures, sprites' crops), sprites that write no colour, node alignment, and in
-a scene fogs but one. Flattened, sprites' places, fog, cameras, lights other than ambient and
+non-uniform scales in skins' animation (uniform), animation of anything but nodes' transforms,
+visibility and in a scene alpha factors (flattened, these keep their values as stored; morph
+weights, materials, cameras' and lights' properties, textures, sprites' crops), a sprite's size
+as its node's scale is animated, sprites that write no colour, node alignment, and in a scene
+fogs but one. Flattened, sprites' places, fog, cameras, lights other than ambient and
 backgrounds are dropped too, and a node scaled to nothing however it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
@@ -109,6 +125,7 @@ Python's standard library only. External references are followed: M3G files (the
 object) and 8-bit PNGs.
 """
 
+import heapq
 import math
 import os
 import re
@@ -757,14 +774,27 @@ def track_weight(track, time):
     return c["weight"], c["reference_sequence_time"] + c["speed"] * (time - c["reference_world_time"])
 
 
+MUTED = set()  # The ids of the controllers animated() leaves out: the other clips of the one sampled.
+
+
+def sample_clip(muted):
+    """Makes animated() leave out the controllers whose ids are in muted, as a clip is sampled alone."""
+    if MUTED != set(muted):
+        MUTED.clear()
+        MUTED.update(muted)
+        LOCAL_TRANSFORMS.clear()
+
+
 def animated(o, objects, time, warn):
     """A node's components at a world time, as M3G's animate() leaves them: each property a track
     drives is the weighted sum of its tracks' values, orientations renormalised; or None for each
-    no track drives, and for time None."""
+    no track drives, and for time None. Tracks of MUTED controllers are left out."""
     values = {}
     if time is None:
         return values
     for track in node_tracks(o, objects):
+        if id(track["controller"]) in MUTED:
+            continue
         weight, sequence_time = track_weight(track, time)
         if weight == 0.0:
             continue
@@ -826,6 +856,40 @@ def chain_transform(top, chain, time, warn):
 
 def chain_tracks(chain):
     return [t for o, objects in chain for t in node_tracks(o, objects)]
+
+
+# What a node's channels animate: the properties of its own that sr_3d_node_channel_t holds.
+CHANNEL_PROPERTIES = (PROPERTY_TRANSLATION, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_VISIBILITY, PROPERTY_ALPHA)
+
+
+def node_components(o, objects, time):
+    """A node's translation, orientation (a unit quaternion), scale, visibility and alpha factor (0
+    to 1) at a world time, as M3G's animate() leaves them; those no track drives as stored."""
+    values = animated(o, objects, time, None)
+    t = tuple(values.get(PROPERTY_TRANSLATION, o["translation"]))[:3]
+    if PROPERTY_ORIENTATION in values:
+        q = values[PROPERTY_ORIENTATION]
+        length = math.sqrt(sum(c * c for c in q))
+        q = tuple(c / length for c in q) if length > 0.0 else (0.0, 0.0, 0.0, 1.0)
+    elif o["orientation"] is not None:
+        q = quaternion_from_angle_axis(*o["orientation"])
+    else:
+        q = (0.0, 0.0, 0.0, 1.0)
+    s = tuple(values.get(PROPERTY_SCALE, o["scale"]))
+    s = (s[0], s[0], s[0]) if len(s) == 1 else s[:3]
+    visible = values[PROPERTY_VISIBILITY][0] >= 0.5 if PROPERTY_VISIBILITY in values else bool(o.get("rendering", 1))
+    alpha = min(max(values[PROPERTY_ALPHA][0], 0.0), 1.0) if PROPERTY_ALPHA in values else o.get("alpha_factor", 255) / 255.0
+    return t, q, s, visible, alpha
+
+
+def trs_matrix(t, q, s):
+    """T R S: a placement's transform."""
+    m = quaternion_matrix(q)
+    for r in range(3):
+        for c in range(3):
+            m[r * 4 + c] *= s[c]
+        m[r * 4 + 3] = t[r]
+    return m
 
 
 def timeline(tracks, warn):
@@ -919,6 +983,85 @@ def timeline(tracks, warn):
             seen.add(k)
             out.append(k * 1000.0 / FIXED_ONE)
     return out, loops
+
+
+def keep_frames(count, reproduces):
+    """The samples to keep as key frames, the first and the last among them: from each kept one,
+    the farthest that a blend reaches, reproduces(a, b, k) saying whether a blend of samples a and
+    b reproduces sample k between them. Found by doubling the span, then halving the gap between
+    the last that reached and the first that didn't."""
+
+    def spans(a, b):
+        return all(reproduces(a, b, k) for k in range(a + 1, b))
+
+    last = count - 1
+    kept = [0]
+    a = 0
+    while a < last:
+        good, step = a + 1, 1
+        bad = None
+        while good < last:
+            b = min(a + 2 * step, last)
+            if spans(a, b):
+                good, step = b, step * 2
+            else:
+                bad = b
+                break
+        while bad is not None and bad - good > 1:
+            middle = (good + bad) // 2
+            if spans(a, middle):
+                good = middle
+            else:
+                bad = middle
+        kept.append(good)
+        a = good
+    return kept
+
+
+MERGE_BUDGET = 0.25  # How much more key frame data merging animations may cost, as a share of the least.
+
+
+def merge_animations(groups):
+    """Nodes' animations merged, as each costs an animator a frame on the ESP32 (about 4.5 us): the
+    two whose merge adds the fewest values first, a merged one keeping the key frames of both,
+    while the values come to at most MERGE_BUDGET more than unmerged. In the corpus that halves
+    the animators of the files with most. groups maps each kept frames' indices to the nodes'
+    entries, (node, samples, channels); gives (kept frames' indices, entries) for each."""
+    def values(entries):
+        return sum(len(values[0]) for _, _, channels in entries for _, values in channels)
+
+    live = {}
+    for kept, entries in groups.items():
+        live[len(live)] = (set(kept), entries, values(entries))
+    least = sum(len(kept) * size for kept, _, size in live.values())
+    total = least
+    heap = []
+
+    def push(i, j):
+        (a, _, va), (b, _, vb) = live[i], live[j]
+        heapq.heappush(heap, (len(a | b) * (va + vb) - len(a) * va - len(b) * vb, i, j))
+
+    keys = list(live)
+    for x in range(len(keys)):
+        for y in range(x + 1, len(keys)):
+            push(keys[x], keys[y])
+    after = len(live)
+    while heap:
+        extra, i, j = heapq.heappop(heap)
+        if i not in live or j not in live:
+            continue
+        if total + extra > least * (1.0 + MERGE_BUDGET):
+            break
+        total += extra
+        (a, ea, va), (b, eb, vb) = live.pop(i), live.pop(j)
+        live[after] = (a | b, ea + eb, va + vb)
+        for k in list(live):
+            if k != after:
+                push(k, after)
+        after += 1
+    # In the order of their first nodes, so that the output follows the tree.
+    merged = [(sorted(kept), sorted(entries, key=lambda entry: entry[0])) for kept, entries, _ in live.values()]
+    return sorted(merged, key=lambda group: group[1][0][0])
 
 
 def ambient_light(objects):
@@ -1783,32 +1926,7 @@ class Converter:
                         return False
             return True
 
-        def spans(a, b):
-            return all(reproduces(a, b, k) for k in range(a + 1, b))
-
-        # From each kept frame, the farthest a blend reaches: found by doubling the span, then
-        # halving the gap between the last that reached and the first that didn't.
-        last = len(times) - 1
-        kept = [0]
-        a = 0
-        while a < last:
-            good, step = a + 1, 1
-            bad = None
-            while good < last:
-                b = min(a + 2 * step, last)
-                if spans(a, b):
-                    good, step = b, step * 2
-                else:
-                    bad = b
-                    break
-            while bad is not None and bad - good > 1:
-                middle = (good + bad) // 2
-                if spans(a, middle):
-                    good = middle
-                else:
-                    bad = middle
-            kept.append(good)
-            a = good
+        kept = keep_frames(len(times), reproduces)
         if len(kept) == 2 and all(distance(p, q) <= tolerance for bone in range(len(sample_points))
                                   for p, q in zip(posed[kept[0]][bone], posed[kept[1]][bone])):
             kept = kept[:1]
@@ -1849,11 +1967,18 @@ class Converter:
             return False
         flip_all = det < 0
         functions, weights = None, {}
+        runs = [((), times, loops)]  # Each clip: the controllers it leaves out, its times, whether it loops.
         if mesh["kind"] == SKINNED_MESH and animated:
             functions, weights, skin_tracks = self.bones(mesh, objects, chain, world)
             tracks = [t for t in skin_tracks if t["property"] in (PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY)]
-            if tracks:
-                times, loops = timeline(tracks, self.warn)
+            if tracks and self.scene:
+                # Its clip group's clips, which its node's animation plays too: the skin follows
+                # it, so each of its clips ends and loops where the animation's does.
+                group = self.group_of[id(tracks[0]["controller"])]
+                runs = [(muted, clip_times, clip_loops) for _, muted, clip_times, clip_loops in self.clip_groups[group]]
+                self.last_skin_group = group
+            elif tracks:
+                runs = [((), *timeline(tracks, self.warn))]
             else:
                 functions = None
         elif tracks:
@@ -1940,6 +2065,7 @@ class Converter:
             submeshes = [(m, mode, s, [[new_index[v] for v in strip] for strip in strips]) for m, mode, s, strips in submeshes]
 
         points = [transform_point(world, positions[i]) for i, _ in vertices]
+        self.last_bounds = ([min(p[a] for p in points) for a in range(3)], [max(p[a] for p in points) for a in range(3)])
 
         skin = None
         reach = 0.0
@@ -1955,9 +2081,15 @@ class Converter:
                 hi = [max(p[a] for p in mine) for a in range(3)]
                 sample_points.append([[(lo, hi)[(k >> a) & 1][a] for a in range(3)] for k in range(8)])
             size = max(max(p[a] for p in points) - min(p[a] for p in points) for a in range(3)) or 1.0
-            kept_times, frames, tolerance = self.animate(functions, times, sample_points, size)
+            clips = []
+            for muted, clip_times, clip_loops in runs:
+                sample_clip(muted)
+                clip_functions = self.bones(mesh, objects, chain, world)[0] if muted else functions
+                clips.append((*self.animate(clip_functions, clip_times, sample_points, size), clip_loops))
+            sample_clip(())
+            kept_times, frames, tolerance, loops = clips[0]
             rest_pose = ((0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0), 1.0)
-            if len(frames) == 1 and mesh["kind"] != SKINNED_MESH:
+            if len(clips) == 1 and len(frames) == 1 and mesh["kind"] != SKINNED_MESH:
                 # Animated to one pose: stored in it, if it is visible and mirrors as the rest does.
                 pose, visible = chain_transform(self.top, chain, kept_times[0], self.warn)
                 pose_normals, pose_det = normal_matrix(pose)
@@ -1965,22 +2097,29 @@ class Converter:
                     world, normals_m = pose, pose_normals
                     points = [transform_point(world, positions[i]) for i, _ in vertices]
                     frames = [[rest_pose]]
-            if len(frames) == 1 and all(distance(apply_bone(frames[0][bone], p), p) <= tolerance
-                                        for bone, points_of in enumerate(sample_points) for p in points_of):
+            if len(clips) == 1 and len(frames) == 1 and all(distance(apply_bone(frames[0][bone], p), p) <= tolerance
+                                                             for bone, points_of in enumerate(sample_points) for p in points_of):
                 functions = None
+            clips[0] = (kept_times, frames, tolerance, loops)
         if functions is not None:
-            if loops and len(kept_times) > 1:
-                duration = kept_times[-1]
-                kept_times, frames = kept_times[:-1], frames[:-1]
-            else:
+            # The clips' key frames one after another, each clip (its first, its times, its
+            # duration if it loops). A looping clip blends its last frame into its first.
+            all_frames, clip_list = [], []
+            for kept_times, frames, _, clip_loops in clips:
                 duration = None
-                loops = False
-            for frame in frames:
+                if clip_loops and len(kept_times) > 1:
+                    duration = kept_times[-1]
+                    kept_times, frames = kept_times[:-1], frames[:-1]
+                clip_list.append((len(all_frames), kept_times, duration))
+                all_frames += frames
+            if len(all_frames) > 65535:
+                raise M3GError("a skin of more than 65535 key frames")
+            for frame in all_frames:
                 for _, t, s in frame:
                     if s > 32767.0 / FIXED_ONE:
                         raise ReachError("a bone scaled by 8 or more")
                     reach = max([reach] + [abs(c) for c in t])
-            skin = (frames, kept_times, duration)
+            skin = (all_frames, clip_list)
         range_log2, center, stored, extents = store_positions(points, reach)
         if skin is not None:
             step = 2.0 ** (range_log2 - 15)
@@ -1996,7 +2135,7 @@ class Converter:
                         q = apply_matrix(m, p)
                         for a in range(3):
                             extents[a] = max(extents[a], int(math.ceil(abs(q[a] - center[a] / FIXED_ONE) * FIXED_ONE)))
-            skin = (quantised, skin[1], skin[2])
+            skin = (quantised, skin[1])
 
         normals = None
         lit_smooth = True
@@ -2123,7 +2262,7 @@ class Converter:
         lines += submesh_lines
         lines.append("};")
         if skin is not None:
-            frames, frame_times, duration = skin
+            frames, clip_list = skin
             bones_count = len(frames[0])
             rigid = sum(1 for _, _, w in skin_vertices if w == 0)
             lines.append(f"static const sr_3d_skin_vertex_t {name}_skin_vertices[] PROGMEM = {{")
@@ -2137,13 +2276,19 @@ class Converter:
             lines.append(f"    .vertices = {name}_skin_vertices, .rigid_count = {rigid},")
             lines.append(f"    .frames = {name}_skin_frames, .frames_count = {len(frames)}, .bones_count = {bones_count},")
             lines.append("};")
-            # One clip: the scene's world time from 0, which it plays in step with the file's other meshes.
-            entries = [fixed(t / 1000.0) for t in frame_times] + ([fixed(duration / 1000.0)] if duration is not None else [])
-            lines.append(f"static const sr_fixed_t {name}_frame_times[] PROGMEM = {{")
-            lines += ["    " + ", ".join(fixed_text(k) for k in entries[j:j + 4]) + "," for j in range(0, len(entries), 4)]
-            lines.append("};")
+            # Each clip from its own start: flattened, the world time from 0, which it plays in step
+            # with the file's other meshes; in a scene, its clip group's clip of the same index.
+            clip_lines = []
+            for k, (first_frame, frame_times, duration) in enumerate(clip_list):
+                count = (clip_list[k + 1][0] if k + 1 < len(clip_list) else len(frames)) - first_frame
+                entries = [fixed(t / 1000.0) for t in frame_times] + ([fixed(duration / 1000.0)] if duration is not None else [])
+                lines.append(f"static const sr_fixed_t {name}_frame_times{k if k else ''}[] PROGMEM = {{")
+                lines += ["    " + ", ".join(fixed_text(e) for e in entries[j:j + 4]) + "," for j in range(0, len(entries), 4)]
+                lines.append("};")
+                clip_lines.append(f"    {{ .frame_times = {name}_frame_times{k if k else ''}, .frames_per_second = 0, .first_frame = {first_frame}, "
+                                  f".frames_count = {count}, .loops = {'true' if duration is not None else 'false'} }},")
             lines.append(f"static const sr_3d_animation_clip_t {name}_clips[] PROGMEM = {{")
-            lines.append(f"    {{ .frame_times = {name}_frame_times, .frames_per_second = 0, .first_frame = 0, .frames_count = {len(frames)}, .loops = {'true' if duration is not None else 'false'} }},")
+            lines += clip_lines
             lines.append("};")
         lines.append(f"const sr_3d_mesh_t {name}_mesh PROGMEM = {{")
         lines.append(f"    .positions = {name}_positions, .vertices_count = {len(vertices)},")
@@ -2153,7 +2298,7 @@ class Converter:
             lines.append(f"    .normals = {name}_normals,")
         if skin is not None:
             lines.append(f"    .skin = &{name}_skin,")
-            lines.append(f"    .clips = {name}_clips, .clips_count = 1,")
+            lines.append(f"    .clips = {name}_clips, .clips_count = {len(clip_list)},")
         if uvs is not None:
             lines.append(f"    .texcoords0 = {name}_texcoords0,")
             lines.append(f"    .texcoords0_scale = {fixed_text(uv_scale)},")
@@ -2166,6 +2311,7 @@ class Converter:
         lines.append("};")
         self.mesh_text.append("\n".join(lines))
         self.mesh_names.append(name)
+        self.last_skinned = skin is not None
         return True
 
     def flat_material(self, material):
@@ -2360,9 +2506,10 @@ class Converter:
 
     # Scenes.
 
-    def placement_text(self, translation, rotation, scale):
+    def placement_text(self, translation, rotation, scale, scale_animated=False):
         """A placement's C, its fields left 0 where they are the identity's; and whether a scale
-        too small for sr_fixed_t hides it. The translation is scaled by --scale."""
+        too small for sr_fixed_t hides it, which it doesn't when a channel animates the scale. The
+        translation is scaled by --scale."""
         hidden = False
         fields = []
         t = []
@@ -2382,7 +2529,7 @@ class Converter:
         for c in scale:
             v = fixed(c)
             if v == 0:
-                hidden = True
+                hidden = not scale_animated
                 v = 1 if c >= 0 else -1
             elif abs(c) > FIXED_LIMIT:
                 v = int(math.copysign(2 ** 31 - 1, c))
@@ -2401,7 +2548,7 @@ class Converter:
         if o["kind"] not in (GROUP, WORLD) or (o["user_id"] and not self.fold) or not o.get("children"):
             return False
         if (o["tracks"] or o["alpha_factor"] != 255 or not o["rendering"] or not o["picking"] or o["scope"] != 0xffffffff
-                or o.get("aligned") or id(o) in self.bones or any(c["kind"] == SKINNED_MESH for c, _ in chain[:-1])):
+                or o.get("aligned") or id(o) in self.bone_ids or any(c["kind"] == SKINNED_MESH for c, _ in chain[:-1])):
             return False
         parts = placements(local)
         if len(parts) > 1:
@@ -2421,7 +2568,8 @@ class Converter:
         """A node and its subtree, parents first, into self.nodes: each the C of its fields. A node
         whose transform shears becomes two,
         the outer one holding its id and translation, the inner its object and its children.
-        folded is the transform of the groups folded away above it, which its own is placed after."""
+        folded is the transform of the groups folded away above it, which its own is placed after.
+        An animated node is placed as it is at time 0, and what of it moves is its channels."""
         o = get(objects, index)
         if o is None or id(o) in self.seen:
             return
@@ -2432,8 +2580,6 @@ class Converter:
         if kind not in NODE_KINDS:
             return
         chain = chain + [(o, objects)]
-        if o["tracks"]:
-            self.animated_nodes += 1
         if o.get("aligned"):
             self.warn("node alignment dropped")
         if o["matrix"] is not None and o["matrix"][12:16] != [0.0, 0.0, 0.0, 1.0]:
@@ -2445,7 +2591,27 @@ class Converter:
             for child in o["children"]:
                 self.add_node(child, objects, parent, chain, local)
             return
-        if folded is not None:
+        group = self.node_group(o, objects)
+        tracked = {t["property"] for t in node_tracks(o, objects)} & set(CHANNEL_PROPERTIES) if group is not None else set()
+        samples = None
+        if tracked:
+            # Its components at every time of each of its group's clips, one clip after another,
+            # the groups folded above it taken into them: what it is placed as at its first clip's
+            # start, and its channels.
+            samples = []
+            for _, muted, times, _ in self.clip_groups[group]:
+                sample_clip(muted)
+                samples += [self.folded_components(folded, *node_components(o, objects, time)) for time in times]
+            sample_clip(())
+            t, q, s, _, _ = samples[0]
+            r = quaternion_matrix(q)
+            parts = [(t, [r[i * 4 + c] for i in range(3) for c in range(3)], s)]
+            if o["matrix"] is not None and o["matrix"] != identity():
+                inner = placements(o["matrix"])
+                parts += inner
+                if len(inner) > 1:
+                    self.sheared += 1
+        elif folded is not None:
             parts = placements(local)
             if len(parts) > 1:
                 self.sheared += 1
@@ -2463,8 +2629,9 @@ class Converter:
         name = None
         if uid:
             name = self.unique_name(self.names.get(uid, f"id{uid}".encode()))
+        visible = samples[0][3] if samples is not None else bool(o["rendering"])
         flags = []
-        if not o["rendering"]:
+        if not visible:
             flags.append("SR_3D_NODE_HIDDEN")
         if not o["picking"]:
             flags.append("SR_3D_NODE_UNPICKABLE")
@@ -2472,10 +2639,17 @@ class Converter:
         if scope == 0:
             # M3G's scope 0 meets no camera, light or pick; sr_3d_node_t's 0 is all of them.
             flags = ["SR_3D_NODE_HIDDEN", "SR_3D_NODE_UNPICKABLE"]
+            tracked.discard(PROPERTY_VISIBILITY)
         scope = 0 if scope in (0, 0xffffffff) else scope
+        alpha_factor = int(round(samples[0][4] * 255.0)) if samples is not None else o["alpha_factor"]
+        channels = self.node_channels(samples, tracked) if samples is not None else []
+        scaled = any(p == "SR_3D_NODE_CHANNEL_SCALE" for p, _ in channels)
 
         # What it holds.
         held, held_kind = None, "SR_3D_NODE_KIND_GROUP"
+        self.last_bounds = None
+        self.last_skinned = False
+        self.last_skin_group = None
         if kind in (MESH, SKINNED_MESH, MORPHING_MESH):
             held = self.scene_mesh(o, objects)
             held_kind = "SR_3D_NODE_KIND_MESH" if held is not None else held_kind
@@ -2488,10 +2662,13 @@ class Converter:
         elif kind == LIGHT:
             held = self.scene_light(o, scope)
             held_kind = "SR_3D_NODE_KIND_LIGHT" if held is not None else held_kind
+        follows = held is not None and held_kind == "SR_3D_NODE_KIND_MESH" and self.last_skinned
+        bounds = self.last_bounds if held_kind == "SR_3D_NODE_KIND_MESH" else None
 
+        first = len(self.nodes)
         for k, (translation, r, scale) in enumerate(parts):
             inner = k == len(parts) - 1
-            placement, hidden = self.placement_text(translation, r, scale)
+            placement, hidden = self.placement_text(translation, r, scale, k == 0 and scaled)
             fields = []
             if placement is not None:
                 fields.append(f".placement = {placement}")
@@ -2503,17 +2680,29 @@ class Converter:
                 fields.append(f".object = {held}")
             if parent:
                 fields.append(f".parent = {parent}")
+            if inner and follows:
+                fields.append(".animation = @ANIMATION@")  # Known once every node's channels are (node_animations()).
             if inner and held is not None:
                 fields.append(f".kind = {held_kind}")
             node_flags = list(flags) if k == 0 else []
             if hidden:
                 node_flags = ["SR_3D_NODE_HIDDEN", "SR_3D_NODE_UNPICKABLE"]
+            if inner and follows:
+                node_flags.append("SR_3D_NODE_FOLLOWS_ANIMATION")
+                self.follower_nodes.append((len(self.nodes), first if channels else None, self.last_skin_group))
             if node_flags:
                 fields.append(f".flags = {' | '.join(dict.fromkeys(node_flags))}")
-            if k == 0 and o["alpha_factor"] != 255:
-                fields.append(f".fade = {255 - o['alpha_factor']}")
+            if k == 0 and alpha_factor != 255:
+                fields.append(f".fade = {255 - alpha_factor}")
             self.nodes.append("{ " + ", ".join(fields or [".kind = SR_3D_NODE_KIND_GROUP"]) + " },")
+            m = [r[0] * scale[0], r[1] * scale[1], r[2] * scale[2], translation[0] * self.scale,
+                 r[3] * scale[0], r[4] * scale[1], r[5] * scale[2], translation[1] * self.scale,
+                 r[6] * scale[0], r[7] * scale[1], r[8] * scale[2], translation[2] * self.scale,
+                 0.0, 0.0, 0.0, 1.0]
+            self.node_info.append((parent, m, bounds if inner else None))
             parent = len(self.nodes) - 1
+        if channels:
+            self.channel_nodes.append((first, group, samples, channels))
         self.node_of[id(o)] = parent
         if len(self.nodes) > 65535:
             raise M3GError("more than 65535 nodes")
@@ -2521,6 +2710,61 @@ class Converter:
             self.add_node(child, objects, parent, chain)
         if kind == SKINNED_MESH:
             self.add_node(o["skeleton"], objects, parent, chain)
+
+    def folded_components(self, folded, t, q, s, visible, alpha):
+        """A node's components with the transform of groups folded away above it, folded, taken in.
+        Their scale is uniform (foldable()), so the product is a placement still."""
+        if folded is None:
+            return t, q, s, visible, alpha
+        (ft, fr, fs), = placements(folded)[:1]
+        if max(fs) - min(fs) <= 1e-6 * max(abs(c) for c in fs):
+            fq = matrix_quaternion(fr)
+            t = tuple(sum(fr[r * 3 + c] * fs[c] * t[c] for c in range(3)) + ft[r] for r in range(3))
+            return t, quaternion_multiply(fq, q), tuple(fs[0] * c for c in s), visible, alpha
+        # Mirrored along some axes alone: taken apart again.
+        parts = placements(multiply(folded, trs_matrix(t, q, s)))
+        if len(parts) > 1:
+            self.warn("animated nodes under folded groups that shear them taken without the shear")
+        t, r, s = parts[0]
+        return tuple(t), matrix_quaternion(r), tuple(s), visible, alpha
+
+    def node_channels(self, samples, tracked):
+        """A node's channels: (property, its values at each time of the timeline) for each of what is
+        tracked whose values, as sr_3d_node_t holds them, change over it."""
+        channels = []
+        if tracked & {PROPERTY_TRANSLATION}:
+            values = []
+            for t, _, _, _, _ in samples:
+                v = []
+                for c in t:
+                    c *= self.scale
+                    if abs(c) > FIXED_LIMIT:
+                        self.warn("translations beyond sr_fixed_t's range clamped: try --scale")
+                        c = math.copysign(FIXED_LIMIT, c)
+                    v.append(fixed(c))
+                values.append(tuple(v))
+            channels.append(("SR_3D_NODE_CHANNEL_TRANSLATION", values))
+        if tracked & {PROPERTY_ORIENTATION}:
+            # Each the same way round as the one before, so that a blend takes the short way.
+            values, before = [], None
+            for _, q, _, _, _ in samples:
+                if before is not None and sum(a * b for a, b in zip(q, before)) < 0.0:
+                    q = tuple(-c for c in q)
+                before = q
+                values.append(tuple(int(round(c * QUATERNION_ONE)) for c in q))
+            channels.append(("SR_3D_NODE_CHANNEL_ROTATION", values))
+        if tracked & {PROPERTY_SCALE}:
+            values = []
+            for _, _, s, _, _ in samples:
+                # Never 0, which no placement takes: the smallest step there is, nearly nothing.
+                v = [fixed(c) or (1 if c >= 0 else -1) for c in s]
+                values.append(tuple(min(max(c, -(2 ** 31 - 1)), 2 ** 31 - 1) for c in v))
+            channels.append(("SR_3D_NODE_CHANNEL_SCALE", values))
+        if tracked & {PROPERTY_VISIBILITY}:
+            channels.append(("SR_3D_NODE_CHANNEL_VISIBLE", [(1 if visible else 0,) for _, _, _, visible, _ in samples]))
+        if tracked & {PROPERTY_ALPHA}:
+            channels.append(("SR_3D_NODE_CHANNEL_FADE", [(255 - int(round(alpha * 255.0)),) for _, _, _, _, alpha in samples]))
+        return [(p, values) for p, values in channels if any(v != values[0] for v in values)]
 
     def unique_name(self, name):
         """A node's name, entered in self.node_names: as it is, unless make_pack.py's define for it,
@@ -2552,7 +2796,14 @@ class Converter:
         if objects is not self.objects:
             mesh_name = f"x{len(self.scene_meshes)}_{mesh_name}"
         placeholder = "__m3g_mesh__"
-        if not self.convert_mesh(mesh, objects, [], placeholder, animated=False):
+        # Only a SkinnedMesh's bones need a skin: what moves a mesh whole is its node's channels.
+        skinned = mesh["kind"] == SKINNED_MESH and bool(self.clip_groups)
+        try:
+            converted = self.convert_mesh(mesh, objects, [], placeholder, animated=skinned)
+        except ReachError:
+            self.warn("animations a skin can't hold (beyond 16-bit positions, or bones scaled by 8 or more) dropped: the mesh as stored")
+            converted = self.convert_mesh(mesh, objects, [], placeholder, animated=False)
+        if not converted:
             return None
         text = self.mesh_text.pop()
         self.mesh_names.pop()
@@ -2721,13 +2972,16 @@ class Converter:
         self.mesh_of_text = {}
         self.cameras, self.lights = [], []
         self.fogs = {}
-        self.animated_nodes = 0
         self.sheared = 0
         self.folded = 0
-        self.bones = set()
+        self.follower_nodes = []                     # (a skin's node, its outer node if that has channels or None, its clip group)
+        self.node_info = [(None, identity(), None)]  # Each node's parent, placement as a matrix and mesh's bounds.
+        self.channel_nodes = []                      # (node, its clip group, its components at each time of each clip, its channels)
+        self.bone_ids = set()
+        self.file_clips()
         for o in self.objects[1:]:
             if o is not None and o["kind"] == SKINNED_MESH:
-                self.bones.update(id(get(self.objects, b[0])) for b in o["bones"])
+                self.bone_ids.update(id(get(self.objects, b[0])) for b in o["bones"])
         self.mesh_ids, self.sprite_ids = {}, {}
         for o in self.objects[1:]:
             if o is not None and o["kind"] in (MESH, SKINNED_MESH, MORPHING_MESH) and o["user_id"]:
@@ -2738,8 +2992,7 @@ class Converter:
         world = next((self.objects[i] for i in roots if self.objects[i]["kind"] == WORLD), None)
         for root in roots:
             self.add_node(root, self.objects, 0, [])
-        if self.animated_nodes:
-            self.warn("animation of nodes dropped: --flatten keeps it, as skins")
+        self.animations = self.node_animations()
         for o in self.objects[1:]:
             if o is None:
                 continue
@@ -2747,7 +3000,7 @@ class Converter:
                 if track["property"] in PROPERTY_NAMES and track["property"] != PROPERTY_ALPHA:
                     self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
                 elif o["kind"] not in NODE_KINDS:
-                    self.warn("animation of cameras, lights and textures dropped")
+                    self.warn("animation of textures' transforms dropped")
         if len(self.nodes) == 1:
             raise M3GError("no nodes")
         self.world = world
@@ -2760,6 +3013,243 @@ class Converter:
         self.fog_text = self.fog()
         if self.fog_text is not None and world is None:
             self.warn("fog dropped, as there is no World for a scene")
+
+    def file_clips(self):
+        """self.clip_groups and self.group_of: the controllers that drive nodes, grouped where they
+        drive the same nodes, a skin's node and its skeleton's counting as one. Where a group's
+        controllers drive the same property of a node, as content's characters hold their actions,
+        each is a clip, played alone; otherwise they are one clip, played together. Each clip is
+        (its name, the ids of the group's controllers it leaves out, the world times to sample it at,
+        whether it loops), named after its controller's userID, or else clip<k>. self.group_of maps a
+        controller's id to its group's index."""
+        drives = {}    # id(controller) -> (controller, {(id(node), property)}, [tracks])
+        drivers = {}   # id(node) -> [id(controller)]
+        units = []     # The nodes of each skin: its own and its skeleton's.
+        for objects in [self.objects] + [o["external"] for o in self.objects[1:] if o is not None and "external" in o]:
+            for o in objects[1:]:
+                if o is None or o["kind"] not in NODE_KINDS:
+                    continue
+                for track in node_tracks(o, objects):
+                    if track["property"] not in CHANNEL_PROPERTIES:
+                        continue
+                    c = track["controller"]
+                    entry = drives.setdefault(id(c), (c, set(), []))
+                    entry[1].add((id(o), track["property"]))
+                    entry[2].append(track)
+                    drivers.setdefault(id(o), []).append(id(c))
+                if o["kind"] == SKINNED_MESH:
+                    unit, stack = [id(o)], [(o["skeleton"], objects)]
+                    while stack:
+                        index, objects_of = stack.pop()
+                        n = get(objects_of, index)
+                        if n is None or n["kind"] not in NODE_KINDS or id(n) in unit:
+                            continue
+                        unit.append(id(n))
+                        stack += [(child, n.get("external", objects_of)) for child in n.get("children", ())]
+                    units.append(unit)
+        leader = {c: c for c in drives}
+
+        def find(c):
+            while leader[c] != c:
+                leader[c] = leader[leader[c]]
+                c = leader[c]
+            return c
+
+        for unit in list(drivers.values()) + [[c for n in unit for c in drivers.get(n, ())] for unit in units]:
+            for c in unit[1:]:
+                leader[find(c)] = find(unit[0])
+        groups = {}
+        for c in drives:
+            groups.setdefault(find(c), []).append(c)
+        self.clip_groups, self.group_of = [], {}
+        used = {}  # A clip's name, as make_pack.py's define has it, -> its index in its animations.
+        for controllers in groups.values():
+            pairs = [(a, b) for i, a in enumerate(controllers) for b in controllers[i + 1:]]
+            overlaps = [bool(drives[a][1] & drives[b][1]) for a, b in pairs]
+            if any(overlaps):
+                if not all(overlaps):
+                    self.warn("controllers that share nodes but not all their properties taken as clips, each played alone")
+                runs = [[c] for c in controllers]
+            else:
+                runs = [controllers]
+            clips = []
+            for k, run in enumerate(runs):
+                uid = drives[run[0]][0]["user_id"] if len(run) == 1 else 0
+                name = self.names.get(uid, b"").decode("latin-1") if uid else ""
+                key = re.sub(r"[^0-9A-Za-z]", "_", name).upper()
+                if not name or used.setdefault(key, k) != k:
+                    if name:
+                        self.warn("clips whose names stand for other indices elsewhere named clip<k>")
+                    name = f"clip{k}"
+                    used.setdefault(name.upper(), k)
+                tracks = [t for c in run for t in drives[c][2]]
+                times, loops = timeline(tracks, self.warn)
+                clips.append((name, frozenset(c for c in controllers if c not in run), times, loops))
+            for c in controllers:
+                self.group_of[c] = len(self.clip_groups)
+            self.clip_groups.append(clips)
+
+    def node_group(self, o, objects):
+        """The clip group whose controllers drive a node's channels, or None."""
+        for track in node_tracks(o, objects):
+            if track["property"] in CHANNEL_PROPERTIES and id(track["controller"]) in self.group_of:
+                return self.group_of[id(track["controller"])]
+        return None
+
+    def node_animations(self):
+        """The prefab's animations, each (the node it is played on, channels, key frames, clips,
+        their names), each clip (its first frame, its frames' times, its duration if it loops), and
+        each following skin's node's .animation filled in.
+
+        A clip group of several clips is one animation, so that a clip played on one node plays on
+        all its nodes: on the nodes' nearest common ancestor, which a caller finds by its id if it
+        has one, or else the first node free of one. A group of one clip is split by key frames:
+        each animated node's are its own, those a blend of their neighbours doesn't reproduce, and
+        nodes that keep the same ones share an animation, played on the first of them, so that a
+        node that moves often doesn't store frames for those that don't; merge_animations() then
+        joins them while that costs little. A skin follows its group's animation, its node's where
+        that is split, or with none an animation without channels on its node, which plays its
+        mesh's clips.
+
+        A node's frames are checked at its subtree's box as stored, in its own space, or for an
+        empty one, as a camera's or a light's, a box the scene's size: a blend comes within
+        --tolerance of that box's size, posed, of every corner. A fade comes within 2 of 255, and a
+        visibility is held."""
+        animations = []
+        animation_of = {}  # A node -> the animation that changes it.
+        group_animation = {}  # A clip group of several clips -> its animation.
+        played_on = set()
+        if self.channel_nodes:
+            # Each node's subtree's box in its own space, children before their parents.
+            boxes = [info[2] for info in self.node_info]
+            for i in range(len(self.node_info) - 1, 0, -1):
+                parent, m, _ = self.node_info[i]
+                if boxes[i] is None:
+                    continue
+                lo, hi = boxes[i]
+                corners = [apply_matrix(m, [(lo, hi)[(k >> a) & 1][a] for a in range(3)]) for k in range(8)]
+                box = ([min(p[a] for p in corners) for a in range(3)], [max(p[a] for p in corners) for a in range(3)])
+                if boxes[parent] is not None:
+                    box = ([min(box[0][a], boxes[parent][0][a]) for a in range(3)], [max(box[1][a], boxes[parent][1][a]) for a in range(3)])
+                boxes[parent] = box
+            scene_size = max(boxes[0][1][a] - boxes[0][0][a] for a in range(3)) if boxes[0] is not None else 0.0
+            scene_size = scene_size or 1.0
+
+            def nlerp(a, b, f):
+                if sum(x * y for x, y in zip(a, b)) < 0.0:
+                    b = tuple(-c for c in b)
+                q = [x + (y - x) * f for x, y in zip(a, b)]
+                length = math.sqrt(sum(c * c for c in q)) or 1.0
+                return tuple(c / length for c in q)
+
+            def kept_frames(entry, group):
+                """The samples a node keeps, numbered across its group's clips: each clip's first
+                and last, and between them those a blend of their neighbours doesn't reproduce."""
+                node, _, samples, channels = entry
+                times = [t for _, _, clip_times, _ in self.clip_groups[group] for t in clip_times]
+                properties = {p for p, _ in channels}
+                held = [values for p, values in channels if p == "SR_3D_NODE_CHANNEL_VISIBLE"]
+                faded = [values for p, values in channels if p == "SR_3D_NODE_CHANNEL_FADE"]
+                moved = None
+                if properties & {"SR_3D_NODE_CHANNEL_TRANSLATION", "SR_3D_NODE_CHANNEL_ROTATION", "SR_3D_NODE_CHANNEL_SCALE"}:
+                    box = boxes[node] or ([-scene_size / 2.0] * 3, [scene_size / 2.0] * 3)
+                    corners = [[(box[0], box[1])[(k >> a) & 1][a] for a in range(3)] for k in range(8)]
+                    parts = [(tuple(c * self.scale for c in t), q, s) for t, q, s, _, _ in samples]
+                    posed = [[apply_matrix(trs_matrix(*part), p) for p in corners] for part in parts]
+                    size = max(max(max(p[a] for p in points) - min(p[a] for p in points) for a in range(3)) for points in posed)
+                    moved = (corners, parts, posed, (TOLERANCE * size) ** 2)
+
+                def reproduces(a, b, k):
+                    f = (times[k] - times[a]) / (times[b] - times[a])
+                    if any(values[k] != values[a] for values in held):
+                        return False
+                    if any(abs(values[a][0] + (values[b][0] - values[a][0]) * f - values[k][0]) > 2.0 for values in faded):
+                        return False
+                    if moved is not None:
+                        corners, parts, posed, tolerance_squared = moved
+                        (ta, qa, sa), (tb, qb, sb) = parts[a], parts[b]
+                        m = trs_matrix([x + (y - x) * f for x, y in zip(ta, tb)], nlerp(qa, qb, f), [x + (y - x) * f for x, y in zip(sa, sb)])
+                        for p, target in zip(corners, posed[k]):
+                            q = apply_matrix(m, p)
+                            if sum((q[c] - target[c]) ** 2 for c in range(3)) > tolerance_squared:
+                                return False
+                    return True
+
+                kept, at = [], 0
+                for _, _, clip_times, _ in self.clip_groups[group]:
+                    kept += [at + k for k in keep_frames(len(clip_times), lambda a, b, k, at=at: reproduces(at + a, at + b, at + k))]
+                    at += len(clip_times)
+                return tuple(kept)
+
+            def ancestors(node):
+                chain = [node]
+                while node:
+                    node = self.node_info[node][0]
+                    chain.append(node)
+                return chain
+
+            by_group = {}
+            for entry in self.channel_nodes:
+                by_group.setdefault(entry[1], []).append(entry)
+            followers = {}
+            for node, _, group in self.follower_nodes:
+                followers.setdefault(group, []).append(node)
+            for group in sorted(by_group):
+                entries = by_group[group]
+                clips = self.clip_groups[group]
+                groups = {}  # kept frames -> the nodes that keep them
+                for entry in entries:
+                    groups.setdefault(kept_frames(entry, group), []).append(entry)
+                if len(clips) > 1:
+                    kept = sorted(set(k for frames in groups for k in frames))
+                    merged = [(kept, sorted(entries, key=lambda entry: entry[0]))]
+                    # Played on the nodes' nearest common ancestor, that a caller finds it.
+                    common = None
+                    for node in [entry[0] for entry in entries] + followers.get(group, []):
+                        common = ancestors(node) if common is None else [n for n in common if n in set(ancestors(node))]
+                    play = next((n for n in common if n not in played_on), None)
+                    if play is None:
+                        play = next(entry[0] for entry in entries if entry[0] not in played_on)
+                else:
+                    merged = merge_animations({k: [(node, samples, channels) for node, _, samples, channels in v] for k, v in groups.items()})
+                    merged = [(kept, [(node, group, samples, channels) for node, samples, channels in members]) for kept, members in merged]
+                    play = None
+                for kept, members in merged:
+                    channels = [(node, p) for node, _, _, node_channels in members for p, _ in node_channels]
+                    frames, clip_list, at = [], [], 0
+                    for _, _, clip_times, clip_loops in clips:
+                        mine = [k - at for k in kept if at <= k < at + len(clip_times)]
+                        clip_frames = [[v for _, _, _, node_channels in members for _, values in node_channels for v in values[at + k]] for k in mine]
+                        frame_times = [clip_times[k] for k in mine]
+                        duration = None
+                        if clip_loops and len(mine) > 1:
+                            # A looping clip blends its last frame into its first, which it doesn't repeat.
+                            duration = frame_times[-1]
+                            clip_frames, frame_times = clip_frames[:-1], frame_times[:-1]
+                        clip_list.append((len(frames), frame_times, duration))
+                        frames += clip_frames
+                        at += len(clip_times)
+                    if len(frames) > 65535 or len(frames[0]) > 65535 or len(channels) > 65535:
+                        raise M3GError("an animation of more than 65535 key frames, values or channels")
+                    node = play if play is not None else members[0][0]
+                    played_on.add(node)
+                    for member, _, _, _ in members:
+                        animation_of[member] = len(animations)
+                    if len(clips) > 1:
+                        group_animation[group] = len(animations)
+                    animations.append((node, channels, frames, clip_list, [name for name, _, _, _ in clips]))
+        for node, outer, group in self.follower_nodes:
+            # The skin follows its group's animation, or its node's channels' (the outer node's
+            # where a shear split it), or else one of its own.
+            if group in group_animation:
+                index = group_animation[group]
+            elif outer in animation_of:
+                index = animation_of[outer]
+            else:
+                index = animation_of[node] = len(animations)
+                animations.append((node, [], [], [], [name for name, _, _, _ in self.clip_groups[group]]))
+            self.nodes[node] = self.nodes[node].replace(", .animation = @ANIMATION@", f", .animation = {index}" if index else "")
+        return animations
 
     def scene_header(self):
         upper, name = self.upper, self.name
@@ -2793,6 +3283,34 @@ class Converter:
         if self.lights:
             tables.append(f"static const sr_3d_node_light_t {name}_lights[{len(self.lights)}] =\n{{\n" + "\n".join("    " + c for c in self.lights) + "\n};")
             prefab += [f".lights = {name}_lights", f".lights_count = {len(self.lights)}"]
+        clip_names = []
+        if self.animations:
+            texts = []
+            for i, (node, channels, frames, clip_list, names_of_clips) in enumerate(self.animations):
+                clip_names += names_of_clips
+                if not channels:
+                    # Only a skin follows it, and plays its mesh's clips.
+                    texts.append(f"{{ .node = {node} }}")
+                    continue
+                a = f"{name}_animation{i}"
+                tables.append(f"static const sr_3d_node_channel_t {a}_channels[{len(channels)}] =\n{{\n" +
+                              "\n".join(f"    {{ .node = {n}, .property = {p} }}," for n, p in channels) + "\n};")
+                tables.append(f"static const int32_t {a}_frames[{len(frames) * len(frames[0])}] =\n{{\n" +
+                              "\n".join("    " + ", ".join(str(v) for v in frame) + "," for frame in frames) + "\n};")
+                clip_texts = []
+                for k, (first_frame, frame_times, duration) in enumerate(clip_list):
+                    count = (clip_list[k + 1][0] if k + 1 < len(clip_list) else len(frames)) - first_frame
+                    entries = [fixed(t / 1000.0) for t in frame_times] + ([fixed(duration / 1000.0)] if duration is not None else [])
+                    tables.append(f"static const sr_fixed_t {a}_clip{k}_frame_times[{len(entries)}] =\n{{\n" +
+                                  "\n".join("    " + ", ".join(fixed_text(e) for e in entries[j:j + 4]) + "," for j in range(0, len(entries), 4)) + "\n};")
+                    clip_texts.append(f"    {{ .frame_times = {a}_clip{k}_frame_times, .first_frame = {first_frame}, .frames_count = {count}, "
+                                      f".loops = {'true' if duration is not None else 'false'} }}, // {names_of_clips[k]}")
+                tables.append(f"static const sr_3d_animation_clip_t {a}_clips[{len(clip_list)}] =\n{{\n" + "\n".join(clip_texts) + "\n};")
+                texts.append(f"{{ .channels = {a}_channels, .frames = {a}_frames, .clips = {a}_clips, .channels_count = {len(channels)}, "
+                             f".values_count = {len(frames[0])}, .frames_count = {len(frames)}, .clips_count = {len(clip_list)}, .node = {node} }}")
+            tables.append(f"static const sr_3d_prefab_animation_t {name}_animations[{len(texts)}] =\n{{\n" +
+                          "\n".join(f"    {t}," for t in texts) + "\n};")
+            prefab += [f".animations = {name}_animations", f".animations_count = {len(texts)}"]
         prefab_text = "{ " + ", ".join(prefab) + " };"
         if self.world is not None:
             tables.append(f"static const sr_3d_prefab_t {name}_environment = {prefab_text}")
@@ -2810,6 +3328,13 @@ class Converter:
         else:
             tables.append(f"const sr_3d_prefab_t {name}_prefab = {prefab_text}")
         names_line = f"#define {upper}_NODE_NAMES {names}" if names else "// None: no node has one."
+        animated = ""
+        if self.animations:
+            kind = "SCENE" if self.world is not None else "PREFAB"
+            animated = ("\n// Its animations play their first clips from instantiating. Each clip is one of the file's\n"
+                        "// AnimationControllers, or those that play together; <NAME>_" + kind + "_CLIP_NAMES names them, one\n"
+                        "// animation after another, for make_pack.py's clip indices.\n"
+                        f"#define {upper}_{kind}_CLIP_NAMES " + ", ".join(c_string(n.encode("latin-1")) for n in clip_names))
         return f"""#ifndef {upper}_H_
 #define {upper}_H_
 
@@ -2822,7 +3347,7 @@ extern "C" {{
 
 // {os.path.basename(self.path)}, as tools/assets/m3g_to_header.py converts it: {what} its node tree,
 // each mesh in its node's space and each sprite placed by its node. Each X(<mesh>) is <mesh>_mesh,
-// and each X(<sprite>) <sprite>_sprite.
+// and each X(<sprite>) <sprite>_sprite.{animated}
 #define {upper}_MESHES(X) {meshes}
 #define {upper}_SPRITES(X) {sprites}
 {listing}
@@ -2964,6 +3489,11 @@ def main():
         if not flatten:
             summary = (f"{'a scene' if converter.world is not None else 'a prefab'} of {len(converter.nodes)} nodes "
                        f"({converter.folded} groups folded, {converter.sheared} split for shear), {len(converter.cameras)} cameras, {len(converter.lights)} lights, " + summary)
+            if converter.animations:
+                values = sum(len(frames) * len(frames[0]) for _, _, frames, _, _ in converter.animations if frames)
+                clips = sum(len(group) for group in converter.clip_groups)
+                summary += (f", {clips} clips in {len(converter.clip_groups)} groups, {len(converter.animations)} animations of {len(converter.channel_nodes)} nodes' channels, "
+                            f"{values} key frame values, {len(converter.follower_nodes)} skins following")
         print(f"{target}: {summary}")
         for message, count in sorted(notes.items()):
             print(f"    {message}" + (f" ({count}x)" if count > 1 else ""))
