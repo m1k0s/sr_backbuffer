@@ -1762,6 +1762,112 @@ static void check_posed_skins(uint32_t seed, bool mesh_clips)
     sr_3d_world_destroy(world);
 }
 
+// The clips of body_clips, as long as each, in other key frames.
+static const sr_3d_node_channel_t wave_channels[1] = { { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_TRANSLATION, 0 } };
+static const int32_t wave_frames[7 * 3] = { 1, 2, 3, 400, 500, 600, 7, 8, 9, -1000, 1100, 1200, 13, 14, 15, 1600, -1700, 1800, 19, 20, 21 };
+static const sr_fixed_t wave_times[3] = { 0, SR_FIXED_1 / 8, SR_FIXED_1 * 3 / 2 };
+static const sr_3d_animation_clip_t wave_clips[BODY_CLIPS] =
+{
+    { .frame_times = wave_times, .first_frame = 0, .frames_count = 2, .loops = true },
+    { .frames_per_second = SR_FIXED_1 * 5 / 2, .first_frame = 2, .frames_count = 2, .loops = true },
+    { .frames_per_second = 4 * SR_FIXED_1, .first_frame = 4, .frames_count = 3 },
+};
+
+// An animator played as another is, but for its clips and the key frame that its blend holds.
+static void keep_time(sr_3d_animator_t* animator, const sr_3d_animator_t* first)
+{
+    const sr_3d_animator_t own = *animator;
+    *animator = *first;
+    animator->clips = own.clips;
+    animator->clips_count = own.clips_count;
+    animator->blend_frame = own.blend_frame;
+}
+
+// Two animations played on one node against an animator each by hand, all told the same at random,
+// at the time of the first's. The body's, which poses a skin, is the first or the second. One
+// without clips on the same node, before them, is left out.
+static void check_shared_animator(uint32_t seed, bool body_first)
+{
+    sr_3d_node_t nodes[ANIMATED_NODES];
+    sr_3d_prefab_t prefab;
+    animated_prefab(&prefab, nodes);
+    static const sr_3d_node_channel_t still_channels[1] = { { ANIMATED_SIGN, SR_3D_NODE_CHANNEL_FADE, 0 } };
+    static const int32_t still_frames[1] = { 200 };
+    const uint32_t body_index = body_first ? 1 : 2;
+    sr_3d_prefab_animation_t animations[3];
+    animations[0] = (sr_3d_prefab_animation_t) { .channels = still_channels, .frames = still_frames, .channels_count = 1, .values_count = 1, .frames_count = 1, .node = ANIMATED_GROUP };
+    animations[body_index] = animated_animations[1];
+    animations[3 - body_index] = (sr_3d_prefab_animation_t) { .channels = wave_channels, .frames = wave_frames, .clips = wave_clips, .channels_count = 1, .values_count = 3,
+        .frames_count = 7, .clips_count = BODY_CLIPS, .node = ANIMATED_GROUP };
+    prefab.animations = animations;
+    prefab.animations_count = 3;
+    nodes[ANIMATED_BODY].animation = nodes[ANIMATED_TWIN].animation = (uint16_t)body_index;
+    random_state = seed;
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, &prefab, world->root);
+    const int32_t allocations = countdown;
+    const sr_3d_world_node_t* body = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_BODY));
+    const sr_3d_world_node_t* panel = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_PANEL));
+    expect(sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_SIGN))->fade != 200, "an animation without clips written");
+    sr_3d_animator_t* animator = sr_3d_world_node_animator(world, instance);
+    expect(animator != NULL && animator->clips == animations[1].clips, "a node's animator other than its first animation's");
+    if (failed) { return; }
+    sr_3d_animator_t first, second, skin;
+    sr_3d_animator_init(&first, animations[1].clips, BODY_CLIPS, 0);
+    sr_3d_animator_init(&second, animations[2].clips, BODY_CLIPS, 0);
+    sr_3d_animator_init(&skin, skin_clips, BODY_CLIPS, 0);
+    for (uint32_t i = 0; i < 4000 && !failed; ++i)
+    {
+        const uint32_t action = random_below(16);
+        if (action < 3)
+        {
+            const uint32_t clip = random_below(BODY_CLIPS);
+            const sr_fixed_t blend = random_below(3) == 0 ? 0 : (sr_fixed_t)random_below(SR_FIXED_1);
+            const uint32_t flags = random_below(4);
+            sr_3d_world_node_play(world, instance, clip, blend, flags);
+            sr_3d_animator_play(&first, clip, blend, flags);
+            sr_3d_animator_play(&second, clip, blend, flags);
+            sr_3d_animator_play(&skin, clip, blend, flags);
+        }
+        else
+        {
+            if (action == 3) { animator->speed = first.speed = (sr_fixed_t)random_below(4 * SR_FIXED_1) - 2 * SR_FIXED_1; }
+            if (action == 4) { animator->paused = first.paused = !first.paused; }
+            if (action == 5)
+            {
+                const sr_fixed_t time = (sr_fixed_t)random_below(SR_FIXED_1);
+                sr_3d_animator_seek(animator, time);
+                sr_3d_animator_seek(&first, time);
+            }
+            const sr_fixed_t seconds = (sr_fixed_t)random_below(SR_FIXED_1 / 4);
+            sr_3d_world_advance(world, seconds);
+            sr_3d_animator_advance(&first, seconds);
+        }
+        keep_time(&second, &first);
+        keep_time(&skin, &first);
+        sr_3d_pose_t pose;
+        sr_fixed_t position[3];
+        sr_3d_animator_pose(body_first ? &first : &second, &pose);
+        sr_3d_linear_interpolate(position, body_frames + pose.frame * 3, body_frames + pose.next_frame * 3, pose.blend, 3);
+        expect(memcmp(position, body->placement.position, sizeof(position)) == 0, "a body whose node plays two animations");
+        sr_3d_animator_pose(body_first ? &second : &first, &pose);
+        sr_3d_linear_interpolate(position, wave_frames + pose.frame * 3, wave_frames + pose.next_frame * 3, pose.blend, 3);
+        expect(memcmp(position, panel->placement.position, sizeof(position)) == 0, "a panel whose node plays two animations");
+        sr_3d_animator_pose(&skin, &pose);
+        expect(same_pose(&pose, &body->pose), "a skin posed by one of a node's two animations");
+        expect(first.events == animator->events && first.time == animator->time, "a node's animator other than its first animation's by hand");
+    }
+    expect(countdown == allocations, "animations of one node that allocate");
+
+    // Both are free once their node ends, and others' again.
+    sr_3d_world_node_remove(world, instance);
+    for (uint32_t i = 0; i < SR_3D_WORLD_CHUNK_ANIMATORS; ++i) { expect(sr_3d_world_animator_at(world, i)->animation == NULL, "an animator kept after its node"); }
+    for (uint32_t i = 0; i < 100; ++i) { sr_3d_world_node_remove(world, sr_3d_world_instantiate(world, &prefab, world->root)); }
+    expect(world->animators.chunks_count == 1, "animators of one node not used again");
+    sr_3d_world_destroy(world);
+}
+
 // Which clips an animation with none of its own plays.
 static void check_mesh_clips(void)
 {
@@ -1871,6 +1977,7 @@ bool check_scene(void)
     check_picking_changes();
     check_animation();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_posed_skins(seed, seed > 2); }
+    for (uint32_t seed = 1; seed <= 4; ++seed) { check_shared_animator(seed, seed > 2); }
     check_mesh_clips();
     check_animator_failures();
     return !failed;

@@ -169,8 +169,8 @@ typedef struct
     uint16_t values_count;
     uint16_t frames_count;
     uint16_t clips_count;
-    uint16_t node;                      // The node that holds its animator, at most one animation
-                                        // a node; or 0 for the instance's group.
+    uint16_t node;                      // The node that holds its animator, shared by those on the
+                                        // same node; or 0 for the instance's group.
 } sr_3d_prefab_animation_t;
 
 typedef struct
@@ -384,13 +384,13 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
 - **An animation is on a node**, as Unity's Animator is on a GameObject, and instantiating gives
   that node an `sr_3d_animator_t`, unchanged, playing its first clip: a door and a fan play apart,
   and so do two goblins. M3G's clip is an AnimationController: a character's actions are
-  controllers over the same nodes, which the game picks between by weight. Those are one
-  animation's clips, on the nodes' common ancestor, so that one play switches them all. A
-  controller that shares no node with another plays from instantiating as an animation's only
-  clip. One animation for a whole file would store every node's values at every key frame any
-  node needs: 17 MB for the corpus against 3.3 MB apart. So each node of a single clip keeps its
-  own key frames, and nodes are merged while that costs at most a quarter more, as each
-  animation costs an animator: in the files with most, that halves them.
+  controllers over the same nodes, which the game picks between by weight. Those are the clips of
+  animations on the nodes' common ancestor, which share its animator, so that one play switches
+  them all. A controller that shares no node with another plays from instantiating as an
+  animation's only clip. One animation for a whole file would store every node's values at every
+  key frame any node needs: 17 MB for the corpus against 3.3 MB apart. So each node keeps its own
+  key frames, and nodes are merged while that costs at most a quarter more, as each animation
+  costs time every frame: in the files with most, that halves them.
 - **An animation's first clip is its resting one**, as it plays from the moment of instantiating: a
   door's is shut, not opening. Importers write Unity's default state first.
 - **`sr_3d_world_advance()`** advances every animator, then writes its channels into the nodes. A

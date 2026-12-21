@@ -1090,6 +1090,20 @@ typedef struct
     sr_3d_prefab_animation_t* animations;
 } sr_assets_arrays_t;
 
+// How many clips a prefab's animation plays: its own, or with neither clips nor channels those of
+// the first mesh whose skin it poses, 0 for none. That node is checked.
+static uint32_t sr_assets_animation_clips_count(const sr_3d_prefab_t* prefab, uint32_t index)
+{
+    const sr_3d_prefab_animation_t* animation = &prefab->animations[index];
+    if (animation->clips_count != 0 || animation->channels_count != 0) { return animation->clips_count; }
+    for (uint32_t i = 0; i < prefab->nodes_count; ++i)
+    {
+        const sr_3d_node_t* node = &prefab->nodes[i];
+        if ((node->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) != 0 && node->animation == index) { return prefab->meshes[node->object]->clips_count; }
+    }
+    return 0;
+}
+
 static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_prefab_t* record, sr_3d_prefab_t* prefab, sr_assets_arrays_t* arrays)
 {
     const void* nodes;
@@ -1133,14 +1147,11 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
     for (uint32_t i = 0; i < prefab->lights_count; ++i) { if (prefab->lights[i].type > SR_3D_NODE_LIGHT_SPOT) { return false; } }
     for (uint32_t i = 0; i < prefab->nodes_count; ++i) { if (!sr_assets_node_fits(prefab, i)) { return false; } }
 
-    // At most one animation is played on each node, and on the instance's own group.
     for (uint32_t i = 0; i < prefab->animations_count; ++i)
     {
         if (!sr_assets_load_animation(pack, assets, (const sr_assets_file_animation_t*)animation_records + i, prefab, &animations[i])) { return false; }
-        for (uint32_t j = 0; j < i; ++j) { if (animations[j].node == animations[i].node) { return false; } }
     }
-    // A skin that an animation poses plays its mesh's clip of the same index. An animation with
-    // neither clips nor channels has those of the first mesh whose skin it poses.
+    // A skin that an animation poses plays its mesh's clip of the same index.
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
     {
         const sr_3d_node_t* node = &prefab->nodes[i];
@@ -1151,16 +1162,21 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
         }
         if (node->animation >= prefab->animations_count || node->kind != SR_3D_NODE_KIND_MESH) { return false; }
         const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
-        const sr_3d_prefab_animation_t* animation = &animations[node->animation];
-        uint32_t clips_count = animation->clips_count;
-        if (clips_count == 0 && animation->channels_count == 0)
+        // The first that the animation poses is this node at the latest, and those before it are checked.
+        if (mesh->skin == NULL || mesh->clips_count < sr_assets_animation_clips_count(prefab, node->animation)) { return false; }
+    }
+    // Animations played on one node change clips together, so each has as many, but those that
+    // have none to play.
+    for (uint32_t i = 1; i < prefab->animations_count; ++i)
+    {
+        for (uint32_t j = i; j-- > 0;)
         {
-            // This node at the latest, and those before it are checked.
-            const sr_3d_node_t* first = prefab->nodes;
-            while ((first->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) == 0 || first->animation != node->animation) { ++first; }
-            clips_count = prefab->meshes[first->object]->clips_count;
+            if (animations[j].node != animations[i].node) { continue; }
+            const uint32_t clips_count = sr_assets_animation_clips_count(prefab, i);
+            const uint32_t others_count = sr_assets_animation_clips_count(prefab, j);
+            if (clips_count != 0 && others_count != 0 && clips_count != others_count) { return false; }
+            if (others_count != 0) { break; } // Those before it are checked against it.
         }
-        if (mesh->skin == NULL || mesh->clips_count < clips_count) { return false; }
     }
     return true;
 }

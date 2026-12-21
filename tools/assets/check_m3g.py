@@ -589,25 +589,27 @@ def check_channels():
 
 
 def check_clips():
-    # A character whose controllers, "walk" and "run", each move its two legs: clips, one
-    # animation on the character; and a fan spinning on a controller of its own beside it.
+    # A character whose controllers, "walk" and "run", each move its two legs and its arm: clips,
+    # played on the character; and a fan spinning on a controller of its own beside it. Walking, the
+    # arm shakes, which takes many more key frames than the legs have: an animation of its own.
     c = scene_converter()
     c.names = {7: b"walk", 8: b"run", 9: b"ant"}
     o = [None]
     walk = run = None
     legs = []
-    for side in (1.0, -1.0):
-        walking = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (side, 0.0, 0.0)), (500, (side, 1.0, 0.0))], controller=walk, user_id=7)
+    for side in (1.0, -1.0, 0.0):
+        shakes = [(50 * k, (side, float(k % 2), 0.0)) for k in range(11)]
+        walking = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (side, 0.0, 0.0)), (500, (side, 1.0, 0.0))] if side else shakes, controller=walk, user_id=7)
         walk = o[walking]["controller"]
         running = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (side, 0.0, 0.0)), (250, (side, 0.0, 2.0))], duration=500, controller=run, user_id=8)
         run = o[running]["controller"]
         legs.append(node(tracks=[walking, running]))
     fan = node(tracks=[add_track(o, m3g.PROPERTY_ORIENTATION, [(0, (0.0, 0.0, 0.0, 1.0)), (2000, (0.0, 1.0, 0.0, 0.0))], duration=4000)])
-    ant = node(user_id=9, children=[len(o) + 1, len(o) + 2])
+    ant = node(user_id=9, children=[len(o) + 1, len(o) + 2, len(o) + 3])
     c.objects = o + [ant] + legs + [fan]
     m3g.LOCAL_TRANSFORMS.clear()
     c.file_clips()
-    for i in (len(o), len(o) + 3):
+    for i in (len(o), len(o) + 4):
         c.add_node(i, c.objects, 0, [])
     character = c.node_group(legs[0], c.objects)
     c.nodes.append("{ .parent = 1, .animation = @ANIMATION@, .kind = SR_3D_NODE_KIND_MESH },")
@@ -618,12 +620,15 @@ def check_clips():
     check(sorted(names) == [["clip0"], ["walk", "run"]], f"controllers that drive the same node: clips named by their userIDs; the rest one clip: {names}")
     check(c.clip_groups[character][1][2][-1] == 500.0 and c.clip_groups[character][0][1] == frozenset({id(c.objects[run])}),
           f"each clip on its own timeline, the other muted: {c.clip_groups[character][1][2][-1]}")
-    mine = [a for a in animations if a[1] and a[1][0][0] in (2, 3)]
-    check(len(mine) == 1 and mine[0][0] == 1 and len(mine[0][3]) == 2 and mine[0][4] == ["walk", "run"] and ".id" in c.nodes[1],
-          f"a group of clips: one animation, on the nodes' common ancestor, which has an id: {[(a[0], len(a[3]), a[4]) for a in mine]}")
+    mine = [a for a in animations if a[1] and a[1][0][0] in (2, 3, 4)]
+    check([[n for n, _ in a[1]] for a in mine] == [[2, 3], [4]] and all(a[0] == 1 and len(a[3]) == 2 and a[4] == ["walk", "run"] for a in mine) and ".id" in c.nodes[1],
+          f"a group of clips: split by key frames, all on the nodes' common ancestor, which has an id: {[(a[0], a[1], len(a[3]), a[4]) for a in mine]}")
+    check(len(mine[0][2]) < len(mine[1][2]) / 2, f"the legs without the arm's key frames: {[len(a[2]) for a in mine]}")
+    lengths = [[duration if duration is not None else times[-1] for _, times, duration in a[3]] for a in mine]
+    check(all(length == lengths[0] for length in lengths), f"a group's animations' clips as long as each other: {lengths}")
     check(f".animation = {animations.index(mine[0])}" in c.nodes[-1] or animations.index(mine[0]) == 0 and "@" not in c.nodes[-1],
-          f"a skin in a group of clips posed by the group's animation: {c.nodes[-1]}")
-    worst = worst_errors(c, animations, ((2, legs[0], None), (3, legs[1], None), (4, fan, None)))
+          f"a skin in a group of clips posed by the group's first animation: {c.nodes[-1]}")
+    worst = worst_errors(c, animations, ((2, legs[0], None), (3, legs[1], None), (4, legs[2], None), (5, fan, None)))
     check(max(v for (n, p), v in worst.items() if p == "SR_3D_NODE_CHANNEL_TRANSLATION") <= 4096 * 2 * m3g.TOLERANCE * 2,
           f"each clip plays its controller alone: {worst}")
     walked = played(mine[0], 0, 500.0)[2, "SR_3D_NODE_CHANNEL_TRANSLATION"]
