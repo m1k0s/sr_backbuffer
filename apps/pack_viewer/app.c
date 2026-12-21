@@ -12,7 +12,8 @@
 //   its own: a scene as it is, a prefab in an empty world, a mesh as a prefab of one node so that
 //   a skin plays its clips. Prefabs and meshes have the viewer's own light when they have none.
 // - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world.
-// - Inspector: the node selected, its placement in thousandths, editable, and what it holds.
+// - Inspector: the node selected, what it holds, a light's colour, and its placement, editable: type
+//   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
 // - Animation: the selected node's animator, or the world's first: its clip, speed and time.
 //
 // The camera orbits what is shown, framed on its meshes' bounds: drag with the left button to
@@ -64,7 +65,12 @@ static sr_3d_prefab_animation_t mesh_prefab_animation;
 static sr_3d_prefab_t mesh_prefab;
 
 // The light given to a prefab or a mesh that has none: white, from the side the camera starts on.
-static const sr_3d_node_light_t viewer_light_object = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
+static sr_3d_node_light_t viewer_light_object;
+
+// The prefab shown, or the scene's environment, with a copy of its lights in place of the pack's,
+// which are read-only: the inspector changes their colours.
+static sr_3d_prefab_t shown_prefab;
+static sr_3d_node_light_t* shown_lights;
 
 // The orbit camera: degrees round and up, how far from its target, and how large what it frames
 // is, which sets how near and far it can go.
@@ -91,6 +97,24 @@ static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static struct nk_context nk;
 static struct nk_user_font nk_font;
 
+// The inspector's number fields: the node they are of, and the text of each while it is typed in.
+enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELDS_COUNT = 9 };
+#define FIELD_TEXT_MAX 16
+static sr_3d_world_node_handle_t inspected;
+static bool field_active[FIELDS_COUNT];
+static char field_text[FIELDS_COUNT][FIELD_TEXT_MAX];
+
+// The rotation shown in degrees, and the quaternion it stands for: kept while that is the node's,
+// as many angles make one rotation and those typed must stay.
+static sr_fixed_t angles[3];
+static sr_3d_quaternion_t angles_rotation;
+
+// The inspected light's colour as the picker has it, and the intensity multiplied into the light's:
+// its largest part, or 1 if none is over. Kept from when the node was chosen, so that a darker
+// colour picked for a bright light doesn't change its intensity.
+static struct nk_colorf light_color;
+static sr_fixed_t light_intensity;
+
 // The pointer: a drag of the world, by the button that started it, and how far it went since the
 // last frame and in all. A left press that hardly moves picks a node when it goes up.
 enum { DRAG_NONE, DRAG_ORBIT, DRAG_PAN };
@@ -107,6 +131,7 @@ static int32_t pick_x, pick_y;
 #define ROW 18.0f
 #define PANEL_WIDTH 250
 #define INSPECTOR_WIDTH 380
+#define PROPERTY_NAME_WIDTH 72
 
 // ---------------------------------------------------------------------------------------------
 // Names
@@ -178,6 +203,99 @@ static sr_fixed_t from_thousandths(int32_t value)
 {
     const int64_t scaled = (int64_t)value * SR_FIXED_1;
     return (sr_fixed_t)((scaled + (scaled < 0 ? -500 : 500)) / 1000);
+}
+
+// Thousandths as a decimal number, without the zeros that end it: -12550 is -12.55.
+static void decimal_text(int32_t thousandths, char* text, size_t size)
+{
+    const uint32_t magnitude = thousandths < 0 ? 0u - (uint32_t)thousandths : (uint32_t)thousandths;
+    int length = snprintf(text, size, "%s%u.%03u", thousandths < 0 ? "-" : "", (unsigned)(magnitude / 1000), (unsigned)(magnitude % 1000));
+    assert(length > 0 && (size_t)length < size);
+    while (text[length - 1] == '0') { text[--length] = 0; }
+    if (text[length - 1] == '.') { text[--length] = 0; }
+}
+
+// Reads a decimal number as thousandths, within limit either side of 0; further digits are dropped.
+// Returns false if the text isn't a number.
+static bool decimal_parse(const char* text, int32_t limit, int32_t* thousandths)
+{
+    const bool negative = *text == '-';
+    if (negative) { ++text; }
+    int64_t value = 0;
+    int32_t decimals = -1;                  // digits after the point, or -1 before it
+    bool any = false;
+    for (; *text != 0; ++text)
+    {
+        if (*text == '.' && decimals < 0) { decimals = 0; continue; }
+        if (*text < '0' || *text > '9') { return false; }
+        any = true;
+        if (decimals >= 3) { continue; }
+        if (decimals >= 0) { ++decimals; }
+        value = value * 10 + (*text - '0');
+        if (value > INT32_MAX) { value = INT32_MAX; }
+    }
+    for (int32_t d = decimals < 0 ? 0 : decimals; d < 3; ++d) { value *= 10; }
+    if (value > limit) { value = limit; }
+    *thousandths = (int32_t)(negative ? -value : value);
+    return any;
+}
+
+// The angle of the vector (x, y) in degrees, from -180 to 180, and its length times ANGLE_GAIN in
+// 2.30: CORDIC, which turns the vector onto the x axis by ever smaller angles whose tangents are
+// powers of 2, each turn lengthening it. x and y are 2.30, up to 2.
+#define ANGLE_GAIN 1768195363               // 1.6467603, in 2.30
+static sr_fixed_t angle_of(int64_t y, int64_t x, int64_t* length)
+{
+    // atan(2^-i) in degrees, 16.16.
+    static const int32_t turns[] = { 2949120, 1740967, 919879, 466945, 234379, 117304, 58666, 29335, 14668, 7334, 3667, 1833, 917, 458, 229, 115, 57, 29, 14, 7 };
+    int32_t angle = 0;
+    if (x < 0)
+    {
+        angle = (y < 0 ? -180 : 180) * 65536;
+        x = -x;
+        y = -y;
+    }
+    for (size_t i = 0; i < sizeof(turns) / sizeof(*turns); ++i)
+    {
+        const int64_t scale = (int64_t)1 << i;
+        const int64_t dx = y / scale;
+        const int64_t dy = x / scale;
+        if (y > 0) { x += dx; y -= dy; angle += turns[i]; }
+        else { x -= dx; y += dy; angle -= turns[i]; }
+    }
+    if (length != NULL) { *length = x; }
+    const int32_t to_fixed = 65536 / SR_FIXED_1;
+    return (angle + (angle < 0 ? -to_fixed / 2 : to_fixed / 2)) / to_fixed;
+}
+
+// A rotation as degrees about z, then x, then y, x from -90 to 90.
+static void rotation_to_angles(const sr_3d_quaternion_t* q, sr_fixed_t degrees[3])
+{
+    // The entries of its matrix that hold them, in 2.30.
+    const int64_t x = q->x, y = q->y, z = q->z, w = q->w;
+    const int64_t one = SR_3D_QUATERNION_ONE;
+    const int64_t half = one / 2;
+    const int64_t sin_x = (w * x - y * z) / half;
+    int64_t cos_x;                          // times ANGLE_GAIN, so sin_x is too
+    degrees[1] = angle_of((x * z + w * y) / half, one - (x * x + y * y) / half, &cos_x);
+    degrees[2] = angle_of((x * y + w * z) / half, one - (x * x + z * z) / half, NULL);
+    degrees[0] = angle_of(sin_x * ANGLE_GAIN / one, cos_x, NULL);
+    if (cos_x < one / 2048)
+    {
+        // Straight up or down, where y and z turn about the same axis: all of it as y.
+        degrees[1] = angle_of((w * y - x * z) / half, one - (y * y + z * z) / half, NULL);
+        degrees[2] = 0;
+    }
+}
+
+static void rotation_from_angles(sr_3d_quaternion_t* q, const sr_fixed_t degrees[3])
+{
+    sr_3d_quaternion_t about_x, about_z;
+    sr_3d_quaternion_rotation(q, degrees[1], 0, SR_FIXED_1, 0);
+    sr_3d_quaternion_rotation(&about_x, degrees[0], SR_FIXED_1, 0, 0);
+    sr_3d_quaternion_rotation(&about_z, degrees[2], 0, 0, SR_FIXED_1);
+    sr_3d_quaternion_multiply(q, q, &about_x);
+    sr_3d_quaternion_multiply(q, q, &about_z);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -298,8 +416,11 @@ static void show_none(void)
 {
     sr_3d_world_destroy(world);
     world = NULL;
+    if (shown_lights != NULL) { display->allocator.free(display->allocator.data, shown_lights); }
+    shown_lights = NULL;
     shown = false;
     selected = SR_3D_WORLD_NODE_NONE;
+    inspected = SR_3D_WORLD_NODE_NONE;
     viewer_light = SR_3D_WORLD_NODE_NONE;
     scene_camera = false;
 }
@@ -307,12 +428,28 @@ static void show_none(void)
 // Adds the viewer's light, shining from above and to the right of where the camera starts.
 static void add_viewer_light(void)
 {
+    memset(&viewer_light_object, 0, sizeof(viewer_light_object));
+    viewer_light_object.color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    viewer_light_object.type = SR_3D_NODE_LIGHT_DIRECTIONAL;
     viewer_light = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &viewer_light_object, world->root);
     if (viewer_light == SR_3D_WORLD_NODE_NONE) { return; }
     sr_3d_quaternion_t down, round;
     sr_3d_quaternion_rotation(&down, -PITCH_START - SR_INT32_TO_FIXED(20), SR_FIXED_1, 0, 0);
     sr_3d_quaternion_rotation(&round, YAW_START + SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
     sr_3d_quaternion_multiply(&sr_3d_world_node(world, viewer_light)->placement.rotation, &round, &down);
+}
+
+// Makes shown_prefab the prefab with lights of its own. Returns false if it runs out of memory.
+static bool copy_prefab(const sr_3d_prefab_t* prefab)
+{
+    shown_prefab = *prefab;
+    if (prefab->lights_count == 0) { return true; }
+    const size_t size = prefab->lights_count * sizeof(*shown_lights);
+    shown_lights = (sr_3d_node_light_t*)display->allocator.allocate(display->allocator.data, size);
+    if (shown_lights == NULL) { return false; }
+    memcpy(shown_lights, prefab->lights, size);
+    shown_prefab.lights = shown_lights;
+    return true;
 }
 
 // Shows an asset of the pack in a world of its own, in place of what was shown.
@@ -324,7 +461,10 @@ static void show(sr_assets_type_t type, uint32_t id)
     const sr_3d_prefab_t* prefab = NULL;
     if (type == SR_ASSETS_TYPE_SCENE)
     {
-        world = sr_3d_world_create((const sr_3d_scene_t*)object, display->allocator);
+        sr_3d_scene_t scene = *(const sr_3d_scene_t*)object;
+        const bool copied = scene.environment == NULL || copy_prefab(scene.environment);
+        if (scene.environment != NULL) { scene.environment = &shown_prefab; }
+        if (copied) { world = sr_3d_world_create(&scene, display->allocator); }
     }
     else
     {
@@ -347,14 +487,14 @@ static void show(sr_assets_type_t type, uint32_t id)
             mesh_prefab.animations_count = posed ? 1 : 0;
             prefab = &mesh_prefab;
         }
-        world = sr_3d_world_create(NULL, display->allocator);
+        if (copy_prefab(prefab)) { world = sr_3d_world_create(NULL, display->allocator); }
         if (world != NULL)
         {
             world->clear = SR_3D_SCENE_CLEAR_COLOR;
             world->background_color[0] = 30;
             world->background_color[1] = 34;
             world->background_color[2] = 46;
-            if (sr_3d_world_instantiate(world, prefab, world->root) == SR_3D_WORLD_NODE_NONE)
+            if (sr_3d_world_instantiate(world, &shown_prefab, world->root) == SR_3D_WORLD_NODE_NONE)
             {
                 sr_3d_world_destroy(world);
                 world = NULL;
@@ -544,61 +684,175 @@ static void hierarchy_window(const sr_backbuffer_t* backbuffer)
     nk_end(&nk);
 }
 
-// Three fixed-point values as thousandths, each changed when edited.
-static void edit_vector(const char* const names[3], sr_fixed_t values[3], int32_t min, int32_t max)
+// Starts a property's line in the inspector: its name, then as many columns of the same width.
+static void property_row(const char* name, int32_t columns)
 {
-    nk_layout_row_dynamic(&nk, ROW + 2, 3);
-    for (int32_t k = 0; k < 3; ++k)
-    {
-        const int32_t was = to_thousandths(values[k]);
-        int value = (int)was;
-        nk_property_int(&nk, names[k], (int)min, &value, (int)max, 10, 1.0f);
-        if (value != was) { values[k] = from_thousandths((int32_t)value); }
-    }
+    nk_layout_row_template_begin(&nk, ROW);
+    nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
+    for (int32_t c = 0; c < columns; ++c) { nk_layout_row_template_push_dynamic(&nk); }
+    nk_layout_row_template_end(&nk);
+    nk_label(&nk, name, NK_TEXT_LEFT);
 }
 
-// What a node holds, in a line or two.
-static void inspect_object(const sr_3d_world_node_t* node)
+static void property_text(const char* name, const char* value)
 {
-    char name[96];
-    nk_layout_row_dynamic(&nk, ROW, 1);
+    property_row(name, 1);
+    nk_label(&nk, value, NK_TEXT_LEFT);
+}
+
+static void property_count(const char* name, uint32_t value)
+{
+    property_row(name, 1);
+    nk_labelf(&nk, NK_TEXT_LEFT, "%u", (unsigned)value);
+}
+
+static void property_fixed(const char* name, sr_fixed_t value)
+{
+    char text[FIELD_TEXT_MAX];
+    decimal_text(to_thousandths(value), text, sizeof(text));
+    property_text(name, text);
+}
+
+// A line between the inspector's sections.
+static void separator(void)
+{
+    nk_layout_row_dynamic(&nk, 1, 1);
+    nk_rule_horizontal(&nk, nk.style.window.border_color, nk_false);
+}
+
+// A property's line of three numbers, x, y and z, each typed in its field or changed by dragging
+// its letter: by step thousandths a pixel, and to within limit thousandths of 0. first is the
+// index of x's field. Returns whether any changed.
+static bool edit_vector(const char* name, int32_t first, sr_fixed_t values[3], int32_t step, int32_t limit)
+{
+    static const char* const letters[3] = { "X", "Y", "Z" };
+    bool changed = false;
+    nk_layout_row_template_begin(&nk, ROW + 2);
+    nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        nk_layout_row_template_push_static(&nk, 10);
+        nk_layout_row_template_push_dynamic(&nk);
+    }
+    nk_layout_row_template_end(&nk);
+    nk_label(&nk, name, NK_TEXT_LEFT);
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        const struct nk_rect letter = nk_widget_bounds(&nk);
+        nk_label(&nk, letters[k], NK_TEXT_CENTERED);
+        const int32_t pixels = (int32_t)nk.input.mouse.delta.x;
+        if (pixels != 0 && nk_window_has_focus(&nk) && nk_input_has_mouse_click_down_in_rect(&nk.input, NK_BUTTON_LEFT, letter, nk_true))
+        {
+            int64_t dragged = to_thousandths(values[k]) + (int64_t)pixels * step;
+            if (dragged > limit) { dragged = limit; } else if (dragged < -limit) { dragged = -limit; }
+            values[k] = from_thousandths((int32_t)dragged);
+            changed = true;
+        }
+
+        // The value's text, until the field is typed in: then what was typed, which sets the value
+        // at each change that leaves a number.
+        const int32_t f = first + k;
+        char was[FIELD_TEXT_MAX];
+        if (!field_active[f]) { decimal_text(to_thousandths(values[k]), field_text[f], FIELD_TEXT_MAX); }
+        memcpy(was, field_text[f], sizeof(was));
+        const nk_flags state = nk_edit_string_zero_terminated(&nk, (nk_flags)NK_EDIT_FIELD | (nk_flags)NK_EDIT_SIG_ENTER | (nk_flags)NK_EDIT_AUTO_SELECT,
+            field_text[f], FIELD_TEXT_MAX, nk_filter_float);
+        field_active[f] = (state & NK_EDIT_ACTIVE) != 0;
+        int32_t typed;
+        if (strcmp(was, field_text[f]) != 0 && decimal_parse(field_text[f], limit, &typed))
+        {
+            values[k] = from_thousandths(typed);
+            changed = true;
+        }
+        if (state & NK_EDIT_COMMITED)
+        {
+            nk_edit_unfocus(&nk);
+            field_active[f] = false;
+        }
+    }
+    return changed;
+}
+
+// A light's colour: a swatch that opens a picker. other is whether the light was just chosen.
+static void edit_light_color(sr_3d_node_light_t* light, bool other)
+{
+    sr_3d_color_t* color = &light->color;
+    if (other)
+    {
+        light_intensity = SR_FIXED_1;
+        if (color->r > light_intensity) { light_intensity = color->r; }
+        if (color->g > light_intensity) { light_intensity = color->g; }
+        if (color->b > light_intensity) { light_intensity = color->b; }
+        light_color = nk_color_cf(nk_rgb((int)((int64_t)color->r * 255 / light_intensity), (int)((int64_t)color->g * 255 / light_intensity),
+            (int)((int64_t)color->b * 255 / light_intensity)));
+    }
+    property_row("Colour", 1);
+    const struct nk_color was = nk_rgb_cf(light_color);
+    nk_style_push_vec2(&nk, &nk.style.combo.content_padding, nk_vec2(4, 1));     // a taller swatch
+    const bool open = nk_combo_begin_color(&nk, was, nk_vec2(220, 190));
+    nk_style_pop_vec2(&nk);
+    if (open)
+    {
+        nk_layout_row_dynamic(&nk, 150, 1);
+        light_color = nk_color_picker(&nk, light_color, NK_RGB);
+        const struct nk_color picked = nk_rgb_cf(light_color);
+        nk_layout_row_dynamic(&nk, ROW, 1);
+        nk_labelf(&nk, NK_TEXT_LEFT, "%u, %u, %u", (unsigned)picked.r, (unsigned)picked.g, (unsigned)picked.b);
+        if (picked.r != was.r || picked.g != was.g || picked.b != was.b)
+        {
+            color->r = (sr_fixed_t)((int64_t)light_intensity * picked.r / 255);
+            color->g = (sr_fixed_t)((int64_t)light_intensity * picked.g / 255);
+            color->b = (sr_fixed_t)((int64_t)light_intensity * picked.b / 255);
+        }
+        nk_combo_end(&nk);
+    }
+    if (light_intensity != SR_FIXED_1) { property_fixed("Intensity", light_intensity); }
+}
+
+// What a node holds, a property a line. other is whether it was just chosen.
+static void inspect_object(const sr_3d_world_node_t* node, bool other)
+{
     switch (node->kind)
     {
     case SR_3D_NODE_KIND_GROUP:
-        nk_label(&nk, "a group", NK_TEXT_LEFT);
+        property_text("Kind", "group");
         break;
     case SR_3D_NODE_KIND_MESH:
     {
         const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
         const uint32_t id = asset_id(SR_ASSETS_TYPE_MESH, mesh);
+        char name[96];
         if (id != 0) { id_text(id, name, sizeof(name)); } else { snprintf(name, sizeof(name), "its own"); }
-        nk_labelf(&nk, NK_TEXT_LEFT, "mesh %s", name);
-        nk_labelf(&nk, NK_TEXT_LEFT, "%u vertices, %u submeshes", (unsigned)mesh->vertices_count, (unsigned)mesh->submeshes_count);
+        property_text("Kind", "mesh");
+        property_text("Mesh", name);
+        property_count("Vertices", mesh->vertices_count);
+        property_count("Submeshes", mesh->submeshes_count);
         if (mesh->skin != NULL)
         {
-            nk_labelf(&nk, NK_TEXT_LEFT, "skin of %u bones, %u clips", (unsigned)mesh->skin->bones_count, (unsigned)mesh->clips_count);
+            property_count("Bones", mesh->skin->bones_count);
+            property_count("Clips", mesh->clips_count);
         }
         break;
     }
     case SR_3D_NODE_KIND_SPRITE:
-        nk_label(&nk, "a sprite", NK_TEXT_LEFT);
-        nk_labelf(&nk, NK_TEXT_LEFT, "frame %u", (unsigned)node->frame);
+        property_text("Kind", "sprite");
+        property_count("Frame", node->frame);
         break;
     case SR_3D_NODE_KIND_CAMERA:
     {
         const sr_3d_node_camera_t* held = (const sr_3d_node_camera_t*)node->object;
-        nk_labelf(&nk, NK_TEXT_LEFT, "camera, %s %d.%03d", held->type == 0 ? "fov" : "height",
-            (int)(to_thousandths(held->fovy) / 1000), (int)(to_thousandths(held->fovy) % 1000));
-        nk_labelf(&nk, NK_TEXT_LEFT, "near %d thousandths, far %d", (int)to_thousandths(held->near), (int)to_thousandths(held->far));
+        property_text("Kind", "camera");
+        property_fixed(held->type == 0 ? "FOV" : "Height", held->fovy);
+        property_fixed("Near", held->near);
+        property_fixed("Far", held->far);
         break;
     }
     case SR_3D_NODE_KIND_LIGHT:
     {
-        static const char* const types[] = { "ambient", "directional", "omni", "spot" };
+        static const char* const types[] = { "ambient light", "directional light", "omni light", "spot light" };
         const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
-        nk_labelf(&nk, NK_TEXT_LEFT, "%s light", held->type < 4 ? types[held->type] : "unknown");
-        nk_labelf(&nk, NK_TEXT_LEFT, "colour %d %d %d thousandths", (int)to_thousandths(held->color.r), (int)to_thousandths(held->color.g),
-            (int)to_thousandths(held->color.b));
+        property_text("Kind", held->type < 4 ? types[held->type] : "unknown light");
+        edit_light_color(held == &viewer_light_object ? &viewer_light_object : &shown_lights[held - shown_lights], other);
         break;
     }
     default:
@@ -612,6 +866,14 @@ static void inspector_window(const sr_backbuffer_t* backbuffer)
     if (nk_begin(&nk, "Inspector", nk_rect(left, 8, INSPECTOR_WIDTH, (float)(backbuffer->height / 2 + 40)), WINDOW_FLAGS))
     {
         sr_3d_world_node_t* node = world != NULL ? sr_3d_world_node(world, selected) : NULL;
+        const bool other = inspected != selected;
+        if (other)
+        {
+            // What was being typed was the last node's.
+            nk_edit_unfocus(&nk);
+            memset(field_active, 0, sizeof(field_active));
+            inspected = selected;
+        }
         if (node == NULL)
         {
             nk_layout_row_dynamic(&nk, ROW * 3, 1);
@@ -621,58 +883,61 @@ static void inspector_window(const sr_backbuffer_t* backbuffer)
         {
             char text[96];
             node_text(selected, text, sizeof(text));
-            nk_layout_row_dynamic(&nk, ROW, 1);
-            nk_labelf(&nk, NK_TEXT_LEFT, "%s", text);
-            nk_labelf(&nk, NK_TEXT_LEFT, "id 0x%08x, scope 0x%08x", (unsigned)node->id, (unsigned)node->scope);
-            if (node->bone != SR_3D_WORLD_NODE_NO_BONE) { nk_labelf(&nk, NK_TEXT_LEFT, "on bone %u of its parent", (unsigned)node->bone); }
-            inspect_object(node);
+            property_text("Name", text);
+            property_row("Id", 1);
+            nk_labelf(&nk, NK_TEXT_LEFT, "0x%08x", (unsigned)node->id);
+            property_row("Scope", 1);
+            nk_labelf(&nk, NK_TEXT_LEFT, "0x%08x", (unsigned)node->scope);
+            if (node->bone != SR_3D_WORLD_NODE_NO_BONE) { property_count("On bone", node->bone); }
+            inspect_object(node, other);
 
-            nk_layout_row_dynamic(&nk, ROW, 1);
-            nk_label(&nk, "position, thousandths", NK_TEXT_LEFT);
-            static const char* const position_names[3] = { "#x", "#y", "#z" };
-            edit_vector(position_names, node->placement.position, -500000, 500000);
-
-            nk_layout_row_dynamic(&nk, ROW, 1);
-            const sr_3d_quaternion_t* q = &node->placement.rotation;
-            const int64_t one = SR_3D_QUATERNION_ONE;
-            nk_label(&nk, "rotation, thousandths", NK_TEXT_LEFT);
-            nk_labelf(&nk, NK_TEXT_LEFT, "x %d  y %d  z %d  w %d", (int)((int64_t)q->x * 1000 / one), (int)((int64_t)q->y * 1000 / one),
-                (int)((int64_t)q->z * 1000 / one), (int)((int64_t)q->w * 1000 / one));
-            // Turns about its own axes, 15 degrees a click.
-            static const char* const turns[6] = { "x-", "x+", "y-", "y+", "z-", "z+" };
-            nk_layout_row_dynamic(&nk, ROW + 2, 6);
-            for (int32_t t = 0; t < 6; ++t)
+            separator();
+            // A drag moves it further the larger what is framed.
+            const int32_t move = to_thousandths(radius) / 256;
+            edit_vector("Position", FIELD_POSITION, node->placement.position, move > 0 ? move : 1, 500000);
+            sr_3d_quaternion_t* rotation = &node->placement.rotation;
+            if (other || memcmp(rotation, &angles_rotation, sizeof(angles_rotation)) != 0)
             {
-                if (!nk_button_label(&nk, turns[t])) { continue; }
-                const sr_fixed_t axis[3] = { t / 2 == 0 ? SR_FIXED_1 : 0, t / 2 == 1 ? SR_FIXED_1 : 0, t / 2 == 2 ? SR_FIXED_1 : 0 };
-                sr_3d_quaternion_t turn, turned;
-                sr_3d_quaternion_rotation(&turn, SR_INT32_TO_FIXED(t % 2 == 0 ? -15 : 15), axis[0], axis[1], axis[2]);
-                sr_3d_quaternion_multiply(&turned, &node->placement.rotation, &turn);
-                sr_3d_quaternion_normalize(&turned);
-                node->placement.rotation = turned;
+                // To hundredths, about what a quaternion made from sr_maths_trig() is good to.
+                rotation_to_angles(rotation, angles);
+                for (int32_t k = 0; k < 3; ++k)
+                {
+                    const int32_t thousandths = to_thousandths(angles[k]);
+                    angles[k] = from_thousandths((thousandths + (thousandths < 0 ? -5 : 5)) / 10 * 10);
+                }
+                angles_rotation = *rotation;
             }
-
-            nk_layout_row_dynamic(&nk, ROW, 1);
-            nk_label(&nk, "scale, thousandths", NK_TEXT_LEFT);
-            static const char* const scale_names[3] = { "#sx", "#sy", "#sz" };
+            if (edit_vector("Rotation", FIELD_ROTATION, angles, 1000, 360000))
+            {
+                rotation_from_angles(rotation, angles);
+                angles_rotation = *rotation;
+            }
             sr_fixed_t scale[3];
             memcpy(scale, node->placement.scale, sizeof(scale));
-            edit_vector(scale_names, scale, -100000, 100000);
+            edit_vector("Scale", FIELD_SCALE, scale, 10, 100000);
             for (int32_t k = 0; k < 3; ++k)
             {
                 if (scale[k] != 0) { node->placement.scale[k] = scale[k]; }   // none 0
             }
 
-            nk_layout_row_dynamic(&nk, ROW, 2);
+            separator();
             nk_bool visible = node->visible;
             nk_bool pickable = node->pickable;
-            nk_checkbox_label(&nk, "visible", &visible);
-            nk_checkbox_label(&nk, "pickable", &pickable);
+            property_row("Visible", 1);
+            nk_checkbox_label(&nk, "", &visible);
+            property_row("Pickable", 1);
+            nk_checkbox_label(&nk, "", &pickable);
             node->visible = visible;
             node->pickable = pickable;
-            nk_layout_row_dynamic(&nk, ROW + 2, 1);
             int fade = node->fade;
-            nk_property_int(&nk, "#fade", 0, &fade, 255, 1, 1.0f);
+            nk_layout_row_template_begin(&nk, ROW);
+            nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
+            nk_layout_row_template_push_dynamic(&nk);
+            nk_layout_row_template_push_static(&nk, 28);
+            nk_layout_row_template_end(&nk);
+            nk_label(&nk, "Fade", NK_TEXT_LEFT);
+            nk_slider_int(&nk, 0, &fade, 255, 1);
+            nk_labelf(&nk, NK_TEXT_RIGHT, "%d", fade);
             node->fade = (uint8_t)fade;
         }
     }
