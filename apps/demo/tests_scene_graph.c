@@ -42,7 +42,7 @@
  *
  * - A door turns on its hinge and fades, and a lamp over it moves and goes out. Once it has opened,
  *   that event plays the clip that shuts it, blended into.
- * - Two instances of one character, whose skins follow their animations, at different speeds, each
+ * - Two instances of one character, whose skins their animations pose, at different speeds, each
  *   with its sword on its arm. One blends from a walk into a kick.
  *
  * The _by_hand functions draw the same with sr_3d's own calls, each transform multiplied out from
@@ -784,7 +784,7 @@ static const sr_3d_prefab_t animation_level = { .nodes = animation_nodes, .meshe
     .nodes_count = ANIMATION_COUNT, .meshes_count = 1, .cameras_count = 1, .lights_count = GRAPH_LIGHT_COUNT };
 static const sr_3d_scene_t animation_scene = { .environment = &animation_level, .camera = ANIMATION_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 50, 60, 90 } };
 
-// graph_walker, its character following an animation that plays its mesh's clips.
+// graph_walker, its character posed by an animation that plays its mesh's clips.
 static sr_3d_node_t animation_walker_nodes[GRAPH_WALKER_COUNT];
 static const sr_3d_prefab_animation_t animation_walker_animation = { .node = GRAPH_WALKER_GROUP };
 static const sr_3d_prefab_t animation_walker = { .nodes = animation_walker_nodes, .meshes = graph_walker_meshes, .animations = &animation_walker_animation,
@@ -798,7 +798,7 @@ static void animation_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fix
 {
     graph_prepare(backbuffer);
     memcpy(animation_walker_nodes, graph_walker_nodes, sizeof(animation_walker_nodes));
-    animation_walker_nodes[GRAPH_WALKER_BODY].flags = SR_3D_NODE_FOLLOWS_ANIMATION;
+    animation_walker_nodes[GRAPH_WALKER_BODY].flags = SR_3D_NODE_SKIN_POSED_BY_ANIMATION;
     const sr_fixed_t pixels_per_unit = SR_INT32_TO_FIXED(backbuffer->height) / 8;
     *camera = animation_nodes[ANIMATION_CAMERA].placement;
     camera->position[0] -= SR_FIXED_DIV(ox, pixels_per_unit);

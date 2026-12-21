@@ -86,7 +86,7 @@ static const sr_3d_node_t nodes[NODES_COUNT] =
 {
     [NODE_GROUP] = { NODE(SR_3D_NODE_KIND_GROUP, 0, NODE_INSTANCE, AT(1.0f, 2.0f, 3.0f)), .id = 11 },
     { NODE(SR_3D_NODE_KIND_MESH, MESH_BOX, NODE_GROUP, AT(4.0f, 5.0f, 6.0f)), .id = 12, .flags = SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE },
-    { NODE(SR_3D_NODE_KIND_MESH, MESH_BODY, NODE_GROUP, AT(0.0f, 0.0f, 0.0f)), .id = 13, .animation = 1, .flags = SR_3D_NODE_FOLLOWS_ANIMATION, .fade = 20 },
+    { NODE(SR_3D_NODE_KIND_MESH, MESH_BODY, NODE_GROUP, AT(0.0f, 0.0f, 0.0f)), .id = 13, .animation = 1, .flags = SR_3D_NODE_SKIN_POSED_BY_ANIMATION, .fade = 20 },
     { NODE(SR_3D_NODE_KIND_SPRITE, 0, NODE_BODY, AT(0.0f, 1.0f, 0.0f)), .id = 14, .frame = 3, .bone = TEST_CHARACTER_BONE_ARM_RIGHT, .flags = SR_3D_NODE_ON_BONE },
     { NODE(SR_3D_NODE_KIND_CAMERA, CAMERA_PERSPECTIVE, NODE_INSTANCE, AT(0.0f, 0.0f, 9.0f)) },
     { NODE(SR_3D_NODE_KIND_CAMERA, CAMERA_ORTHOGRAPHIC, NODE_CAMERA, AT(0.0f, 0.0f, 0.0f)) },
@@ -111,29 +111,29 @@ static const sr_3d_animation_clip_t clips[2] =
     { .frame_times = times, .first_frame = 0, .frames_count = 2 },
     { .frames_per_second = SR_INT32_TO_FIXED(4), .first_frame = 1, .frames_count = 2, .loops = true },
 };
-static const sr_3d_animation_clip_t followed_clip = { .frames_per_second = SR_INT32_TO_FIXED(8), .frames_count = 6 };
+static const sr_3d_animation_clip_t posed_clip = { .frames_per_second = SR_INT32_TO_FIXED(8), .frames_count = 6 };
 static const sr_3d_prefab_animation_t animations[2] =
 {
     { .channels = channels, .frames = frames, .clips = clips, .channels_count = CHANNELS_COUNT, .values_count = VALUES_COUNT, .frames_count = FRAMES_COUNT, .clips_count = 2, .node = NODE_INSTANCE },
-    // One that only a skin follows.
-    { .clips = &followed_clip, .frames_count = 6, .clips_count = 1, .node = NODE_BODY },
+    // One that only poses a skin.
+    { .clips = &posed_clip, .frames_count = 6, .clips_count = 1, .node = NODE_BODY },
 };
 static const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .sprites = sprites, .cameras = cameras, .lights = &light, .animations = animations,
     .nodes_count = NODES_COUNT, .meshes_count = MESHES_COUNT, .sprites_count = 1, .cameras_count = CAMERAS_COUNT, .lights_count = 1, .animations_count = 2 };
 static const sr_3d_fog_t fog = { { 10, 20, 30 }, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(20) };
 static const sr_3d_scene_t scene = { .environment = &prefab, .background_image = &sky_image, .fog = &fog, .camera = NODE_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 1, 2, 3 } };
-// Two skins that follow an animation with no clips, so it plays those of the first, which are fewer.
-enum { FOLLOWED_INSTANCE, FOLLOWED_BODY, FOLLOWED_RUNNER, FOLLOWED_COUNT };
-static const sr_3d_node_t followed_nodes[FOLLOWED_COUNT] =
+// Two skins posed by an animation with no clips, so it plays those of the first, which are fewer.
+enum { POSED_INSTANCE, POSED_BODY, POSED_RUNNER, POSED_COUNT };
+static const sr_3d_node_t posed_nodes[POSED_COUNT] =
 {
-    [FOLLOWED_BODY] = { .object = 0, .kind = SR_3D_NODE_KIND_MESH, .flags = SR_3D_NODE_FOLLOWS_ANIMATION },
-    [FOLLOWED_RUNNER] = { .object = 1, .kind = SR_3D_NODE_KIND_MESH, .flags = SR_3D_NODE_FOLLOWS_ANIMATION },
+    [POSED_BODY] = { .object = 0, .kind = SR_3D_NODE_KIND_MESH, .flags = SR_3D_NODE_SKIN_POSED_BY_ANIMATION },
+    [POSED_RUNNER] = { .object = 1, .kind = SR_3D_NODE_KIND_MESH, .flags = SR_3D_NODE_SKIN_POSED_BY_ANIMATION },
 };
-static const sr_3d_mesh_t* const followed_meshes[2] = { &body, &runner };
-static const sr_3d_prefab_animation_t followed_animation = { .node = FOLLOWED_INSTANCE };
-static const sr_3d_prefab_t followed_prefab = { .nodes = followed_nodes, .meshes = followed_meshes, .animations = &followed_animation,
-    .nodes_count = FOLLOWED_COUNT, .meshes_count = 2, .animations_count = 1 };
-static const sr_3d_scene_t followed_scene = { .environment = &followed_prefab };
+static const sr_3d_mesh_t* const posed_meshes[2] = { &body, &runner };
+static const sr_3d_prefab_animation_t posed_animation = { .node = POSED_INSTANCE };
+static const sr_3d_prefab_t posed_prefab = { .nodes = posed_nodes, .meshes = posed_meshes, .animations = &posed_animation,
+    .nodes_count = POSED_COUNT, .meshes_count = 2, .animations_count = 1 };
+static const sr_3d_scene_t posed_scene = { .environment = &posed_prefab };
 static const sr_3d_scene_t empty_scene = { .clear = SR_3D_SCENE_CLEAR_Z_BUFFER };
 
 // The scenes by name, and the prefab, its clips and all it holds through them.
@@ -141,10 +141,10 @@ static const sr_assets_entry_t entries[] =
 {
     { SR_ASSETS_TYPE_SCENE, "scene", &scene },
     { SR_ASSETS_TYPE_SCENE, "empty", &empty_scene },
-    { SR_ASSETS_TYPE_SCENE, "followed", &followed_scene },
+    { SR_ASSETS_TYPE_SCENE, "posed", &posed_scene },
 };
-enum { SCENE, EMPTY_SCENE, FOLLOWED_SCENE, ENTRIES_COUNT };
-enum { PREFAB, FOLLOWED_PREFAB, PREFABS_COUNT };    // In the pack, by the scenes' order.
+enum { SCENE, EMPTY_SCENE, POSED_SCENE, ENTRIES_COUNT };
+enum { PREFAB, POSED_PREFAB, PREFABS_COUNT };    // In the pack, by the scenes' order.
 
 static uint8_t* pack;
 static uint32_t pack_size;
@@ -196,13 +196,13 @@ static void check_loaded(const sr_assets_t* assets)
     expect(memcmp(environment->animations[0].frames, frames, sizeof(frames)) == 0, "an animation's key frames");
 
     // An animation with no clips stays so, and plays the first mesh's.
-    const sr_3d_scene_t* followed = (const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, sr_assets_hash("followed"));
-    const bool bare = followed != NULL && followed->environment != NULL && followed->environment->animations_count == 1 && followed->environment->animations[0].clips_count == 0;
+    const sr_3d_scene_t* posed = (const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, sr_assets_hash("posed"));
+    const bool bare = posed != NULL && posed->environment != NULL && posed->environment->animations_count == 1 && posed->environment->animations[0].clips_count == 0;
     expect(bare, "an animation with no clips");
     if (!bare) { return; }
     sr_3d_world_t* world = sr_3d_world_create(NULL, assets_allocator);
-    const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, sr_3d_world_instantiate(world, followed->environment, world->root));
-    expect(animator != NULL && animator->clips == followed->environment->meshes[0]->clips && animator->clips_count == 1, "an animation that doesn't play its mesh's clips");
+    const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, sr_3d_world_instantiate(world, posed->environment, world->root));
+    expect(animator != NULL && animator->clips == posed->environment->meshes[0]->clips && animator->clips_count == 1, "an animation that doesn't play its mesh's clips");
     sr_3d_world_destroy(world);
 }
 
@@ -319,20 +319,20 @@ static void check_damaged(void)
     REFUSED(node[NODE_GROUP].placement.rotation.w, int32_t, INT32_MIN);
     REFUSED(node[NODE_GROUP].placement.rotation.x, int32_t, SR_3D_QUATERNION_ONE);
 
-    // A skin that follows an animation: one there is, with no more clips than its mesh, and a skin.
+    // A skin posed by an animation: one there is, with no more clips than its mesh, and a skin.
     REFUSED(node[NODE_BODY].animation, uint16_t, 2);
     REFUSED(node[NODE_BODY].animation, uint16_t, 0);
     REFUSED(node[NODE_BOX].animation, uint16_t, 1);
     REFUSED(node[NODE_SPRITE].animation, uint16_t, 1);
     REFUSED(node[NODE_BODY].flags, uint8_t, 0);
-    REFUSED(node[NODE_BOX].flags, uint8_t, SR_3D_NODE_FOLLOWS_ANIMATION);
-    REFUSED(node[NODE_LIGHT].flags, uint8_t, SR_3D_NODE_FOLLOWS_ANIMATION);
+    REFUSED(node[NODE_BOX].flags, uint8_t, SR_3D_NODE_SKIN_POSED_BY_ANIMATION);
+    REFUSED(node[NODE_LIGHT].flags, uint8_t, SR_3D_NODE_SKIN_POSED_BY_ANIMATION);
 
     // The same of an animation that plays the first mesh's: its clips, where the second has fewer.
-    uint32_t* followed = (uint32_t*)pack_at(file[FOLLOWED_PREFAB].meshes_offset);
-    const uint32_t swapped[2] = { followed[1], followed[0] };
-    expect_load(false, followed, swapped, sizeof(swapped), "a second following mesh of fewer clips than the first");
-    LOADED(followed[1], uint32_t, followed[0]);
+    uint32_t* posed = (uint32_t*)pack_at(file[POSED_PREFAB].meshes_offset);
+    const uint32_t swapped[2] = { posed[1], posed[0] };
+    expect_load(false, posed, swapped, sizeof(swapped), "a second posed skin's mesh of fewer clips than the first");
+    LOADED(posed[1], uint32_t, posed[0]);
     LOADED(animation[1].clips_count, uint16_t, 0);
 
     // Cameras and lights.
@@ -467,10 +467,10 @@ bool check_assets(void)
         check_bytes("scene", file.cameras_offset, file.cameras_count * sizeof(sr_3d_node_camera_t));
         check_bytes("scene", file.animations_offset, file.animations_count * sizeof(sr_assets_file_animation_t));
         check_bytes("scene", ((const sr_assets_file_animation_t*)pack_at(file.animations_offset))->channels_offset, sizeof(channels));
-        const sr_assets_file_prefab_t followed = ((const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset))[FOLLOWED_PREFAB];
-        check_bytes("followed", followed.nodes_offset, followed.nodes_count * sizeof(sr_3d_node_t));
-        check_bytes("followed", followed.meshes_offset, followed.meshes_count * sizeof(uint32_t));
-        check_bytes("followed", followed.animations_offset, followed.animations_count * sizeof(sr_assets_file_animation_t));
+        const sr_assets_file_prefab_t posed = ((const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset))[POSED_PREFAB];
+        check_bytes("posed", posed.nodes_offset, posed.nodes_count * sizeof(sr_3d_node_t));
+        check_bytes("posed", posed.meshes_offset, posed.meshes_count * sizeof(uint32_t));
+        check_bytes("posed", posed.animations_offset, posed.animations_count * sizeof(sr_assets_file_animation_t));
         check_bytes("scene", pack_section(SR_ASSETS_TYPE_SCENE)->records_offset, ENTRIES_COUNT * sizeof(sr_assets_file_scene_t));
     }
     assets_free((sr_handle_t){ NULL }, pack);
