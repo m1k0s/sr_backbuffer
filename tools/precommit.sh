@@ -22,6 +22,9 @@
 #   workflows   check_workflows.py (each expression where GitHub allows it, as Gitea doesn't
 #               check) when .github/ changed
 #
+# First it refuses a new file over 1 MB, such as a tool's output left in the worktree, which
+# `git add -A` would commit; SR_LARGE_FILES=1 lets one through.
+#
 # It is not the gate for master: tools/ci.py is, before tools/land.py, and catches what this
 # skips (release builds, other compilers, every configuration and env). Each step's output goes
 # to build/precommit/<step>.log; a failed step's last lines are printed at the end, and the exit
@@ -41,6 +44,15 @@ esac
 cd "$repo"
 base=$(git merge-base master HEAD)
 changed=$( (git diff --name-only "$base"; git ls-files --others --exclude-standard) | sort -u)
+large=$( (git -c core.quotePath=false diff --name-only --diff-filter=A "$base"
+          git -c core.quotePath=false ls-files --others --exclude-standard) | sort -u |
+    while IFS= read -r file; do
+        [ ! -f "$file" ] || [ "$(wc -c < "$file")" -le 1000000 ] || echo "  $file"
+    done)
+if [ -n "$large" ] && [ -z "$SR_LARGE_FILES" ]; then
+    printf 'precommit.sh: new files over 1 MB (SR_LARGE_FILES=1 if they belong here):\n%s\n' "$large" >&2
+    exit 1
+fi
 touches()
 {
     echo "$changed" | grep -q -E "$1"
