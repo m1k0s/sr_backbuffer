@@ -17,6 +17,9 @@ to the pixels drawn is listed under Changed.
   `sr_assets_name()` finds one by its id. `make_pack.py --names` writes them, with a prefab's and
   a scene's own clips named `<prefab>/<clip>`, and IDS `-` writes no ids header. Packs without
   names are as they were, and older builds load packs with them, skipping the names.
+- An app's resources list themselves: every build adds `manifest.txt` to them (`build.c` on the
+  desktops, `pack_resources.py` on the boards), each file's name a line, as an app can't list a
+  folder. An app's own `resources/` can't have a `manifest.txt`.
 - `MeshExporter.cs`: a material tagged `(Ignore Vertex Colors)` draws white rather than in its
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour

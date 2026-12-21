@@ -26,8 +26,9 @@
 // Tools.
 //
 // Linux: platforms/linux/build/<configuration>/<app>, its resources/ copied beside it as
-// <app>_resources. Builds with CC and CXX (cc and c++ by default); clang takes the Mac's
-// warnings, gcc -Wall -Wextra. Needs the X11 and MIT-SHM
+// <app>_resources, with a manifest.txt listing them (write_manifest), as on every desktop.
+// Builds with CC and CXX (cc and c++ by default); clang takes the Mac's warnings, gcc -Wall
+// -Wextra. Needs the X11 and MIT-SHM
 // headers (libx11-dev, libxext-dev); with libxrender-dev the frame is scaled on the X server
 // unless LINUX_XRENDER is 0, and with libxi-dev a trackpad's pinch is a zoom.
 //
@@ -415,6 +416,59 @@ static void add_files(const char *folder, const char *extension, list_t *files)
         qsort(found.items, (size_t)found.count, sizeof(char *), compare_strings);
     }
     list_add_all(files, &found);
+}
+
+// Adds the paths of the files under folder, but hidden ones, to the list, each from the top folder
+// with / between folders: prefix is the path so far, "" at the top.
+static void add_resource_paths(const char *folder, const char *prefix, list_t *paths)
+{
+    list_t names = {0};
+    list_folder(folder, &names);
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        char *path = format("%s/%s", folder, names.items[i]);
+        char *relative = format("%s%s", prefix, names.items[i]);
+        if (is_directory(path))
+        {
+            char *deeper = format("%s/", relative);
+            add_resource_paths(path, deeper, paths);
+            free(deeper);
+        }
+        else
+        {
+            list_add(paths, relative);
+        }
+        free(path);
+    }
+}
+
+// Writes manifest.txt in a copy of an app's resources: every file's path in it, one a line, in
+// byte order, as tools/pack_resources.py lists a board's. An app can't list a folder
+// (platform.h), so this is how it finds what it ships.
+static void write_manifest(const char *resources)
+{
+    list_t paths = {0};
+    add_resource_paths(resources, "", &paths);
+    if (paths.count > 0)
+    {
+        qsort(paths.items, (size_t)paths.count, sizeof(char *), compare_strings);
+    }
+    char *manifest = format("%s/manifest.txt", resources);
+    FILE *file = fopen(manifest, "wb");
+    bool written = file != NULL;
+    for (int32_t i = 0; i < paths.count && written; i++)
+    {
+        if (strcmp(paths.items[i], "manifest.txt") == 0)
+        {
+            fail("%s is the build's: an app's resources can't have one", manifest);
+        }
+        written = fprintf(file, "%s\n", paths.items[i]) >= 0;
+    }
+    if (file == NULL || fclose(file) != 0 || !written)
+    {
+        fail("can't write %s: %s", manifest, strerror(errno));
+    }
+    free(manifest);
 }
 
 // The program's full path on PATH, as a new string, or NULL.
@@ -1334,6 +1388,7 @@ static char *build_macos(const options_t *options)
         args.count = 0;
         list_add_many(&args, copy_resources);
         run(&args);
+        write_manifest(bundle_resources);
     }
 
     if (!debug)
@@ -1475,6 +1530,7 @@ static char *build_linux(const options_t *options)
         args.count = 0;
         list_add_many(&args, copy_resources);
         run(&args);
+        write_manifest(resources);
     }
 
     char cwd[PATH_MAX];
@@ -1649,6 +1705,7 @@ static char *build_windows(const options_t *options, const char *build_dir)
     if (is_directory(app_resources))
     {
         copy_folder(app_resources, resources);
+        write_manifest(resources);
     }
 
     char cwd[PATH_MAX];
