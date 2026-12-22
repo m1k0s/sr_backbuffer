@@ -327,13 +327,14 @@ typedef struct sr_3d_world_animator_t
  *  A world node, returned by sr_3d_world_node(). The caller may change its fields, except for
  *  fields animated by a clip (which sr_3d_world_advance() overwrites), fields marked read-only and
  *  internal fields. The fields are ordered as a draw reads them, since a world is often larger
- *  than the cache.
+ *  than the cache. run is near the placement because sr_3d_world_advance() reads the two together
+ *  for every animated node.
  */
 typedef struct
 {
     sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin. The library's if an animation poses the skin.
     uint32_t id;                            ///< What it is found by, or 0 for none.
-    uint16_t frame;                         ///< A sprite's frame of its sheet.
+    uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
     uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. 0 for none.
     const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group.
@@ -355,7 +356,7 @@ typedef struct
     uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN. A light, which isn't drawn, keeps the next light's here.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
     sr_3d_world_animator_t* animator;       ///< Internal: what plays the first animation on it, or NULL.
-    uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
+    uint16_t frame;                         ///< A sprite's frame of its sheet.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
     uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
     uint16_t next_posed_skin;               ///< Internal: the index of the next node whose skin the same animator poses, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
