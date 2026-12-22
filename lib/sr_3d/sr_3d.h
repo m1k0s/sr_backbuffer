@@ -6923,7 +6923,7 @@ static inline bool sr_3d_depth_only(const sr_backbuffer_t* backbuffer, const sr_
 // The lights meshes are drawn with: drawing depth alone (sr_3d_depth_only) takes NULL for none.
 static const sr_3d_lighting_t* sr_3d_lighting_or_none(const sr_3d_lighting_t* lighting, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer)
 {
-    static const sr_3d_lighting_t none; // All zeros: every light is off.
+    static const sr_3d_lighting_t none = { .ambient = { 0, 0, 0 } }; // All zeros: every light is off.
     assert(lighting != NULL || sr_3d_depth_only(backbuffer, z_buffer));
     return lighting != NULL ? lighting : &none;
 }

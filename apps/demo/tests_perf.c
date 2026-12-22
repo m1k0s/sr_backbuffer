@@ -1801,7 +1801,7 @@ static void perf_op_graph_by_hand(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     const sr_3d_world_t* world = perf_graph_world;
     sr_3d_clear(backbuffer, perf_z_buffer, SR_PIXEL_BLACK);
-    static const sr_fixed_t origin[3];
+    static const sr_fixed_t origin[3] = { 0, 0, 0 };
     sr_3d_lighting_t lighting;
     sr_3d_world_lighting(world, origin, 0, SR_3D_NODE_SCOPE_ALL, &lighting);
     for (uint32_t k = 0; k < perf_graph_draws_count; ++k)
