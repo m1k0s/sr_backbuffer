@@ -608,8 +608,9 @@ static bool outline_selected(void)
         {
             sr_3d_sprite_t sprite = *(const sr_3d_sprite_t*)node->object;
             sprite.compositing = 0;
-            sr_3d_sprite_instance_t instance = { .sprite = &sprite, .frame = node->frame };
-            memcpy(instance.position, node->world.t, sizeof(instance.position));
+            sr_3d_sprite_instance_t instance;
+            sr_3d_world_node_sprite_instance(world, n, &instance);
+            instance.sprite = &sprite;
             sr_3d_draw_sprites(NULL, outline_z_buffer, &world->drawn_camera, &instance, 1);
         }
         else { continue; }

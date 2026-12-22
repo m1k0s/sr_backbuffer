@@ -389,8 +389,9 @@ def check_sprite_nodes():
     check("SR_3D_NODE_KIND_SPRITE" in text[1] and ".object = 0" in text[1] and ".position = { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(1.0)" in text[1],
           f"a sprite's node, placed: {text[1]}")
     check(".fade = 127" in text[1], f"its alpha factor its fade: {text[1]}")
-    check(len(c.sprite_names) == 1 and "SR_FLOAT_TO_FIXED(2.0), SR_FLOAT_TO_FIXED(3.0)" in c.sprite_text[0],
-          f"a scaled sprite's size from its node: {c.sprite_text}")
+    check(len(c.sprite_names) == 1 and "SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(1.0)" in c.sprite_text[0],
+          f"a scaled sprite's size left to its node: {c.sprite_text}")
+    check(".scale = { SR_FLOAT_TO_FIXED(2.0), SR_FLOAT_TO_FIXED(3.0), SR_FLOAT_TO_FIXED(1.0) }" in text[1], f"its node's scale: {text[1]}")
     alphas = [v >> 24 for v in texels(c.texture_text[-1], "#if defined(SR_PIXEL_XRGB8888)")]
     check(alphas[:3] == [255, 0, 128], f"in a scene, the alpha factor stays out of the texels: {alphas}")
     check("SR_3D_NODE_KIND_SPRITE" in text[2] and ".object = 0" in text[2], f"the same sprite again: the same one: {text[2]}")

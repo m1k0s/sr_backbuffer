@@ -706,6 +706,10 @@ typedef struct
  *  node->visible = false;      // not drawn, but placed at each draw
  *  node->pickable = false;     // nor placed, with its subtree: next to free
  *  @endcode
+ *  - **Sprites' sizes**: a sprite with a size in world units (sr_3d_sprite_t::size) is scaled by
+ *    its node and the node's ancestors: its width by the length of the node's x axis in the
+ *    world, and its height by the y axis's. Turning the node doesn't turn the sprite, and a
+ *    negative scale doesn't mirror it. A sprite drawn at its frame's pixel size keeps that size.
  *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
  *    ancestors', doesn't change what it sees but for where it puts the camera.
  *  - **The lights**: each mesh is lit by the visible lights whose scope shares a bit with its own and
@@ -790,6 +794,23 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *  @param lighting     receives the lights, all of it written.
  */
 void sr_3d_world_lighting(const sr_3d_world_t* world, const sr_fixed_t center[3], sr_fixed_t radius, uint32_t scope, sr_3d_lighting_t* lighting);
+
+/**
+ *  Sets a sprite instance to what the world's last draw placed for a sprite node: its sprite, its
+ *  frame, its position and its scale. Use it to draw or pick the sprite again in another way, as
+ *  for an outline. The instance isn't faded, whatever the node's fade.
+ *  @code
+ *  sr_3d_sprite_instance_t instance;
+ *  sr_3d_world_node_sprite_instance(world, node, &instance);
+ *  sr_3d_draw_sprites(NULL, outline_z_buffer, &world->drawn_camera, &instance, 1);
+ *  @endcode
+ *  @param world    the world.
+ *  @param node     the node, which must hold a sprite and have been placed by the last draw: a
+ *                  node added since hasn't been, nor has one in a subtree both hidden and not
+ *                  pickable.
+ *  @param instance set to the sprite as it was placed.
+ */
+void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_sprite_instance_t* instance);
 
 /**
  *  Picks a node: finds the nearest mesh or sprite at a point of the world's last draw, as
@@ -2292,6 +2313,23 @@ static uint32_t sr_3d_world_order_next(const sr_3d_world_t* world, sr_3d_world_o
     return order->node;
 }
 
+// The length of a transform's x (0) or y (1) axis, at least 1, as a sprite's scale of 0 isn't one.
+static sr_fixed_t sr_3d_world_axis_length(const sr_3d_transform_t* transform, uint32_t axis)
+{
+    const sr_fixed_t x = transform->m[0][axis], y = transform->m[1][axis], z = transform->m[2][axis];
+    uint64_t length;
+    // Most aren't turned: then it is exact, without a square root.
+    if ((z | (axis == 0 ? y : x)) == 0) { length = sr_3d_world_magnitude(axis == 0 ? x : y); }
+    else
+    {
+        // Along its own direction.
+        sr_3d_quaternion_t unit = { x, y, z, 0 };
+        sr_3d_quaternion_normalize(&unit);
+        length = (uint64_t)((int64_t)x * unit.x + (int64_t)y * unit.y + (int64_t)z * unit.z + SR_3D_QUATERNION_ONE / 2) >> SR_3D_QUATERNION_SHIFT;
+    }
+    return length == 0 ? 1 : length > (uint64_t)SR_FIXED_MAX ? SR_FIXED_MAX : (sr_fixed_t)length;
+}
+
 // Sets a sprite to a node's as the last draw placed it, not faded.
 static void sr_3d_world_place_sprite(sr_3d_sprite_instance_t* sprite, const sr_3d_world_node_t* node)
 {
@@ -2299,6 +2337,18 @@ static void sr_3d_world_place_sprite(sr_3d_sprite_instance_t* sprite, const sr_3
     sprite->sprite = (const sr_3d_sprite_t*)node->object;
     memcpy(sprite->position, node->world.t, sizeof(sprite->position));
     sprite->frame = node->frame;
+    if ((sprite->sprite->size[0] | sprite->sprite->size[1]) != 0)
+    {
+        for (uint32_t i = 0; i < 2; ++i) { sprite->scale[i] = sr_3d_world_axis_length(&node->world, i); }
+    }
+}
+
+void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_sprite_instance_t* instance)
+{
+    assert(world != NULL && instance != NULL);
+    const sr_3d_world_node_t* live = sr_3d_world_live_node(world, node);
+    assert(live->kind == SR_3D_NODE_KIND_SPRITE && live->placed);
+    sr_3d_world_place_sprite(instance, live);
 }
 
 // How many sprites are handed to sr_3d_draw_sprites() at a time, which copies them.

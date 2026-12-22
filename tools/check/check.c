@@ -1541,6 +1541,9 @@ static void check_sprite_picking(sr_allocator_t a)
         { &sprites[0], { SR_FLOAT_TO_FIXED(-2.6f), SR_FLOAT_TO_FIXED(0.1f), 0 }, 0, 0 },
         { &sprites[5], { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(0.7f) }, 2, SR_SPRITE_FLIP_X },
         { &sprites[6], { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.9f) }, 1, SR_SPRITE_FLIP_Y },
+        // Scaled.
+        { .sprite = &sprites[1], .position = { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(-1.1f), SR_FLOAT_TO_FIXED(1.2f) }, .scale = { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(1.3f) } },
+        { .sprite = &sprites[6], .position = { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.3f), 0 }, .scale = { SR_FLOAT_TO_FIXED(1.7f), SR_FLOAT_TO_FIXED(0.4f) } },
     };
     const uint32_t count = (uint32_t)(sizeof(instances) / sizeof(*instances));
 
@@ -1614,6 +1617,62 @@ static void check_sprite_picking(sr_allocator_t a)
     sr_backbuffer_destroy(lsb);
     sr_backbuffer_destroy(pixmap);
     sr_backbuffer_destroy(black);
+    sr_backbuffer_destroy(target);
+}
+
+// A sprite instance's scale: the same as a sprite of the scaled size, or nothing drawn, and no
+// change to one drawn at its frame's pixel size.
+static void check_sprite_scale(sr_allocator_t a)
+{
+    enum { WIDTH = 64, HEIGHT = 48 };
+    static uint8_t bits[8] = { 0xff, 0x81, 0xbd, 0xa5, 0xa1, 0xbd, 0x81, 0xff };
+    sr_backbuffer_t* target = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_backbuffer_t* expected = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_backbuffer_t* image = sr_bitmap_create(8, 8, bits, a, a);
+    const sr_sprite_sheet_t sheet = { .image = image };
+    static const struct
+    {
+        sr_fixed_t size[2];
+        sr_fixed_t scale[2];
+        sr_fixed_t scaled[2];
+        bool drawn;
+    } cases[] = {
+        { { 2 * SR_FIXED_1, SR_FIXED_1 }, { 0, 0 }, { 2 * SR_FIXED_1, SR_FIXED_1 }, true },
+        { { 2 * SR_FIXED_1, SR_FIXED_1 }, { SR_FIXED_1, SR_FIXED_1 }, { 2 * SR_FIXED_1, SR_FIXED_1 }, true },
+        { { 2 * SR_FIXED_1, SR_FIXED_1 }, { SR_FIXED_1 / 2, 3 * SR_FIXED_1 }, { SR_FIXED_1, 3 * SR_FIXED_1 }, true },
+        { { 0, 0 }, { 3 * SR_FIXED_1, 3 * SR_FIXED_1 }, { 0, 0 }, true },
+        { { 0, 0 }, { -SR_FIXED_1, 0 }, { 0, 0 }, true },
+        { { 2 * SR_FIXED_1, SR_FIXED_1 }, { 2 * SR_FIXED_1, 0 }, { 0, 0 }, false },
+        { { 2 * SR_FIXED_1, SR_FIXED_1 }, { SR_FIXED_1, -SR_FIXED_1 }, { 0, 0 }, false },
+        { { -2 * SR_FIXED_1, -SR_FIXED_1 }, { -SR_FIXED_1, -SR_FIXED_1 }, { 0, 0 }, false },
+        { { 2 * SR_FIXED_1, SR_FIXED_1 }, { 1, 1 }, { 0, 0 }, false },
+        { { SR_FIXED_MAX, SR_FIXED_MAX }, { SR_FIXED_MAX, SR_FIXED_MAX }, { 0, 0 }, false },
+    };
+    for (uint32_t i = 0; i < 2 * sizeof(cases) / sizeof(*cases); ++i)
+    {
+        const uint32_t c = i / 2;
+        sr_3d_camera_t camera;
+        memset(&camera, 0, sizeof(camera));
+        sr_3d_transform_identity(&camera.transform);
+        camera.half_width = SR_INT32_TO_FIXED(WIDTH / 2);
+        camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
+        if ((i & 1u) == 0) { sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50)); }
+        else { sr_3d_orthographic_init(&camera.projection, SR_INT32_TO_FIXED(8), SR_INT32_TO_FIXED(6), 0, SR_INT32_TO_FIXED(50)); }
+        const sr_3d_sprite_t sprite = { .sheet = &sheet, .size = { cases[c].size[0], cases[c].size[1] }, .color = SR_PIXEL_WHITE };
+        const sr_3d_sprite_t sized = { .sheet = &sheet, .size = { cases[c].scaled[0], cases[c].scaled[1] }, .color = SR_PIXEL_WHITE };
+        const sr_3d_sprite_instance_t instance = { .sprite = &sprite, .position = { 0, 0, -5 * SR_FIXED_1 }, .scale = { cases[c].scale[0], cases[c].scale[1] } };
+        const sr_3d_sprite_instance_t reference = { .sprite = &sized, .position = { 0, 0, -5 * SR_FIXED_1 } };
+        draw_sprite_alone(target, a, &camera, &instance, SR_PIXEL_BLACK);
+        if (cases[c].drawn) { draw_sprite_alone(expected, a, &camera, &reference, SR_PIXEL_BLACK); }
+        else { sr_clear(expected, SR_PIXEL_BLACK); }
+        if (!pixmaps_equal(target, expected))
+        {
+            fprintf(stderr, "sr_3d_sprite_instance_t::scale, %s camera, case %u: other pixels than expected\n", (i & 1u) == 0 ? "perspective" : "orthographic", (unsigned)c);
+            check.failed = true;
+        }
+    }
+    sr_backbuffer_destroy(image);
+    sr_backbuffer_destroy(expected);
     sr_backbuffer_destroy(target);
 }
 
@@ -4199,6 +4258,7 @@ int main(int argc, char** argv)
     check_band_skipping(a);
     check_polygon_triangles(a);
     check_sprite_picking(a);
+    check_sprite_scale(a);
     check_opaque_images(a);
     check_blended_sprites(a);
     check_hit_texcoords();

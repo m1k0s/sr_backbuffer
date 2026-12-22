@@ -55,7 +55,8 @@ extern "C" {
  *    frame. They can have a size in world units or use their image's pixel size. They are depth-
  *    tested against meshes, and keyed pixels are cut out (sr_3d_draw_sprites(),
  *    sr_3d_prepare_sprites()). Alpha pixmaps blend by their alpha; additive sprites add their
- *    colour (SR_3D_BLEND_ADD). Each sprite can fade out (sr_3d_sprite_instance_t::fade).
+ *    colour (SR_3D_BLEND_ADD). Each sprite can fade out (sr_3d_sprite_instance_t::fade) and have
+ *    a scale of its own (sr_3d_sprite_instance_t::scale).
  *  - **Fog** (sr_3d_fog_t): fades objects towards a colour with distance along the view. Pass fog
  *    to a mesh or sprite draw call (sr_3d_draw_mesh_args_t::fog).
  *  - **Depth:** a z-buffer (sr_3d_z_buffer_t) stores 1/z, or evenly spaced depth values under an
@@ -1719,6 +1720,7 @@ typedef struct
     uint16_t frame;                 ///< The frame of its sheet.
     uint8_t flags;                  ///< SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y, or 0.
     uint8_t fade;                   ///< Fade amount, scaling colour and alpha by 1 - fade / 255. 0 (default) is fully visible; 255 is invisible and writes no depth. A faded sprite blends with the background.
+    sr_fixed_t scale[2];            ///< What the sprite's width and height (sr_3d_sprite_t::size) are multiplied by, or { 0, 0 } (default) for 1. If only one is 0, or either is negative, nothing is drawn. Ignored for a sprite drawn at its frame's pixel size.
 } sr_3d_sprite_instance_t;
 
 /**
@@ -1735,11 +1737,11 @@ typedef struct
 /**
  *  Draws sprites from the camera's viewpoint, in the given order. Each sprite is depth-tested at
  *  its position's depth, according to its compositing settings.
- *  - For a scaled sprite, the pixel width is its world-space width multiplied by
- *    camera.x_scale * camera.half_width / -z; the height is calculated in the same way using
- *    y_scale and half_height. An unscaled sprite is drawn at its frame's pixel size. Its corner
- *    is aligned to a whole pixel, so its columns do not flicker as it moves. Scaling uses the
- *    nearest pixel.
+ *  - For a sprite with a size in world units, the pixel width is its width, times its instance's
+ *    scale, multiplied by camera.x_scale * camera.half_width / -z; the height is calculated in
+ *    the same way using y_scale and half_height. A sprite without one is drawn at its frame's
+ *    pixel size. Its corner is aligned to a whole pixel, so its columns do not flicker as it
+ *    moves. Scaling uses the nearest pixel.
  *  - A sprite is dropped if its position is nearer than the near plane or its rectangle misses the
  *    scissor. Sprites are not rotated within the screen.
  *  - On a display backbuffer, sprites are deferred with mesh draws, in call order, and prepared
@@ -10143,16 +10145,26 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     int64_t w = SR_INT32_TO_FIXED(frame_w);
     int64_t h = SR_INT32_TO_FIXED(frame_h);
     const bool scaled = sprite->size[0] != 0 || sprite->size[1] != 0;
+    int64_t size_x = sprite->size[0];
+    int64_t size_y = sprite->size[1];
+    if (scaled && (instance->scale[0] | instance->scale[1]) != 0)
+    {
+        if (instance->scale[0] <= 0 || instance->scale[1] <= 0) { return false; }
+        size_x = (size_x * instance->scale[0]) >> SR_FIXED_SHIFT;
+        size_y = (size_y * instance->scale[1]) >> SR_FIXED_SHIFT;
+        // Larger, the products below could overflow.
+        if (size_x > SR_FIXED_MAX || size_y > SR_FIXED_MAX) { return false; }
+    }
     if (scaled && SR_NEVER_TAKEN(orthographic))
     {
-        w = ((int64_t)sprite->size[0] * scale_x) >> SR_FIXED_SHIFT;
-        h = ((int64_t)sprite->size[1] * scale_y) >> SR_FIXED_SHIFT;
+        w = (size_x * scale_x) >> SR_FIXED_SHIFT;
+        h = (size_y * scale_y) >> SR_FIXED_SHIFT;
     }
     else if (scaled)
     {
         const int32_t shift = SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT;
-        w = ((((int64_t)sprite->size[0] * scale_x) >> SR_FIXED_SHIFT) * one_over_z) >> shift;
-        h = ((((int64_t)sprite->size[1] * scale_y) >> SR_FIXED_SHIFT) * one_over_z) >> shift;
+        w = (((size_x * scale_x) >> SR_FIXED_SHIFT) * one_over_z) >> shift;
+        h = (((size_y * scale_y) >> SR_FIXED_SHIFT) * one_over_z) >> shift;
     }
     // Within the guard band, its corners fit sr_fixed_t, as the projected position does.
     if (w <= 0 || h <= 0 || w > SR_3D_GUARD_BAND || h > SR_3D_GUARD_BAND) { return false; }
@@ -11050,7 +11062,7 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
     sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, z_buffer, 1);
     if (segment == NULL) { return false; }
     sr_3d_emit_sprites(list, segment, backbuffer, z_buffer, camera, sprites, count, fog);
-    // What they were prepared from, field by field: a sprite instance ends in padding.
+    // What they were prepared from, field by field, as a sprite instance can hold padding.
     uint32_t inputs[2] = { 0x811c9dc5u, 2 };
     sr_3d_hash_words(inputs, &z_buffer, sizeof(z_buffer));
     sr_3d_hash_words(inputs, &fog, sizeof(fog));
@@ -11061,6 +11073,7 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
         sr_3d_hash_words(inputs, sprites[i].position, sizeof(sprites[i].position));
         const uint32_t frame_flags = sprites[i].frame | ((uint32_t)sprites[i].flags << 16) | ((uint32_t)sprites[i].fade << 24);
         sr_3d_hash_words(inputs, &frame_flags, sizeof(frame_flags));
+        sr_3d_hash_words(inputs, sprites[i].scale, sizeof(sprites[i].scale));
     }
     // And what drawing them reads by pointer: their images' pixels.
     uint32_t pointees[2] = { 0x811c9dc5u, 2 };
