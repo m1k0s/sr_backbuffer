@@ -15,6 +15,12 @@ to the pixels drawn is listed under Changed.
   geometry while tiling a texture differently. Both are 0 by default, which changes nothing. Asset
   packs store them; packs from before load as they did, and older builds load new packs without
   them.
+- `MeshExporter.cs` exports the tiling and offset of a Unity material's texture, as
+  `texcoord_scale` and `texcoord_offset`, where it ignored them before. The texture repeats
+  (`texture_wrap`) along an axis that they take past its edges, if its wrap mode in Unity is Repeat
+  and its size a power of two. It warns of what it can't match: other sizes, which are clamped, and
+  the mirrored wrap modes. Colours baked from a texture take them too. Other materials export as
+  before.
 - An automatic pixel size on the desktops: `app_config_t::pixel_size` 0, the default, shows each
   backbuffer pixel at the scale of the display the window is on, 2 screen pixels across on a
   Retina display and 1 on one of ordinary density. On macOS, where the default was always 2, and

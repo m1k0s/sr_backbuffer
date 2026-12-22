@@ -83,6 +83,15 @@ namespace Editor
 			// sr_3d_material_t::layer: its render queue less the nearest of Unity's queues' bases
 			// (Geometry+1 is 1), from -63 to 63.
 			public int Layer;
+			// The texture's tiling and offset, as Unity has them.
+			public Vector2 Tiling = Vector2.one;
+			public Vector2 Offset = Vector2.zero;
+			// Whether they repeat the texture along u and v (TexCoordMove): its texture_wrap flags.
+			public readonly bool[] Repeats = new bool[2];
+			// sr_3d_material_t::texcoord_scale and texcoord_offset, in fixed point. 0 for a map
+			// that isn't tiled or offset, or is baked.
+			public readonly int[] TexCoordScale = new int[2];
+			public readonly int[] TexCoordOffset = new int[2];
 		}
 
 		// Unity's render queues' bases: Background, Geometry, AlphaTest, Transparent and Overlay.
@@ -315,15 +324,76 @@ namespace Editor
 			return true;
 		}
 
-		// The material's diffuse map: URP's _BaseMap, else the built-in pipeline's _MainTex. Null if
-		// it has neither.
-		private static Texture DiffuseTexture(Material material)
+		// The property holding the material's diffuse map: URP's _BaseMap, else the built-in
+		// pipeline's _MainTex. Null if it has neither.
+		private static string DiffuseProperty(Material material)
 		{
 			foreach (var prop in new[] { "_BaseMap", "_MainTex" })
 			{
-				if (material.HasTexture(prop) && material.GetTexture(prop) != null) return material.GetTexture(prop);
+				if (material.HasTexture(prop) && material.GetTexture(prop) != null) return prop;
 			}
 			return null;
+		}
+
+		// The material's diffuse map, or null if it has none.
+		private static Texture DiffuseTexture(Material material)
+		{
+			var prop = DiffuseProperty(material);
+			return prop != null ? material.GetTexture(prop) : null;
+		}
+
+		// Unity's tiling and offset along an axis as sr_3d_material_t::texcoord_scale and
+		// texcoord_offset take them, in fixed point, and whether they take texture coordinates from
+		// 0 to 1 outside that range, where the wrap mode shows. Along v the exported coordinates run
+		// down the texture (TopDownTexCoord), where Unity's v * tiling + offset is
+		// v * tiling + 1 - tiling - offset. A scale of 0 stands for 1 there, so a tiling of 0 takes
+		// the smallest step.
+		internal static (int scale, int offset, bool outside) TexCoordMove(float tiling, float offset, bool topDown)
+		{
+			int scale = (int)System.Math.Round(tiling * 4096.0);
+			if (scale == 0) { scale = 1; }
+			int move = (int)System.Math.Round(offset * 4096.0);
+			if (topDown) { move = 4096 - scale - move; }
+			// Within a step of the range is rounding.
+			return (scale, move, Mathf.Min(move, move + scale) < -1 || Mathf.Max(move, move + scale) > 4097);
+		}
+
+		// Takes the tiling and offset of the material's diffuse map into simpleMaterial. The map
+		// repeats only along an axis where they need it to: untiled, it stays clamped. baked is
+		// whether the map becomes vertex colours, which needs no texcoord_scale and texcoord_offset.
+		private static void SetTiling(SimpleMaterial simpleMaterial, Material material, bool baked)
+		{
+			var prop = DiffuseProperty(material);
+			if (prop == null) return;
+
+			var map = material.GetTexture(prop);
+			simpleMaterial.Tiling = material.GetTextureScale(prop);
+			simpleMaterial.Offset = material.GetTextureOffset(prop);
+			for (int i = 0; i < 2; ++i)
+			{
+				if (simpleMaterial.Tiling[i] == 1.0f && simpleMaterial.Offset[i] == 0.0f) continue;
+
+				var (scale, offset, outside) = TexCoordMove(simpleMaterial.Tiling[i], simpleMaterial.Offset[i], i == 1);
+				var wrap = i == 0 ? map.wrapModeU : map.wrapModeV;
+				var size = i == 0 ? map.width : map.height;
+				var repeats = outside && (wrap == TextureWrapMode.Repeat || wrap == TextureWrapMode.Mirror);
+				var user = $"Material '{material.name}': its tiling or offset along {"uv"[i]} takes texture '{map.name}' past its edges";
+				if (outside && (wrap == TextureWrapMode.Mirror || wrap == TextureWrapMode.MirrorOnce))
+				{
+					Debug.LogWarning($"{user}, where Unity mirrors it ({wrap}). sr_3d can't: it is {(repeats ? "repeated" : "clamped")} instead.", material);
+				}
+				if (repeats && !baked && !Mathf.IsPowerOfTwo(size))
+				{
+					Debug.LogWarning($"{user}, but sr_3d repeats only sizes that are powers of two, not {size}: it is clamped instead. Resize the texture to repeat it.", material);
+					repeats = false;
+				}
+				simpleMaterial.Repeats[i] = repeats;
+				if (baked) continue;
+
+				simpleMaterial.TexCoordScale[i] = scale == 4096 ? 0 : scale;
+				// Whole turns of a map that repeats do nothing.
+				simpleMaterial.TexCoordOffset[i] = repeats ? offset & 4095 : offset;
+			}
 		}
 
 		// Pixels in Unity's order, bottom row first, in the library's: top row first.
@@ -418,6 +488,7 @@ namespace Editor
 					}
 				
 					simpleMaterial.DiffuseMap = CreateSimpleTexture(DiffuseTexture(material), $"Material '{material.name}'");
+					SetTiling(simpleMaterial, material, bakeVertexColors);
 
 					if (bakeVertexColors)
 					{
@@ -453,6 +524,17 @@ namespace Editor
 				pool.Add(value, index);
 			}
 			return index;
+		}
+
+		// Unity's uv tiled and offset as the material's texture is, for SampleTexel.
+		private static Vector2 TiledTexCoord(SimpleMaterial material, Vector2 uv)
+		{
+			for (int i = 0; i < 2; ++i)
+			{
+				uv[i] = uv[i] * material.Tiling[i] + material.Offset[i];
+				if (material.Repeats[i]) { uv[i] -= Mathf.Floor(uv[i]); }
+			}
+			return uv;
 		}
 
 		// Point-samples the texel under Unity's uv (v = 0 is the bottom row).
@@ -755,7 +837,7 @@ namespace Editor
 					if (bake)
 					{
 						var centroid = (texCoords[triangles[i]] + texCoords[triangles[i + 1]] + texCoords[triangles[i + 2]]) / 3.0f;
-						bakedColor = Intern(mesh.ColorPool, SampleTexel(bakeSource, centroid));
+						bakedColor = Intern(mesh.ColorPool, SampleTexel(bakeSource, TiledTexCoord(simpleMaterial, centroid)));
 					}
 
 					for (int k = 0; k < 3; ++k)
@@ -2956,7 +3038,7 @@ namespace Editor
 		// The names section's type, SR_ASSETS_TYPE_NAMES, and its records' size, sr_assets_file_name_t's.
 		private const int PackTypeNames = 9, PackNameSize = 12;
 		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5, PackTypePrefab = 7, PackTypeScene = 8;
-		private static readonly int[] PackRecordSizes = { 16, 20, 20, 64, 88, 16, 28, 36, 28 };
+		private static readonly int[] PackRecordSizes = { 16, 20, 20, 80, 88, 16, 28, 36, 28 };
 		private const uint PackNone = 0xffffffffu;
 
 		// The pack of meshes, sprites, prefabs and scenes, and the ids header's text. The prefabs
@@ -3177,16 +3259,20 @@ namespace Editor
 			for (int i = 0; i < materials.Count; ++i)
 			{
 				var m = materials[i];
-				pack.Put(records[PackTypeMaterial] + (uint)(i * 64), Bytes(w =>
+				pack.Put(records[PackTypeMaterial] + (uint)(i * 80), Bytes(w =>
 				{
 					foreach (var v in new[] { m.Ambient, m.Diffuse, m.Specular }) { w.Write(FixedOfText(v.x)); w.Write(FixedOfText(v.y)); w.Write(FixedOfText(v.z)); }
 					w.Write(FixedOfText(m.Shininess)); w.Write(0); // Transparency: drawn opaque.
 					w.Write(0); w.Write(0);
 					w.Write(m.DiffuseMap != null ? (uint)TextureIndex(m.DiffuseMap) : PackNone);
-					// Compositing, blend, wrap, shading and culling as the header writes them, all 0.
-					w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+					// Compositing, blend, shading and culling as the header writes them, all 0.
+					w.Write((byte)0); w.Write((byte)0);
+					w.Write((byte)((m.Repeats[0] ? 1 : 0) | (m.Repeats[1] ? 2 : 0))); // SR_3D_TEXTURE_REPEAT_U and _V.
+					w.Write((byte)0); w.Write((byte)0);
 					w.Write((byte)(m.AffineTextures ? 1 : 0));
 					w.Write((sbyte)m.Layer); w.Write((byte)0); // And a reserved byte.
+					foreach (var v in m.TexCoordScale) { w.Write(v); }
+					foreach (var v in m.TexCoordOffset) { w.Write(v); }
 				}));
 			}
 
@@ -3752,8 +3838,12 @@ namespace Editor
 				sb.Append("    .compositing = 0,\n");
 				// SR_3D_TEXTURE_REPLACE to change it by hand
 				sb.Append("    .texture_blend = SR_3D_TEXTURE_MODULATE,\n");
-				// Clamp both axes (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)
-				sb.Append("    .texture_wrap = 0,\n");
+				// Clamped, but along an axis that the material's tiling or offset repeats
+				// (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)
+				var repeat = new List<string>();
+				if (material.Repeats[0]) { repeat.Add("SR_3D_TEXTURE_REPEAT_U"); }
+				if (material.Repeats[1]) { repeat.Add("SR_3D_TEXTURE_REPEAT_V"); }
+				sb.Append($"    .texture_wrap = {(repeat.Count > 0 ? string.Join(" | ", repeat) : "0")},\n");
 				// Lit per vertex (SR_3D_SHADE_FLAT to change it by hand)
 				sb.Append("    .shading = SR_3D_SHADE_SMOOTH,\n");
 				// Front faces only (SR_3D_CULL_FRONT / SR_3D_CULL_NONE to change it by hand)
@@ -3762,6 +3852,11 @@ namespace Editor
 				sb.Append(material.AffineTextures ? "    .perspective = SR_3D_PERSPECTIVE_AFFINE,\n" : "    .perspective = SR_3D_PERSPECTIVE_CORRECT,\n");
 				// Its render queue less its queue's base (RenderQueueLayer)
 				if (material.Layer != 0) { sb.Append($"    .layer = {material.Layer},\n"); }
+				// Its texture's tiling and offset (SetTiling)
+				var scale = material.TexCoordScale;
+				var offset = material.TexCoordOffset;
+				if (scale[0] != 0 || scale[1] != 0) { sb.Append($"    .texcoord_scale = {{ {FixedText(scale[0])}, {FixedText(scale[1])} }},\n"); }
+				if (offset[0] != 0 || offset[1] != 0) { sb.Append($"    .texcoord_offset = {{ {FixedText(offset[0])}, {FixedText(offset[1])} }},\n"); }
 				sb.Append("};\n");
 			}
 

@@ -26,6 +26,9 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
 - Textures are exported top row first, as the library's images are, and texcoords' v as
   1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first. A sprite's rect
   is converted the same way (`SingleSprite`).
+- A texture's tiling and offset become `texcoord_scale` and `texcoord_offset` (`TexCoordMove`
+  turns v over), and only they set `texture_wrap`, where they pass the texture's edges: a mesh's
+  own texcoords must be from 0 to 1.
 - Assets > Export Asset Pack... writes the selected prefabs and models as prefabs of nodes and the
   selected scenes as scenes (`PrefabBuilder`), with every mesh, clip, material, texture and sprite
   they hold, and the selected sprites, sprite textures and sprite atlases, into one pack
