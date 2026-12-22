@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Animations can change whether a node can be picked: `SR_3D_NODE_CHANNEL_PICKABLE`, held between key
+  frames as visibility is. Picking ignores visibility and fades, so a node that a clip hides or
+  fades out could be picked until the game cleared its `pickable`. Asset packs can hold the channel;
+  builds from before this refuse such packs. `m3g_to_header.py` converts animated picking, which it
+  dropped, and `pack_viewer`'s Animation panel shows it.
 - `sr_3d_draw_mesh()` can draw single submeshes with other materials: `.materials` takes an array of
   a pointer per submesh, NULL for the submesh's own. The array and the materials are copied, so a
   material can change as soon as the call returns, which lets instances of one mesh each scroll,
