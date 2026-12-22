@@ -961,6 +961,8 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `m3g_to_header.py`: an animation that jumps, as where a loop's end isn't its start, jumps where
+  M3G's does. It took up to 16 ms to slide there, or kept its old value until after the jump.
 - `MeshExporter.cs` exports an object held on a bone, such as a sword in a hand, as a node on that
   bone wherever the skin is in the hierarchy. When the skin came after the skeleton inside one plain
   group, or was itself under a bone, the object was exported as a node under the animated root

@@ -169,6 +169,7 @@ FIXED_ONE = 4096  # 1 << SR_FIXED_SHIFT
 MAX_ANIMATION_MS = 300000.0  # How much of an animation is sampled.
 SAMPLE_MS = 16.0  # How often an animation is sampled, at most, before frames are picked.
 TOLERANCE = 0.005  # How far a vertex may stray from its sample, as a share of its mesh's size, as frames are picked.
+SAME_TIME = 1e-6  # Times nearer than this, in milliseconds, are the same: speeds leave rounding errors.
 TEXCOORD_MAX_TEXELS = 1 << 19
 
 
@@ -705,6 +706,8 @@ def sequence_value(sequence, time):
     loops = sequence["repeat"] == REPEAT_LOOP and duration > 0
     if loops:
         time %= duration
+        if duration - time < SAME_TIME:
+            time = 0.0
 
     def key(j):
         # Key frame j, from -1 to n: a looping sequence's wrap round, a duration before or after.
@@ -717,15 +720,15 @@ def sequence_value(sequence, time):
         return keys[0][1]
     if not loops and time < keys[0][0]:
         return keys[0][1]
-    if not loops and time >= keys[-1][0]:
+    if not loops and time >= keys[-1][0] - SAME_TIME:
         return keys[-1][1]
     j = -1
-    while j + 1 < n and key(j + 1)[0] <= time:
+    while j + 1 < n and key(j + 1)[0] <= time + SAME_TIME:
         j += 1
     if not loops:
         j = max(j, 0)
     (t0, v0), (t1, v1) = key(j), key(j + 1)
-    s = (time - t0) / (t1 - t0) if t1 > t0 else 0.0
+    s = max(time - t0, 0.0) / (t1 - t0) if t1 > t0 else 0.0
     kind = sequence["interpolation"]
     if kind == INTERPOLATE_STEP:
         return v0
@@ -897,6 +900,17 @@ def trs_matrix(t, q, s):
     return m
 
 
+def jumps(sequence):
+    """The indices of a KeyframeSequence's key frames whose value replaces another at the same
+    time, as where a scroll from 0 to 1 loops."""
+    keys = sequence["keys"]
+    loops = sequence["repeat"] == REPEAT_LOOP and sequence["duration"] > 0
+    found = {i for i in range(1, len(keys)) if keys[i][0] == keys[i - 1][0] and keys[i][1] != keys[i - 1][1]}
+    if loops and keys[-1][0] - keys[0][0] == sequence["duration"] and keys[-1][1] != keys[0][1]:
+        found.add(0)
+    return found
+
+
 def timeline(tracks, warn):
     """The world times to sample tracks at, in milliseconds, and whether they loop: from 0 to the
     period every looping track repeats in, or for tracks that don't all loop, until the last one's
@@ -951,8 +965,8 @@ def timeline(tracks, warn):
         end = MAX_ANIMATION_MS
     if end <= 0.0:
         return [0.0], False
-    # Dense samples, every key frame, and just before the steps of step-interpolated sequences
-    # and of active intervals: what the frames are picked from.
+    # Dense samples, every key frame, and just before the steps of step-interpolated sequences,
+    # of values that jump and of active intervals: what the frames are picked from.
     samples = int(math.ceil(end / SAMPLE_MS))
     times = {k * end / samples for k in range(samples + 1)}
     for track in tracks:
@@ -960,13 +974,14 @@ def timeline(tracks, warn):
         speed = c["speed"]
         if speed == 0.0 or id(track) in constant:
             continue
-        into = steps if s["interpolation"] == INTERPOLATE_STEP else marks
+        jumping = jumps(s)
 
         def world(sequence_time):
             return c["reference_world_time"] + (sequence_time - c["reference_sequence_time"]) / speed
 
         duration = s["duration"] if s["repeat"] == REPEAT_LOOP and s["duration"] > 0 else 0
-        for key_time, _ in s["keys"]:
+        for i, (key_time, _) in enumerate(s["keys"]):
+            into = steps if s["interpolation"] == INTERPOLATE_STEP or i in jumping else marks
             if not duration:
                 into.add(world(key_time))
                 continue
@@ -974,12 +989,23 @@ def timeline(tracks, warn):
             bounds = sorted(c["reference_sequence_time"] + (t - c["reference_world_time"]) * speed for t in (0.0, end))
             for cycle in range(int(math.floor((bounds[0] - key_time) / duration)), int(math.ceil((bounds[1] - key_time) / duration)) + 1):
                 into.add(world(key_time + cycle * duration))
-    for t in marks | steps:
+    for t in marks:
         if 0.0 <= t <= end:
             times.add(t)
+
+    def not_before(t):
+        # Frame times are in steps of 1 / FIXED_ONE seconds: rounded down, a jump's would still
+        # have the value before it, and a loop's end the last value rather than the first.
+        return math.ceil(t * FIXED_ONE / 1000.0 - SAME_TIME) * 1000.0 / FIXED_ONE
+
     for t in steps:
+        if 0.0 <= t <= end:
+            times.add(not_before(t))
         if 0.5 <= t <= end:
             times.add(t - 0.5)
+    if loops:
+        times = {t for t in times if t < end}
+        times.add(not_before(end))
     # Frame times are kept in sr_fixed_t seconds: no two the same.
     out, seen = [], set()
     for t in sorted(times):

@@ -669,6 +669,26 @@ def check_clips():
     m3g.sample_clip(())
 
 
+def check_timeline():
+    # Lengths and speeds that aren't whole steps of 1 / 4096 s, whose jumps are sampled just before
+    # and after them, and whose loops end at the value they start from.
+    for duration, speed in ((1000, 1.0), (667, 1.0), (6667, 1.0), (1001, 0.7), (333, 3.0)):
+        for kind, keys, jumps in ((m3g.INTERPOLATE_LINEAR, [(0, (0.0,)), (duration, (1.0,))], (0,)),
+                                  (m3g.INTERPOLATE_STEP, [(duration * k // 4, (k / 4,)) for k in range(4)], (0, 1, 2, 3))):
+            o = [None]
+            add_track(o, m3g.PROPERTY_ALPHA, keys, duration=duration, interpolation=kind)
+            o[2]["speed"] = speed
+            track = m3g.node_tracks({"tracks": [3]}, o)[0]
+            times, loops = m3g.timeline([track], lambda message: None)
+            values = [m3g.sequence_value(track["sequence"], m3g.track_weight(track, t)[1])[0] for t in times]
+            check(loops and values[0] == 0.0 and abs(values[-1]) < 0.002 and abs(times[-1] - duration / speed) < 0.3, f"a loop over {duration / speed} ms ends as it starts: {values[-1]} at {times[-1]}")
+            for k in jumps:
+                at = (keys[k][0] or duration) / speed
+                around = [(t, v) for t, v in zip(times, values) if abs(t - at) < 1.0]
+                before, after = keys[k - 1][1][0], keys[k][1][0]
+                check(any(abs(v - before) < 0.01 for _, v in around) and any(abs(v - after) < 0.002 for _, v in around), f"a jump at {at} ms: {around}")
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(line_buffering=True)
     check_kinds()
@@ -686,5 +706,6 @@ if __name__ == "__main__":
     check_scene_materials()
     check_channels()
     check_clips()
+    check_timeline()
     print(f"check_m3g: {len(failures)} failed" if failures else "check_m3g: ok")
     sys.exit(1 if failures else 0)
