@@ -1,6 +1,6 @@
 # lib/sr_3d_scene
 
-The design, and the steps it is built in, are in `TODO_scene.md`. What a change can break:
+What a change can break:
 
 - Names say what is live: `sr_3d_world_*` is, `sr_3d_world_node_*` what acts on one node, and the
   rest is read-only: `sr_3d_scene_t`, `sr_3d_prefab_*` for a whole prefab and what spans its nodes,

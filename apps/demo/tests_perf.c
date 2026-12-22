@@ -1622,7 +1622,7 @@ static void perf_crates_suite(sr_backbuffer_t* backbuffer)
 // worked out beforehand, so that the difference is the graph's. On a banded display it is all in
 // the recording, as preparing and drawing the meshes are in the replay.
 //
-// The worlds are sized after the M3G corpus's files (TODO_scene.md), the 75th percentile of them
+// The worlds are sized after the M3G corpus's files, the 75th percentile of them
 // (105 nodes, 64 of them groups, 36 meshes) and the 90th (365, 208 and 100): clusters of
 // PERF_GRAPH_CLUSTER crates, each crate three nodes, scattered at random before the camera.
 //   root - camera, sun, cluster - instance - pivot (animated) - crate
