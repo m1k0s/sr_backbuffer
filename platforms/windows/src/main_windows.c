@@ -25,7 +25,8 @@
 //   centred on black.
 // - APP_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
 //   (sr_display_resize, between frames), shown at the pixel size.
-// The pixel size is the config's, then Ctrl-1 to 4's (set_pixel_size), as macOS's View menu.
+// The pixel size is the config's, then Ctrl-0 to 4's (set_pixel_size), as macOS's View menu: 0,
+// automatic, is the scale of the monitor the window is on, and changes with it.
 // The process is per-monitor DPI aware, so a window pixel is a screen pixel.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -64,7 +65,7 @@ static struct
     char name[256];
     bool vsync;
     bool follow;
-    uint32_t pixel_size;
+    uint32_t chosen_pixel_size;         // the config's or the keys', 0 for automatic: see pixel_size_at
 
     // Vsync (wait_for_refresh).
     HANDLE refresh_timer;
@@ -139,12 +140,20 @@ static bool frame_reserve(uint32_t width, uint32_t height)
     return true;
 }
 
+// How many screen pixels across each backbuffer pixel takes on a monitor of this DPI (96 a
+// logical pixel, 192 at 200%).
+static uint32_t pixel_size_at(UINT dpi)
+{
+    return desktop_pixel_size(w.chosen_pixel_size, (float)dpi / 96.0f);
+}
+
 // Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
 // backbuffer should have): with APP_RESIZE_FIXED, at no more than the pixel size while the
 // window is maximised.
 static void layout(void)
 {
-    desktop_layout(&w.layout, w.window_width, w.window_height, w.width, w.height, w.pixel_size, w.follow, w.zoomed ? w.pixel_size : 0);
+    const uint32_t pixel_size = pixel_size_at(GetDpiForWindow(w.window));
+    desktop_layout(&w.layout, w.window_width, w.window_height, w.width, w.height, pixel_size, w.follow, w.zoomed ? pixel_size : 0);
     w.clear = true;
 }
 
@@ -198,7 +207,7 @@ static void paint(HDC dc, const present_job_t* job)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    if (l->scale >= 1.0)
+    if (l->scale >= 1.0f)
     {
         SetStretchBltMode(dc, COLORONCOLOR);
     }
@@ -335,7 +344,7 @@ static void window_fit(const RECT* work, UINT dpi, uint32_t* client_width, uint3
     const uint32_t work_height = (uint32_t)(work->bottom - work->top);
     const uint32_t screen_width = work_width > (uint32_t)frame.cx ? work_width - (uint32_t)frame.cx : 1;
     const uint32_t screen_height = work_height > (uint32_t)frame.cy ? work_height - (uint32_t)frame.cy : 1;
-    desktop_window_size(w.width, w.height, w.pixel_size, screen_width, screen_height, client_width, client_height);
+    desktop_window_size(w.width, w.height, pixel_size_at(dpi), screen_width, screen_height, client_width, client_height);
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
@@ -509,7 +518,7 @@ static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
         if (w.buttons_down == 0) { ReleaseCapture(); }
     }
     int32_t bx, by;
-    desktop_layout_point(&w.layout, x, y, &bx, &by);
+    desktop_layout_point(&w.layout, (float)x, (float)y, &bx, &by);
     desktop_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, w.clicks.count } });
 }
 
@@ -539,13 +548,14 @@ static void fit_window(void)
     SetWindowPos(w.window, NULL, left, top, outer.cx, outer.cy, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-// Ctrl-1 to 4 (the number row's, wherever the layout puts the digits): the pixel size. With
-// APP_RESIZE_FIXED this sizes the window for it (fit_window), unless the window is maximised:
-// that it keeps, and shows the frame at the pixel size (or less, if that doesn't fit),
-// centred. With APP_RESIZE_FOLLOW it changes the backbuffer's size, not the window's.
+// Ctrl-0 to 4 (the number row's, wherever the layout puts the digits): the pixel size, 0 for
+// automatic (pixel_size_at). With APP_RESIZE_FIXED this sizes the window for it (fit_window),
+// unless the window is maximised: that it keeps, and shows the frame at the pixel size (or less,
+// if that doesn't fit), centred. With APP_RESIZE_FOLLOW it changes the backbuffer's size, not the
+// window's.
 static void set_pixel_size(uint32_t size)
 {
-    w.pixel_size = size;
+    w.chosen_pixel_size = size;
     layout();
     if (!w.follow)
     {
@@ -553,17 +563,19 @@ static void set_pixel_size(uint32_t size)
     }
 }
 
-// The pixel size a key message chooses (see set_pixel_size), or 0 if it isn't one of those
+// The pixel size a key message chooses (see set_pixel_size), or -1 if it isn't one of those
 // keys: Ctrl without Alt (AltGr is both), so that AltGr's characters stay text.
-static uint32_t key_pixel_size(LPARAM lparam)
+static int32_t key_pixel_size(LPARAM lparam)
 {
     const uint32_t scan = (uint32_t)(lparam >> 16) & 0xffu;
     const bool extended = (lparam & (1 << 24)) != 0;
-    if (extended || scan < 0x02 || scan >= 0x02 + DESKTOP_PIXEL_SIZE_MAX || GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0)
+    // The row's scan codes are 1 to 9, then 0.
+    const int32_t size = scan == 0x0b ? 0 : (int32_t)scan - 1;
+    if (extended || scan < 0x02 || size > DESKTOP_PIXEL_SIZE_MAX || GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0)
     {
-        return 0;
+        return -1;
     }
-    return scan - 1;
+    return size;
 }
 
 static void set_suspended(bool hidden)
@@ -592,10 +604,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         const bool repeat = down && (lparam & (1 << 30)) != 0;
         // The pixel size's keys are the platform's, as they are the View menu's on macOS.
-        const uint32_t pixel_size = message == WM_KEYDOWN || message == WM_KEYUP ? key_pixel_size(lparam) : 0;
-        if (pixel_size != 0)
+        const int32_t pixel_size = message == WM_KEYDOWN || message == WM_KEYUP ? key_pixel_size(lparam) : -1;
+        if (pixel_size >= 0)
         {
-            if (down && !repeat) { set_pixel_size(pixel_size); }
+            if (down && !repeat) { set_pixel_size((uint32_t)pixel_size); }
             return 0;
         }
         const int32_t key = key_app_key(wparam, lparam);
@@ -631,7 +643,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     case WM_MOUSEMOVE:
     {
         int32_t x, y;
-        desktop_layout_point(&w.layout, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), &x, &y);
+        desktop_layout_point(&w.layout, (float)GET_X_LPARAM(lparam), (float)GET_Y_LPARAM(lparam), &x, &y);
         desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
         return 0;
     }
@@ -692,9 +704,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     }
     case WM_DPICHANGED:
     {
-        // Moved to a monitor of another scale: take the size Windows suggests for it.
+        // Moved to a monitor of another scale: take the size Windows suggests for it, and lay
+        // out for the automatic pixel size there even if that is the size the window had.
         const RECT* rect = (const RECT*)lparam;
         SetWindowPos(window, NULL, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        layout();
         return 0;
     }
     case WM_ERASEBKGND:
@@ -795,7 +809,7 @@ static void wait_for_refresh(void)
 
 void platform_screen(platform_screen_t* screen)
 {
-    screen->scale = (float)w.layout.scale;
+    screen->scale = w.layout.scale;
     screen->inset_left = 0;
     screen->inset_top = 0;
     screen->inset_right = 0;
@@ -1001,19 +1015,14 @@ int main(int argc, char* argv[])
 
     // Window pixels are screen pixels, on every monitor.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    // The desktop's scale, as screen pixels per logical pixel (96 DPI a pixel, 192 at 200%),
-    // rounded to a whole number.
-    const UINT dpi = GetDpiForSystem();
-    const uint32_t desktop_scale = dpi >= 96 ? (dpi + 48) / 96 : 1;
 
     app_config_t config;
-    desktop_config_init(&config, w.name, WINDOWS_DEFAULT_WIDTH, WINDOWS_DEFAULT_HEIGHT, WINDOWS_DEFAULT_PIXEL_SIZE != 0 ? WINDOWS_DEFAULT_PIXEL_SIZE : desktop_scale);
+    desktop_config_init(&config, w.name, WINDOWS_DEFAULT_WIDTH, WINDOWS_DEFAULT_HEIGHT, WINDOWS_DEFAULT_PIXEL_SIZE);
     app_configure(&config);
-    if (config.pixel_size < 1) { config.pixel_size = 1; }
     desktop_snapshot_size(&config, argc, (const char* const*)argv);
     w.vsync = config.vsync;
     w.follow = config.resize == APP_RESIZE_FOLLOW;
-    w.pixel_size = config.pixel_size;
+    w.chosen_pixel_size = config.pixel_size;
     w.refresh_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (w.refresh_timer == NULL)
     {
@@ -1033,8 +1042,9 @@ int main(int argc, char* argv[])
         return 1;
     }
     {
+        const UINT dpi = GetDpiForWindow(w.window);
         char line[128];
-        snprintf(line, sizeof(line), "Windows: DPI %u, desktop scale %u, pixel size %u, presenter thread %s\n", (unsigned)dpi, (unsigned)desktop_scale, (unsigned)w.pixel_size, w.present_thread != NULL ? "yes" : "no");
+        snprintf(line, sizeof(line), "Windows: DPI %u, pixel size %u%s, presenter thread %s\n", (unsigned)dpi, (unsigned)pixel_size_at(dpi), w.chosen_pixel_size == 0 ? " (automatic)" : "", w.present_thread != NULL ? "yes" : "no");
         platform_log(line);
     }
     // argv is in the ANSI code page, as fopen takes its paths.
