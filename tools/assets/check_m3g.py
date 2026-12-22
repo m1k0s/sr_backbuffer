@@ -23,6 +23,9 @@
 - What a file's AnimationControllers become: those over the same nodes' properties named clips,
   each on its own timeline and played alone, one animation on the nodes' common ancestor, which
   poses their skins; the others a clip each.
+- What animated Materials and Texture2Ds become: channels of the submeshes that they are on, which
+  played put each texture coordinate and colour where M3G does, through jumps and repeats taken off
+  the coordinates; the groups and the nodes that they are played on.
 
 Prints each failure, and exits 1 if there was one. Python's standard library only.
 """
@@ -76,6 +79,7 @@ def converter():
     c.crops, c.sheets, c.sheet_text = {}, {}, []
     c.top = m3g.identity()
     c.scene = False
+    c.surface_group, c.surface_samples, c.texture_motions = {}, {}, {}
     return c
 
 
@@ -335,6 +339,7 @@ def scene_converter():
     c.cameras, c.lights, c.fogs, c.sheared, c.posed_skins = [], [], {}, 0, []
     c.clip_groups, c.group_of, c.node_info, c.channel_nodes = [], {}, [(None, m3g.identity(), None)], []
     c.fold, c.folded, c.bone_ids = False, 0, set()
+    c.mesh_ids, c.mesh_of_text, c.scene_meshes, c.mesh_text, c.mesh_names = {}, {}, [], [], []
     return c
 
 
@@ -483,9 +488,14 @@ def add_track(objects, prop, keys, duration=1000, repeat=m3g.REPEAT_LOOP, interp
     return len(objects) - 1
 
 
+def channel_size(p):
+    p = p.replace("SR_3D_NODE_CHANNEL_", "")
+    return {"ROTATION": 4, "TRANSLATION": 3, "SCALE": 3, "EMISSIVE": 3, "DIFFUSE": 3, "SPECULAR": 3, "TEXCOORD_SCALE": 2, "TEXCOORD_OFFSET": 2}.get(p, 1)
+
+
 def played(animation, clip, ms):
     """What an animation's channels hold at a time in milliseconds into one of its clips, as
-    sr_3d_scene.h plays them: {(node, property): values}."""
+    sr_3d_scene.h plays them: {(node, property): values}, or (node, property, submesh) of a material's."""
     _, channels, all_frames, clips, _ = animation
     first, frame_times, duration = clips[clip]
     count = (clips[clip + 1][0] if clip + 1 < len(clips) else len(all_frames)) - first
@@ -498,10 +508,12 @@ def played(animation, clip, ms):
     f = (ms - times[k]) / (times[after] - times[k]) if after != k else 0.0
     a, b = frames[k], frames[after % len(frames)]
     out, at = {}, 0
-    for node, p in channels:
-        n = {"SR_3D_NODE_CHANNEL_TRANSLATION": 3, "SR_3D_NODE_CHANNEL_ROTATION": 4, "SR_3D_NODE_CHANNEL_SCALE": 3}.get(p, 1)
+    for node, p, submesh in channels:
+        n = channel_size(p)
         va, vb = a[at:at + n], b[at:at + n]
-        if p in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE"):
+        if p[len("SR_3D_NODE_CHANNEL_"):] in ("EMISSIVE", "DIFFUSE", "SPECULAR", "SHININESS", "TRANSPARENCY", "TEXCOORD_SCALE", "TEXCOORD_OFFSET"):
+            out[node, p, submesh] = [x + (y - x) * f for x, y in zip(va, vb)]
+        elif p in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE"):
             out[node, p] = va
         elif p == "SR_3D_NODE_CHANNEL_ROTATION":
             if sum(x * y for x, y in zip(va, vb)) < 0:
@@ -580,7 +592,7 @@ def check_channels():
     check(turning[0] == "clip0" and turning[3] is False and turning[2][-1] == 1000.0 and
           c.clip_groups[c.node_group(mover, c.objects)][0][2][-1] == 1000.0,
           f"each group's clip on a timeline of its own, unnamed clip0: {turning[0]} {turning[2][-1]} {turning[3]}")
-    channels = {(n, p) for _, chans, _, _, _ in animations for n, p in chans}
+    channels = {(n, p) for _, chans, _, _, _ in animations for n, p, _ in chans}
     check(channels == {(1, "SR_3D_NODE_CHANNEL_TRANSLATION"), (3, "SR_3D_NODE_CHANNEL_VISIBLE"), (3, "SR_3D_NODE_CHANNEL_PICKABLE"), (4, "SR_3D_NODE_CHANNEL_ROTATION"),
                        (5, "SR_3D_NODE_CHANNEL_SCALE"), (5, "SR_3D_NODE_CHANNEL_FADE"), (6, "SR_3D_NODE_CHANNEL_TRANSLATION")},
           f"channels for what changes alone: {sorted(channels)}")
@@ -598,13 +610,13 @@ def check_channels():
     scales = []
     for _, chans, frames, _, _ in animations:
         at = 0
-        for n, p in chans:
-            size = {"SR_3D_NODE_CHANNEL_TRANSLATION": 3, "SR_3D_NODE_CHANNEL_ROTATION": 4, "SR_3D_NODE_CHANNEL_SCALE": 3}.get(p, 1)
+        for n, p, _ in chans:
+            size = channel_size(p)
             if p == "SR_3D_NODE_CHANNEL_SCALE":
                 scales += [v for frame in frames for v in frame[at:at + size]]
             at += size
     check(scales and 0 not in scales, f"a scale to nothing: never 0 in a key frame: {sorted(set(scales))[:3]}")
-    mover_animation = next(i for i, (_, chans, _, _, _) in enumerate(animations) if (1, "SR_3D_NODE_CHANNEL_TRANSLATION") in chans)
+    mover_animation = next(i for i, (_, chans, _, _, _) in enumerate(animations) if (1, "SR_3D_NODE_CHANNEL_TRANSLATION", 0) in chans)
     own = len(animations) - 1
     check(not animations[own][1] and animations[own][0] == len(text) - 1 and animations[own][4] == ["clip0"],
           f"a skin on a node without channels: an animation of its own, on its node, its clips named: {animations[own]}")
@@ -652,7 +664,7 @@ def check_clips():
     check(c.clip_groups[character][1][2][-1] == 500.0 and c.clip_groups[character][0][1] == frozenset({id(c.objects[run])}),
           f"each clip on its own timeline, the other muted: {c.clip_groups[character][1][2][-1]}")
     mine = [a for a in animations if a[1] and a[1][0][0] in (2, 3, 4)]
-    check([[n for n, _ in a[1]] for a in mine] == [[2, 3], [4]] and all(a[0] == 1 and len(a[3]) == 2 and a[4] == ["walk", "run"] for a in mine) and ".id" in c.nodes[1],
+    check([[n for n, _, _ in a[1]] for a in mine] == [[2, 3], [4]] and all(a[0] == 1 and len(a[3]) == 2 and a[4] == ["walk", "run"] for a in mine) and ".id" in c.nodes[1],
           f"a group of clips: split by key frames, all on the nodes' common ancestor, which has an id: {[(a[0], a[1], len(a[3]), a[4]) for a in mine]}")
     check(len(mine[0][2]) < len(mine[1][2]) / 2, f"the legs without the arm's key frames: {[len(a[2]) for a in mine]}")
     lengths = [[duration if duration is not None else times[-1] for _, times, duration in a[3]] for a in mine]
@@ -667,6 +679,231 @@ def check_clips():
     check(abs(walked[1] - 4096) < 64 and abs(walked[2]) < 64 and abs(ran[2] - 2 * 4096) < 64 and abs(ran[1]) < 64,
           f"walk lifts the leg, run swings it, neither blended into the other: {walked} {ran}")
     m3g.sample_clip(())
+
+
+def check_timeline():
+    # Lengths and speeds that aren't whole steps of 1 / 4096 s, whose jumps are sampled just before
+    # and after them, and whose loops end at the value they start from.
+    for duration, speed in ((1000, 1.0), (667, 1.0), (6667, 1.0), (1001, 0.7), (333, 3.0)):
+        for kind, keys, jumps in ((m3g.INTERPOLATE_LINEAR, [(0, (0.0,)), (duration, (1.0,))], (0,)),
+                                  (m3g.INTERPOLATE_STEP, [(duration * k // 4, (k / 4,)) for k in range(4)], (0, 1, 2, 3))):
+            o = [None]
+            add_track(o, m3g.PROPERTY_ALPHA, keys, duration=duration, interpolation=kind)
+            o[2]["speed"] = speed
+            track = m3g.node_tracks({"tracks": [3]}, o)[0]
+            times, loops = m3g.timeline([track], lambda message: None)
+            values = [m3g.sequence_value(track["sequence"], m3g.track_weight(track, t)[1])[0] for t in times]
+            check(loops and values[0] == 0.0 and abs(values[-1]) < 0.002 and abs(times[-1] - duration / speed) < 0.3, f"a loop over {duration / speed} ms ends as it starts: {values[-1]} at {times[-1]}")
+            for k in jumps:
+                at = (keys[k][0] or duration) / speed
+                around = [(t, v) for t, v in zip(times, values) if abs(t - at) < 1.0]
+                before, after = keys[k - 1][1][0], keys[k][1][0]
+                check(any(abs(v - before) < 0.01 for _, v in around) and any(abs(v - after) < 0.002 for _, v in around), f"a jump at {at} ms: {around}")
+
+
+def surface_scene(texture=None, material=None, coordinates=(0, 1), appearance=None):
+    """A converter with an object list to add tracks to, and a function that ends it: the list holds
+    a square of two submeshes, the second alone animated, drawn with the texture and material whose
+    changes are given. coordinates are the texture's at two of its corners."""
+    o = objects(m3g.BLEND_ALPHA, alphas=[255] * 4)
+    o[2]["blending"] = m3g.BLEND_ALPHA
+    o[4].update({"translation": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0), "orientation": None, "matrix": None, "tracks": [], "wrap_s": m3g.WRAP_REPEAT, "wrap_t": m3g.WRAP_REPEAT})
+    o[4].update(texture or {})
+    if o[4]["transform"] == "made":
+        o[4]["transform"] = m3g.multiply(m3g.rotation(*o[4]["orientation"]), m3g.trs_matrix((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), o[4]["scale"]))
+    o[5].update({"width": 128, "height": 128, "pixels": bytes([255, 128, 0, 255]) * 128 * 128})
+    o[3].update({"tracks": []})
+    o[3].update(material or {})
+    o[1].update(appearance or {})
+    a, b = coordinates
+
+    def array(components, values):
+        o.append({"kind": m3g.VERTEX_ARRAY, "component_size": 2, "components": components, "vertices": len(values) // components, "values": values})
+        return len(o) - 1
+
+    positions = array(3, [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0])
+    normals = array(3, [0, 0, 32767] * 4)
+    texcoords = array(2, [a, a, b, a, a, b, b, b])
+    o.append({"kind": m3g.VERTEX_BUFFER, "default_color": (255, 255, 255, 255), "positions": positions, "position_bias": (0.0, 0.0, 0.0), "position_scale": 1.0,
+              "normals": normals, "colors": 0, "texcoords": [(texcoords, (0.25, 0.25, 0.0), 0.5)]})
+    o.append({"kind": m3g.TRIANGLE_STRIP_ARRAY, "indices": [0, 1, 2, 3], "lengths": [4]})
+    still = [dict(o[k], tracks=[]) for k in (1, 3, 4)]
+    o += still
+    n = len(o)
+    o[n - 3].update({"material": n - 2, "textures": [n - 1]})
+    o[n - 1]["transform"] = m3g.identity()
+    submeshes = [(n - 4, n - 3), (n - 4, 1)]
+
+    def finish(c, *nodes):
+        c.objects = o + list(nodes)
+        c.last_bounds = c.last_skin_group = None
+        m3g.LOCAL_TRANSFORMS.clear()
+        c.file_clips()
+        for i, root in enumerate(nodes):
+            c.add_node(len(o) + i, c.objects, 0, [])
+        return c.node_animations()
+
+    return o, {"kind": m3g.MESH, "vertex_buffer": n - 5, "submeshes": submeshes}, finish
+
+
+def drawn_texcoords(c, played_values, node_index):
+    """The animated submesh's texture coordinates as sr_3d draws them: its mesh's, by its channels'
+    scale and offset or else its material's."""
+    text = c.mesh_text[0]
+    uvs = [int(v) for v in re.search(r"_texcoords0\[\] PROGMEM = \{([^}]*)\}", text).group(1).replace(",", " ").split()]
+    reach = float(re.search(r"\.texcoords0_scale = SR_FLOAT_TO_FIXED\(([-0-9.e]+)\)", text).group(1))
+    strip = [int(v) for v in re.search(r"_strips1\[\] PROGMEM = \{([^}]*)\}", text).group(1).replace(",", " ").split()]
+    name = re.findall(r"\.material = &(\w+),", text)[1]
+    material_text = next(t for t in c.material_text if f" {name} = " in t)
+
+    def pair(field, channel, otherwise):
+        if (node_index, "SR_3D_NODE_CHANNEL_" + channel, 1) in played_values:
+            return [v / 4096 for v in played_values[node_index, "SR_3D_NODE_CHANNEL_" + channel, 1]]
+        found = re.search(field + r" = \{ SR_FLOAT_TO_FIXED\(([-0-9.e]+)\), SR_FLOAT_TO_FIXED\(([-0-9.e]+)\)", material_text)
+        return [float(v) for v in found.groups()] if found else otherwise
+
+    scale, offset = pair("texcoord_scale", "TEXCOORD_SCALE", [1.0, 1.0]), pair("texcoord_offset", "TEXCOORD_OFFSET", [0.0, 0.0])
+    return [[uvs[2 * v + k] / 65535 * reach * scale[k] + offset[k] for k in range(2)] for v in dict.fromkeys(strip)]
+
+
+def check_surfaces():
+    # Each texture's coordinates as they are drawn, at every time that it is sampled at.
+    half_turn = (0.0, 0.0, 1.0, 0.0)
+    cases = (
+        ("a scroll", {}, [(m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (1000, (1.0, -2.0, 0.0))], m3g.INTERPOLATE_LINEAR)], (0, 1)),
+        ("one whose coordinates start below 0", {}, [(m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (1000, (1.0, 0.0, 0.0))], m3g.INTERPOLATE_LINEAR)], (-5, 3)),
+        ("a flipbook", {}, [(m3g.PROPERTY_TRANSLATION, [(250 * k, (k / 4, 0.0, 0.0)) for k in range(4)], m3g.INTERPOLATE_STEP)], (0, 1)),
+        ("a scale, about coordinates below 0", {}, [(m3g.PROPERTY_SCALE, [(0, (1.0, 1.0, 1.0)), (500, (3.0, 2.0, 1.0))], m3g.INTERPOLATE_LINEAR)], (-5, 3)),
+        ("a scroll of one scaled and turned as stored", {"scale": (2.0, 0.5, 1.0), "orientation": (90.0, (0.0, 0.0, 1.0)), "transform": "made"},
+         [(m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (500, (0.5, 0.0, 0.0))], m3g.INTERPOLATE_LINEAR)], (0, 1)),
+        ("a constant turn from its track", {}, [(m3g.PROPERTY_ORIENTATION, [(0, half_turn)], m3g.INTERPOLATE_LINEAR),
+                                                (m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (500, (0.5, 0.0, 0.0))], m3g.INTERPOLATE_LINEAR)], (0, 1)),
+    )
+    for what, stored, tracks, coordinates in cases:
+        c = scene_converter()
+        o, mesh, finish = surface_scene(stored, coordinates=coordinates)
+        o[4]["tracks"] = [add_track(o, p, keys, interpolation=kind) for p, keys, kind in tracks]
+        animations = finish(c, node(**mesh))
+        check(len(animations) == 1 and animations[0][0] == 1 and {(n, s) for n, _, s in animations[0][1]} == {(1, 1)},
+              f"{what}: channels of the submesh that has it alone, played on its node: {[(a[0], a[1]) for a in animations]}")
+        values = o[4]
+        worst = 0.0
+        for time in c.clip_groups[c.surface_group[id(o[4])]][0][2][:-1]:
+            sample = m3g.animated(values, o, time, None)
+            turn = m3g.identity()
+            if m3g.PROPERTY_ORIENTATION in sample:
+                turn = m3g.quaternion_matrix(sample[m3g.PROPERTY_ORIENTATION])
+            elif values["orientation"] is not None:
+                turn = m3g.rotation(*values["orientation"])
+            t, s = sample.get(m3g.PROPERTY_TRANSLATION, values["translation"]), sample.get(m3g.PROPERTY_SCALE, values["scale"])
+            a, b = (0.5 * v + 0.25 for v in coordinates)
+            drawn = drawn_texcoords(c, played(animations[0], 0, time), 1)
+            for (x, y), got in zip(((a, a), (b, a), (a, b), (b, b)), drawn):
+                want = m3g.transform_point(turn, (s[0] * x, s[1] * y, 0.0))
+                worst = max(worst, max(abs(want[k] + t[k] - got[k]) for k in range(2)))
+        check(worst < 0.6 / 128, f"{what}: its coordinates where M3G has them: off by {worst}")
+    # Without a jump's own key frame, the scroll would slide back over its last sample.
+    keys = [(0, (0.0, 0.0, 0.0)), (1000, (1.0, 0.0, 0.0))]
+    c = scene_converter()
+    o, mesh, finish = surface_scene()
+    o[4]["tracks"] = [add_track(o, m3g.PROPERTY_TRANSLATION, keys)]
+    animations = finish(c, node(**mesh))
+    _, times, duration = animations[0][3][0]
+    check(len(times) == 2 and duration == 1000.0 and 999.0 <= times[1] < 1000.0, f"a scroll that loops: two key frames, the last just before it does: {times} {duration}")
+
+    # Lengths that aren't whole steps of 1 / 4096 s: the scroll still ends at its start's value, and
+    # a flipbook's pictures change within a step or two.
+    for duration, speed in ((667, 1.0), (6667, 1.0), (1001, 0.7), (333, 3.0)):
+        c = scene_converter()
+        o, mesh, finish = surface_scene()
+        steps = [(duration * k // 4, (k / 4, 0.0, 0.0)) for k in range(4)]
+        o[4]["tracks"] = [add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (duration, (1.0, 0.0, 0.0))], duration=duration)]
+        other = {**mesh, "submeshes": mesh["submeshes"][:1]}
+        o[next(i for i in reversed(range(len(o))) if o[i]["kind"] == m3g.TEXTURE2D)]["tracks"] = [
+            add_track(o, m3g.PROPERTY_TRANSLATION, steps, duration=duration, interpolation=m3g.INTERPOLATE_STEP)]
+        for controller in o[1:]:
+            if controller["kind"] == m3g.ANIMATION_CONTROLLER:
+                controller["speed"] = speed
+        animations = finish(c, node(**mesh), node(**other))
+        scroll = next(a for a in animations if a[1][0][2] == 1)
+        pages = next(a for a in animations if a[1][0][2] == 0)
+        lasts = duration / speed
+        middle = played(scroll, 0, lasts / 2)[1, "SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET", 1][0]
+        check(len(scroll[2]) == 2 and abs(middle - 2048) <= 8, f"a scroll over {lasts} ms: {len(scroll[2])} key frames, half way at {middle}")
+        for t, (x, _, _) in steps:
+            got = played(pages, 0, t / speed + 0.5)[1, "SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET", 0][0]
+            check(got == x * 4096, f"a flipbook over {lasts} ms, just after {t / speed}: {got}")
+        check(len(pages[2]) == 8, f"a flipbook: two key frames a picture: {len(pages[2])}")
+
+    # One that turns keeps its transform as stored.
+    c = scene_converter()
+    o, mesh, finish = surface_scene()
+    o[4]["tracks"] = [add_track(o, m3g.PROPERTY_ORIENTATION, [(0, (0.0, 0.0, 0.0, 1.0)), (500, half_turn)])]
+    animations = finish(c, node(**mesh))
+    check(not animations and any("textures that turn" in n for n in c.notes), f"a texture that turns: no channels, and said: {animations} {c.notes}")
+
+    # Materials.
+    def of_material(prop, keys, untextured=False, **changes):
+        c = scene_converter()
+        o, mesh, finish = surface_scene(material=changes, appearance={"textures": []} if untextured else None)
+        o[3]["tracks"] = [add_track(o, prop, keys)]
+        animations = finish(c, node(**mesh))
+        return c, {p: played(animations[0], 0, 500.0)[n, p, s] for n, p, s in animations[0][1]} if animations else {}
+
+    fade = [(0, (1.0,)), (500, (0.25,))]
+    c, values = of_material(m3g.PROPERTY_ALPHA, fade)
+    check(list(values) == ["SR_3D_NODE_CHANNEL_TRANSPARENCY"] and abs(values["SR_3D_NODE_CHANNEL_TRANSPARENCY"][0] - 0.75 * 4096) <= 1, f"a material's alpha: its transparency: {values}")
+    c, values = of_material(m3g.PROPERTY_ALPHA, fade, tracking=1)
+    check(values == {}, f"a material whose colours are the vertices': its alpha isn't drawn: {values}")
+    red = [(0, (0.0, 0.0, 0.0)), (500, (1.0, 0.0, 2.0))]
+    c, values = of_material(m3g.PROPERTY_DIFFUSE_COLOR, red, untextured=True)
+    check(values == {"SR_3D_NODE_CHANNEL_DIFFUSE": [4096, 0, 4096]}, f"a diffuse colour, each channel at most 1: {values}")
+    c, values = of_material(m3g.PROPERTY_DIFFUSE_COLOR, red)
+    check(values == {} and any("diffuse colour dropped" in n for n in c.notes), f"a textured material's diffuse colour: dropped, and said: {values} {c.notes}")
+    c, values = of_material(m3g.PROPERTY_EMISSIVE_COLOR, [(0, (0.0, 0.0, 0.0)), (500, (0.5, 0.5, 0.5))], diffuse=(255, 51, 255, 255))
+    got = values.get("SR_3D_NODE_CHANNEL_EMISSIVE", [0, 0, 0])
+    check(abs(got[0] - 2048) <= 1 and abs(got[1] - 5 * 2048) <= 1, f"a textured material's emissive colour, over the mesh colour that it is multiplied by: {values}")
+    c, values = of_material(m3g.PROPERTY_SHININESS, [(0, (10.0,)), (500, (300.0,))])
+    check(values == {"SR_3D_NODE_CHANNEL_SHININESS": [128 * 4096]}, f"a shininess, at most 128: {values}")
+
+    # A controller that drives a node too, as content has one drive a whole scene.
+    for period, together in ((1000, True), (300, False)):
+        c = scene_converter()
+        o, mesh, finish = surface_scene()
+        moving = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (500, (2.0, 0.0, 0.0))])
+        o[4]["tracks"] = [add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (period, (1.0, 0.0, 0.0))], duration=period, controller=o[moving]["controller"])]
+        animations = finish(c, node(tracks=[moving], **mesh), node(tracks=[moving], **mesh))
+        lasts = c.clip_groups[c.surface_group[id(o[4])]][0][2][-1]
+        check(len(c.clip_groups) == (1 if together else 2) and abs(lasts - period) < 0.3 and c.clip_groups[0][0][2][-1] == 1000.0,
+              f"a texture's own length kept, and its nodes': {len(c.clip_groups)} groups, {lasts}")
+        played_on = {}
+        for a in animations:
+            played_on.setdefault(a[0], set()).add(a[3][0][2])
+        check(all(len(lengths) == 1 for lengths in played_on.values()), f"clips of different lengths on different nodes: {played_on}")
+        textured = {(n, s) for a in animations for n, p, s in a[1] if p == "SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET"}
+        check(textured == {(1, 1), (2, 1)}, f"every node whose mesh has the texture: {textured}")
+
+    # With no node free, one is added.
+    c = scene_converter()
+    o, mesh, finish = surface_scene()
+    o[4]["tracks"] = [add_track(o, m3g.PROPERTY_TRANSLATION, keys, duration=2000)]
+    o[3]["tracks"] = [add_track(o, m3g.PROPERTY_ALPHA, fade, duration=700)]
+    moving = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (500, (2.0, 0.0, 0.0))])
+    animations = finish(c, node(tracks=[moving], **mesh))
+    check(sorted(a[0] for a in animations) == [0, 1, 2] and len(c.nodes) == 3 == len(c.node_info) and ".parent = 1" in c.nodes[2],
+          f"three clips, their nodes the mesh's, the prefab's and one added: {[a[0] for a in animations]} {c.nodes}")
+
+    # A character's actions: its texture switches with them.
+    c = scene_converter()
+    o, mesh, finish = surface_scene()
+    walking = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (500, (1.0, 0.0, 0.0))])
+    running = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (250, (0.0, 2.0, 0.0))], duration=500)
+    o[4]["tracks"] = [add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.25, 0.0, 0.0)), (100, (0.5, 0.0, 0.0))], interpolation=m3g.INTERPOLATE_STEP, controller=o[walking]["controller"]),
+                      add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.75, 0.0))], controller=o[running]["controller"])]
+    animations = finish(c, node(tracks=[walking, running], **mesh))
+    offsets = [next(v for a in animations for key, v in played(a, clip, 300.0).items() if key[1:] == ("SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET", 1)) for clip in (0, 1)]
+    check(len(c.clip_groups) == 1 and {a[0] for a in animations} == {1} and offsets == [[2048, 0], [0, 3072]],
+          f"a character's texture in its actions' clips: {len(c.clip_groups)} groups, {offsets}")
 
 
 if __name__ == "__main__":
@@ -686,5 +923,7 @@ if __name__ == "__main__":
     check_scene_materials()
     check_channels()
     check_clips()
+    check_timeline()
+    check_surfaces()
     print(f"check_m3g: {len(failures)} failed" if failures else "check_m3g: ok")
     sys.exit(1 if failures else 0)

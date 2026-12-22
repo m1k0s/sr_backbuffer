@@ -17,6 +17,11 @@ to the pixels drawn is listed under Changed.
   `_TRANSPARENCY`, `_TEXCOORD_SCALE` and `_TEXCOORD_OFFSET`, each of the submesh that
   `sr_3d_node_channel_t::submesh` names (it was `reserved`). Instances of such a prefab have copies
   from the start. Asset packs can hold these channels; builds from before this refuse such packs.
+- `m3g_to_header.py` converts the animation of materials and textures, which it dropped: textures
+  that scroll, scale or flip through pictures, and materials' colours, shininess and alpha. One that
+  lasts as long as the nodes that its AnimationController moves plays in their clip, and any other
+  in a clip of its own. Textures that turn stay as stored. `pack_viewer`'s Animation panel has a
+  line for each submesh whose material changes, with a graph of each property.
 - Several lights, and omni, spot and ambient ones. `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and
   `sr_3d_prepare_meshes()` take an `sr_3d_lighting_t`: an ambient light and up to
   `SR_3D_MAX_LIGHTS` (4) others, each directional, omni or spot (`sr_3d_light_t::type`), the last
@@ -961,6 +966,8 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `m3g_to_header.py`: an animation that jumps, as where a loop's end isn't its start, jumps where
+  M3G's does. It took up to 16 ms to slide there, or kept its old value until after the jump.
 - `MeshExporter.cs` exports an object held on a bone, such as a sword in a hand, as a node on that
   bone wherever the skin is in the hierarchy. When the skin came after the skeleton inside one plain
   group, or was itself under a bone, the object was exported as a node under the animated root

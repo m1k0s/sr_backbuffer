@@ -53,6 +53,15 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
   all. A SkinnedMesh whose
   bones move has a skin in its node's space with its group's clips, posed by its group's
   animation (SR_3D_NODE_SKIN_POSED_BY_ANIMATION), or with none one of its own.
+- Animation of materials and textures: channels of each submesh drawn with them, on every node of
+  its mesh. A Material's emissive, specular and, untextured, diffuse colours, its shininess and,
+  where it blends, its alpha; a Texture2D's translation and scale, as the material's
+  texcoord_offset and texcoord_scale. The rest of the texture's transform is baked into the
+  texture coordinates. They play in their controllers' clips where those are a character's
+  actions, or last as long; otherwise in clips of their own, as a texture may scroll round many
+  times while the nodes that its controller drives move once. A value that jumps, as at the end of
+  a scroll or in a flipbook, has two key frames half a millisecond apart. A texture that turns
+  keeps its transform as stored, and a textured Material its diffuse colour, which is its mesh's.
 
 --flatten flattens the scene instead, as for a caller without scenes: every Mesh the file's root
 objects reach, rendering enabled or animated, becomes an sr_3d mesh in the root's space, its nodes'
@@ -113,8 +122,8 @@ Approximated or dropped, each said once a file: modulate blending (drawn opaque;
 alpha under the threshold, or 128, becomes the chroma key), vertex colours' alpha where it
 varies, the decal, blend and add texture functions (modulate), further texture units,
 non-uniform scales in skins' animation (uniform), animation of anything but nodes' transforms,
-visibility and in a scene alpha factors (flattened, these keep their values as stored; morph
-weights, materials, cameras' and lights' properties, textures, sprites' crops), flattened a
+visibility and in a scene alpha factors, materials and textures (flattened, these keep their values
+as stored; morph weights, cameras' and lights' properties, sprites' crops), flattened a
 sprite's size as its node's scale is animated, sprites that write no colour, node alignment, and in a scene
 fogs but one. Flattened, sprites' places, fog, cameras, lights and backgrounds are dropped too,
 and a node scaled to nothing however it is animated is skipped.
@@ -158,6 +167,7 @@ IMAGE_BORDER, IMAGE_REPEAT = 32, 33
 INTERPOLATE_LINEAR, INTERPOLATE_SLERP, INTERPOLATE_SPLINE, INTERPOLATE_SQUAD, INTERPOLATE_STEP = 176, 177, 178, 179, 180
 REPEAT_LOOP = 193
 PROPERTY_ALPHA = 256
+PROPERTY_DIFFUSE_COLOR, PROPERTY_EMISSIVE_COLOR, PROPERTY_SHININESS, PROPERTY_SPECULAR_COLOR = 261, 262, 271, 272
 PROPERTY_MORPH_WEIGHTS, PROPERTY_ORIENTATION, PROPERTY_PICKABILITY = 266, 268, 269
 PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY = 270, 275, 276
 PROPERTY_NAMES = {256: "alpha", 257: "ambient colour", 258: "colour", 259: "crop", 260: "density",
@@ -169,6 +179,7 @@ FIXED_ONE = 4096  # 1 << SR_FIXED_SHIFT
 MAX_ANIMATION_MS = 300000.0  # How much of an animation is sampled.
 SAMPLE_MS = 16.0  # How often an animation is sampled, at most, before frames are picked.
 TOLERANCE = 0.005  # How far a vertex may stray from its sample, as a share of its mesh's size, as frames are picked.
+SAME_TIME = 1e-6  # Times nearer than this, in milliseconds, are the same: speeds leave rounding errors.
 TEXCOORD_MAX_TEXELS = 1 << 19
 
 
@@ -705,6 +716,8 @@ def sequence_value(sequence, time):
     loops = sequence["repeat"] == REPEAT_LOOP and duration > 0
     if loops:
         time %= duration
+        if duration - time < SAME_TIME:
+            time = 0.0
 
     def key(j):
         # Key frame j, from -1 to n: a looping sequence's wrap round, a duration before or after.
@@ -717,15 +730,15 @@ def sequence_value(sequence, time):
         return keys[0][1]
     if not loops and time < keys[0][0]:
         return keys[0][1]
-    if not loops and time >= keys[-1][0]:
+    if not loops and time >= keys[-1][0] - SAME_TIME:
         return keys[-1][1]
     j = -1
-    while j + 1 < n and key(j + 1)[0] <= time:
+    while j + 1 < n and key(j + 1)[0] <= time + SAME_TIME:
         j += 1
     if not loops:
         j = max(j, 0)
     (t0, v0), (t1, v1) = key(j), key(j + 1)
-    s = (time - t0) / (t1 - t0) if t1 > t0 else 0.0
+    s = max(time - t0, 0.0) / (t1 - t0) if t1 > t0 else 0.0
     kind = sequence["interpolation"]
     if kind == INTERPOLATE_STEP:
         return v0
@@ -865,6 +878,18 @@ def chain_tracks(chain):
 CHANNEL_PROPERTIES = (PROPERTY_TRANSLATION, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_VISIBILITY, PROPERTY_ALPHA, PROPERTY_PICKABILITY)
 
 
+# Likewise what sr_3d_node_channel_t holds of a surface: a Material, or a Texture2D's transform.
+SURFACE_PROPERTIES = {
+    MATERIAL: (PROPERTY_ALPHA, PROPERTY_DIFFUSE_COLOR, PROPERTY_EMISSIVE_COLOR, PROPERTY_SPECULAR_COLOR, PROPERTY_SHININESS),
+    TEXTURE2D: (PROPERTY_TRANSLATION, PROPERTY_SCALE, PROPERTY_ORIENTATION),
+}
+COLOR_TOLERANCE = 2.0 / 255.0  # How far a blend of a material's colours or transparency may stray from its sample.
+
+
+def surface_tracks(o, objects):
+    return [t for t in node_tracks(o, objects) if t["property"] in SURFACE_PROPERTIES[o["kind"]]]
+
+
 def node_components(o, objects, time):
     """A node's translation, orientation (a unit quaternion), scale, visibility, alpha factor (0 to
     1) and picking at a world time, as M3G's animate() leaves them; those no track drives as
@@ -897,10 +922,22 @@ def trs_matrix(t, q, s):
     return m
 
 
-def timeline(tracks, warn):
+def jumps(sequence):
+    """The indices of a KeyframeSequence's key frames whose value replaces another at the same
+    time, as where a scroll from 0 to 1 loops."""
+    keys = sequence["keys"]
+    loops = sequence["repeat"] == REPEAT_LOOP and sequence["duration"] > 0
+    found = {i for i in range(1, len(keys)) if keys[i][0] == keys[i - 1][0] and keys[i][1] != keys[i - 1][1]}
+    if loops and keys[-1][0] - keys[0][0] == sequence["duration"] and keys[-1][1] != keys[0][1]:
+        found.add(0)
+    return found
+
+
+def timeline(tracks, warn, guests=()):
     """The world times to sample tracks at, in milliseconds, and whether they loop: from 0 to the
     period every looping track repeats in, or for tracks that don't all loop, until the last one's
-    last change, held after."""
+    last change, held after. guests are tracks sampled along with them, which change neither
+    whether they loop nor the period."""
     periods, ends, marks, steps = [], [0.0], set(), set()
     loops = True
     constant = set()
@@ -946,13 +983,25 @@ def timeline(tracks, warn):
         if periods:
             warn("looping and holding animations together play once and hold")
         loops = False
+    if guests:
+        guest_times, guests_loop = timeline(guests, lambda message: None)
+        guest_end = guest_times[-1]
+        if not loops and not guests_loop:
+            end = max(end, guest_end)
+        elif guest_end > 0.0 and not (loops and guests_loop and abs(end / guest_end - round(end / guest_end)) <= 0.001 * end / guest_end):
+            warn("animations of materials and textures cut to the length of the clip they play in")
+        for track in guests:
+            c = track["controller"]
+            if c["active_start"] != c["active_end"]:
+                steps.update((float(c["active_start"]), float(c["active_end"])))
+        tracks = list(tracks) + list(guests)
     if end > MAX_ANIMATION_MS:
         warn("animations sampled over their first five minutes")
         end = MAX_ANIMATION_MS
     if end <= 0.0:
         return [0.0], False
-    # Dense samples, every key frame, and just before the steps of step-interpolated sequences
-    # and of active intervals: what the frames are picked from.
+    # Dense samples, every key frame, and just before the steps of step-interpolated sequences,
+    # of values that jump and of active intervals: what the frames are picked from.
     samples = int(math.ceil(end / SAMPLE_MS))
     times = {k * end / samples for k in range(samples + 1)}
     for track in tracks:
@@ -960,13 +1009,14 @@ def timeline(tracks, warn):
         speed = c["speed"]
         if speed == 0.0 or id(track) in constant:
             continue
-        into = steps if s["interpolation"] == INTERPOLATE_STEP else marks
+        jumping = jumps(s)
 
         def world(sequence_time):
             return c["reference_world_time"] + (sequence_time - c["reference_sequence_time"]) / speed
 
         duration = s["duration"] if s["repeat"] == REPEAT_LOOP and s["duration"] > 0 else 0
-        for key_time, _ in s["keys"]:
+        for i, (key_time, _) in enumerate(s["keys"]):
+            into = steps if s["interpolation"] == INTERPOLATE_STEP or i in jumping else marks
             if not duration:
                 into.add(world(key_time))
                 continue
@@ -974,12 +1024,23 @@ def timeline(tracks, warn):
             bounds = sorted(c["reference_sequence_time"] + (t - c["reference_world_time"]) * speed for t in (0.0, end))
             for cycle in range(int(math.floor((bounds[0] - key_time) / duration)), int(math.ceil((bounds[1] - key_time) / duration)) + 1):
                 into.add(world(key_time + cycle * duration))
-    for t in marks | steps:
+    for t in marks:
         if 0.0 <= t <= end:
             times.add(t)
+
+    def not_before(t):
+        # Frame times are in steps of 1 / FIXED_ONE seconds: rounded down, a jump's would still
+        # have the value before it, and a loop's end the last value rather than the first.
+        return math.ceil(t * FIXED_ONE / 1000.0 - SAME_TIME) * 1000.0 / FIXED_ONE
+
     for t in steps:
+        if 0.0 <= t <= end:
+            times.add(not_before(t))
         if 0.5 <= t <= end:
             times.add(t - 0.5)
+    if loops:
+        times = {t for t in times if t < end}
+        times.add(not_before(end))
     # Frame times are kept in sr_fixed_t seconds: no two the same.
     out, seen = [], set()
     for t in sorted(times):
@@ -1034,7 +1095,7 @@ def merge_animations(groups):
     the animators of the files with most. groups maps each kept frames' indices to the nodes'
     entries, (node, samples, channels); gives (kept frames' indices, entries) for each."""
     def values(entries):
-        return sum(len(values[0]) for _, _, channels in entries for _, values in channels)
+        return sum(len(channel["values"][0]) for _, _, channels in entries for channel in channels)
 
     live = {}
     for kept, entries in groups.items():
@@ -1521,6 +1582,9 @@ class Converter:
         self.sprite_text = []
         self.sprite_names = []
         self.scene = False   # Whether nodes place meshes and carry alpha factors, rather than a flattened scene.
+        self.surface_group = {}    # id(Material or Texture2D) -> its clip group's index, in a scene.
+        self.surface_samples = {}  # id(Material or Texture2D) -> its animated values at each time of its group's clips.
+        self.texture_motions = {}  # id(Texture2D) -> texture_motion()
 
     # Textures.
 
@@ -1609,6 +1673,68 @@ class Converter:
 
     # Materials.
 
+    def samples_of(self, surface, objects):
+        """An animated Material's or Texture2D's values, {property: value}, at each time of each of
+        its clip group's clips, one clip after another; or None if nothing animates it."""
+        group = self.surface_group.get(id(surface))
+        if group is None:
+            return None
+        if id(surface) not in self.surface_samples:
+            samples = []
+            for _, muted, times, _ in self.clip_groups[group]:
+                sample_clip(muted)
+                samples += [animated(surface, objects, time, None) for time in times]
+            sample_clip(())
+            self.surface_samples[id(surface)] = samples
+        return self.surface_samples[id(surface)]
+
+    def material_values(self, material, objects):
+        """A Material's colours, alpha (each from 0 to 1) and shininess at each time of its clips,
+        {property: [values]}, those no track drives as stored; one of each if nothing animates it."""
+        stored = {PROPERTY_DIFFUSE_COLOR: [c / 255.0 for c in material["diffuse"][:3]], PROPERTY_ALPHA: [material["diffuse"][3] / 255.0],
+                  PROPERTY_EMISSIVE_COLOR: [c / 255.0 for c in material["emissive"]], PROPERTY_SPECULAR_COLOR: [c / 255.0 for c in material["specular"]],
+                  PROPERTY_SHININESS: [material["shininess"]]}
+        samples = self.samples_of(material, objects) or [{}]
+        return {p: [[min(max(c, 0.0), 128.0 if p == PROPERTY_SHININESS else 1.0) for c in sample.get(p, value)] for sample in samples]
+                for p, value in stored.items()}
+
+    def texture_motion(self, texture, objects):
+        """An animated Texture2D's transform T R S M apart: (what is left to bake into the texture
+        coordinates or None, its scales and its translations at each time of its clips); or None if
+        nothing animates it, or if it turns, which a material's scale and offset can't do."""
+        if id(texture) in self.texture_motions:
+            return self.texture_motions[id(texture)]
+        motion = None
+        samples = self.samples_of(texture, objects)
+        if samples is not None:
+            turns = [tuple(sample[PROPERTY_ORIENTATION]) if PROPERTY_ORIENTATION in sample else None for sample in samples]
+            scales = [tuple(sample.get(PROPERTY_SCALE, texture["scale"])) for sample in samples]
+            scales = [(s[0], s[0]) if len(s) == 1 else s[:2] for s in scales]
+            translations = [tuple(sample.get(PROPERTY_TRANSLATION, texture["translation"]))[:2] for sample in samples]
+            turn = identity()
+            if turns[0] is not None:
+                turn = quaternion_matrix(turns[0])
+            elif texture["orientation"] is not None:
+                turn = rotation(*texture["orientation"])
+            if any(t != turns[0] for t in turns):
+                self.warn("animation of textures that turn dropped: their transforms as stored")
+            elif any(s != scales[0] for s in scales) and turn != identity() and any(s[0] != s[1] for s in scales):
+                self.warn("animation of turned textures' scales, unless uniform, dropped: their transforms as stored")
+            else:
+                baked = turn
+                if all(s == scales[0] for s in scales):
+                    # One that doesn't change is baked too.
+                    z = samples[0].get(PROPERTY_SCALE, texture["scale"])
+                    scale = identity()
+                    scale[0], scale[5], scale[10] = scales[0][0], scales[0][1], z[2] if len(z) > 2 else z[0]
+                    baked = multiply(turn, scale)
+                    scales = [(1.0, 1.0)] * len(scales)
+                if texture["matrix"] is not None:
+                    baked = multiply(baked, texture["matrix"])
+                motion = (baked if baked != identity() else None, scales, translations)
+        self.texture_motions[id(texture)] = motion
+        return motion
+
     def compositing(self, compositing):
         """A CompositingMode (or None) as sr_3d takes it: its blending, the alpha threshold a
         texture's alpha is keyed at (0 for none), whether it blends (BLEND_ALPHA or
@@ -1676,8 +1802,14 @@ class Converter:
 
         # Lighting: colour = (emissive + (ambient light + N.L * light) * diffuse) * mesh colour (*
         # texel), where M3G's is emissive + ambient * ambient light + N.L * diffuse * light, and its
-        # vertex colours take the place of ambient and diffuse only with colour tracking.
+        # vertex colours take the place of ambient and diffuse only with colour tracking. An animated
+        # Material's are its values as its first clip starts, and what changes is its channels.
         tint = (255, 255, 255)
+        channels = []
+
+        def channel(name, values, tolerance=COLOR_TOLERANCE):
+            channels.append({"property": "SR_3D_NODE_CHANNEL_" + name, "values": [tuple(fixed(c) for c in v) for v in values], "tolerance": tolerance * FIXED_ONE})
+
         if material is None:
             # Unlit: the vertex colour, times the texel. sr_3d lights a textured material, so the
             # texel replaces the colour instead: exact for white, or a default colour baked in.
@@ -1690,30 +1822,40 @@ class Converter:
                 elif vertex_colored != (255, 255, 255):
                     tint = vertex_colored
         else:
-            m_diffuse = [c / 255.0 for c in material["diffuse"][:3]]
-            emissive = tuple(c / 255.0 for c in material["emissive"])
-            specular = tuple(c / 255.0 for c in material["specular"])
-            shininess = material["shininess"]
+            values = self.material_values(material, objects)
+            m_diffuse = values[PROPERTY_DIFFUSE_COLOR][0]
+            emissives = values[PROPERTY_EMISSIVE_COLOR]
+            specular = tuple(values[PROPERTY_SPECULAR_COLOR][0])
+            shininess = values[PROPERTY_SHININESS][0][0]
             if material["tracking"]:
                 diffuse, mode = (1.0, 1.0, 1.0), "vertex"
             elif texture is None:
                 diffuse, mode = tuple(m_diffuse), (255, 255, 255)
+                channel("DIFFUSE", values[PROPERTY_DIFFUSE_COLOR])
             else:
                 # A textured material's diffuse is white: the mesh colour carries M3G's diffuse.
-                emissive = tuple(emissive[c] / m_diffuse[c] if m_diffuse[c] > 0 else 0.0 for c in range(3))
-                diffuse, mode = (1.0, 1.0, 1.0), tuple(material["diffuse"][:3])
-            emissive = tuple(min(c, 8.0) for c in emissive)
+                emissives = [[e[c] / m_diffuse[c] if m_diffuse[c] > 0 else 0.0 for c in range(3)] for e in emissives]
+                diffuse, mode = (1.0, 1.0, 1.0), tuple(int(round(c * 255.0)) for c in m_diffuse)
+                if any(v != m_diffuse for v in values[PROPERTY_DIFFUSE_COLOR]):
+                    self.warn("animation of textured materials' diffuse colour dropped: it is the mesh's colour")
+            emissives = [tuple(min(c, 8.0) for c in e) for e in emissives]
+            emissive = emissives[0]
+            channel("EMISSIVE", emissives)
+            channel("SPECULAR", values[PROPERTY_SPECULAR_COLOR])
+            channel("SHININESS", values[PROPERTY_SHININESS], 0.5)
             if self.ambient_lit and not material["tracking"] and tuple(material["ambient"]) != tuple(material["diffuse"][:3]):
                 self.warn("ambient colours other than the diffuse dropped: the ambient light takes the diffuse")
 
         # The fragment's alpha before texturing, constant over the submesh: a lit material's
         # diffuse alpha, or else the vertex or default colours'. Vertex colours' alpha that varies
         # is left out. A replacing texture with an alpha of its own replaces it.
-        constant = material["diffuse"][3] if material is not None and not material["tracking"] else vertex_alpha
-        if constant is None:
+        constants = [vertex_alpha]
+        if material is not None and not material["tracking"]:
+            constants = [v[0] * 255.0 for v in values[PROPERTY_ALPHA]]
+        if constants[0] is None:
             if blends:
                 self.warn("vertex colours' alpha dropped")
-            constant = 255
+            constants = [255]
         size = None
         texture_name = "NULL"
         wrap = "0"
@@ -1722,7 +1864,7 @@ class Converter:
             image = get(objects, texture["image"])
             alpha = image["format"] in (IMAGE_ALPHA, IMAGE_LUMINANCE_ALPHA, IMAGE_RGBA)
             if alpha and texture["blending"] == FUNC_REPLACE:
-                constant = 255
+                constants = [255]
             name, w, h, kind = self.texture(image, threshold if alpha else 0, tint, blends)
             texture_name, size = "&" + name, (w, h)
             repeat = []
@@ -1732,7 +1874,10 @@ class Converter:
                 repeat.append("SR_3D_TEXTURE_REPEAT_V")
             wrap = " | ".join(repeat) or "0"
 
-        transparency = fixed(1.0 - constant / 255.0 * alpha_factor) if blends else 0
+        transparencies = [1.0 - constant / 255.0 * alpha_factor if blends else 0.0 for constant in constants]
+        transparency = fixed(transparencies[0])
+        channel("TRANSPARENCY", [(t,) for t in transparencies])
+        self.last_material_channels = [c for c in channels if any(v != c["values"][0] for v in c["values"])]
         fields = (
             "    .emissive = { " + ", ".join(fixed_text(fixed(c)) for c in emissive) + " },",
             "    .diffuse = { " + ", ".join(fixed_text(fixed(c)) for c in diffuse) + " },",
@@ -1753,7 +1898,7 @@ class Converter:
             name = f"{self.name}_material{len(self.materials)}"
             self.materials[fields] = name
             self.material_text.append(f"static const sr_3d_material_t {name} = {{\n" + "\n".join(fields) + "\n};")
-        blended = transparency > 0 or blending == BLEND_ALPHA_ADD or kind == "alpha"
+        blended = any(fixed(t) > 0 for t in transparencies) or blending == BLEND_ALPHA_ADD or kind == "alpha"
         return self.materials[fields], mode, size, blended
 
     # Vertex data.
@@ -2022,6 +2167,11 @@ class Converter:
             if size is not None:
                 texture = get(objects, appearance["textures"][0])
             transform = texture["transform"] if texture is not None and texture["transform"] != identity() else None
+            motion = self.texture_motion(texture, objects) if texture is not None else None
+            if motion is not None:
+                transform = motion[0]
+            # What animates it: a Material's channels, and a Texture2D's motion.
+            surface = (get(objects, appearance["material"]), self.last_material_channels, texture, motion)
             polygon = get(objects, appearance["polygon_mode"])
             flip = flip_all != bool(polygon and polygon["winding"] == WINDING_CW)
             out_strips = []
@@ -2041,7 +2191,7 @@ class Converter:
                         vertices.append((i, transform))
                     mapped.append(vertex_of[key])
                 out_strips.append(mapped)
-            submeshes.append(((layer(appearance), blended), (material, mode, size, out_strips)))
+            submeshes.append(((layer(appearance), blended), (material, mode, size, out_strips, surface)))
         submeshes = [submesh for _, submesh in sorted(submeshes, key=lambda s: s[0])]
         if not submeshes or len(vertices) == 0:
             return False
@@ -2063,7 +2213,7 @@ class Converter:
             new_index = {old: new for new, old in enumerate(order)}
             vertices = [vertices[old] for old in order]
             skin_vertices = [skin_vertices[old] for old in order]
-            submeshes = [(m, mode, s, [[new_index[v] for v in strip] for strip in strips]) for m, mode, s, strips in submeshes]
+            submeshes = [(m, mode, s, [[new_index[v] for v in strip] for strip in strips], surface) for m, mode, s, strips, surface in submeshes]
 
         points = [transform_point(world, positions[i]) for i, _ in vertices]
         self.last_bounds = ([min(p[a] for p in points) for a in range(3)], [max(p[a] for p in points) for a in range(3)])
@@ -2147,12 +2297,13 @@ class Converter:
                 n = [sum(normals_m[r * 3 + k] * n[k] for k in range(3)) for r in range(3)]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
                 normals.append([max(-127, min(127, int(math.floor(c / length * 127.0 + 0.5)))) for c in n])
-        elif any(m is not None for m, _, _, _ in submeshes):
+        elif any(m is not None for m, _, _, _, _ in submeshes):
             lit_smooth = False
 
         uvs = None
         uv_scale = FIXED_ONE
-        if texcoords is not None and any(size is not None for _, _, size, _ in submeshes):
+        shift = [0, 0]
+        if texcoords is not None and any(size is not None for _, _, size, _, _ in submeshes):
             raw = []
             for i, transform in vertices:
                 s, u, r = texcoords[i]
@@ -2170,7 +2321,7 @@ class Converter:
             reach = max(max(c) for c in shifted)
             uv_scale = max(FIXED_ONE, int(math.ceil(reach * FIXED_ONE)))
             uvs = [[max(0, min(65535, int(math.floor(c[k] * FIXED_ONE / uv_scale * 65535.0 + 0.5)))) for k in range(2)] for c in shifted]
-            widest = max(max(s) for _, _, s, _ in submeshes if s is not None)
+            widest = max(max(s) for _, _, s, _, _ in submeshes if s is not None)
             if uv_scale / FIXED_ONE * widest >= TEXCOORD_MAX_TEXELS:
                 self.warn("texture coordinates repeat too far for sr_3d (2^19 texels)")
 
@@ -2183,7 +2334,7 @@ class Converter:
                 self.warn("more than 256 vertex colours quantised")
             vertex_colors = indices
         fixed_colors = {}
-        for _, mode, _, _ in submeshes:
+        for _, mode, _, _, _ in submeshes:
             if mode == "vertex":
                 continue
             if colors is None and mode == default_color[:3]:
@@ -2221,9 +2372,13 @@ class Converter:
             lines.append("};")
         submesh_lines = []
         part = 0
-        for material, mode, _, strips in submeshes:
+        self.last_surfaces = []  # (its clip group, its channels) for each submesh's surfaces that change.
+        for material, mode, size, strips, (m3g_material, material_channels, texture, motion) in submeshes:
             if not lit_smooth and material is not None:
                 material = self.flat_material(material)
+            texture_channels = []
+            if motion is not None and material is not None:
+                material, texture_channels = self.moving_material(material, motion, shift, size, uv_scale / FIXED_ONE)
             # A submesh's strips take at most 65535 indices.
             groups, current, count = [], [], 0
             for s in strips:
@@ -2256,6 +2411,9 @@ class Converter:
                     entry.append(f"        .triangle_colors = {name}_triangle_colors{part},")
                 entry.append(f"        .material = {'&' + material if material else 'NULL'},")
                 submesh_lines.append("    {\n" + "\n".join(entry) + "\n    },")
+                for o, channels in ((m3g_material, material_channels), (texture, texture_channels)):
+                    if channels and material is not None:
+                        self.last_surfaces.append((self.surface_group[id(o)], [{**c, "submesh": part} for c in channels]))
                 part += 1
         if part > 32:
             raise M3GError(f"a mesh with {part} submeshes: sr_3d draws at most 32 (SR_3D_MESH_MAX_SUBMESHES)")
@@ -2318,15 +2476,37 @@ class Converter:
     def flat_material(self, material):
         """The same material shaded flat: a mesh without normals can't be lit smooth."""
         self.warn("meshes without normals shaded flat")
-        for fields, name in list(self.materials.items()):
-            if name == material:
-                flat = tuple(f.replace("SR_3D_SHADE_SMOOTH", "SR_3D_SHADE_FLAT") for f in fields)
-                if flat not in self.materials:
-                    new = f"{self.name}_material{len(self.materials)}"
-                    self.materials[flat] = new
-                    self.material_text.append(f"static const sr_3d_material_t {new} = {{\n" + "\n".join(flat) + "\n};")
-                return self.materials[flat]
-        return material
+        return self.changed_material(material, lambda fields: tuple(f.replace("SR_3D_SHADE_SMOOTH", "SR_3D_SHADE_FLAT") for f in fields))
+
+    def changed_material(self, material, change):
+        """The name of a material with change() made to its fields."""
+        fields = change(next(fields for fields, name in self.materials.items() if name == material))
+        if fields not in self.materials:
+            name = f"{self.name}_material{len(self.materials)}"
+            self.materials[fields] = name
+            self.material_text.append(f"static const sr_3d_material_t {name} = {{\n" + "\n".join(fields) + "\n};")
+        return self.materials[fields]
+
+    def moving_material(self, material, motion, shift, size, reach):
+        """The same material with an animated texture's scale and offset as its first clip starts,
+        and the channels of what changes of them. shift is the whole repeats taken off the mesh's
+        texture coordinates, which the offset puts back, scaled; reach the largest coordinate. A
+        blend comes within half a texel."""
+        _, scales, translations = motion
+        # Never 0, which stands for 1.
+        scale = [tuple(fixed(c) or 1 for c in s) for s in scales]
+        offset = [tuple(fixed(t[k] + shift[k] * s[k]) for k in range(2)) for t, s in zip(translations, scales)]
+        fields = []
+        if scale[0] != (FIXED_ONE, FIXED_ONE):
+            fields.append("    .texcoord_scale = { " + ", ".join(fixed_text(c) for c in scale[0]) + " },")
+        if offset[0] != (0, 0):
+            fields.append("    .texcoord_offset = { " + ", ".join(fixed_text(c) for c in offset[0]) + " },")
+        if fields:
+            material = self.changed_material(material, lambda old: old + tuple(fields))
+        texel = 0.5 * FIXED_ONE / max(size)
+        channels = [{"property": "SR_3D_NODE_CHANNEL_TEXCOORD_SCALE", "values": scale, "tolerance": max(texel / reach, 1.0)},
+                    {"property": "SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET", "values": offset, "tolerance": max(texel, 1.0)}]
+        return material, [c for c in channels if any(v != c["values"][0] for v in c["values"])]
 
     # Sprites.
 
@@ -2645,13 +2825,14 @@ class Converter:
         scope = 0 if scope in (0, 0xffffffff) else scope
         alpha_factor = int(round(samples[0][4] * 255.0)) if samples is not None else o["alpha_factor"]
         channels = self.node_channels(samples, tracked) if samples is not None else []
-        scaled = any(p == "SR_3D_NODE_CHANNEL_SCALE" for p, _ in channels)
+        scaled = any(c["property"] == "SR_3D_NODE_CHANNEL_SCALE" for c in channels)
 
         # What it holds.
         held, held_kind = None, "SR_3D_NODE_KIND_GROUP"
         self.last_bounds = None
         self.last_skinned = False
         self.last_skin_group = None
+        self.last_surfaces = []
         if kind in (MESH, SKINNED_MESH, MORPHING_MESH):
             held = self.scene_mesh(o, objects)
             held_kind = "SR_3D_NODE_KIND_MESH" if held is not None else held_kind
@@ -2705,6 +2886,9 @@ class Converter:
             parent = len(self.nodes) - 1
         if channels:
             self.channel_nodes.append((first, group, samples, channels))
+        if held_kind == "SR_3D_NODE_KIND_MESH":
+            # On the node that holds the mesh, the inner of two.
+            self.channel_nodes += [(len(self.nodes) - 1, surface_group, None, surface) for surface_group, surface in self.last_surfaces]
         self.node_of[id(o)] = parent
         if len(self.nodes) > 65535:
             raise M3GError("more than 65535 nodes")
@@ -2731,8 +2915,8 @@ class Converter:
         return tuple(t), matrix_quaternion(r), tuple(s), visible, alpha, pickable
 
     def node_channels(self, samples, tracked):
-        """A node's channels: (property, its values at each time of the timeline) for each of what is
-        tracked whose values, as sr_3d_node_t holds them, change over it."""
+        """A node's channels, for each of what is tracked whose values, as sr_3d_node_t holds them,
+        change over the timeline: { property, values: at each of its times }."""
         channels = []
         if tracked & {PROPERTY_TRANSLATION}:
             values = []
@@ -2768,7 +2952,7 @@ class Converter:
             channels.append(("SR_3D_NODE_CHANNEL_FADE", [(255 - int(round(alpha * 255.0)),) for _, _, _, _, alpha, _ in samples]))
         if tracked & {PROPERTY_PICKABILITY}:
             channels.append(("SR_3D_NODE_CHANNEL_PICKABLE", [(1 if pickable else 0,) for _, _, _, _, _, pickable in samples]))
-        return [(p, values) for p, values in channels if any(v != values[0] for v in values)]
+        return [{"property": p, "values": values} for p, values in channels if any(v != values[0] for v in values)]
 
     def unique_name(self, name):
         """A node's name, entered in self.node_names: as it is, unless make_pack.py's define for it,
@@ -2980,7 +3164,9 @@ class Converter:
         self.folded = 0
         self.posed_skins = []                        # (a skin's node, its outer node if that has channels or None, its clip group)
         self.node_info = [(None, identity(), None)]  # Each node's parent, placement as a matrix and mesh's bounds.
-        self.channel_nodes = []                      # (node, its clip group, its components at each time of each clip, its channels)
+        # (node, its clip group, its components at each time of each clip, its channels), and for
+        # each of its mesh's surfaces that change, (node, the surface's group, None, its channels).
+        self.channel_nodes = []
         self.bone_ids = set()
         self.file_clips()
         for o in self.objects[1:]:
@@ -3001,10 +3187,12 @@ class Converter:
             if o is None:
                 continue
             for track in node_tracks(o, self.objects):
-                if track["property"] in PROPERTY_NAMES and track["property"] != PROPERTY_ALPHA:
+                if id(o) in self.surface_group and track["property"] in SURFACE_PROPERTIES[o["kind"]]:
+                    continue  # Channels, or reported by what draws it.
+                if track["property"] in PROPERTY_NAMES and (track["property"] != PROPERTY_ALPHA or o["kind"] not in NODE_KINDS):
                     self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
                 elif o["kind"] not in NODE_KINDS:
-                    self.warn("animation of textures' transforms dropped")
+                    self.warn("animation of textures that no mesh draws dropped")
         if len(self.nodes) == 1:
             raise M3GError("no nodes")
         self.world = world
@@ -3025,7 +3213,12 @@ class Converter:
         each is a clip, played alone; otherwise they are one clip, played together. Each clip is
         (its name, the ids of the group's controllers it leaves out, the world times to sample it at,
         whether it loops), named after its controller's userID, or else clip<k>. self.group_of maps a
-        controller's id to its group's index."""
+        controller's id to its group's index, and self.surface_group a Material's or Texture2D's.
+
+        A surface that a character's actions drive too plays in their clips, cut to their length.
+        Any other plays in the group of the nodes that its controllers drive only if that lasts as
+        long, or else in one of its own: content has one controller drive a whole scene, its
+        textures scrolling round many times while its nodes move once."""
         drives = {}    # id(controller) -> (controller, {(id(node), property)}, [tracks])
         drivers = {}   # id(node) -> [id(controller)]
         units = []     # The nodes of each skin: its own and its skeleton's.
@@ -3067,12 +3260,48 @@ class Converter:
             groups.setdefault(find(c), []).append(c)
         self.clip_groups, self.group_of = [], {}
         used = {}  # A clip's name, as make_pack.py's define has it, -> its index in its animations.
-        for controllers in groups.values():
+        members = [(controllers, drives, True) for controllers in groups.values()]
+        guests = {}  # A group's index -> the tracks of the surfaces that play in it.
+        self.surface_group = {}
+
+        def silent(_):
+            pass
+
+        def ends(tracks):
+            times, loops = timeline(tracks, silent)
+            return int(round(times[-1])), loops
+
+        surfaces = {}  # (its controllers, how long it lasts, whether it loops) -> its group's index
+        for surface, tracks in self.surfaces():
+            controllers = list(dict.fromkeys(id(t["controller"]) for t in tracks))
+            joined = None
+            lasts = ends(tracks)
+            for index, (others, _, _) in enumerate(members[:len(groups)]):
+                if not set(controllers) & set(others):
+                    continue
+                acts = any(drives[a][1] & drives[b][1] for i, a in enumerate(others) for b in others[i + 1:])
+                if acts or ends([t for c in others for t in drives[c][2]]) == lasts:
+                    joined = index
+                    break
+            if joined is not None:
+                guests.setdefault(joined, []).extend(tracks)
+            else:
+                joined = surfaces.setdefault((frozenset(controllers), *lasts), len(members))
+                if joined == len(members):
+                    members.append((controllers, {t_id: (None, set(), []) for t_id in controllers}, False))
+                for track in tracks:
+                    c = track["controller"]
+                    _, driven, driving = members[joined][1][id(c)]
+                    driven.add((id(surface), track["property"]))
+                    driving.append(track)
+                    members[joined][1][id(c)] = (c, driven, driving)
+            self.surface_group[id(surface)] = joined
+        for controllers, drives, of_nodes in members:
             pairs = [(a, b) for i, a in enumerate(controllers) for b in controllers[i + 1:]]
             overlaps = [bool(drives[a][1] & drives[b][1]) for a, b in pairs]
             if any(overlaps):
                 if not all(overlaps):
-                    self.warn("controllers that share nodes but not all their properties taken as clips, each played alone")
+                    self.warn(f"controllers that share {'nodes' if of_nodes else 'materials or textures'} but not all their properties taken as clips, each played alone")
                 runs = [[c] for c in controllers]
             else:
                 runs = [controllers]
@@ -3087,11 +3316,32 @@ class Converter:
                     name = f"clip{k}"
                     used.setdefault(name.upper(), k)
                 tracks = [t for c in run for t in drives[c][2]]
-                times, loops = timeline(tracks, self.warn)
-                clips.append((name, frozenset(c for c in controllers if c not in run), times, loops))
-            for c in controllers:
-                self.group_of[c] = len(self.clip_groups)
+                muted = frozenset(c for c in controllers if c not in run)
+                times, loops = timeline(tracks, self.warn, [t for t in guests.get(len(self.clip_groups), ()) if id(t["controller"]) not in muted])
+                clips.append((name, muted, times, loops))
+            if of_nodes:
+                for c in controllers:
+                    self.group_of[c] = len(self.clip_groups)
             self.clip_groups.append(clips)
+
+    def surfaces(self):
+        """The animated Materials and Texture2Ds that the file's meshes draw with, each (it, the
+        tracks of what sr_3d_node_channel_t holds of it)."""
+        found = {}
+        for objects in [self.objects] + [o["external"] for o in self.objects[1:] if o is not None and "external" in o]:
+            for o in objects[1:]:
+                if o is None or o["kind"] not in (MESH, SKINNED_MESH, MORPHING_MESH):
+                    continue
+                for _, appearance_index in o["submeshes"]:
+                    appearance = get(objects, appearance_index)
+                    if appearance is None:
+                        continue
+                    for index in [appearance["material"]] + appearance["textures"][:1]:
+                        surface = get(objects, index)
+                        tracks = surface_tracks(surface, objects) if surface is not None else []
+                        if tracks:
+                            found[id(surface)] = (surface, tracks)
+        return list(found.values())
 
     def node_group(self, o, objects):
         """The clip group whose controllers drive a node's channels, or None."""
@@ -3119,11 +3369,14 @@ class Converter:
         A node's frames are checked at its subtree's box as stored, in its own space, or for an
         empty one, as a camera's or a light's, a box the scene's size: a blend comes within
         --tolerance of that box's size, posed, of every corner. A fade comes within 2 of 255, and a
-        visibility is held."""
+        visibility is held. A surface's channels each have a tolerance of their own.
+
+        A surface's group whose nodes and their ancestors each play another's clips is played on a
+        group added for it below the first of its nodes, as a node plays one group's clips alone."""
         animations = []
         animation_of = {}  # A node -> the animation that changes it.
         group_animation = {}  # A clip group of several clips -> the first of its animations.
-        played_on = set()
+        played_on = {}  # A node -> the clip group played on it, and its first animation there.
         if self.channel_nodes:
             # Each node's subtree's box in its own space, children before their parents.
             boxes = [info[2] for info in self.node_info]
@@ -3152,9 +3405,9 @@ class Converter:
                 and last, and between them those a blend of their neighbours doesn't reproduce."""
                 node, _, samples, channels = entry
                 times = [t for _, _, clip_times, _ in self.clip_groups[group] for t in clip_times]
-                properties = {p for p, _ in channels}
-                held = [values for p, values in channels if p in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE")]
-                faded = [values for p, values in channels if p == "SR_3D_NODE_CHANNEL_FADE"]
+                properties = {c["property"] for c in channels}
+                held = [c["values"] for c in channels if c["property"] in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE")]
+                blended = [(c["values"], c.get("tolerance", 2.0)) for c in channels if "tolerance" in c or c["property"] == "SR_3D_NODE_CHANNEL_FADE"]
                 moved = None
                 if properties & {"SR_3D_NODE_CHANNEL_TRANSLATION", "SR_3D_NODE_CHANNEL_ROTATION", "SR_3D_NODE_CHANNEL_SCALE"}:
                     box = boxes[node] or ([-scene_size / 2.0] * 3, [scene_size / 2.0] * 3)
@@ -3168,7 +3421,7 @@ class Converter:
                     f = (times[k] - times[a]) / (times[b] - times[a])
                     if any(values[k] != values[a] for values in held):
                         return False
-                    if any(abs(values[a][0] + (values[b][0] - values[a][0]) * f - values[k][0]) > 2.0 for values in faded):
+                    if any(abs(x + (y - x) * f - z) > tolerance for values, tolerance in blended for x, y, z in zip(values[a], values[b], values[k])):
                         return False
                     if moved is not None:
                         corners, parts, posed, tolerance_squared = moved
@@ -3193,13 +3446,21 @@ class Converter:
                     chain.append(node)
                 return chain
 
+            def free(node, group):
+                """Whether a group can be played on a node: no other is, nor will be."""
+                return played_on.get(node, (group,))[0] == group and moved_by.get(node, group) == group
+
             by_group = {}
             for entry in self.channel_nodes:
                 by_group.setdefault(entry[1], []).append(entry)
             skins_of_group = {}
             for node, _, group in self.posed_skins:
                 skins_of_group.setdefault(group, []).append(node)
-            for group in sorted(by_group):
+            # The groups that nodes move by, each node's: where another's can't be played.
+            moved_by = {entry[0]: entry[1] for entry in self.channel_nodes if entry[2] is not None}
+            moved_by.update({node: group for node, _, group in self.posed_skins})
+            moving = set(moved_by.values())
+            for group in sorted(by_group, key=lambda group: (group not in moving, group)):
                 entries = by_group[group]
                 clips = self.clip_groups[group]
                 groups = {}  # kept frames -> the nodes that keep them
@@ -3213,16 +3474,17 @@ class Converter:
                     for node in [entry[0] for entry in entries] + skins_of_group.get(group, []):
                         common = ancestors(node) if common is None else [n for n in common if n in set(ancestors(node))]
                     # Not where another group's are or may be: a play there would switch both.
-                    others = {entry[0] for entry in self.channel_nodes if entry[1] != group} | {node for node, _, g in self.posed_skins if g != group}
-                    play = next((n for n in common if n not in played_on and n not in others), None)
+                    play = next((n for n in common if free(n, group)), None)
                     if play is None:
-                        play = next(entry[0] for entry in entries if entry[0] not in played_on)
+                        play = next((entry[0] for entry in entries if free(entry[0], group)), None)
+                    if play is None:
+                        play = self.add_player(entries[0][0])
                 for kept, members in merged:
-                    channels = [(node, p) for node, _, node_channels in members for p, _ in node_channels]
+                    channels = [(node, c["property"], c.get("submesh", 0)) for node, _, node_channels in members for c in node_channels]
                     frames, clip_list, at = [], [], 0
                     for _, _, clip_times, clip_loops in clips:
                         mine = [k - at for k in kept if at <= k < at + len(clip_times)]
-                        clip_frames = [[v for _, _, node_channels in members for _, values in node_channels for v in values[at + k]] for k in mine]
+                        clip_frames = [[v for _, _, node_channels in members for c in node_channels for v in c["values"][at + k]] for k in mine]
                         frame_times = [clip_times[k] for k in mine]
                         duration = None
                         if clip_loops and len(mine) > 1:
@@ -3234,10 +3496,15 @@ class Converter:
                         at += len(clip_times)
                     if len(frames) > 65535 or len(frames[0]) > 65535 or len(channels) > 65535:
                         raise M3GError("an animation of more than 65535 key frames, values or channels")
-                    node = play if play is not None else members[0][0]
-                    played_on.add(node)
-                    for member, _, _ in members:
-                        animation_of[member] = len(animations)
+                    node = play
+                    if node is None:
+                        node = next((n for n in [member[0] for member in members] + ancestors(members[0][0]) if free(n, group)), None)
+                    if node is None:
+                        node = self.add_player(members[0][0])
+                    played_on.setdefault(node, (group, len(animations)))
+                    for member, samples, _ in members:
+                        if samples is not None:
+                            animation_of[member] = len(animations)
                     if len(clips) > 1:
                         group_animation.setdefault(group, len(animations))
                     animations.append((node, channels, frames, clip_list, [name for name, _, _, _ in clips]))
@@ -3248,11 +3515,21 @@ class Converter:
                 index = group_animation[group]
             elif outer in animation_of:
                 index = animation_of[outer]
+            elif played_on.get(node, (None,))[0] == group:
+                index = played_on[node][1]
             else:
                 index = animation_of[node] = len(animations)
                 animations.append((node, [], [], [], [name for name, _, _, _ in self.clip_groups[group]]))
             self.nodes[node] = self.nodes[node].replace(", .animation = @ANIMATION@", f", .animation = {index}" if index else "")
         return animations
+
+    def add_player(self, parent):
+        """The index of a group added below a node for an animation to be played on."""
+        self.nodes.append(f"{{ .parent = {parent}, .kind = SR_3D_NODE_KIND_GROUP }},")
+        self.node_info.append((parent, identity(), None))
+        if len(self.nodes) > 65535:
+            raise M3GError("more than 65535 nodes")
+        return len(self.nodes) - 1
 
     def scene_header(self):
         upper, name = self.upper, self.name
@@ -3297,7 +3574,7 @@ class Converter:
                     continue
                 a = f"{name}_animation{i}"
                 tables.append(f"static const sr_3d_node_channel_t {a}_channels[{len(channels)}] =\n{{\n" +
-                              "\n".join(f"    {{ .node = {n}, .property = {p} }}," for n, p in channels) + "\n};")
+                              "\n".join(f"    {{ .node = {n}, .property = {p}{f', .submesh = {submesh}' if submesh else ''} }}," for n, p, submesh in channels) + "\n};")
                 tables.append(f"static const int32_t {a}_frames[{len(frames) * len(frames[0])}] =\n{{\n" +
                               "\n".join("    " + ", ".join(str(v) for v in frame) + "," for frame in frames) + "\n};")
                 clip_texts = []
@@ -3492,7 +3769,7 @@ def main():
             if converter.animations:
                 values = sum(len(frames) * len(frames[0]) for _, _, frames, _, _ in converter.animations if frames)
                 clips = sum(len(group) for group in converter.clip_groups)
-                summary += (f", {clips} clips in {len(converter.clip_groups)} groups, {len(converter.animations)} animations of {len(converter.channel_nodes)} nodes' channels, "
+                summary += (f", {clips} clips in {len(converter.clip_groups)} groups, {len(converter.animations)} animations of {len({entry[0] for entry in converter.channel_nodes})} nodes' channels, "
                             f"{values} key frame values, {len(converter.posed_skins)} skins posed by animations")
         print(f"{target}: {summary}")
         for message, count in sorted(notes.items()):
