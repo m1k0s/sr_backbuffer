@@ -23,7 +23,12 @@
 // Cmd+Z (Ctrl+Z off the Mac) undoes the inspector's last edit, a whole drag or what was typed in a
 // field at once, and shows what it was of; with shift, or Ctrl+Y, it is done again.
 //
-// What is selected, with what is under it, is outlined in orange over whatever is in front of it.
+// What is selected, with what is under it, is outlined in orange over whatever is in front of it, and
+// arrows at its origin show its own axes: x red, y green and z blue.
+//
+// The gizmo beside the inspector shows the world's axes as the camera sees them. A click on a cone
+// turns the camera to look from there, and one on the cube or the words under it changes between
+// perspective and isometric. Either ticks Orbit.
 //
 // The windows keep to the edges as the app's is resized, and are no larger than what they hold.
 //
@@ -92,12 +97,20 @@ static sr_fixed_t pitch;
 static sr_fixed_t distance;
 static sr_fixed_t radius;
 static sr_fixed_t target[3];
-#define PITCH_MAX SR_INT32_TO_FIXED(89)
+static bool isometric;              // without perspective
+#define PITCH_MAX SR_INT32_TO_FIXED(90)
 #define FOVY SR_INT32_TO_FIXED(50)
 
 // Where the camera starts: in front, a little to the side, as models face -z, and a little above.
 #define YAW_START SR_INT32_TO_FIXED(-150)
 #define PITCH_START SR_INT32_TO_FIXED(20)
+
+// A turn of the orbit camera to one of the gizmo's views: how far it has to go, in degrees, and in
+// how many milliseconds. 0 for none.
+static sr_fixed_t turn_yaw;
+static sr_fixed_t turn_pitch;
+static int32_t turn_ms;
+#define TURN_MS 250
 
 // The animation panel's choices, kept between plays.
 static nk_bool play_once;
@@ -105,7 +118,7 @@ static nk_bool play_once;
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
 
-// The outline of what is selected: a z-buffer that it alone is drawn into, and from it a byte a pixel
+// The outline of what is selected: a z-buffer that it alone is drawn into, then the gizmos, and from it a byte a pixel
 // of OUTLINE_ flags, with OUTLINE_WIDTH more pixels on every side so that their neighbours are there.
 #define OUTLINE_WIDTH 2
 #define OUTLINE_COVERED 0x1             // it covers the pixel
@@ -189,9 +202,20 @@ static bool pick_pending;
 static int32_t pick_x, pick_y;
 #define PICK_TRAVEL_MAX 4
 
+// The windows' widths on the left and on the right, and the gaps round them, in pixels.
+#define LEFT_WIDTH 200
+#define RIGHT_WIDTH 300
+#define WINDOW_GAP 8
+
 // The height of a row and the width of the inspector's names, in pixels.
-#define ROW 18.0f
+#define ROW_HEIGHT 18
+#define ROW ((float)ROW_HEIGHT)
 #define PROPERTY_NAME_WIDTH 72
+
+static int32_t clamp(int32_t value, int32_t min, int32_t max)
+{
+    return value < min ? min : value > max ? max : value;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Names
@@ -409,6 +433,7 @@ static void frame_world(void)
         if (radius < SR_FIXED_1 / 16) { radius = SR_FIXED_1 / 16; }
     }
     distance = radius * 3;
+    turn_ms = 0;
     yaw = YAW_START;
     pitch = PITCH_START;
 }
@@ -421,25 +446,44 @@ static void zoom(sr_fixed_t scale)
     if (distance > radius * 64) { distance = radius * 64; }
 }
 
+// The height that the orbit camera sees at its target: 2 tan 25 degrees of its distance.
+static sr_fixed_t seen_height(void)
+{
+    return (sr_fixed_t)((int64_t)distance * 933 / 1000);
+}
+
 // The orbit camera on a sphere round its target, looking at it, for the backbuffer's size.
 static void place_camera(const sr_backbuffer_t* backbuffer)
 {
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
-    sr_fixed_t near = distance / 64;
-    if (near < SR_FIXED_1 / 64) { near = SR_FIXED_1 / 64; }
-    sr_3d_perspective_init(&camera.projection, FOVY, SR_FIXED_DIV(camera.half_width, camera.half_height), near, distance + radius * 4);
+    const sr_fixed_t aspect = SR_FIXED_DIV(camera.half_width, camera.half_height);
+    sr_fixed_t back = distance;
+    if (isometric)
+    {
+        // As high as perspective sees at the target, from far enough back to have it all in front.
+        const sr_fixed_t high = seen_height();
+        back += radius * 2;
+        sr_3d_orthographic_init(&camera.projection, SR_FIXED_MUL(high, aspect), high, 0, back + radius * 4);
+    }
+    else
+    {
+        sr_fixed_t near = distance / 64;
+        if (near < SR_FIXED_1 / 64) { near = SR_FIXED_1 / 64; }
+        sr_3d_perspective_init(&camera.projection, FOVY, aspect, near, distance + radius * 4);
+    }
 
     sr_fixed_t sin_yaw, cos_yaw, sin_pitch, cos_pitch;
     sr_maths_trig(yaw < 0 ? yaw + SR_FIXED_360 : yaw, &sin_yaw, &cos_yaw);
     sr_maths_trig(pitch < 0 ? pitch + SR_FIXED_360 : pitch, &sin_pitch, &cos_pitch);
-    const sr_fixed_t level = SR_FIXED_MUL(distance, cos_pitch);
+    const sr_fixed_t level = SR_FIXED_MUL(back, cos_pitch);
     const sr_fixed_t eye[3] = {
         target[0] + SR_FIXED_MUL(level, sin_yaw),
-        target[1] + SR_FIXED_MUL(distance, sin_pitch),
+        target[1] + SR_FIXED_MUL(back, sin_pitch),
         target[2] + SR_FIXED_MUL(level, cos_yaw),
     };
-    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    // Its own up, which it has looking straight down too.
+    const sr_fixed_t up[3] = { -SR_FIXED_MUL(sin_pitch, sin_yaw), cos_pitch, -SR_FIXED_MUL(sin_pitch, cos_yaw) };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 }
 
@@ -449,15 +493,14 @@ static void apply_drag(const sr_backbuffer_t* backbuffer)
 {
     if (drag == DRAG_ORBIT)
     {
+        turn_ms = 0;
         yaw = (yaw - (sr_fixed_t)((int64_t)SR_INT32_TO_FIXED(drag_dx) * 360 / backbuffer->width)) % SR_FIXED_360;
         pitch += (sr_fixed_t)((int64_t)SR_INT32_TO_FIXED(drag_dy) * 360 / backbuffer->width);
         if (pitch > PITCH_MAX) { pitch = PITCH_MAX; } else if (pitch < -PITCH_MAX) { pitch = -PITCH_MAX; }
     }
     else if (drag == DRAG_PAN)
     {
-        // A pixel at the target's distance: the height it sees, 2 tan 25 degrees of it, over the
-        // backbuffer's.
-        const sr_fixed_t pixel = (sr_fixed_t)((int64_t)distance * 933 / 1000 / backbuffer->height);
+        const sr_fixed_t pixel = seen_height() / backbuffer->height;    // at the target's distance
         sr_fixed_t sin_yaw, cos_yaw, sin_pitch, cos_pitch;
         sr_maths_trig(yaw < 0 ? yaw + SR_FIXED_360 : yaw, &sin_yaw, &cos_yaw);
         sr_maths_trig(pitch < 0 ? pitch + SR_FIXED_360 : pitch, &sin_pitch, &cos_pitch);
@@ -470,6 +513,20 @@ static void apply_drag(const sr_backbuffer_t* backbuffer)
     }
     drag_dx = 0;
     drag_dy = 0;
+}
+
+// Goes on with a turn to one of the gizmo's views.
+static void apply_turn(int32_t ms)
+{
+    if (turn_ms == 0) { return; }
+    const int32_t step = ms < turn_ms ? ms : turn_ms;
+    const sr_fixed_t step_yaw = (sr_fixed_t)((int64_t)turn_yaw * step / turn_ms);
+    const sr_fixed_t step_pitch = (sr_fixed_t)((int64_t)turn_pitch * step / turn_ms);
+    yaw = (yaw + step_yaw) % SR_FIXED_360;
+    pitch += step_pitch;
+    turn_yaw -= step_yaw;
+    turn_pitch -= step_pitch;
+    turn_ms -= step;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -573,6 +630,337 @@ static void draw_outline(sr_backbuffer_t* backbuffer)
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The gizmos
+
+// A mesh round its z axis: rings of LATHE_SIDES corners or fewer, each ring joined to the next.
+#define LATHE_SIDES 12
+#define LATHE_RINGS 5
+typedef struct
+{
+    int16_t z;
+    int16_t radius;
+} lathe_ring_t;                         // of 1, as a mesh's positions are
+typedef struct
+{
+    int16_t positions[LATHE_RINGS * LATHE_SIDES * 3];
+    uint16_t strips[(LATHE_RINGS - 1) * (LATHE_SIDES + 1) * 2];
+    uint16_t strip_lengths[LATHE_RINGS - 1];
+    sr_3d_submesh_t submesh;
+    sr_3d_mesh_t mesh;
+} lathe_t;
+static lathe_t gizmo_arrow;             // from its origin to z = 1
+static lathe_t gizmo_cone;              // its tip towards its origin
+static lathe_t gizmo_cube;
+
+#define LATHE_UNITS(v) ((int16_t)((v) * 32767.0f))
+static const lathe_ring_t arrow_rings[] = { { 0, 0 }, { 0, LATHE_UNITS(0.018f) }, { LATHE_UNITS(0.75f), LATHE_UNITS(0.018f) },
+    { LATHE_UNITS(0.75f), LATHE_UNITS(0.08f) }, { LATHE_UNITS(1.0f), 0 } };
+static const lathe_ring_t cone_rings[] = { { LATHE_UNITS(0.26f), 0 }, { LATHE_UNITS(0.9f), LATHE_UNITS(0.27f) }, { LATHE_UNITS(0.9f), 0 } };
+static const lathe_ring_t cube_rings[] = { { LATHE_UNITS(-0.2f), 0 }, { LATHE_UNITS(-0.2f), LATHE_UNITS(0.283f) },
+    { LATHE_UNITS(0.2f), LATHE_UNITS(0.283f) }, { LATHE_UNITS(0.2f), 0 } };
+
+// The gizmos' materials: the axes', the other way along each, the cube's, and what the pointer is over.
+enum { GIZMO_MATERIAL_BACK = 3, GIZMO_MATERIAL_CUBE = 4, GIZMO_MATERIAL_HOVERED = 5, GIZMO_MATERIALS_COUNT = 6 };
+#define GIZMO_MATERIAL(r, g, b) { .ambient = { SR_FLOAT_TO_FIXED(0.5f * (r)), SR_FLOAT_TO_FIXED(0.5f * (g)), SR_FLOAT_TO_FIXED(0.5f * (b)) }, \
+    .diffuse = { SR_FLOAT_TO_FIXED(0.6f * (r)), SR_FLOAT_TO_FIXED(0.6f * (g)), SR_FLOAT_TO_FIXED(0.6f * (b)) }, \
+    .shading = SR_3D_SHADE_FLAT, .culling = SR_3D_CULL_NONE }
+static const sr_3d_material_t gizmo_materials[GIZMO_MATERIALS_COUNT] = {
+    GIZMO_MATERIAL(0.95f, 0.25f, 0.15f), GIZMO_MATERIAL(0.45f, 0.9f, 0.1f), GIZMO_MATERIAL(0.2f, 0.45f, 1.0f),
+    GIZMO_MATERIAL(0.7f, 0.7f, 0.7f), GIZMO_MATERIAL(0.9f, 0.9f, 0.9f), GIZMO_MATERIAL(1.0f, 0.85f, 0.2f),
+};
+
+// The camera's gizmo: a cone for each end of the axes, x, y, z then -x, -y, -z, and the cube.
+enum { GIZMO_NONE = -1, GIZMO_CUBE = 6 };
+#define GIZMO_RADIUS 40                 // from its middle to the cones' ends, in pixels
+#define GIZMO_MARGIN 58                 // room for it and the axes' letters
+#define ARROW_LENGTH 64                 // the origin's arrows', in pixels
+#define GIZMO_UNIT 32                   // the pixels in a unit of what the gizmos are drawn in
+
+static void lathe_init(lathe_t* lathe, const lathe_ring_t* rings, int32_t rings_count, int32_t sides)
+{
+    assert(rings_count <= LATHE_RINGS && sides <= LATHE_SIDES);
+    for (int32_t i = 0; i < sides; ++i)
+    {
+        sr_fixed_t sina, cosa;
+        sr_maths_trig(SR_INT32_TO_FIXED(360 * i + 180) / sides, &sina, &cosa);
+        for (int32_t r = 0; r < rings_count; ++r)
+        {
+            int16_t* position = &lathe->positions[(r * sides + i) * 3];
+            position[0] = (int16_t)(rings[r].radius * cosa / SR_FIXED_1);
+            position[1] = (int16_t)(rings[r].radius * sina / SR_FIXED_1);
+            position[2] = rings[r].z;
+        }
+    }
+    uint16_t* strip = lathe->strips;
+    for (int32_t r = 0; r < rings_count - 1; ++r)
+    {
+        for (int32_t i = 0; i <= sides; ++i)
+        {
+            *strip++ = (uint16_t)(r * sides + i % sides);
+            *strip++ = (uint16_t)((r + 1) * sides + i % sides);
+        }
+        lathe->strip_lengths[r] = (uint16_t)((sides + 1) * 2);
+    }
+    lathe->submesh = (sr_3d_submesh_t){ .strips = lathe->strips, .strips_count = (uint16_t)(strip - lathe->strips),
+        .strip_lengths = lathe->strip_lengths, .strip_lengths_count = (uint16_t)(rings_count - 1), .material = &gizmo_materials[GIZMO_MATERIAL_CUBE] };
+    lathe->mesh = (sr_3d_mesh_t){ .positions = lathe->positions, .vertices_count = (uint16_t)(rings_count * sides),
+        .submeshes = &lathe->submesh, .submeshes_count = 1, .color = { 255, 255, 255 } };
+    sr_3d_mesh_compute_extents(&lathe->mesh);
+}
+
+static void init_gizmos(void)
+{
+    lathe_init(&gizmo_arrow, arrow_rings, 5, LATHE_SIDES);
+    lathe_init(&gizmo_cone, cone_rings, 3, LATHE_SIDES);
+    lathe_init(&gizmo_cube, cube_rings, 4, 4);
+}
+
+// Draws one of the gizmos' meshes with its origin at a pixel, its z axis along an axis of three in
+// view space, or against it, and a size in pixels. The camera has no perspective and sees GIZMO_UNIT
+// pixels a unit, so the size is the same wherever it is.
+static void draw_gizmo_mesh(sr_backbuffer_t* backbuffer, const lathe_t* lathe, int32_t material, int32_t x, int32_t y, int32_t size,
+    sr_fixed_t axes[3][3], int32_t axis, bool against)
+{
+    sr_3d_camera_t view;
+    sr_3d_transform_identity(&view.transform);
+    view.transform.t[2] = SR_INT32_TO_FIXED(8);
+    view.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
+    view.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
+    sr_3d_orthographic_init(&view.projection, SR_INT32_TO_FIXED(backbuffer->width) / GIZMO_UNIT, SR_INT32_TO_FIXED(backbuffer->height) / GIZMO_UNIT,
+        0, SR_INT32_TO_FIXED(16));
+
+    // From above, to the right of the viewer.
+    sr_3d_light_t light;
+    sr_3d_transform_identity(&light.transform);
+    light.transform.m[0][2] = SR_FLOAT_TO_FIXED(0.3f);
+    light.transform.m[1][2] = SR_FLOAT_TO_FIXED(0.5f);
+    light.transform.m[2][2] = SR_FLOAT_TO_FIXED(0.81f);
+    light.color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+
+    sr_3d_transform_t model;
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        for (int32_t column = 0; column < 3; ++column)
+        {
+            const sr_fixed_t part = axes[(axis + column + 1) % 3][row] * size / GIZMO_UNIT;
+            model.m[row][column] = against ? -part : part;
+        }
+    }
+    model.t[0] = SR_INT32_TO_FIXED(2 * x - backbuffer->width) / (2 * GIZMO_UNIT);
+    model.t[1] = SR_INT32_TO_FIXED(backbuffer->height - 2 * y) / (2 * GIZMO_UNIT);
+    model.t[2] = 0;
+    sr_3d_draw_mesh(backbuffer, outline_z_buffer, &view, &light, &lathe->mesh, NULL, &model, .material = &gizmo_materials[material]);
+}
+
+// An axis of the world in the view space of the camera last drawn through.
+static void axis_in_view(const sr_fixed_t axis[3], sr_fixed_t in_view[3])
+{
+    const sr_3d_transform_t* view = &world->drawn_camera.transform;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        in_view[k] = SR_FIXED_MUL(view->m[0][k], axis[0]) + SR_FIXED_MUL(view->m[1][k], axis[1]) + SR_FIXED_MUL(view->m[2][k], axis[2]);
+    }
+}
+
+// Draws arrows along the selected node's own axes, from its origin.
+static void draw_origin_gizmo(sr_backbuffer_t* backbuffer)
+{
+    if (sr_3d_world_node(world, selected) == NULL) { return; }
+    sr_3d_transform_t transform;
+    sr_3d_world_node_transform(world, selected, &transform);
+
+    // Where the origin is on the screen, if it is in front of the camera and not far off the edges.
+    const sr_3d_camera_t* view = &world->drawn_camera;
+    sr_fixed_t from_eye[3];
+    for (int32_t k = 0; k < 3; ++k) { from_eye[k] = transform.t[k] - view->transform.t[k]; }
+    sr_fixed_t origin[3];
+    axis_in_view(from_eye, origin);
+    int64_t x, y;                       // in halves of the viewport, from its middle
+    if (view->projection.type == SR_3D_PROJECTION_PERSPECTIVE)
+    {
+        if (-origin[2] < view->projection.near) { return; }
+        x = (int64_t)view->projection.x_scale * origin[0] / -origin[2];
+        y = (int64_t)view->projection.y_scale * origin[1] / -origin[2];
+    }
+    else
+    {
+        x = (int64_t)origin[0] * SR_FIXED_1 / view->projection.x_scale;
+        y = (int64_t)origin[1] * SR_FIXED_1 / view->projection.y_scale;
+    }
+    if (x < -2 * SR_FIXED_1 || x > 2 * SR_FIXED_1 || y < -2 * SR_FIXED_1 || y > 2 * SR_FIXED_1) { return; }
+    const int32_t screen_x = backbuffer->width / 2 + (int32_t)(x * backbuffer->width / 2 / SR_FIXED_1);
+    const int32_t screen_y = backbuffer->height / 2 - (int32_t)(y * backbuffer->height / 2 / SR_FIXED_1);
+
+    sr_fixed_t axes[3][3];
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        // Without its scale: its largest part made 1 first, as it may be too small or large to square.
+        sr_fixed_t direction[3];
+        sr_fixed_t largest = 0;
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            direction[k] = transform.m[k][axis];
+            const sr_fixed_t part = direction[k] < 0 ? -direction[k] : direction[k];
+            if (part > largest) { largest = part; }
+        }
+        if (largest == 0) { return; }
+        sr_fixed_t squared = 0;
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            direction[k] = SR_FIXED_DIV(direction[k], largest);
+            squared += SR_FIXED_MUL(direction[k], direction[k]);
+        }
+        const sr_fixed_t scale = sr_maths_reciprocal_sqrt(squared);
+        for (int32_t k = 0; k < 3; ++k) { direction[k] = SR_FIXED_MUL(direction[k], scale); }
+        axis_in_view(direction, axes[axis]);
+    }
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        draw_gizmo_mesh(backbuffer, &gizmo_arrow, axis, screen_x, screen_y, ARROW_LENGTH, axes, axis, false);
+    }
+}
+
+// Where the camera's gizmo is: beside the inspector's place. Returns false if there is no room
+// between the windows, or nothing to look at.
+static bool gizmo_place(int32_t* x, int32_t* y)
+{
+    *x = display->backbuffer->width - RIGHT_WIDTH - 2 * WINDOW_GAP - GIZMO_MARGIN;
+    *y = WINDOW_GAP + GIZMO_MARGIN;
+    return world != NULL && *x - GIZMO_MARGIN > LEFT_WIDTH + 2 * WINDOW_GAP;
+}
+
+// The world's axes in view space, a row each: those of the camera last drawn through.
+static void gizmo_axes(sr_fixed_t axes[3][3])
+{
+    memcpy(axes, world->drawn_camera.transform.m, sizeof(world->drawn_camera.transform.m));
+}
+
+// Whether an axis points so nearly at or from the viewer that its cones would be over the cube: they
+// are neither drawn nor hit.
+static bool gizmo_end_on(const sr_fixed_t axis[3])
+{
+    return SR_FIXED_MUL(axis[0], axis[0]) + SR_FIXED_MUL(axis[1], axis[1]) < SR_FLOAT_TO_FIXED(0.09f);
+}
+
+// The part of the camera's gizmo at a point of the last frame, or GIZMO_NONE: the cube or the words
+// under it, or else the nearest cone.
+static int32_t gizmo_hit(int32_t x, int32_t y)
+{
+    int32_t middle_x, middle_y;
+    if (!gizmo_place(&middle_x, &middle_y)) { return GIZMO_NONE; }
+    const int32_t dx = x - middle_x;
+    const int32_t dy = y - middle_y;
+    if (dx * dx + dy * dy <= 10 * 10) { return GIZMO_CUBE; }
+    if (dy > GIZMO_MARGIN && dy <= GIZMO_MARGIN + ROW_HEIGHT && dx >= -GIZMO_RADIUS && dx <= GIZMO_RADIUS) { return GIZMO_CUBE; }
+    sr_fixed_t axes[3][3];
+    gizmo_axes(axes);
+    int32_t hit = GIZMO_NONE;
+    sr_fixed_t nearest = 0;
+    for (int32_t part = 0; part < 6; ++part)
+    {
+        const sr_fixed_t* axis = axes[part % 3];
+        if (gizmo_end_on(axis)) { continue; }
+        // The cone's end on the screen, and how far along to it, in 64ths, is nearest to the point.
+        const int32_t end_x = (part < 3 ? axis[0] : -axis[0]) * GIZMO_RADIUS / SR_FIXED_1;
+        const int32_t end_y = (part < 3 ? -axis[1] : axis[1]) * GIZMO_RADIUS / SR_FIXED_1;
+        const int32_t along = clamp((dx * end_x + dy * end_y) * 64 / (end_x * end_x + end_y * end_y), 20, 60);
+        const int32_t off_x = dx - end_x * along / 64;
+        const int32_t off_y = dy - end_y * along / 64;
+        const sr_fixed_t towards = part < 3 ? axis[2] : -axis[2];
+        if (off_x * off_x + off_y * off_y <= 10 * 10 && (hit == GIZMO_NONE || towards > nearest))
+        {
+            hit = part;
+            nearest = towards;
+        }
+    }
+    return hit;
+}
+
+// Does what a click on a part of the camera's gizmo does.
+static void gizmo_click(int32_t part)
+{
+    orbit = nk_true;
+    if (part == GIZMO_CUBE)
+    {
+        isometric = !isometric;
+        return;
+    }
+    // Looking straight down or up, the nearest quarter turn.
+    const sr_fixed_t quarter = SR_INT32_TO_FIXED(90);
+    const sr_fixed_t nearest = (yaw + (yaw < 0 ? -quarter / 2 : quarter / 2)) / quarter * quarter;
+    const sr_fixed_t yaws[6] = { quarter, nearest, 0, -quarter, nearest, 2 * quarter };
+    turn_yaw = (yaws[part] - yaw) % SR_FIXED_360;
+    if (turn_yaw > SR_FIXED_360 / 2) { turn_yaw -= SR_FIXED_360; } else if (turn_yaw < -SR_FIXED_360 / 2) { turn_yaw += SR_FIXED_360; }
+    turn_pitch = (part == 1 ? quarter : part == 4 ? -quarter : 0) - pitch;
+    turn_ms = TURN_MS;
+}
+
+// What the camera looks from, if it is one of the gizmo's views: the front is -z, which models face.
+static const char* view_name(void)
+{
+    static const char* const sides[4] = { "back", "right", "front", "left" };
+    const sr_fixed_t quarter = SR_INT32_TO_FIXED(90);
+    if (scene_camera && !orbit) { return "camera"; }
+    if (pitch == quarter) { return "top"; }
+    if (pitch == -quarter) { return "bottom"; }
+    if (pitch != 0 || yaw % quarter != 0) { return ""; }
+    return sides[(yaw / quarter + 4) % 4];
+}
+
+// Text about a point, with a shadow so that it shows on any background.
+static void gizmo_text(sr_backbuffer_t* backbuffer, const char* text, int32_t middle_x, int32_t middle_y)
+{
+    const uint32_t length = (uint32_t)strlen(text);
+    const int32_t width = (int32_t)nk_font.width(nk_font.userdata, nk_font.height, text, (int)length);
+    const int32_t top = middle_y - font->y_advance / 2;
+    for (int32_t shadow = 1; shadow >= 0; --shadow)
+    {
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, length, text, (int16_t)(middle_x - width / 2 + shadow), (int16_t)(top + font->baseline + shadow),
+            0, 0, font, shadow != 0 ? sr_pack_pixel(20, 20, 20) : sr_pack_pixel(240, 240, 240));
+    }
+}
+
+static void draw_camera_gizmo(sr_backbuffer_t* backbuffer)
+{
+    int32_t x, y;
+    if (!gizmo_place(&x, &y)) { return; }
+    sr_fixed_t axes[3][3];
+    gizmo_axes(axes);
+    const int32_t hovered = drag != DRAG_NONE || nk_window_is_any_hovered(&nk) ? GIZMO_NONE :
+        gizmo_hit((int32_t)nk.input.mouse.pos.x, (int32_t)nk.input.mouse.pos.y);
+    draw_gizmo_mesh(backbuffer, &gizmo_cube, hovered == GIZMO_CUBE ? GIZMO_MATERIAL_HOVERED : GIZMO_MATERIAL_CUBE, x, y, GIZMO_RADIUS, axes, 2, false);
+    for (int32_t part = 0; part < 6; ++part)
+    {
+        if (gizmo_end_on(axes[part % 3])) { continue; }
+        const int32_t material = part == hovered ? GIZMO_MATERIAL_HOVERED : part < 3 ? part : GIZMO_MATERIAL_BACK;
+        draw_gizmo_mesh(backbuffer, &gizmo_cone, material, x, y, GIZMO_RADIUS, axes, part % 3, part >= 3);
+    }
+    static const char* const letters[3] = { "x", "y", "z" };
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        if (gizmo_end_on(axes[axis])) { continue; }
+        const int32_t along_x = axes[axis][0] * (GIZMO_RADIUS + 10) / SR_FIXED_1;
+        const int32_t along_y = axes[axis][1] * (GIZMO_RADIUS + 10) / SR_FIXED_1;
+        gizmo_text(backbuffer, letters[axis], x + along_x, y - along_y);
+    }
+    char text[32];
+    const char* name = view_name();
+    const bool perspective = world->drawn_camera.projection.type == SR_3D_PROJECTION_PERSPECTIVE;
+    snprintf(text, sizeof(text), "%s%s%s", name, name[0] != 0 ? ", " : "", perspective ? "persp" : "iso");
+    gizmo_text(backbuffer, text, x, y + GIZMO_MARGIN + ROW_HEIGHT / 2);
+}
+
+// Draws both gizmos over the world, each with depths of its own.
+static void draw_gizmos(sr_backbuffer_t* backbuffer)
+{
+    if (world == NULL) { return; }
+    sr_3d_z_buffer_clear(outline_z_buffer);
+    draw_origin_gizmo(backbuffer);
+    sr_3d_clear(backbuffer, outline_z_buffer, 0, .z_buffer_only = true);
+    draw_camera_gizmo(backbuffer);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -786,16 +1174,8 @@ static const char* const window_titles[WINDOWS_COUNT] = { "Pack", "Hierarchy", "
 // Where each window goes, and the height that would show all it holds, from the last frame.
 static struct nk_rect window_places[WINDOWS_COUNT];
 static int32_t window_needs[WINDOWS_COUNT];
-#define LEFT_WIDTH 200
-#define RIGHT_WIDTH 300
-#define WINDOW_GAP 8
 
 #define WINDOW_FLAGS (NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_SCALABLE | NK_WINDOW_MINIMIZABLE | NK_WINDOW_TITLE)
-
-static int32_t clamp(int32_t value, int32_t min, int32_t max)
-{
-    return value < min ? min : value > max ? max : value;
-}
 
 // The heights of two windows that share a column: what each needs, or if both don't fit, half of it
 // and whatever the other leaves.
@@ -1798,6 +2178,7 @@ void app_init(sr_display_t* app_display)
     nk_backbuffer_font(&nk_font, font);
     nk_init_default(&nk, &nk_font);
     resize(display->backbuffer);
+    init_gizmos();
     for (int32_t i = 0; i < WINDOWS_COUNT; ++i) { window_needs[i] = 200; }     // until they are drawn
     find_packs();
     if (packs_count > 0) { load_pack(0); }
@@ -1817,13 +2198,16 @@ void app_frame(void)
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     // A click picks from the last frame drawn, which is what was clicked.
-    if (pick_pending && world != NULL)
+    const int32_t gizmo_part = pick_pending ? gizmo_hit(pick_x, pick_y) : GIZMO_NONE;
+    if (gizmo_part != GIZMO_NONE) { gizmo_click(gizmo_part); }
+    else if (pick_pending && world != NULL)
     {
         const sr_3d_world_node_handle_t picked = sr_3d_world_pick(world, SR_3D_NODE_SCOPE_ALL, SR_INT32_TO_FIXED(pick_x), SR_INT32_TO_FIXED(pick_y), NULL);
         if (picked != SR_3D_WORLD_NODE_NONE) { selected = picked; }
     }
     pick_pending = false;
     apply_drag(backbuffer);
+    apply_turn((int32_t)ms);
 
     // The windows, which may change what is shown, before it is drawn.
     layout_windows(backbuffer->width, backbuffer->height);
@@ -1847,6 +2231,7 @@ void app_frame(void)
     }
     sr_display_wait(display);
     draw_outline(backbuffer);
+    draw_gizmos(backbuffer);
     nk_backbuffer_render(&nk, backbuffer);
     sr_display_present(display);
     input_begin();
