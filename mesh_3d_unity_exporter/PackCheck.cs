@@ -12,7 +12,10 @@
 // 30 degrees about y, holding three sprites in a row and a light; and an animation on the group of
 // two clips, "idle", at rest, and "spin", which turns the group about y and hides the middle sprite
 // for half of its second, looping. A second animation, on the first sprite, has an "idle" too, which
-// the names must tell from the first's.
+// the names must tell from the first's. Above the group is a square of a tiled material: a texture
+// whose top left quarter (as drawn) is red, top right green, bottom left blue and bottom right white,
+// tiled 3 across and 2 up and offset by a quarter across, so each row starts halfway through red
+// or blue, and the top left texel is red.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -24,6 +27,13 @@ static class PackCheck
 {
 	const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 	static Type E;
+
+	// Prints what the exporter logs: Unity's own handler is native code.
+	sealed class ConsoleLog : ILogHandler
+	{
+		public void LogFormat(LogType type, UnityEngine.Object context, string format, params object[] args) => Console.WriteLine(format, args);
+		public void LogException(Exception e, UnityEngine.Object context) => Console.Error.WriteLine(e);
+	}
 
 	static Type Nested(string name) => E.GetNestedType(name, Any);
 	static object New(string name) => Activator.CreateInstance(Nested(name), true);
@@ -84,11 +94,100 @@ static class PackCheck
 		return names;
 	}
 
+	// Unity's tiling and offset of an axis, as the exporter converts them.
+	static (int scale, int offset, bool outside) Move(Type exporter, float tiling, float offset, bool topDown) =>
+		((int, int, bool))exporter.GetMethod("TexCoordMove", Any).Invoke(null, new object[] { tiling, offset, topDown });
+
+	// Whether converted tilings and offsets sample the point that Unity's do, to a step of fixed
+	// point each for the scale and the offset, and are outside 0 to 1 when they should be.
+	static bool ChecksMoves(Type exporter)
+	{
+		foreach (var (tiling, offset, outside) in new[] { (1.0f, 0.0f, false), (3.0f, 0.0f, true), (0.5f, 0.5f, false), (0.3f, 0.7f, false),
+			(1.0f, 0.25f, true), (-1.0f, 1.0f, false), (-2.0f, 0.1f, true), (0.0f, 0.4f, false), (4.0f, -7.3f, true) })
+		{
+			foreach (var topDown in new[] { false, true })
+			{
+				var move = Move(exporter, tiling, offset, topDown);
+				for (int i = 0; i <= 8; ++i)
+				{
+					double unity = i / 8.0, exported = topDown ? 1.0 - unity : unity;
+					double sampled = (exported * move.scale + move.offset) / 4096.0;
+					if (topDown) { sampled = 1.0 - sampled; }
+					if (Math.Abs(sampled - (unity * tiling + offset)) > 2.0 / 4096.0 || move.scale == 0 || move.outside != outside)
+					{
+						Console.Error.WriteLine($"PackCheck: tiling {tiling} and offset {offset}{(topDown ? " along v" : "")} take {unity} to {sampled}, scale {move.scale}, outside {move.outside}");
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	// The tiled square, as above: 1.5 a side, facing Unity's +z, the side that
+	// make_pack.py --view sees.
+	static object TiledSquare(Type exporter)
+	{
+		var texture = Activator.CreateInstance(exporter.GetNestedType("SimpleTexture"));
+		var pixels = new Color32[16 * 16];
+		for (int i = 0; i < pixels.Length; ++i)
+		{
+			bool right = i % 16 >= 8, bottom = i / 16 >= 8;
+			pixels[i] = new Color32((byte)(right == bottom ? 255 : 0), (byte)(right ? 255 : 0), (byte)(bottom ? 255 : 0), 255);
+		}
+		Set(texture, "Name", "quarters"); Set(texture, "Width", 16); Set(texture, "Height", 16); Set(texture, "Pixels", pixels);
+
+		var material = Activator.CreateInstance(exporter.GetNestedType("SimpleMaterial"));
+		Set(material, "Name", "tiled"); Set(material, "DiffuseMap", texture); Set(material, "Ambient", Vector3.one);
+		var tilings = new[] { (3.0f, 0.25f), (2.0f, 0.0f) };
+		for (int i = 0; i < 2; ++i)
+		{
+			var move = Move(exporter, tilings[i].Item1, tilings[i].Item2, i == 1);
+			((bool[])Get(material, "Repeats"))[i] = move.outside;
+			((int[])Get(material, "TexCoordScale"))[i] = move.scale;
+			((int[])Get(material, "TexCoordOffset"))[i] = move.offset;
+		}
+
+		var meshType = exporter.GetNestedType("SimpleMesh");
+		var mesh = Activator.CreateInstance(meshType);
+		Set(mesh, "Name", "square");
+		var track = exporter.GetNestedType("Track");
+		object Track(Vector3 v) => Activator.CreateInstance(track, new object[] { new[] { v } });
+		var vertexType = meshType.GetNestedType("Submesh").GetNestedType("Vertex");
+		var corners = new object[4];
+		((IDictionary)Get(mesh, "NormalPool")).Add(Track(new Vector3(0, 0, -1)), 0);
+		((IDictionary)Get(mesh, "ColorPool")).Add(new Color32(255, 255, 255, 255), 0);
+		for (int i = 0; i < 4; ++i)
+		{
+			// Counter-clockwise from the bottom left as seen from its front, right-handed; v from the top.
+			float u = i == 1 || i == 2 ? 1 : 0, v = i < 2 ? 1 : 0;
+			((IDictionary)Get(mesh, "VertexPool")).Add(Track(new Vector3(0.75f - u * 1.5f, 0.75f - v * 1.5f, 0)), i);
+			((IDictionary)Get(mesh, "TexCoordPool")).Add(new Vector2(u, v), i);
+			corners[i] = Activator.CreateInstance(vertexType);
+			Set(corners[i], "vertex", i); Set(corners[i], "texCoord", i);
+		}
+		var submesh = Activator.CreateInstance(meshType.GetNestedType("Submesh"));
+		Set(submesh, "Material", material);
+		var triangles = (IList)Get(submesh, "Triangles");
+		var triangle = typeof(ValueTuple<,,>).MakeGenericType(vertexType, vertexType, vertexType);
+		triangles.Add(Activator.CreateInstance(triangle, corners[0], corners[1], corners[2]));
+		triangles.Add(Activator.CreateInstance(triangle, corners[0], corners[2], corners[3]));
+		((IList)Get(mesh, "Submeshes")).Add(submesh);
+		exporter.GetMethod("BuildStrips", Any).Invoke(null, new[] { mesh });
+
+		var packed = New("PackMesh");
+		Set(packed, "Name", "square"); Set(packed, "Mesh", mesh);
+		Set(packed, "Order", E.GetMethod("OrderVertices", Any).Invoke(null, new[] { mesh }));
+		return packed;
+	}
+
 	static int Main(string[] args)
 	{
 		var assembly = Assembly.LoadFrom(args[0]);
 		E = assembly.GetType("Editor.ExportMesh");
 		var exporter = assembly.GetType("Editor.MeshExporter");
+		Debug.unityLogger.logHandler = new ConsoleLog();
+		if (!ChecksMoves(exporter)) { return 1; }
 		var hash = E.GetMethod("AssetHash", Any);
 		uint Hash(string name) => (uint)hash.Invoke(null, new object[] { name });
 
@@ -124,6 +223,11 @@ static class PackCheck
 		int group = Node(prefab, "Spawn Point", 0, Placement(new Vector3(0, 0.5f, 0), About(Vector3.up, 30.0f), new Vector3(1, 1, 1)), Hash("Spawn Point"), 0, 0);
 		for (int i = -1; i <= 1; ++i) { Node(prefab, $"Disc {i}", group, Placement(new Vector3(i * 1.2f, 0, 0), Quaternion.identity, Vector3.one), 0, 2, 0); }
 		Node(prefab, "Sun", group, Placement(Vector3.zero, About(Vector3.right, 50.0f), Vector3.one), 0, 4, 0);
+
+		var square = TiledSquare(exporter);
+		meshes.Add(square);
+		((IList)Get(prefab, "Meshes")).Add(square);
+		Node(prefab, "Square", 0, Placement(new Vector3(0, 2.2f, 0), Quaternion.identity, Vector3.one), 0, 1, 0);
 
 		// Its animation, as above: the group's rotation and the middle sprite's visibility, key
 		// frames as the exporter samples them (PlacementValues).
@@ -190,7 +294,7 @@ static class PackCheck
 		var (pack, ids) = Build(true);
 		if (Names(plain).Count != 0) { Console.Error.WriteLine("PackCheck: a pack without names holds some"); return 1; }
 		if (ids != plainIds) { Console.Error.WriteLine("PackCheck: names change the ids header"); return 1; }
-		var expected = new List<string> { "disc", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "Main Camera", "Spawn Point" };
+		var expected = new List<string> { "disc", "quarters", "tiled", "square", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "Main Camera", "Spawn Point" };
 		expected.Sort((a, b) => Hash(a).CompareTo(Hash(b)));
 		var held = Names(pack);
 		if (string.Join("\n", held.ConvertAll(n => $"{n.Item1:x8} {n.Item2}")) != string.Join("\n", expected.ConvertAll(n => $"{Hash(n):x8} {n}")))
