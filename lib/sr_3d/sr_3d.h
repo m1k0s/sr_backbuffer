@@ -6693,7 +6693,8 @@ typedef struct
 
 // One prepared mesh's triangles, with everything preparing it needs of its own (so that meshes
 // can be prepared at the same time, each into its own segment). Segments keep their blocks
-// from frame to frame.
+// from frame to frame. 96 bytes on the ESP32, three lines of its data cache: with 4 more, placing
+// a scene graph's 353 nodes timed 4.6% slower.
 typedef struct
 {
     uint8_t* data;                      // Batches, back to back: a sr_3d_triangle_list_batch_t, then its triangles.
@@ -6706,7 +6707,8 @@ typedef struct
     size_t entries_refused;             // The fewest bytes entries failed to grow to in this prepare, or 0, as refused.
     uint32_t* band_start;               // band_count + 1 of them: where each band's triangles start in band_index.
     uint32_t* band_cursor;              // band_count of them, for filling band_index.
-    uint32_t band_start_bands;          // How many bands band_start and band_cursor have room for.
+    uint16_t band_start_bands;          // How many bands band_start and band_cursor have room for.
+    bool copies;                        // sr_3d_draw_mesh_list's: whether it may draw with materials copied by the draw (sr_3d_draw_mesh_copy_t), which are hashed by what they hold, as their addresses change from frame to frame.
     uint32_t* band_index;               // The triangles' entries, band by band, in order within each.
     size_t band_index_capacity;         // In bytes.
     sr_fixed_t* scratch;                // Transformed positions and normals, as sr_3d_draw_mesh's.
@@ -6715,7 +6717,6 @@ typedef struct
     uint32_t pointees[2];               // sr_3d_draw_mesh_list's: a hash of what its batches reach by pointer as they draw, materials and their textures' pixels, sprites' images' pixels (sr_3d_hash_image), which sr_3d_triangle_list_hash adds to its triangles'.
     sr_3d_z_buffer_t* clears;           // sr_3d_draw_mesh_list's: the z-buffer whose rows each band clears to far before drawing it (sr_3d_clear_args_t::z_buffer_only), or NULL.
     sr_3d_z_buffer_t* z_buffer;         // What it was prepared with, or NULL.
-    bool copies;                        // sr_3d_draw_mesh_list's: whether it may draw with materials copied by the draw (sr_3d_draw_mesh_copy_t), which are hashed by what they hold, as their addresses change from frame to frame.
 } sr_3d_triangle_list_segment_t;
 
 // Adds bytes, a whole number of words, to a hash of two 32-bit lanes, as sr_backbuffer.h hashes a
@@ -7104,7 +7105,7 @@ static bool sr_3d_triangle_list_sort_bands(const sr_3d_triangle_list_t* list, sr
         if (band_start == NULL) { return false; }
         if (segment->band_start != NULL) { list->allocator.free(list->allocator.data, segment->band_start); }
         segment->band_start = band_start;
-        segment->band_start_bands = bands;
+        segment->band_start_bands = (uint16_t)bands;
     }
     segment->band_cursor = segment->band_start + bands + 1;
     uint32_t* start = segment->band_start;
