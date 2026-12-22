@@ -20,6 +20,8 @@
 #define sr_3d_world_advance check_scene_world_advance
 #define sr_3d_world_node_play check_scene_world_node_play
 #define sr_3d_world_node_animator check_scene_world_node_animator
+#define sr_3d_world_node_unshare_material check_scene_world_node_unshare_material
+#define sr_3d_world_node_material check_scene_world_node_material
 #define sr_3d_world_draw_with_args check_scene_world_draw_with_args
 #define sr_3d_world_lighting check_scene_world_lighting
 #define sr_3d_world_node_sprite_instance check_scene_world_node_sprite_instance
@@ -1198,6 +1200,18 @@ static int8_t order_mesh_materials[ORDER_MESHES][ORDER_SUBMESHES] =
     { ORDER_SKY, ORDER_OPAQUE, -2, -2 },
 };
 static sr_3d_submesh_t order_submeshes[ORDER_MESHES][ORDER_SUBMESHES];
+
+// The materials of which nodes have copies of their own, by the nodes' places: -1 for a submesh that
+// shares its mesh's. A place's are its node's alone, by its handle.
+static struct { sr_3d_world_node_handle_t node; int8_t materials[ORDER_SUBMESHES]; } order_own[MODEL_NODES];
+
+// What a submesh of a node is drawn with, as order_mesh_materials.
+static int32_t order_material(sr_3d_world_node_handle_t node, const int8_t* mesh_materials, uint32_t submesh)
+{
+    const uint32_t place = node & 0xffff;
+    const bool own = mesh_materials[submesh] >= 0 && order_own[place].node == node && order_own[place].materials[submesh] >= 0;
+    return own ? order_own[place].materials[submesh] : mesh_materials[submesh];
+}
 static sr_3d_mesh_t order_meshes[ORDER_MESHES];
 
 static uint8_t order_bits[8] = { 0x3c, 0x7e, 0xff, 0xff, 0xff, 0xff, 0x7e, 0x3c };
@@ -1281,10 +1295,11 @@ static void compare_order(sr_3d_world_t* world, uint32_t scope, bool has_z_buffe
                 bool whole = true;
                 for (uint32_t i = 0; i < ORDER_SUBMESHES; ++i)
                 {
-                    if (materials[i] < 0) { continue; }
-                    const bool in = order_materials[materials[i]].layer == layer && order_blends[materials[i]] == blends;
+                    const int32_t material = order_material(n, materials, i);
+                    if (material < 0) { continue; }
+                    const bool in = order_materials[material].layer == layer && order_blends[material] == blends;
                     part.submeshes |= in ? 1u << i : 0;
-                    part.unsorted = part.unsorted || (in && (materials[i] == ORDER_SKY || materials[i] == ORDER_DEPTH_ALONE));
+                    part.unsorted = part.unsorted || (in && (material == ORDER_SKY || material == ORDER_DEPTH_ALONE));
                     whole = whole && in;
                 }
                 there = part.submeshes != 0;
@@ -1328,7 +1343,7 @@ static void compare_order(sr_3d_world_t* world, uint32_t scope, bool has_z_buffe
     expect(at == count, "parts left out of a draw");
 }
 
-// Worlds that change at random, their materials too: what each draws, in what order, and that the
+// Worlds that change at random, their materials and nodes' own too: what each draws, in what order, and that the
 // order is the same whatever order the nodes are sorted from.
 static void check_order(uint32_t seed)
 {
@@ -1362,6 +1377,7 @@ static void check_order(uint32_t seed)
 
     random_state = seed;
     countdown = INT32_MAX;
+    memset(order_own, 0, sizeof(order_own));
     sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator);
     sr_backbuffer_t* bitmap = sr_bitmap_create(8, 8, order_bits, scene_allocator, scene_allocator);
     sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, scene_allocator);
@@ -1375,7 +1391,7 @@ static void check_order(uint32_t seed)
         for (uint32_t changes = 1 + random_below(6); changes > 0; --changes)
         {
             const uint32_t i = count != 0 ? random_below(count) : 0;
-            const uint32_t op = random_below(13);
+            const uint32_t op = random_below(14);
             if ((op < 5 && count < NODES) || count == 0)
             {
                 const sr_3d_world_node_handle_t parent = count != 0 && random_below(3) == 0 ? nodes[i] : world->root;
@@ -1399,6 +1415,22 @@ static void check_order(uint32_t seed)
             else if (op == 9) { sr_3d_world_node(world, nodes[i])->visible = random_below(3) != 0; }
             else if (op == 10) { sr_3d_world_node(world, nodes[i])->fade = (uint8_t)(random_below(2) == 0 ? 0 : random_below(256)); }
             else if (op == 11) { sr_3d_world_node(world, nodes[i])->scope = 1 + random_below(2); }
+            else if (op == 12)
+            {
+                // One of a node's submeshes gets a material of its own.
+                const sr_3d_world_node_t* node = sr_3d_world_node(world, nodes[i]);
+                if (node->kind != SR_3D_NODE_KIND_MESH) { continue; }
+                const uint32_t submesh = random_below(ORDER_SUBMESHES);
+                if (order_mesh_materials[(const sr_3d_mesh_t*)node->object - order_meshes][submesh] < 0) { continue; }
+                const uint32_t place = nodes[i] & 0xffff;
+                if (order_own[place].node != nodes[i])
+                {
+                    order_own[place].node = nodes[i];
+                    memset(order_own[place].materials, -1, sizeof(order_own[place].materials));
+                }
+                order_own[place].materials[submesh] = (int8_t)random_below(ORDER_MATERIALS);
+                *sr_3d_world_node_unshare_material(world, nodes[i], submesh) = order_materials[order_own[place].materials[submesh]];
+            }
             else
             {
                 const uint32_t m = random_below(ORDER_MESHES);
@@ -2245,6 +2277,190 @@ static void check_animator_failures(void)
     expect(live_blocks == 0, "a destroyed world left memory allocated");
 }
 
+// Nodes' own materials: two nodes of one mesh, the first's materials animated by two animations on
+// one node, which both change its second submesh's.
+enum { MATERIAL_GROUP, MATERIAL_ANIMATED, MATERIAL_SHARING, MATERIAL_NODES };
+enum { MATERIAL_PLAIN, MATERIAL_MOVING, MATERIAL_SUBMESHES };
+#define MATERIAL_VALUES 15
+#define ONE SR_FIXED_1
+static const sr_3d_node_channel_t material_channels[7] =
+{
+    { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET, MATERIAL_MOVING },
+    { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_SPECULAR, MATERIAL_PLAIN },
+    { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_TEXCOORD_SCALE, MATERIAL_MOVING },
+    { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_SHININESS, MATERIAL_PLAIN },
+    { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_DIFFUSE, MATERIAL_MOVING },
+    { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_TRANSPARENCY, MATERIAL_MOVING },
+    { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_FADE, 0 },
+};
+static const int32_t material_frames[2 * (MATERIAL_VALUES - 2)] =
+{
+    0, 8 * ONE,     100, 200, 300,  ONE, -ONE,      10 * ONE,   ONE, 0, ONE / 2,    0,          20,
+    ONE, 4 * ONE,   300, 100, 700,  3 * ONE, ONE,   30 * ONE,   0, ONE, ONE,        ONE / 2,    40,
+};
+static const sr_3d_node_channel_t emissive_channel = { MATERIAL_ANIMATED, SR_3D_NODE_CHANNEL_EMISSIVE, MATERIAL_MOVING };
+static const int32_t emissive_frames[2 * 3] = { 0, ONE, 0, ONE, 0, 2 * ONE };
+static const sr_3d_animation_clip_t material_clip = { .frames_per_second = ONE, .frames_count = 2 };
+static const sr_3d_prefab_animation_t material_animations[2] =
+{
+    { .channels = material_channels, .frames = material_frames, .clips = &material_clip, .channels_count = 7, .values_count = MATERIAL_VALUES - 2, .frames_count = 2, .clips_count = 1 },
+    { .channels = &emissive_channel, .frames = emissive_frames, .clips = &material_clip, .channels_count = 1, .values_count = 3, .frames_count = 2, .clips_count = 1 },
+};
+static const sr_3d_material_t material_shared[MATERIAL_SUBMESHES] =
+{
+    [MATERIAL_PLAIN] = { ORDER_AMBIENT(1.0f, 0, 0), .layer = 2 },
+    [MATERIAL_MOVING] = { ORDER_AMBIENT(1.0f, 0, 0), .culling = SR_3D_CULL_NONE },
+};
+
+// The animated node's materials against the key frames, part way from the first to the second. What
+// no channel changes stays the mesh's.
+static void expect_materials(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, sr_fixed_t blend, const char* what)
+{
+    const sr_3d_world_node_handle_t node = sr_3d_world_instance_node(world, instance, MATERIAL_ANIMATED);
+    const sr_3d_material_t* plain = sr_3d_world_node_material(world, node, MATERIAL_PLAIN);
+    const sr_3d_material_t* moving = sr_3d_world_node_material(world, node, MATERIAL_MOVING);
+    expect(plain != NULL && moving != NULL && plain != moving, what);
+    if (plain == NULL || moving == NULL) { return; }
+    sr_fixed_t v[MATERIAL_VALUES - 2], e[3];
+    sr_3d_linear_interpolate(v, material_frames, material_frames + MATERIAL_VALUES - 2, blend, MATERIAL_VALUES - 2);
+    sr_3d_linear_interpolate(e, emissive_frames, emissive_frames + 3, blend, 3);
+    sr_3d_material_t right = material_shared[MATERIAL_PLAIN];
+    right.specular = (sr_3d_color_t) { v[2], v[3], v[4] };
+    right.shininess = v[7];
+    expect(memcmp(plain, &right, sizeof(right)) == 0, what);
+    right = material_shared[MATERIAL_MOVING];
+    right.emissive = (sr_3d_color_t) { e[0], e[1], e[2] };
+    right.diffuse = (sr_3d_color_t) { v[8], v[9], v[10] };
+    right.transparency = v[11];
+    right.texcoord_offset[0] = v[0];
+    right.texcoord_offset[1] = v[1];
+    right.texcoord_scale[0] = v[5];
+    right.texcoord_scale[1] = v[6] != 0 ? v[6] : 1;
+    expect(memcmp(moving, &right, sizeof(right)) == 0, what);
+    expect(sr_3d_world_node(world, node)->fade == v[12], what);
+}
+
+static void check_materials(void)
+{
+    enum { WIDTH = 48, HEIGHT = 32 };
+    sr_3d_submesh_t submeshes[MATERIAL_SUBMESHES + 1];
+    for (uint32_t i = 0; i <= MATERIAL_SUBMESHES; ++i)
+    {
+        submeshes[i] = cube_mesh.submeshes[0];
+        submeshes[i].material = i < MATERIAL_SUBMESHES ? &material_shared[i] : NULL;
+    }
+    sr_3d_mesh_t cube = cube_mesh;
+    cube.submeshes = submeshes;
+    cube.submeshes_count = MATERIAL_SUBMESHES + 1;
+    // One colour all over.
+    cube.vertex_colors = NULL;
+    for (uint32_t i = 0; i < 3; ++i) { cube.color[i] = 255; }
+    const sr_3d_mesh_t* const meshes[1] = { &cube };
+    const sr_3d_node_t nodes[MATERIAL_NODES] = { [MATERIAL_ANIMATED] = CHECK_NODE('a', 0, 0, SR_3D_NODE_KIND_MESH, 0, 0), CHECK_NODE('s', 0, 0, SR_3D_NODE_KIND_MESH, 0, 0) };
+    const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .animations = material_animations, .nodes_count = MATERIAL_NODES, .meshes_count = 1, .animations_count = 2 };
+
+    // A node given its own keeps it and leaves the others' alone.
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t left = sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &cube, world->root);
+    const sr_3d_world_node_handle_t right = sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &cube, world->root);
+    const int32_t shared_blocks = live_blocks;
+    // The table of blocks fails, then the block.
+    for (int32_t fail = 0; fail < 2; ++fail)
+    {
+        countdown = fail;
+        expect(sr_3d_world_node_unshare_material(world, left, MATERIAL_MOVING) == NULL, "a material copied without memory");
+        expect(live_blocks == shared_blocks && world->materials.chunks_count == 0 && sr_3d_world_node_material(world, left, MATERIAL_MOVING) == NULL, "a failed copy changed the world");
+    }
+    countdown = INT32_MAX;
+    sr_3d_material_t* own = sr_3d_world_node_unshare_material(world, left, MATERIAL_MOVING);
+    expect(own != NULL && memcmp(own, &material_shared[MATERIAL_MOVING], sizeof(*own)) == 0, "a copy other than its mesh's material");
+    if (own == NULL) { return; }
+    own->shininess = 5;
+    expect(sr_3d_world_node_unshare_material(world, left, MATERIAL_MOVING) == own && own->shininess == 5 && sr_3d_world_node_material(world, left, MATERIAL_MOVING) == own, "a material copied again");
+    expect(sr_3d_world_node_material(world, left, MATERIAL_PLAIN) == NULL && sr_3d_world_node_material(world, right, MATERIAL_MOVING) == NULL, "a copy that wasn't asked for");
+
+    // What is drawn: the left cube alone changes colour, then alone disappears.
+    static const sr_3d_node_camera_t lens = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, scene_allocator);
+    world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &lens, world->root);
+    world->clear = SR_3D_SCENE_CLEAR_COLOR;
+    world->background_color[2] = 255;
+    sr_3d_world_node(world, world->camera)->placement.position[2] = 6 * SR_FIXED_1;
+    sr_3d_world_node(world, left)->placement.position[0] = -2 * SR_FIXED_1;
+    sr_3d_world_node(world, right)->placement.position[0] = 2 * SR_FIXED_1;
+    sr_3d_material_t* plain = sr_3d_world_node_unshare_material(world, left, MATERIAL_PLAIN);
+    const sr_pixel_t* row = (const sr_pixel_t*)sr_backbuffer_row(pixmap, HEIGHT / 2);
+    sr_3d_world_draw(world, pixmap, z_buffer);
+    const sr_pixel_t red = row[WIDTH * 3 / 4];
+    expect(red != SR_PIXEL_BLUE && row[WIDTH / 4] == red, "copies drawn other than their mesh's");
+    own->emissive = plain->emissive = (sr_3d_color_t) { 0, SR_FIXED_1, 0 };
+    sr_3d_world_draw(world, pixmap, z_buffer);
+    expect(row[WIDTH * 3 / 4] == red && row[WIDTH / 4] != red && row[WIDTH / 4] != SR_PIXEL_BLUE, "a copy's colour not drawn, or drawn on another node");
+    own->transparency = plain->transparency = SR_FIXED_1;
+    sr_3d_world_draw(world, pixmap, z_buffer);
+    expect(row[WIDTH * 3 / 4] == red && row[WIDTH / 4] == SR_PIXEL_BLUE, "a copy's transparency not drawn");
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(pixmap);
+
+    // Animated: an instance has its first key frame's, its other node none, and no two share them.
+    const sr_3d_world_node_handle_t a = sr_3d_world_instantiate(world, &prefab, world->root);
+    const sr_3d_world_node_handle_t b = sr_3d_world_instantiate(world, &prefab, world->root);
+    expect_materials(world, a, 0, "a new instance's materials");
+    expect(sr_3d_world_node_material(world, sr_3d_world_instance_node(world, a, MATERIAL_SHARING), MATERIAL_MOVING) == NULL, "a node copied that isn't animated");
+    sr_3d_world_node_animator(world, b)->paused = true;
+    const int32_t allocations = countdown;
+    sr_3d_world_advance(world, SR_FIXED_1 / 2);
+    expect_materials(world, a, SR_FIXED_1 / 2, "materials half way, a scale blended to 0");
+    expect_materials(world, b, 0, "a paused instance's materials");
+    sr_3d_world_advance(world, SR_FIXED_1);
+    expect_materials(world, a, SR_FIXED_1, "materials at a clip's end");
+    // The game's change to what no channel changes stays.
+    const sr_3d_world_node_handle_t animated = sr_3d_world_instance_node(world, a, MATERIAL_ANIMATED);
+    sr_3d_material_t* moving = sr_3d_world_node_unshare_material(world, animated, MATERIAL_MOVING);
+    moving->layer = -7;
+    moving->transparency = 1;
+    sr_3d_world_advance(world, 0);
+    expect(moving->layer == -7 && moving->transparency == SR_FIXED_1 / 2, "an animated material's other fields");
+    expect(countdown == allocations && own->shininess == 5, "an animation that allocates, or copies that moved");
+
+    // A removed node's are another's, as its mesh has them.
+    sr_3d_world_node_remove(world, animated);
+    sr_3d_world_advance(world, SR_FIXED_1 / 2);
+    sr_3d_world_node_remove(world, a);
+    const uint32_t chunks = world->materials.chunks_count;
+    for (uint32_t i = 0; i < 100; ++i) { sr_3d_world_node_remove(world, sr_3d_world_instantiate(world, &prefab, world->root)); }
+    expect(world->materials.chunks_count == chunks, "copies not used again");
+    expect(own->shininess == 5 && memcmp(sr_3d_world_node_unshare_material(world, right, MATERIAL_MOVING), &material_shared[MATERIAL_MOVING], sizeof(*own)) == 0, "a copy left as another's");
+
+    // An instance that fails, its animators, copies or nodes, keeps nothing.
+    uint32_t failures = 0;
+    for (uint32_t made = 0; made < 40 && !failed; ++made)
+    {
+        const uint32_t before[3] = { world->animators.chunks_count, world->materials.chunks_count, world->nodes.chunks_count };
+        for (int32_t fail = 0; fail < 10; ++fail)
+        {
+            const int32_t blocks = live_blocks;
+            countdown = fail;
+            const sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, &prefab, world->root);
+            countdown = INT32_MAX;
+            if (instance != SR_3D_WORLD_NODE_NONE)
+            {
+                expect_materials(world, instance, 0, "an instance made after a failure");
+                break;
+            }
+            ++failures;
+            expect(live_blocks == blocks && before[0] == world->animators.chunks_count && before[1] == world->materials.chunks_count && before[2] == world->nodes.chunks_count,
+                "a failed instantiate kept memory");
+        }
+    }
+    expect(failures > 0, "no allocation failed");
+    sr_3d_world_destroy(world);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+#undef ONE
+
 bool check_scene(void)
 {
     check_create();
@@ -2268,5 +2484,6 @@ bool check_scene(void)
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_shared_animator(seed, seed > 2); }
     check_mesh_clips();
     check_animator_failures();
+    check_materials();
     return !failed;
 }

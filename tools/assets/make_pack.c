@@ -945,7 +945,8 @@ static void dump_scope(uint32_t scope)
 }
 static const char* const kinds[] = { "group", "mesh", "sprite", "camera", "light" };
 static const char* const light_types[] = { "ambient", "directional", "omni", "spot" };
-static const char* const properties[] = { "translation", "rotation", "scale", "visible", "fade", "frame", "pickable" };
+static const char* const properties[] = { "translation", "rotation", "scale", "visible", "fade", "frame", "pickable",
+    "emissive", "diffuse", "specular", "shininess", "transparency", "texcoord scale", "texcoord offset" };
 
 // A prefab's nodes, each under its parent; then its animations.
 static void dump_prefab(const sr_3d_prefab_t* prefab)
@@ -1023,7 +1024,8 @@ static void dump_prefab(const sr_3d_prefab_t* prefab)
         for (uint32_t c = 0; c < animation->channels_count; ++c)
         {
             const sr_3d_node_channel_t* channel = &animation->channels[c];
-            printf("%s[%u] %s", c == 0 ? "; " : ", ", (unsigned)channel->node, channel->property <= SR_3D_NODE_CHANNEL_PICKABLE ? properties[channel->property] : "?");
+            printf("%s[%u] %s", c == 0 ? "; " : ", ", (unsigned)channel->node, channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET ? properties[channel->property] : "?");
+            if (channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE) { printf(" of submesh %u", (unsigned)channel->submesh); }
         }
         printf("%s\n", animation->channels_count == 0 ? ", its skins'" : "");
     }

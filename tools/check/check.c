@@ -219,6 +219,8 @@ static void draw_scene_over(const frame_t* f) { test_scene_over(f->bb, f->s, f->
 static void draw_scene_over_by_hand(const frame_t* f) { test_scene_over_by_hand(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_scene_animation(const frame_t* f) { test_scene_animation(f->bb, f->s, f->ox, f->oy); }
 static void draw_scene_animation_by_hand(const frame_t* f) { test_scene_animation_by_hand(f->bb, f->s, f->ox, f->oy); }
+static void draw_scene_materials(const frame_t* f) { test_scene_materials(f->bb, f->s, f->ox, f->oy); }
+static void draw_scene_materials_by_hand(const frame_t* f) { test_scene_materials_by_hand(f->bb, f->s, f->ox, f->oy); }
 static void draw_3d_assets(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, false); }
 static void draw_3d_assets_pack(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, true); }
 
@@ -310,6 +312,9 @@ static const scene_t scene_list[] =
     // Its animations at a time that the angle gives, against animators of its own.
     { "scene_animation", draw_scene_animation, false, NULL },
     { "scene_animation_by_hand", draw_scene_animation_by_hand, false, "scene_animation" },
+    // Nodes' own materials, animated and the game's, against .materials.
+    { "scene_materials", draw_scene_materials, false, NULL },
+    { "scene_materials_by_hand", draw_scene_materials_by_hand, false, "scene_materials" },
 };
 enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 

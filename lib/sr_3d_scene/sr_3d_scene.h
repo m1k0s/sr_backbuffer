@@ -37,6 +37,9 @@ extern "C" {
  *  - **Animation**: an instance's nodes have animators of their own, which play the clips of its
  *    prefab's animations. sr_3d_world_advance() advances them and writes their animated values
  *    into the nodes before the game makes its own changes. An animation can also pose a skin.
+ *  - **Materials**: nodes share their mesh's materials until one is given a copy of its own
+ *    (sr_3d_world_node_unshare_material()), to recolour, fade or scroll a part of one instance.
+ *    Animations change such copies, which their instances are made with.
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
  *    of its cameras sees them, with lighting, fog and fading. It orders them by layer, drawing
  *    opaque objects first, from front to back, and then blended objects from back to front. It can
@@ -205,12 +208,43 @@ typedef struct
 /** sr_3d_node_channel_t::property: whether a node can be picked. 1 value, 0 to exclude it and its subtree from picking, held between key frames rather than blended. */
 #define SR_3D_NODE_CHANNEL_PICKABLE 6
 
-/** What one channel of an animation changes: a property of a node. */
+/** sr_3d_node_channel_t::property: a material's emissive colour. 3 values, an sr_3d_color_t's, blended. */
+#define SR_3D_NODE_CHANNEL_EMISSIVE 7
+
+/** sr_3d_node_channel_t::property: a material's diffuse colour. 3 values, an sr_3d_color_t's, blended. */
+#define SR_3D_NODE_CHANNEL_DIFFUSE 8
+
+/** sr_3d_node_channel_t::property: a material's specular colour. 3 values, an sr_3d_color_t's, blended. */
+#define SR_3D_NODE_CHANNEL_SPECULAR 9
+
+/** sr_3d_node_channel_t::property: a material's shininess. 1 value, an sr_fixed_t, blended. */
+#define SR_3D_NODE_CHANNEL_SHININESS 10
+
+/** sr_3d_node_channel_t::property: a material's transparency. 1 value from 0 to SR_FIXED_1, blended. */
+#define SR_3D_NODE_CHANNEL_TRANSPARENCY 11
+
+/** sr_3d_node_channel_t::property: a material's texture scale. 2 values, for u and v, each an sr_fixed_t and none 0, blended. */
+#define SR_3D_NODE_CHANNEL_TEXCOORD_SCALE 12
+
+/** sr_3d_node_channel_t::property: a material's texture offset. 2 values, for u and v, each an sr_fixed_t, blended. */
+#define SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET 13
+
+/**
+ *  What one channel of an animation changes: a property of a node, or from
+ *  SR_3D_NODE_CHANNEL_EMISSIVE on a property of one of its mesh's materials. An instance's node has
+ *  a copy of its own of each material that a channel changes, so neither the mesh nor other
+ *  instances change with it (sr_3d_world_node_unshare_material()).
+ *
+ *  Values are blended from one key frame to the next, so a texture that scrolls round for ever
+ *  needs a last key frame at a whole turn just before the clip loops, and one that jumps needs two
+ *  key frames close together. A material whose transparency rises above 0 is drawn with what
+ *  blends, but still writes depth unless it has SR_3D_DEPTH_WRITE_OFF, as no channel changes that.
+ */
 typedef struct
 {
     uint16_t node;      ///< The node, by its index in the prefab, not 0: the instance's group is the game's to place.
-    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_PICKABLE.
-    uint8_t reserved;   ///< 0.
+    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET.
+    uint8_t submesh;    ///< The submesh whose material changes, by its index in the node's mesh. It must have a material. 0 for a property of the node itself.
 } sr_3d_node_channel_t;
 
 /**
@@ -218,7 +252,7 @@ typedef struct
  *  those frames, as a mesh's clips select frames of its skin. Each key frame stores the values for
  *  every channel, one after another. An animation can change many nodes; the node it is played on
  *  determines where its clips start, not which nodes they change. No two animations of a prefab
- *  should change the same property of a node.
+ *  should change the same property of a node, or of the same submesh's material.
  *
  *  Several animations can be played on the same node. They share one animator, so that playing a
  *  clip, pausing or seeking applies to them all, and each has its own key frames. Nodes that need
@@ -361,6 +395,7 @@ typedef struct
     bool drawn_unsorted;                    ///< Internal: while the world is drawn, whether what is drawn of it next goes by its index if it is opaque, before what goes by its depth.
     sr_3d_world_animator_t* animator;       ///< Internal: what plays the first animation on it, or NULL.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
+    uint16_t first_material;                ///< Internal: the index of the first of its own copies of its mesh's materials, or SR_3D_WORLD_NO_RUN for none.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
     uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
     uint16_t next_posed_skin;               ///< Internal: the index of the next node whose skin the same animator poses, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
@@ -394,6 +429,7 @@ typedef struct
     sr_allocator_t allocator;                   ///< Internal: where its memory comes from.
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
+    sr_3d_world_pool_t materials;               ///< Internal: its nodes' own copies of materials.
     uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_WORLD_NO_RUN.
     uint16_t first_light;                       ///< Internal: the lowest index of a light, or SR_3D_WORLD_NO_RUN.
 } sr_3d_world_t;
@@ -406,15 +442,16 @@ typedef struct
  *                      root with nothing under it. NULL also gives no camera, fog or background,
  *                      with nothing cleared.
  *  @param allocator    the allocator for the world: a small block for itself, then blocks of
- *                      SR_3D_WORLD_CHUNK_NODES nodes and smaller ones of animators, with a
- *                      table of each, as it needs them. It keeps them all until it is destroyed.
+ *                      SR_3D_WORLD_CHUNK_NODES nodes and smaller ones of animators and of
+ *                      nodes' own materials, with a table of each, as it needs them. It keeps
+ *                      them all until it is destroyed.
  *  @return the world, or NULL if an allocation fails, which leaves nothing allocated.
  */
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator);
 
 /**
- *  Destroys a world and frees its memory. Its handles and the pointers to its nodes and
- *  animators can't be used after it.
+ *  Destroys a world and frees its memory. Its handles and the pointers to its nodes, animators and
+ *  nodes' own materials can't be used after it.
  *  @param world    the world, or NULL to do nothing.
  */
 void sr_3d_world_destroy(sr_3d_world_t* world);
@@ -440,14 +477,15 @@ sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_nod
  *  @endcode
  *  Each node that animations with clips, their own or a mesh's, are played on gets an animator, as
  *  does the group. The animator plays their first clip from the start. The nodes begin as that
- *  clip's first frame has them.
+ *  clip's first frame has them. Each material that those animations change is copied for its node
+ *  (sr_3d_world_node_unshare_material()).
  *  It allocates only when the world has no run of free nodes long enough for the prefab's and one
- *  more, or too few free animators.
+ *  more, or too few free animators or copies of materials.
  *  @param world    the world.
  *  @param prefab   the prefab, which must stay valid while the world has nodes of it.
  *  @param parent   the node to put the instance under, as its first child.
  *  @return the group's handle, or SR_3D_WORLD_NODE_NONE with the world as it was if an allocation
- *          fails or the world would have more than about 65500 nodes.
+ *          fails or the world would have more than about 65500 nodes or copies of materials.
  */
 sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_world_node_handle_t parent);
 
@@ -635,9 +673,9 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
  *  - **What is written**: the properties that the animation has channels for, at every call, whether
  *    or not the animator is paused or has finished. A node's other properties are the caller's
  *    alone.
- *  - **Between key frames** positions, rotations, scales and fades are blended. Visibility,
- *    whether a node can be picked and sprites' frames are held until the next key frame. While
- *    one clip blends into another they keep what they had until the blend ends.
+ *  - **Between key frames** positions, rotations, scales, fades and materials' properties are
+ *    blended. Visibility, whether a node can be picked and sprites' frames are held until the next
+ *    key frame. While one clip blends into another they keep what they had until the blend ends.
  *  - **A skin that the animation poses** (sr_3d_node_t::animation) takes its mesh's clip of the
  *    same index at the animator's time, and blends from clip to clip as its animator does.
  *  - **Nodes that were removed** are left out. Reparented ones are still animated, in their new
@@ -679,6 +717,49 @@ void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node,
  *  @return the animator, or NULL if no animation is played on the node.
  */
 sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_world_node_handle_t node);
+
+/**
+ *  Gives a mesh node its own copy of one of its mesh's materials, which it is drawn with from then
+ *  on. Changing the copy changes that part of that node alone. A node that already has a copy, as
+ *  one whose material is animated does, keeps it as it is.
+ *  @code
+ *  sr_3d_material_t* armour = sr_3d_world_node_unshare_material(world, enemy, ENEMY_ARMOUR);
+ *  if (armour != NULL) { armour->diffuse = red; }
+ *  @endcode
+ *  - **What can change**: every field, at any time, the texture and layer included. The copy is
+ *    read by sr_3d_world_draw(), which copies it in turn, so it can change as soon as a draw
+ *    returns. A texture must stay as it is until the frame is presented.
+ *  - **Animated properties** are written again by each sr_3d_world_advance(). The copy's other
+ *    fields are the caller's.
+ *  - **Picking** doesn't read the copy: it goes by the culling of the mesh's own material.
+ *  - **How long it lasts**: until the node is removed. Assign the mesh's material to the copy to
+ *    make the node look as it did.
+ *
+ *  It allocates only when the node has no copy yet and the world has none free. Drawing a node that
+ *  has copies costs a little more than one that shares all of its materials.
+ *  @param world    the world.
+ *  @param node     the node, which must hold a mesh.
+ *  @param submesh  the submesh, by its index in the mesh. It must have a material.
+ *  @return the copy, which stays where it is until the node is removed or the world is destroyed.
+ *          NULL, with the world as it was, if an allocation fails or the world has about 65500
+ *          copies.
+ */
+sr_3d_material_t* sr_3d_world_node_unshare_material(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t submesh);
+
+/**
+ *  Returns a mesh node's own copy of one of its mesh's materials, if it has one: one that
+ *  sr_3d_world_node_unshare_material() made, or that an animation changes. It allocates nothing.
+ *  NULL means the mesh's own material, as it does to sr_3d_hit_texcoords():
+ *  @code
+ *  const sr_3d_world_node_handle_t picked = sr_3d_world_pick(world, scope, x, y, &hit);
+ *  sr_3d_hit_texcoords(mesh, &hit, sr_3d_world_node_material(world, picked, hit.submesh), uv);
+ *  @endcode
+ *  @param world    the world.
+ *  @param node     the node, which must hold a mesh.
+ *  @param submesh  the submesh, by its index in the mesh.
+ *  @return the copy, or NULL if the node shares its mesh's.
+ */
+sr_3d_material_t* sr_3d_world_node_material(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t submesh);
 
 /**
  *  sr_3d_world_draw()'s last argument and the optional ones after it, given by name. Those left out
@@ -744,9 +825,9 @@ typedef struct
  *    draws the world over what is drawn already, whatever its depth. SR_3D_SCENE_CLEAR_NONE draws
  *    it among what is drawn already, by depth.
  *  - **When**: into a display's backbuffer it is deferred as sr_3d_draw_mesh() is, so it can be
- *    called before sr_display_wait(). Nodes can be changed and removed as soon as it returns. The
- *    meshes, sprites, materials, textures, fog and background image must stay as they are until the
- *    frame is presented.
+ *    called before sr_display_wait(). Nodes, and their own copies of materials, can be changed and
+ *    removed as soon as it returns. The meshes, sprites, meshes' materials, textures, fog and
+ *    background image must stay as they are until the frame is presented.
  *
  *  It sets sr_3d_world_node_t::world and sr_3d_world_t::drawn_camera. Objects not held by the world
  *  can be drawn afterwards with that camera, sr_3d_world_t::fog and the lights that
@@ -885,6 +966,21 @@ sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t 
 // How many animators each of a world's blocks of them holds.
 #define SR_3D_WORLD_CHUNK_ANIMATORS 16
 
+// How many copies of materials each of a world's blocks of them holds.
+#define SR_3D_WORLD_CHUNK_MATERIALS 8
+
+// The most blocks of copies of materials a world can have, as SR_3D_WORLD_MAX_CHUNKS.
+#define SR_3D_WORLD_MAX_MATERIAL_CHUNKS (SR_3D_WORLD_NO_RUN / SR_3D_WORLD_CHUNK_MATERIALS)
+
+// A node's own copy of the material of one of its mesh's submeshes.
+typedef struct
+{
+    sr_3d_material_t material;
+    uint16_t next;      // The index of the node's next copy, or SR_3D_WORLD_NO_RUN.
+    uint8_t submesh;
+    bool used;          // False for one that is free.
+} sr_3d_world_material_t;
+
 // Adds count blocks, zeroed, to a pool. If one can't be allocated the pool is as it was and
 // nothing is kept.
 static bool sr_3d_world_pool_grow(sr_3d_world_pool_t* pool, sr_allocator_t allocator, uint32_t count)
@@ -993,7 +1089,8 @@ static void sr_3d_world_free_run(sr_3d_world_t* world, uint32_t first, uint32_t 
 }
 
 // Takes a run of count consecutive nodes, at least 1: the start of the first free run with room,
-// or else new nodes at the end. They are zeroed but for their handles' part and the run's.
+// or else new nodes at the end. They are zeroed but for their handles' part and the run's, and have no
+// copies of materials.
 // Returns the first's index, or SR_3D_WORLD_NO_RUN with the world as it was if there is no memory
 // or index left for them.
 static uint32_t sr_3d_world_take_run(sr_3d_world_t* world, uint32_t count)
@@ -1048,6 +1145,7 @@ static uint32_t sr_3d_world_take_run(sr_3d_world_t* world, uint32_t count)
         memset(node, 0, sizeof(*node));
         node->generation = generation;
         node->run = (uint16_t)first;
+        node->first_material = SR_3D_WORLD_NO_RUN;
     }
     sr_3d_world_node_t* node = sr_3d_world_at(world, first);
     node->run_count = (uint16_t)count;
@@ -1055,7 +1153,75 @@ static uint32_t sr_3d_world_take_run(sr_3d_world_t* world, uint32_t count)
     return first;
 }
 
-// Ends a node: its handle names nothing from here on, and its animators are free. Its run is freed with its last node, so
+// The copy of a material at an index, which must be in the pool, free or not.
+static sr_3d_world_material_t* sr_3d_world_material_at(const sr_3d_world_t* world, uint32_t index)
+{
+    assert(index / SR_3D_WORLD_CHUNK_MATERIALS < world->materials.chunks_count);
+    return (sr_3d_world_material_t*)world->materials.chunks[index / SR_3D_WORLD_CHUNK_MATERIALS] + index % SR_3D_WORLD_CHUNK_MATERIALS;
+}
+
+// Adds blocks of copies of materials until at least count are free. Returns how many blocks, or -1
+// with the pool as it was if one can't be allocated or there is no index left for it.
+static int32_t sr_3d_world_reserve_materials(sr_3d_world_t* world, uint32_t count)
+{
+    const uint32_t materials_count = world->materials.chunks_count * SR_3D_WORLD_CHUNK_MATERIALS;
+    for (uint32_t i = 0; i < materials_count && count > 0; ++i)
+    {
+        if (!sr_3d_world_material_at(world, i)->used) { --count; }
+    }
+    const uint32_t chunks = (count + SR_3D_WORLD_CHUNK_MATERIALS - 1) / SR_3D_WORLD_CHUNK_MATERIALS;
+    if (world->materials.chunks_count + chunks > SR_3D_WORLD_MAX_MATERIAL_CHUNKS) { return -1; }
+    if (chunks != 0 && !sr_3d_world_pool_grow(&world->materials, world->allocator, chunks)) { return -1; }
+    return (int32_t)chunks;
+}
+
+// A node's own copy of a submesh's material, or NULL if it shares its mesh's.
+static sr_3d_material_t* sr_3d_world_find_material(const sr_3d_world_t* world, const sr_3d_world_node_t* node, uint32_t submesh)
+{
+    for (uint32_t i = node->first_material; i != SR_3D_WORLD_NO_RUN;)
+    {
+        sr_3d_world_material_t* own = sr_3d_world_material_at(world, i);
+        if (own->submesh == submesh) { return &own->material; }
+        i = own->next;
+    }
+    return NULL;
+}
+
+// Gives a node its own copy of a submesh's material, unless it has one. One must be free, at from or
+// after it. Returns where to look for the next free one from.
+static uint32_t sr_3d_world_copy_material(const sr_3d_world_t* world, sr_3d_world_node_t* node, uint32_t submesh, uint32_t from)
+{
+    assert(node->kind == SR_3D_NODE_KIND_MESH);
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+    assert(submesh < mesh->submeshes_count && mesh->submeshes[submesh].material != NULL);
+    if (sr_3d_world_find_material(world, node, submesh) != NULL) { return from; }
+    while (sr_3d_world_material_at(world, from)->used) { ++from; }
+    sr_3d_world_material_t* own = sr_3d_world_material_at(world, from);
+    own->material = *mesh->submeshes[submesh].material;
+    own->submesh = (uint8_t)submesh;
+    own->used = true;
+    own->next = node->first_material;
+    node->first_material = (uint16_t)from;
+    return from + 1;
+}
+
+// Gives a mesh node's own copies of materials as sr_3d_draw_mesh_args_t::materials takes them, in
+// materials, which has room for SR_3D_MESH_MAX_SUBMESHES. NULL if it has none.
+static const sr_3d_material_t* const* sr_3d_world_own_materials(const sr_3d_world_t* world, const sr_3d_world_node_t* node, const sr_3d_material_t** materials)
+{
+    if (node->first_material == SR_3D_WORLD_NO_RUN) { return NULL; }
+    const uint32_t submeshes_count = ((const sr_3d_mesh_t*)node->object)->submeshes_count;
+    for (uint32_t i = 0; i < submeshes_count; ++i) { materials[i] = NULL; }
+    for (uint32_t i = node->first_material; i != SR_3D_WORLD_NO_RUN;)
+    {
+        const sr_3d_world_material_t* own = sr_3d_world_material_at(world, i);
+        materials[own->submesh] = &own->material;
+        i = own->next;
+    }
+    return materials;
+}
+
+// Ends a node: its handle names nothing from here on, and its animators and copies of materials are free. Its run is freed with its last node, so
 // until then no other node takes its place. Unlinking it from the tree is the caller's.
 static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
 {
@@ -1063,6 +1229,13 @@ static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
     node->generation = node->generation == UINT16_MAX ? 1 : (uint16_t)(node->generation + 1);
     for (sr_3d_world_animator_t* animator = node->animator; animator != NULL; animator = animator->next) { animator->animation = NULL; }
     node->animator = NULL;
+    for (uint32_t i = node->first_material; i != SR_3D_WORLD_NO_RUN;)
+    {
+        sr_3d_world_material_t* own = sr_3d_world_material_at(world, i);
+        own->used = false;
+        i = own->next;
+    }
+    node->first_material = SR_3D_WORLD_NO_RUN;
     if (node->kind == SR_3D_NODE_KIND_LIGHT)
     {
         uint16_t* link = &world->first_light;
@@ -1174,6 +1347,41 @@ static sr_3d_world_animator_t* sr_3d_world_animator_at(const sr_3d_world_t* worl
     return (sr_3d_world_animator_t*)world->animators.chunks[index / SR_3D_WORLD_CHUNK_ANIMATORS] + index % SR_3D_WORLD_CHUNK_ANIMATORS;
 }
 
+// Whether a channel's property is a material's, not a node's.
+static bool sr_3d_node_channel_is_material(const sr_3d_node_channel_t* channel)
+{
+    return channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE;
+}
+
+// Writes a channel's values, part way from one key frame's to another's, into a node's own copy of a
+// material, or nothing if material is NULL. Returns how many values the channel has.
+static uint32_t sr_3d_world_write_material(sr_3d_material_t* material, uint32_t property, const int32_t* from, const int32_t* to, sr_fixed_t blend)
+{
+    // From SR_3D_NODE_CHANNEL_EMISSIVE on.
+    static const struct { uint8_t offset, count; } fields[] =
+    {
+        { offsetof(sr_3d_material_t, emissive), 3 },
+        { offsetof(sr_3d_material_t, diffuse), 3 },
+        { offsetof(sr_3d_material_t, specular), 3 },
+        { offsetof(sr_3d_material_t, shininess), 1 },
+        { offsetof(sr_3d_material_t, transparency), 1 },
+        { offsetof(sr_3d_material_t, texcoord_scale), 2 },
+        { offsetof(sr_3d_material_t, texcoord_offset), 2 },
+    };
+    assert(property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET);
+    const uint32_t field = property - SR_3D_NODE_CHANNEL_EMISSIVE;
+    const uint32_t count = fields[field].count;
+    if (material == NULL) { return count; }
+    sr_fixed_t* values = (sr_fixed_t*)(void*)((uint8_t*)material + fields[field].offset);
+    sr_3d_linear_interpolate(values, from, to, blend, count);
+    if (property == SR_3D_NODE_CHANNEL_TEXCOORD_SCALE)
+    {
+        // As a node's scale. 0 would stand for 1.
+        for (uint32_t k = 0; k < count; ++k) { if (values[k] == 0) { values[k] = 1; } }
+    }
+    return count;
+}
+
 // Writes an animation's values in a pose into an instance's nodes, given by its group's index.
 static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_prefab_animation_t* animation, uint32_t group, const sr_3d_pose_t* pose)
 {
@@ -1231,7 +1439,7 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
             if (node != NULL) { node->pickable = from[0] != 0; }
             break;
         default:
-            assert(false);
+            count = sr_3d_world_write_material(node != NULL ? sr_3d_world_find_material(world, node, channel->submesh) : NULL, channel->property, from, to, pose->blend);
             break;
         }
         from += count;
@@ -1320,10 +1528,39 @@ static uint32_t sr_3d_prefab_animation_clips(const sr_3d_prefab_t* prefab, uint3
     return 0;
 }
 
-// Gives a new instance its animators, which are reserved, and starts them.
+// How many copies of materials an instance needs for its animations to change, at most: one that two
+// animations change counts for each.
+static uint32_t sr_3d_prefab_materials_count(const sr_3d_prefab_t* prefab)
+{
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < prefab->animations_count; ++i)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[i];
+        if (animation->clips_count == 0) { continue; }
+        for (uint32_t c = 0; c < animation->channels_count; ++c)
+        {
+            const sr_3d_node_channel_t* channel = &animation->channels[c];
+            if (!sr_3d_node_channel_is_material(channel)) { continue; }
+            // A material's channels are mostly together, so the last ones first.
+            uint32_t before = c;
+            while (before > 0)
+            {
+                const sr_3d_node_channel_t* other = &animation->channels[before - 1];
+                if (sr_3d_node_channel_is_material(other) && other->node == channel->node && other->submesh == channel->submesh) { break; }
+                --before;
+            }
+            count += before == 0 ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+// Gives a new instance its animators and the copies of materials that they change, all reserved, and
+// starts them.
 static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, uint32_t group)
 {
     uint32_t next = 0;
+    uint32_t next_material = 0;
     // Each is linked before its node's others, so the last goes first for the first to lead.
     for (uint32_t i = prefab->animations_count; i-- > 0;)
     {
@@ -1343,6 +1580,13 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
         animator->next = node->animator;
         if (animator->next != NULL) { animator->next->group = SR_3D_WORLD_NO_RUN; }
         node->animator = animator;
+        for (uint32_t c = 0; c < animation->channels_count; ++c)
+        {
+            const sr_3d_node_channel_t* channel = &animation->channels[c];
+            if (!sr_3d_node_channel_is_material(channel)) { continue; }
+            assert(channel->node != 0 && channel->node < prefab->nodes_count);
+            next_material = sr_3d_world_copy_material(world, sr_3d_world_run_node(world, group, channel->node), channel->submesh, next_material);
+        }
     }
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
     {
@@ -1367,7 +1611,7 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
 }
 
 // Makes an instance, or a group alone with no prefab, linked to no parent. Reserving its animators
-// and taking its run are all that can fail.
+// and copies of materials and taking its run are all that can fail.
 static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3d_prefab_t* prefab)
 {
     // The group takes the place of the prefab's node 0.
@@ -1383,9 +1627,11 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
     }
     const int32_t animator_chunks = sr_3d_world_reserve_animators(world, animators_count);
     if (animator_chunks < 0) { return SR_3D_WORLD_NODE_NONE; }
-    const uint32_t group = sr_3d_world_take_run(world, nodes_count);
+    const int32_t material_chunks = sr_3d_world_reserve_materials(world, prefab != NULL ? sr_3d_prefab_materials_count(prefab) : 0);
+    const uint32_t group = material_chunks < 0 ? SR_3D_WORLD_NO_RUN : sr_3d_world_take_run(world, nodes_count);
     if (group == SR_3D_WORLD_NO_RUN)
     {
+        if (material_chunks > 0) { sr_3d_world_pool_shrink(&world->materials, world->allocator, (uint32_t)material_chunks); }
         sr_3d_world_pool_shrink(&world->animators, world->allocator, (uint32_t)animator_chunks);
         return SR_3D_WORLD_NODE_NONE;
     }
@@ -1789,6 +2035,23 @@ sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_wo
     return animator != NULL ? &animator->animator : NULL;
 }
 
+sr_3d_material_t* sr_3d_world_node_unshare_material(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t submesh)
+{
+    sr_3d_world_node_t* live = sr_3d_world_live_node(world, node);
+    sr_3d_material_t* own = sr_3d_world_find_material(world, live, submesh);
+    if (own != NULL) { return own; }
+    if (sr_3d_world_reserve_materials(world, 1) < 0) { return NULL; }
+    sr_3d_world_copy_material(world, live, submesh, 0);
+    return sr_3d_world_find_material(world, live, submesh);
+}
+
+sr_3d_material_t* sr_3d_world_node_material(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t submesh)
+{
+    const sr_3d_world_node_t* live = sr_3d_world_live_node(world, node);
+    assert(live->kind == SR_3D_NODE_KIND_MESH && submesh < ((const sr_3d_mesh_t*)live->object)->submeshes_count);
+    return sr_3d_world_find_material(world, live, submesh);
+}
+
 // Whether two placements are the same, value for value.
 static bool sr_3d_world_same_placement(const sr_3d_placement_t* a, const sr_3d_placement_t* b)
 {
@@ -2114,7 +2377,7 @@ static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_bac
 // its rank, or 0 if there is none, and sets submeshes to sr_3d_draw_mesh_args_t::submeshes for it:
 // 0 if it is the only part, a sprite's too. Sets unsorted to whether the z-buffer alone doesn't
 // settle what shows of the part, so that an opaque one can't be sorted by depth.
-static uint32_t sr_3d_world_next_part(const sr_3d_world_node_t* node, uint32_t after, uint32_t* submeshes, bool* unsorted)
+static uint32_t sr_3d_world_next_part(const sr_3d_world_t* world, const sr_3d_world_node_t* node, uint32_t after, uint32_t* submeshes, bool* unsorted)
 {
     const uint32_t order_shows = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF | SR_3D_COLOR_WRITE_OFF;
     *submeshes = 0;
@@ -2131,12 +2394,15 @@ static uint32_t sr_3d_world_next_part(const sr_3d_world_node_t* node, uint32_t a
     if (node->kind != SR_3D_NODE_KIND_MESH) { return 0; }
     const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
     assert(mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES);
+    const sr_3d_material_t* materials[SR_3D_MESH_MAX_SUBMESHES];
+    const sr_3d_material_t* const* own = sr_3d_world_own_materials(world, node, materials);
     uint32_t next = 0;
     bool whole = true;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
         const sr_3d_material_t* material = mesh->submeshes[i].material;
         if (material == NULL) { continue; }
+        if (own != NULL && own[i] != NULL) { material = own[i]; }
         assert(material->layer >= -63 && material->layer <= 63);
         const uint32_t rank = SR_3D_WORLD_RANK(material->layer, sr_3d_material_blends(material));
         if (rank > after && (next == 0 || rank < next))
@@ -2197,7 +2463,7 @@ static uint32_t sr_3d_world_list_drawn(sr_3d_world_t* world, uint32_t scope, boo
         uint32_t submeshes;
         bool unsorted = false;
         const bool draws = node->kind == SR_3D_NODE_KIND_MESH || node->kind == SR_3D_NODE_KIND_SPRITE;
-        const uint32_t rank = draws && (node->scope & scope) != 0 ? sr_3d_world_next_part(node, 0, &submeshes, &unsorted) : 0;
+        const uint32_t rank = draws && (node->scope & scope) != 0 ? sr_3d_world_next_part(world, node, 0, &submeshes, &unsorted) : 0;
         if (rank == 0)
         {
             node->drawn_alpha = 0;
@@ -2283,7 +2549,7 @@ static uint32_t sr_3d_world_order_next(const sr_3d_world_t* world, sr_3d_world_o
     if (order->node != SR_3D_WORLD_NO_RUN)
     {
         sr_3d_world_node_t* node = sr_3d_world_at(world, order->node);
-        const uint32_t next = order->submeshes != 0 ? sr_3d_world_next_part(node, node->drawn_rank, &order->submeshes, &unsorted) : 0;
+        const uint32_t next = order->submeshes != 0 ? sr_3d_world_next_part(world, node, node->drawn_rank, &order->submeshes, &unsorted) : 0;
         if (next == 0)
         {
             node->drawn_alpha = 0;
@@ -2309,7 +2575,7 @@ static uint32_t sr_3d_world_order_next(const sr_3d_world_t* world, sr_3d_world_o
     const sr_3d_world_node_t* node = sr_3d_world_at(world, order->node);
     order->first = node->next_drawn;
     order->rank = sr_3d_world_drawn_rank(node);
-    sr_3d_world_next_part(node, node->drawn_rank - 1u, &order->submeshes, &unsorted);
+    sr_3d_world_next_part(world, node, node->drawn_rank - 1u, &order->submeshes, &unsorted);
     return order->node;
 }
 
@@ -2406,8 +2672,9 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
                 lit_by_place = sr_3d_world_light_sphere(world, center, radius, node->scope, &lighting);
                 lit_scope = node->scope;
             }
+            const sr_3d_material_t* materials[SR_3D_MESH_MAX_SUBMESHES];
             sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, &lighting,
-                mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
+                mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world, .materials = sr_3d_world_own_materials(world, node, materials),
                 .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255, .submeshes = order.submeshes);
         }
         else
@@ -2469,6 +2736,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     world->allocator = allocator;
     world->nodes.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_node_t));
     world->animators.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_ANIMATORS * sizeof(sr_3d_world_animator_t));
+    world->materials.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_MATERIALS * sizeof(sr_3d_world_material_t));
     world->free_run = SR_3D_WORLD_NO_RUN;
     world->first_light = SR_3D_WORLD_NO_RUN;
     if (scene != NULL)
@@ -2499,6 +2767,7 @@ void sr_3d_world_destroy(sr_3d_world_t* world)
     const sr_allocator_t allocator = world->allocator;
     sr_3d_world_pool_free(&world->nodes, allocator);
     sr_3d_world_pool_free(&world->animators, allocator);
+    sr_3d_world_pool_free(&world->materials, allocator);
     allocator.free(allocator.data, world);
 }
 
