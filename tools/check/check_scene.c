@@ -1589,7 +1589,7 @@ static void check_picking_changes(void)
 enum { ANIMATED_GROUP, ANIMATED_HINGE, ANIMATED_PANEL, ANIMATED_SIGN, ANIMATED_BODY, ANIMATED_TWIN, ANIMATED_NODES };
 enum { DOOR_OPEN, DOOR_SHUT, DOOR_CLIPS };
 enum { BODY_WALK, BODY_RUN, BODY_JUMP, BODY_CLIPS };
-#define DOOR_VALUES 13
+#define DOOR_VALUES 14
 #define DOOR_FRAMES 4
 
 static const sr_3d_node_channel_t door_channels[] =
@@ -1600,14 +1600,15 @@ static const sr_3d_node_channel_t door_channels[] =
     { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_SCALE, 0 },
     { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_FADE, 0 },
     { ANIMATED_SIGN, SR_3D_NODE_CHANNEL_VISIBLE, 0 },
+    { ANIMATED_SIGN, SR_3D_NODE_CHANNEL_PICKABLE, 0 },
 };
 #define ONE SR_FIXED_1
 static const int32_t door_frames[DOOR_FRAMES * DOOR_VALUES] =
 {
-    5, 0, 0, 0, SR_3D_QUATERNION_ONE, 0, 0, 0, ONE, ONE, -ONE, 255, 1,
-    7, 0, SR_3D_QUATERNION_ONE, 0, 0, 4 * ONE, -2 * ONE, ONE, 3 * ONE, ONE, ONE, 55, 0,
-    2, 0, 0, SR_3D_QUATERNION_ONE, 0, 9 * ONE, 0, 0, ONE, 2 * ONE, ONE, 10, 1,
-    3, SR_3D_QUATERNION_ONE, 0, 0, 0, 0, 0, 5 * ONE, ONE, ONE, ONE, 0, 0,
+    5, 0, 0, 0, SR_3D_QUATERNION_ONE, 0, 0, 0, ONE, ONE, -ONE, 255, 1, 0,
+    7, 0, SR_3D_QUATERNION_ONE, 0, 0, 4 * ONE, -2 * ONE, ONE, 3 * ONE, ONE, ONE, 55, 0, 1,
+    2, 0, 0, SR_3D_QUATERNION_ONE, 0, 9 * ONE, 0, 0, ONE, 2 * ONE, ONE, 10, 1, 1,
+    3, SR_3D_QUATERNION_ONE, 0, 0, 0, 0, 0, 5 * ONE, ONE, ONE, ONE, 0, 0, 0,
 };
 static const sr_fixed_t door_times[2] = { 0, 2 * ONE };
 static const sr_3d_animation_clip_t door_clips[DOOR_CLIPS] =
@@ -1633,7 +1634,7 @@ static const sr_3d_animation_clip_t skin_clips[BODY_CLIPS] =
 #undef ONE
 static const sr_3d_prefab_animation_t animated_animations[2] =
 {
-    { .channels = door_channels, .frames = door_frames, .clips = door_clips, .channels_count = 6, .values_count = DOOR_VALUES, .frames_count = DOOR_FRAMES, .clips_count = DOOR_CLIPS, .node = ANIMATED_HINGE },
+    { .channels = door_channels, .frames = door_frames, .clips = door_clips, .channels_count = 7, .values_count = DOOR_VALUES, .frames_count = DOOR_FRAMES, .clips_count = DOOR_CLIPS, .node = ANIMATED_HINGE },
     { .channels = body_channels, .frames = body_frames, .clips = body_clips, .channels_count = 1, .values_count = 3, .frames_count = 10, .clips_count = BODY_CLIPS, .node = ANIMATED_GROUP },
 };
 // Posed, but never drawn or asked for a bone.
@@ -1680,7 +1681,7 @@ static void expect_door(const sr_3d_world_t* world, sr_3d_world_node_handle_t in
         expect(panel->placement.position[i] == values[i], what);
         expect(panel->placement.scale[i] == (values[3 + i] != 0 ? values[3 + i] : 1), what);
     }
-    expect(panel->fade == values[6] && sign->visible == (a[12] != 0) && sign->frame == a[0], what);
+    expect(panel->fade == values[6] && sign->visible == (a[12] != 0) && sign->pickable == (a[13] != 0) && sign->frame == a[0], what);
 }
 
 static void check_animation(void)

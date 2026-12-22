@@ -479,7 +479,7 @@ def played(animation, clip, ms):
     for node, p in channels:
         n = {"SR_3D_NODE_CHANNEL_TRANSLATION": 3, "SR_3D_NODE_CHANNEL_ROTATION": 4, "SR_3D_NODE_CHANNEL_SCALE": 3}.get(p, 1)
         va, vb = a[at:at + n], b[at:at + n]
-        if p == "SR_3D_NODE_CHANNEL_VISIBLE":
+        if p in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE"):
             out[node, p] = va
         elif p == "SR_3D_NODE_CHANNEL_ROTATION":
             if sum(x * y for x, y in zip(va, vb)) < 0:
@@ -495,10 +495,10 @@ def played(animation, clip, ms):
 
 def expected_values(c, index, o3d, time, folded=None):
     """What M3G gives a node's channels at a time, as sr_3d_scene.h holds them: {(node, property): values}."""
-    t, q, s, visible, alpha = c.folded_components(folded, *m3g.node_components(o3d, c.objects, time))
+    t, q, s, visible, alpha, pickable = c.folded_components(folded, *m3g.node_components(o3d, c.objects, time))
     return {(index, "SR_3D_NODE_CHANNEL_TRANSLATION"): [v * 4096 for v in t], (index, "SR_3D_NODE_CHANNEL_ROTATION"): list(q),
             (index, "SR_3D_NODE_CHANNEL_SCALE"): [v * 4096 for v in s], (index, "SR_3D_NODE_CHANNEL_VISIBLE"): [1 if visible else 0],
-            (index, "SR_3D_NODE_CHANNEL_FADE"): [255 - alpha * 255]}
+            (index, "SR_3D_NODE_CHANNEL_FADE"): [255 - alpha * 255], (index, "SR_3D_NODE_CHANNEL_PICKABLE"): [1 if pickable else 0]}
 
 
 def worst_errors(c, animations, nodes):
@@ -532,7 +532,9 @@ def check_channels():
     o = [None]
     mover = node(tracks=[add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (500, (2.0, 0.0, 0.0))])])
     constant = node(tracks=[add_track(o, m3g.PROPERTY_SCALE, [(0, (2.0, 2.0, 2.0))])])
-    blink = node(tracks=[add_track(o, m3g.PROPERTY_VISIBILITY, [(0, (1.0,)), (300, (0.0,))], interpolation=m3g.INTERPOLATE_STEP)])
+    # Its picking goes the other way, stored on but off as the clip starts.
+    blink = node(tracks=[add_track(o, m3g.PROPERTY_VISIBILITY, [(0, (1.0,)), (300, (0.0,))], interpolation=m3g.INTERPOLATE_STEP),
+                         add_track(o, m3g.PROPERTY_PICKABILITY, [(0, (0.0,)), (200, (1.0,))], interpolation=m3g.INTERPOLATE_STEP)])
     turner = node(tracks=[add_track(o, m3g.PROPERTY_ORIENTATION, [(0, (0.0, 0.0, 0.0, 1.0)), (1000, (0.0, 2 ** -0.5, 0.0, 2 ** -0.5))],
                                     repeat=0, interpolation=m3g.INTERPOLATE_SLERP)])
     shrinker = node(tracks=[add_track(o, m3g.PROPERTY_SCALE, [(0, (1.0,)), (500, (0.0,))]),
@@ -557,7 +559,7 @@ def check_channels():
           c.clip_groups[c.node_group(mover, c.objects)][0][2][-1] == 1000.0,
           f"each group's clip on a timeline of its own, unnamed clip0: {turning[0]} {turning[2][-1]} {turning[3]}")
     channels = {(n, p) for _, chans, _, _, _ in animations for n, p in chans}
-    check(channels == {(1, "SR_3D_NODE_CHANNEL_TRANSLATION"), (3, "SR_3D_NODE_CHANNEL_VISIBLE"), (4, "SR_3D_NODE_CHANNEL_ROTATION"),
+    check(channels == {(1, "SR_3D_NODE_CHANNEL_TRANSLATION"), (3, "SR_3D_NODE_CHANNEL_VISIBLE"), (3, "SR_3D_NODE_CHANNEL_PICKABLE"), (4, "SR_3D_NODE_CHANNEL_ROTATION"),
                        (5, "SR_3D_NODE_CHANNEL_SCALE"), (5, "SR_3D_NODE_CHANNEL_FADE"), (6, "SR_3D_NODE_CHANNEL_TRANSLATION")},
           f"channels for what changes alone: {sorted(channels)}")
     check(".scale = { SR_FLOAT_TO_FIXED(2.0)" in text[2], f"a track that doesn't change: its value placed, no channel: {text[2]}")
@@ -570,7 +572,7 @@ def check_channels():
     check(worst[6, "SR_3D_NODE_CHANNEL_TRANSLATION"] <= 4096 * 4 * m3g.TOLERANCE * 2, f"under a folded group: {worst[6, 'SR_3D_NODE_CHANNEL_TRANSLATION'] / 4096}")
     check(worst[4, "SR_3D_NODE_CHANNEL_ROTATION"] < 1e-4, f"a rotation played, 1 - cos(half the angle off): {worst[4, 'SR_3D_NODE_CHANNEL_ROTATION']}")
     check(worst[3, "SR_3D_NODE_CHANNEL_VISIBLE"] == 0, "a visibility held exactly")
-    check(worst[5, "SR_3D_NODE_CHANNEL_FADE"] <= 2.5, f"a fade played: {worst[5, 'SR_3D_NODE_CHANNEL_FADE']}")
+    check(worst[3, "SR_3D_NODE_CHANNEL_PICKABLE"] == 0 and "SR_3D_NODE_UNPICKABLE" in text[3], f"picking held exactly, and at rest as its clip starts: {text[3]}")
     scales = []
     for _, chans, frames, _, _ in animations:
         at = 0
@@ -586,6 +588,13 @@ def check_channels():
           f"a skin on a node without channels: an animation of its own, on its node, its clips named: {animations[own]}")
     check((f".animation = {mover_animation}" in text[-2]) == (mover_animation != 0) and "@" not in text[-2] and f".animation = {own}" in text[-1],
           f"each skin posed by its node's animation: {text[-2:]}")
+    # No pick reaches a scope of 0, whatever its tracks say.
+    unreached = node(scope=0, tracks=blink["tracks"])
+    c.objects.append(unreached)
+    made = len(c.channel_nodes)
+    c.add_node(len(c.objects) - 1, c.objects, 0, [])
+    check(len(c.channel_nodes) == made and "SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE" in c.nodes[-1], f"scope 0: neither shown nor picked by a track: {c.nodes[-1]}")
+    check(worst[5, "SR_3D_NODE_CHANNEL_FADE"] <= 2.5, f"a fade played: {worst[5, 'SR_3D_NODE_CHANNEL_FADE']}")
 
 
 def check_clips():

@@ -10,6 +10,15 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Animations can change whether a node can be picked: `SR_3D_NODE_CHANNEL_PICKABLE`, held between key
+  frames as visibility is. Picking ignores visibility and fades, so a node that a clip hides or
+  fades out could be picked until the game cleared its `pickable`. Asset packs can hold the channel;
+  builds from before this refuse such packs. `m3g_to_header.py` converts animated picking, which it
+  dropped, and `pack_viewer`'s Animation panel shows it.
+- Fades from Unity: `SrFade`, a component that fades a GameObject and what is under it.
+  `MeshExporter.cs` exports it to asset packs as its node's fade, and as a channel where a clip
+  animates it. Unity shows the fade on materials that blend. Sync Exporter From... installs it in
+  `Assets/SrBackbuffer/`; copy the new `sync/` into the project before syncing.
 - `sr_3d_draw_mesh()` can draw single submeshes with other materials: `.materials` takes an array of
   a pointer per submesh, NULL for the submesh's own. The array and the materials are copied, so a
   material can change as soon as the call returns, which lets instances of one mesh each scroll,

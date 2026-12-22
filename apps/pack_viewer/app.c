@@ -2147,14 +2147,14 @@ static void inspector_window(void)
 // ---------------------------------------------------------------------------------------------
 // The animation's key frames
 
-// What an animation's channels change, SR_3D_NODE_CHANNEL_TRANSLATION to SR_3D_NODE_CHANNEL_FRAME:
+// What an animation's channels change, SR_3D_NODE_CHANNEL_TRANSLATION to SR_3D_NODE_CHANNEL_PICKABLE:
 // what each is called, and how many values a key frame has for it.
-#define PROPERTIES_COUNT 6
-static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotation", "scale", "visible", "fade", "frame" };
-static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1 };
+#define PROPERTIES_COUNT 7
+static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotation", "scale", "visible", "fade", "frame", "pickable" };
+static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1, 1 };
 
 // Those that a key frame holds until the next, as bits: the rest are blended from one to the next.
-#define PROPERTIES_HELD (1u << SR_3D_NODE_CHANNEL_VISIBLE | 1u << SR_3D_NODE_CHANNEL_FRAME)
+#define PROPERTIES_HELD (1u << SR_3D_NODE_CHANNEL_VISIBLE | 1u << SR_3D_NODE_CHANNEL_FRAME | 1u << SR_3D_NODE_CHANNEL_PICKABLE)
 
 // A line of the timeline: a node that one of the animations changes, or a bone of a skin that they
 // pose.

@@ -12,8 +12,8 @@
 // The cases, each a prefab, and a scene of all three, whose clips' names differ:
 // - walker: a skin with two clips, one looping, whose bones are no nodes;
 // - bearer: a skin holding a sword under its hand bone, which is a node on that bone;
-// - fan: rigid parts with no skin, turned, moved, and hidden by a clip turning off a group that is
-//   folded away.
+// - fan: rigid parts with no skin, turned, moved, hidden by a clip turning off a group that is
+//   folded away, and faded by an SrFade on the group of a globe that is half faded at rest.
 //
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one has no ExportMesh.PackOf. Install it by copying it into the project:
@@ -98,6 +98,7 @@ namespace Editor
 				{
 					Rotation(c, "hub", t => Quaternion.Euler(0.0f, 0.0f, 360.0f * t));
 					Active(c, "lamp", 0.25f, 0.75f);
+					c.clip.SetCurve("glow", typeof(SrFade), "fade", Keys(c, 1, t => new[] { Mathf.Abs(1.0f - 2.0f * t) })[0]);
 				}),
 				Clip("stop", 0.5f, false, c =>
 				{
@@ -213,7 +214,8 @@ namespace Editor
 		}
 
 		// A stand with blades on a hub, a lamp group holding a bulb, and a slider, none tagged, so
-		// the hub and the lamp are folded away. The blades differ, so each quarter turn shows.
+		// the hub and the lamp are folded away; and a globe in a group with an SrFade, which isn't. The
+		// blades differ, so each quarter turn shows.
 		private static Transform Fan(Vector3 position)
 		{
 			AssetDatabase.CreateFolder(Folder, "fan");
@@ -227,6 +229,17 @@ namespace Editor
 			var lamp = Group("lamp", root, new Vector3(0.0f, 1.75f, 0.0f));
 			Shape(PrimitiveType.Sphere, "bulb", lamp, Vector3.zero, Vector3.one * 0.2f, Material("bulb", new Color(1.0f, 0.9f, 0.3f)));
 			Shape(PrimitiveType.Cube, "slider", root, new Vector3(-0.4f, 0.1f, 0.0f), Vector3.one * 0.2f, Material("slider", new Color(0.3f, 0.8f, 0.3f)));
+			var glow = Group("glow", root, new Vector3(0.45f, 0.5f, 0.0f));
+			glow.gameObject.AddComponent<SrFade>().fade = 0.5f;
+			var blended = Material("globe", new Color(0.4f, 0.6f, 1.0f));
+			// Standard's Fade rendering mode, so that Unity's view shows the fade.
+			blended.SetFloat("_Mode", 2.0f);
+			blended.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+			blended.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+			blended.SetInt("_ZWrite", 0);
+			blended.EnableKeyword("_ALPHABLEND_ON");
+			blended.renderQueue = (int)RenderQueue.Transparent;
+			Shape(PrimitiveType.Sphere, "globe", glow, Vector3.zero, Vector3.one * 0.35f, blended);
 			root.position = position;
 			return root;
 		}
