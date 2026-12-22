@@ -939,12 +939,14 @@ static bool allocation_failed(void)
 }
 
 // sr_3d_hit_texcoords: at one vertex's weight alone, that vertex's coordinates as drawing
-// scales them (sr_3d_uv); over the cube, picked through a grid of pixels, between the hit
-// triangle's vertices'; and 0 without coordinates.
+// scales them (sr_3d_uv), then as a material given in place of the mesh's own scales and offsets
+// them; over the cube, picked through a grid of pixels, between the hit triangle's vertices'; and
+// 0 without coordinates.
 static void check_hit_texcoords(void)
 {
     sr_3d_mesh_t mesh = cube_mesh;
     mesh.texcoords0_scale = SR_FLOAT_TO_FIXED(2.5f);
+    const sr_3d_material_t moved = { .texcoord_scale = { -2 * SR_FIXED_1, 0 }, .texcoord_offset = { SR_FIXED_1 / 4, -3 * SR_FIXED_1 } };
     bool right = true;
     for (uint16_t v = 0; v < 3 && v < mesh.vertices_count; ++v)
     {
@@ -953,11 +955,14 @@ static void check_hit_texcoords(void)
         hit.vertices[0] = hit.vertices[1] = hit.vertices[2] = v;
         hit.weights[1] = SR_FIXED_1;
         sr_fixed_t uv[2];
-        sr_3d_hit_texcoords(&mesh, &hit, uv);
+        sr_3d_hit_texcoords(&mesh, &hit, NULL, uv);
         for (int32_t i = 0; i < 2; ++i)
         {
             right = right && uv[i] == (sr_fixed_t)(((int64_t)mesh.texcoords0[v * 2 + i] * mesh.texcoords0_scale) >> 16);
         }
+        sr_3d_hit_texcoords(&mesh, &hit, &moved, uv);
+        right = right && uv[0] == (sr_fixed_t)(((int64_t)mesh.texcoords0[v * 2] * -2 * mesh.texcoords0_scale) >> 16) + SR_FIXED_1 / 4 &&
+            uv[1] == (sr_fixed_t)(((int64_t)mesh.texcoords0[v * 2 + 1] * mesh.texcoords0_scale) >> 16) - 3 * SR_FIXED_1;
     }
 
     sr_3d_camera_t camera;
@@ -984,7 +989,7 @@ static void check_hit_texcoords(void)
             if (!sr_3d_pick_mesh(&ray, &mesh, NULL, &model, &hit)) { continue; }
             ++hits;
             sr_fixed_t uv[2];
-            sr_3d_hit_texcoords(&mesh, &hit, uv);
+            sr_3d_hit_texcoords(&mesh, &hit, NULL, uv);
             for (int32_t i = 0; i < 2; ++i)
             {
                 sr_fixed_t least = SR_FIXED_MAX;
@@ -1003,7 +1008,7 @@ static void check_hit_texcoords(void)
     sr_3d_hit_t hit;
     memset(&hit, 0, sizeof(hit));
     sr_fixed_t none[2] = { 1, 1 };
-    sr_3d_hit_texcoords(&mesh, &hit, none);
+    sr_3d_hit_texcoords(&mesh, &hit, NULL, none);
     right = right && none[0] == 0 && none[1] == 0;
     if (!right || hits == 0)
     {
@@ -1116,6 +1121,76 @@ static bool pixmaps_equal(sr_backbuffer_t* a, sr_backbuffer_t* b)
         if (memcmp(sr_backbuffer_row(a, y), sr_backbuffer_row(b, y), sizeof(sr_pixel_t) * a->width) != 0) { return false; }
     }
     return true;
+}
+
+// Whether a pack's materials "first" and "second" have these texture scales and offsets: u's and
+// v's scale, then offset.
+static bool asset_texcoords_are(const void* pack, uint32_t size, sr_allocator_t a, const sr_fixed_t* first, const sr_fixed_t* second)
+{
+    sr_assets_t* assets = sr_assets_load(pack, size, a);
+    if (assets == NULL) { return false; }
+    const sr_fixed_t* expected[2] = { first, second };
+    bool right = true;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        const sr_3d_material_t* m = (const sr_3d_material_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MATERIAL, sr_assets_hash(i == 0 ? "first" : "second"));
+        right = right && m != NULL && m->layer == (i == 0 ? 1 : 2) &&
+            m->texcoord_scale[0] == expected[i][0] && m->texcoord_scale[1] == expected[i][1] &&
+            m->texcoord_offset[0] == expected[i][2] && m->texcoord_offset[1] == expected[i][3];
+    }
+    sr_assets_unload(assets);
+    return right;
+}
+
+// Materials' texture scales and offsets through an asset pack: kept as written, and 0 from a pack
+// made before records had them, which is the new one's bytes with records of 64 bytes rather
+// than 80.
+static void check_asset_texcoords(sr_allocator_t a)
+{
+    static const sr_fixed_t written[2][4] = { { 2 * SR_FIXED_1, -SR_FIXED_1, 5, -6 }, { 0, SR_FIXED_1 / 2, 7 * SR_FIXED_1, 0 } };
+    static const sr_fixed_t none[4] = { 0, 0, 0, 0 };
+    sr_3d_material_t materials[2];
+    memset(materials, 0, sizeof(materials));
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        materials[i].layer = (int8_t)(i + 1);
+        for (int32_t k = 0; k < 2; ++k)
+        {
+            materials[i].texcoord_scale[k] = written[i][k];
+            materials[i].texcoord_offset[k] = written[i][2 + k];
+        }
+    }
+    const sr_assets_entry_t entries[] =
+    {
+        { SR_ASSETS_TYPE_MATERIAL, "first", &materials[0] },
+        { SR_ASSETS_TYPE_MATERIAL, "second", &materials[1] },
+    };
+    void* pack = NULL;
+    uint32_t size = 0;
+    bool right = sr_assets_write(entries, sizeof(entries) / sizeof(*entries), a, &pack, &size);
+    if (right)
+    {
+        right = asset_texcoords_are(pack, size, a, written[0], written[1]);
+        // The sections and their fields are where check_asset_layers has them.
+        uint8_t* bytes = (uint8_t*)pack;
+        uint32_t sections;
+        memcpy(&sections, bytes + 16, sizeof(sections));
+        uint8_t* section = bytes + sections + 20 * SR_ASSETS_TYPE_MATERIAL;
+        uint32_t records;
+        memcpy(&records, section + 8, sizeof(records));
+        const uint16_t record_size = 64;
+        memcpy(section + 2, &record_size, sizeof(record_size));
+        memmove(bytes + records + 64, bytes + records + 80, 64);
+        // What follows the last record isn't its scale.
+        memset(bytes + records + 128, 5, 32);
+        right = asset_texcoords_are(pack, size, a, none, none) && right;
+        a.free(a.data, pack);
+    }
+    if (!right)
+    {
+        fprintf(stderr, "an asset pack: texture scales and offsets other than those written, or than 0 from an older pack\n");
+        check.failed = true;
+    }
 }
 
 // Fills its span in white whatever the attributes, so that drawing shows only the pixels covered.
@@ -1559,6 +1634,171 @@ static bool z_buffers_equal(const sr_3d_z_buffer_t* a, const sr_3d_z_buffer_t* b
         }
     }
     return true;
+}
+
+// Draws the cube alone in a material, its texture coordinates scaled by the mesh too: at once, or
+// through a list.
+static void draw_cube_in(sr_backbuffer_t* target, sr_3d_z_buffer_t* z_buffer, sr_3d_triangle_list_t* list, const sr_3d_material_t* material, sr_fixed_t texcoords_scale)
+{
+    sr_3d_camera_t camera;
+    memset(&camera, 0, sizeof(camera));
+    camera.half_width = SR_INT32_TO_FIXED(target->width) / 2;
+    camera.half_height = SR_INT32_TO_FIXED(target->height) / 2;
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
+    const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(1.5f), SR_FLOAT_TO_FIXED(1.2f), SR_INT32_TO_FIXED(2) };
+    const sr_fixed_t look[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&camera.transform, eye, look, up);
+    sr_3d_light_t light;
+    sr_3d_transform_identity(&light.transform);
+    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
+    sr_3d_mesh_t mesh = cube_mesh;
+    mesh.texcoords0_scale = texcoords_scale;
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    const sr_fixed_t scale = SR_FIXED_DIV(SR_FIXED_1, mesh.positions_extents[1]);
+    sr_3d_transform_scale(&model, scale, scale, scale);
+    sr_3d_clear(target, z_buffer, SR_PIXEL_BLACK);
+    if (list == NULL)
+    {
+        sr_3d_draw_mesh(target, z_buffer, &camera, &light, &mesh, NULL, &model, .material = material, .run = &sr_run_serial);
+        return;
+    }
+    sr_3d_mesh_instance_t instance;
+    memset(&instance, 0, sizeof(instance));
+    instance.mesh = &mesh;
+    instance.material = material;
+    instance.model = model;
+    sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, &instance, 1, .run = &sr_run_serial);
+    sr_3d_draw_triangle_list(list, target, .run = &sr_run_serial);
+}
+
+// How many pixels of two pixmaps of the same size differ.
+static uint32_t pixmaps_difference(sr_backbuffer_t* a, sr_backbuffer_t* b)
+{
+    uint32_t count = 0;
+    for (int32_t y = 0; y < a->height; ++y)
+    {
+        const sr_pixel_t* row_a = (const sr_pixel_t*)sr_backbuffer_row(a, y);
+        const sr_pixel_t* row_b = (const sr_pixel_t*)sr_backbuffer_row(b, y);
+        for (int32_t x = 0; x < a->width; ++x) { count += row_a[x] != row_b[x] ? 1u : 0u; }
+    }
+    return count;
+}
+
+// A material's texcoord_scale and texcoord_offset, in every kind of textured material: a scale
+// draws what the same one of the mesh's does, whole turns of an offset nothing else, part of a
+// turn what the texture moved along by as much does, and an offset past a clamped texture its
+// edge.
+static void check_material_texcoords(sr_allocator_t a)
+{
+    enum { SIZE = 8, MOVE_X = 3, MOVE_Y = 5 };
+    sr_backbuffer_t* expected = sr_pixmap_create(96, 72, NULL, a, a);
+    sr_backbuffer_t* drawn = sr_pixmap_create(96, 72, NULL, a, a);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(96, 72, a);
+    sr_3d_z_buffer_t* z_buffer_expected = sr_3d_z_buffer_create(96, 72, a);
+    sr_3d_triangle_list_t* triangles = sr_3d_triangle_list_create(a, 3);
+    // A texture whose texels all differ, that texture moved along, and its top right texel alone.
+    sr_backbuffer_t* texture = sr_pixmap_create(SIZE, SIZE, NULL, a, a);
+    sr_backbuffer_t* moved = sr_pixmap_create(SIZE, SIZE, NULL, a, a);
+    sr_backbuffer_t* corner = sr_pixmap_create(SIZE, SIZE, NULL, a, a);
+    for (int32_t y = 0; y < SIZE; ++y)
+    {
+        for (int32_t x = 0; x < SIZE; ++x)
+        {
+            const int32_t from_x = (x + MOVE_X) % SIZE;
+            const int32_t from_y = (y + MOVE_Y) % SIZE;
+            ((sr_pixel_t*)sr_backbuffer_row(texture, y))[x] = sr_pack_pixel((uint8_t)(x * 32), (uint8_t)(y * 32), 200);
+            ((sr_pixel_t*)sr_backbuffer_row(moved, y))[x] = sr_pack_pixel((uint8_t)(from_x * 32), (uint8_t)(from_y * 32), 200);
+            ((sr_pixel_t*)sr_backbuffer_row(corner, y))[x] = sr_pack_pixel((SIZE - 1) * 32, 0, 200);
+        }
+    }
+    for (uint32_t kind = 0; kind < 16; ++kind)
+    {
+        sr_3d_triangle_list_t* list = (kind & 8) != 0 ? triangles : NULL;
+        const bool affine = (kind & 4) != 0;
+        const sr_fixed_t half = SR_FIXED_1 / 2;
+        sr_3d_material_t plain = { .ambient = { half, half, half }, .diffuse = { half, half, half }, .diffuse_map = texture,
+            .texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V, .perspective = affine ? SR_3D_PERSPECTIVE_AFFINE : SR_3D_PERSPECTIVE_CORRECT };
+        switch (kind & 3)
+        {
+        case 1: plain.texture_blend = SR_3D_TEXTURE_REPLACE; break;
+        case 2: plain.shading = SR_3D_SHADE_FLAT; break;
+        case 3: plain.specular = (sr_3d_color_t){ half, half, half }; plain.shininess = SR_INT32_TO_FIXED(8); break;
+        default: break;
+        }
+        const char* wrong = NULL;
+        uint32_t different = 0;
+
+        sr_3d_material_t material = plain;
+        material.texcoord_scale[0] = material.texcoord_scale[1] = SR_INT32_TO_FIXED(3);
+        draw_cube_in(expected, z_buffer, list, &plain, SR_INT32_TO_FIXED(6));
+        draw_cube_in(drawn, z_buffer, list, &material, SR_INT32_TO_FIXED(2));
+        if (!pixmaps_equal(expected, drawn)) { wrong = "a scale"; }
+
+        material = plain;
+        material.texcoord_offset[0] = SR_INT32_TO_FIXED(100000);
+        material.texcoord_offset[1] = SR_INT32_TO_FIXED(-7);
+        draw_cube_in(expected, z_buffer, list, &plain, 0);
+        draw_cube_in(drawn, z_buffer, list, &material, 0);
+        if (!pixmaps_equal(expected, drawn)) { wrong = "an offset of whole turns"; }
+
+        // Exact where texels are interpolated; corrected for perspective, texels' edges round apart.
+        material.texcoord_offset[0] = SR_INT32_TO_FIXED(-2) + MOVE_X * SR_FIXED_1 / SIZE;
+        material.texcoord_offset[1] = MOVE_Y * SR_FIXED_1 / SIZE;
+        plain.diffuse_map = moved;
+        draw_cube_in(expected, z_buffer, list, &plain, 0);
+        draw_cube_in(drawn, z_buffer, list, &material, 0);
+        different = pixmaps_difference(expected, drawn);
+        if (different > (affine ? 0u : 96u * 72u / 100u)) { wrong = "an offset of part of a turn"; }
+
+        material.texture_wrap = 0;
+        material.texcoord_offset[0] = SR_FIXED_1;
+        material.texcoord_offset[1] = -SR_FIXED_1;
+        plain.diffuse_map = corner;
+        draw_cube_in(expected, z_buffer, list, &plain, 0);
+        draw_cube_in(drawn, z_buffer, list, &material, 0);
+        if (!pixmaps_equal(expected, drawn)) { wrong = "an offset past a clamped texture"; }
+
+        if (wrong != NULL)
+        {
+            fprintf(stderr, "sr_3d_material_t: %s draws other texels, kind %u (%u pixels differ by part of a turn)\n", wrong, (unsigned)kind, (unsigned)different);
+            check.failed = true;
+        }
+    }
+
+    // A keyed map's depth alone, which cuts out its key's texels wherever they are moved to.
+    texture->type = (sr_backbuffer_type_t)(texture->type | sr_backbuffer_type_keyed);
+    moved->type = (sr_backbuffer_type_t)(moved->type | sr_backbuffer_type_keyed);
+    for (int32_t i = 0; i < SIZE; ++i)
+    {
+        ((sr_pixel_t*)sr_backbuffer_row(texture, i))[MOVE_X] = texture->key;
+        ((sr_pixel_t*)sr_backbuffer_row(moved, i))[0] = moved->key;
+    }
+    for (uint32_t way = 0; way < 2; ++way)
+    {
+        const uint8_t wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
+        const sr_3d_material_t plain = { .diffuse_map = moved, .compositing = SR_3D_COLOR_WRITE_OFF, .texture_wrap = wrap, .perspective = SR_3D_PERSPECTIVE_AFFINE };
+        sr_3d_material_t material = plain;
+        material.diffuse_map = texture;
+        material.texcoord_offset[0] = MOVE_X * SR_FIXED_1 / SIZE;
+        draw_cube_in(expected, z_buffer_expected, way == 0 ? NULL : triangles, &plain, 0);
+        draw_cube_in(drawn, z_buffer, way == 0 ? NULL : triangles, &material, 0);
+        uint32_t cleared = 0;
+        if (!z_buffers_equal(z_buffer_expected, z_buffer, &cleared) || cleared == 0)
+        {
+            fprintf(stderr, "sr_3d_material_t: an offset draws other depths of a keyed texture (%u segments)\n", (unsigned)cleared);
+            check.failed = true;
+        }
+    }
+    sr_3d_triangle_list_destroy(triangles);
+    sr_3d_z_buffer_destroy(z_buffer_expected);
+    sr_backbuffer_destroy(corner);
+    sr_backbuffer_destroy(moved);
+    sr_backbuffer_destroy(texture);
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(drawn);
+    sr_backbuffer_destroy(expected);
 }
 
 // Drawing into a z-buffer alone (a NULL backbuffer): the depth is what drawing the same meshes
@@ -3675,7 +3915,9 @@ int main(int argc, char** argv)
     check_opaque_images(a);
     check_blended_sprites(a);
     check_hit_texcoords();
+    check_material_texcoords(a);
     check_asset_layers(a);
+    check_asset_texcoords(a);
     check_depth_only(a);
     check_staged_clear(a);
     check_clear_image(a);

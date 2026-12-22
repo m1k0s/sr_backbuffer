@@ -1610,6 +1610,15 @@ static void perf_crates_suite(sr_backbuffer_t* backbuffer)
     perf_crates_run = &sr_run_serial;
     perf_run(backbuffer, "scene crates 64", &perf_op_crates, 1);
     perf_run(backbuffer, "scene crates 64 prepare", &perf_op_crates_prepare, 1);
+    // The same with the texture scaled and offset, whose vertices take sr_3d_uv_moved.
+    static sr_3d_material_t moved;
+    moved = *cube_mesh.submeshes[0].material;
+    moved.texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
+    moved.texcoord_scale[0] = moved.texcoord_scale[1] = 2 * SR_FIXED_1;
+    moved.texcoord_offset[0] = SR_FIXED_1 / 4;
+    for (uint32_t i = 0; i < PERF_CRATES * PERF_CRATES; ++i) { perf_crates[i].material = &moved; }
+    perf_run(backbuffer, "scene crates 64 texture moved prepare", &perf_op_crates_prepare, 1);
+    for (uint32_t i = 0; i < PERF_CRATES * PERF_CRATES; ++i) { perf_crates[i].material = NULL; }
     perf_3d_breakdown(backbuffer, "crates 64", &perf_op_crates);
     perf_crates_run = &platform_run_parallel;
     perf_run(backbuffer, "scene crates 64, on all threads", &perf_op_crates, 1);

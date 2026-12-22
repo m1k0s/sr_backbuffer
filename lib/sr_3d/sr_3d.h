@@ -580,6 +580,8 @@ typedef struct
     int8_t layer;                       ///< Its layer, for code that orders what it draws: from -63 to 63, lower ones drawn first, 0 by default, as M3G's Appearance.setLayer(). sr_3d's draw calls don't read it: they draw in call order.
     sr_fixed_t depth_offset_factor;     ///< Moves each triangle in depth by this times its depth's steepest change from one pixel to the next, as M3G's CompositingMode.setDepthOffset(factor, units) does: negative towards the camera. With depth_offset_units, 0 for none. See depth_offset_units.
     sr_fixed_t depth_offset_units;      ///< Moves each triangle in depth by this many of the smallest steps the z-buffer tells apart, added to depth_offset_factor's: negative towards the camera. With both 0, the default, nothing moves. Only depth tests and writes see the offset, and it does nothing without a z-buffer or in builds with a debug overlay (SR_3D_DEBUG_STRIPS, SR_3D_DEBUG_VERTICES, SR_3D_DEBUG_CLIP). A triangle pushed beyond the farthest depth stays there.
+    sr_fixed_t texcoord_scale[2];       ///< What u and v are multiplied by, after sr_3d_mesh_t::texcoords0_scale, about the texture's top left corner: 2 fits the texture twice where it fitted once, and a negative scale mirrors it. 0, the default, stands for 1.
+    sr_fixed_t texcoord_offset[2];      ///< What is added to u and v once they are scaled: SR_FIXED_1 is the whole texture, and 0 the default. It can keep growing along an axis that repeats (texture_wrap), whose whole turns are dropped. The limits of sr_3d_mesh_t::texcoords0_scale apply to the scaled and offset coordinates.
 } sr_3d_material_t;
 
 /**
@@ -2072,22 +2074,25 @@ bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, con
 
 /**
  *  Gives a mesh's texture coordinates where a ray hit it: its vertices' texcoords0 blended by
- *  the hit's weights, scaled by texcoords0_scale. The texel under the hit is at u times the
- *  diffuse map's width and v times its height, from its top left corner; coordinates past 1
- *  repeat the map, as its material's texture_wrap says.
+ *  the hit's weights, scaled by texcoords0_scale, then scaled and offset as the material says
+ *  (sr_3d_material_t::texcoord_scale and texcoord_offset). The texel under the hit is at u times
+ *  the diffuse map's width and v times its height, from its top left corner; coordinates outside
+ *  0 to 1 repeat the map or are clamped to it, as the material's texture_wrap says.
  *  @code
  *  if (sr_3d_pick_mesh(&ray, mesh, NULL, &model, &hit))
  *  {
  *      sr_fixed_t uv[2];
- *      sr_3d_hit_texcoords(mesh, &hit, uv);
+ *      sr_3d_hit_texcoords(mesh, &hit, NULL, uv);
  *  }
  *  @endcode
- *  @param mesh the mesh (sr_3d_mesh_t) the hit was picked on with sr_3d_pick_mesh().
- *  @param hit  the hit.
- *  @param uv   u and v, set: 0 to SR_FIXED_1 across the map once, or both 0 for a mesh without
- *              texture coordinates.
+ *  @param mesh     the mesh (sr_3d_mesh_t) the hit was picked on with sr_3d_pick_mesh().
+ *  @param hit      the hit.
+ *  @param material the material that the submesh hit was drawn with in place of its own, or NULL
+ *                  for its own.
+ *  @param uv       u and v, set: 0 to SR_FIXED_1 across the map once, or both 0 for a mesh
+ *                  without texture coordinates.
  */
-void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, sr_fixed_t* uv);
+void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, const sr_3d_material_t* material, sr_fixed_t* uv);
 
 /** @} */
 
@@ -3797,6 +3802,10 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_alpha_depth[1
 // Marks a copy of a material (sr_3d_emit_apart's) that draws a keyed map's depth alone, drawn
 // as SR_3D_TEXTURE_REPLACE (see sr_3d_keyed_depth). Never in a caller's material.
 #define SR_3D_KEYED_DEPTH 0x80
+
+// Marks a copy of a material (sr_3d_emit_apart's) that scales or offsets its texture coordinates
+// (sr_3d_moves_texcoords). Never in a caller's material, where it would change nothing.
+#define SR_3D_TEXCOORDS_MOVED 0x40
 
 // The keyed scanline function (sr_3d_interpolate_scanlines_keyed) in the place of a textured one
 // of sr_3d_interpolate_scanlines, or of SR_3D_TEXTURE_REPLACE's for a material marked
@@ -5783,7 +5792,15 @@ bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_
     return true;
 }
 
-void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, sr_fixed_t* uv)
+// What a mesh's stored texture coordinates are scaled by along an axis, 0 for u and 1 for v: its
+// scale times the material's.
+static inline sr_fixed_t sr_3d_texcoord_scale(const sr_3d_mesh_t* mesh, const sr_3d_material_t* material, uint32_t axis)
+{
+    const sr_fixed_t scale = mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1;
+    return material->texcoord_scale[axis] != 0 ? SR_FIXED_MUL(scale, material->texcoord_scale[axis]) : scale;
+}
+
+void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, const sr_3d_material_t* material, sr_fixed_t* uv)
 {
     assert(mesh != NULL);
     assert(hit != NULL);
@@ -5791,19 +5808,24 @@ void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, sr_fi
     uv[0] = 0;
     uv[1] = 0;
     if (mesh->texcoords0 == NULL) { return; }
+    if (material == NULL)
+    {
+        assert(hit->submesh < mesh->submeshes_count);
+        material = mesh->submeshes[hit->submesh].material;
+        assert(material != NULL);
+    }
     // Blended before scaling, as drawing scales each vertex's (sr_3d_uv): coordinates under
     // 2^16 and weights summing to SR_FIXED_1 make a sum under 2^28, and times a scale under
     // 2^31 it fits 64 bits.
-    const int64_t scale = mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1;
-    for (int32_t i = 0; i < 2; ++i)
+    for (uint32_t i = 0; i < 2; ++i)
     {
         int64_t sum = 0;
-        for (int32_t k = 0; k < 3; ++k)
+        for (uint32_t k = 0; k < 3; ++k)
         {
             assert(hit->vertices[k] < mesh->vertices_count);
             sum += (int64_t)mesh->texcoords0[hit->vertices[k] * SR_3D_TEXCOORD_SIZE + i] * hit->weights[k];
         }
-        uv[i] = (sr_fixed_t)((sum * scale) >> (16 + SR_FIXED_SHIFT));
+        uv[i] = (sr_fixed_t)(((sum * sr_3d_texcoord_scale(mesh, material, i)) >> (16 + SR_FIXED_SHIFT)) + material->texcoord_offset[i]);
     }
 }
 
@@ -6137,6 +6159,36 @@ static inline void sr_3d_uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t
     *uv   = v;
 }
 
+// Whether a material has a texture and scales or offsets its coordinates.
+static inline bool sr_3d_moves_texcoords(const sr_3d_material_t* material)
+{
+    return material->diffuse_map != NULL && (material->texcoord_scale[0] | material->texcoord_scale[1] | material->texcoord_offset[0] | material->texcoord_offset[1]) != 0;
+}
+
+// sr_3d_uv for a material that scales or offsets its texture coordinates
+// (sr_3d_moves_texcoords): the same to the bit as sr_3d_uv where only the scale differs from a
+// mesh's texcoords0_scale. Along an axis that repeats, an offset's whole turns are dropped, so
+// that one that keeps growing stays in range.
+static SR_NOINLINE void sr_3d_uv_moved(sr_fixed_t* uv, const uint16_t* texcoord, const sr_3d_mesh_t* mesh, sr_fixed_t one_over_z, bool perspective, const sr_3d_material_t* material)
+{
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        const bool repeats = (material->texture_wrap & (i == 0 ? SR_3D_TEXTURE_REPEAT_U : SR_3D_TEXTURE_REPEAT_V)) != 0;
+        const sr_fixed_t offset = repeats ? material->texcoord_offset[i] & SR_FIXED_FRAC_MASK : material->texcoord_offset[i];
+        const int64_t scale = sr_3d_texcoord_scale(mesh, material, i);
+        if (perspective)
+        {
+            const sr_fixed_t moved = (sr_fixed_t)(((texcoord[i] * scale) >> 16) + offset);
+            uv[i] = SR_FIXED_MUL(moved, one_over_z);
+        }
+        else
+        {
+            const int32_t size = i == 0 ? material->diffuse_map->width : material->diffuse_map->height;
+            uv[i] = (sr_fixed_t)(((texcoord[i] * scale * size) >> 16) + (int64_t)offset * size);
+        }
+    }
+}
+
 // Which way the triangle's (V1 - V0) x (V2 - V0) faces: negative towards the camera (the eye
 // is at the origin of view space; under an orthographic projection, orthographic, a constant,
 // every point is seen along -z, so only the normal's z counts), counter-clockwise on the
@@ -6250,8 +6302,9 @@ static inline bool sr_3d_corrects_perspective(const sr_3d_material_t* material)
 // for a textured material, the texture coordinate. The normals are in the light's space:
 // view space, or model space (see sr_3d_draw_mesh). v is the vertex's index, and color the
 // triangle's colour, or NULL for the vertex's own (sr_3d_vertex_color). skinned is whether the
-// lighting is per bone (see sr_3d_shade_vertex).
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned);
+// lighting is per bone (see sr_3d_shade_vertex), and moved whether the material is a copy marked
+// SR_3D_TEXCOORDS_MOVED.
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned, bool moved);
 
 // A vertex's colour: the triangle's (color, its triangle colour or the mesh's color), or NULL for
 // the vertex's own from vertex_colors.
@@ -6264,7 +6317,7 @@ static SR_ALWAYS_INLINE const uint8_t* sr_3d_vertex_color(const sr_3d_mesh_t* me
 }
 
 // A vertex for sr_interpolate_triangle: its projected position, then sr_3d_assemble_attributes.
-static SR_ALWAYS_INLINE void sr_3d_assemble_vertex_as(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, bool skinned)
+static SR_ALWAYS_INLINE void sr_3d_assemble_vertex_as(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, bool skinned, bool moved)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.vertices;
@@ -6280,31 +6333,43 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_vertex_as(sr_fixed_t* vertex, uint32
     vertex[0] = V[0];
     vertex[1] = V[1];
     vertex[SR_3D_VERTEX_Z] = one_over_z;
-    sr_3d_assemble_attributes(vertex, v, color, mesh, normals, lighting, material, one_over_z, skinned);
+    sr_3d_assemble_attributes(vertex, v, color, mesh, normals, lighting, material, one_over_z, skinned, moved);
 }
 
 static SR_NOINLINE void sr_3d_assemble_vertex_skinned(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
 {
-    sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, true);
+    sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, true, false);
+}
+
+static SR_NOINLINE void sr_3d_assemble_vertex_moved(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+{
+    sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, mesh->skin != NULL, true);
 }
 
 // sr_3d_assemble_vertex_as, through sr_3d_assemble_vertex_skinned for a skin's mesh, which may
 // be lit per bone: a test on the way in, so that the meshes without a skin keep the registers
-// testing the lighting takes (an unlit submesh's is unset).
+// testing the lighting takes (an unlit submesh's is unset). So does a material that scales or
+// offsets its texture coordinates, through sr_3d_assemble_vertex_moved: a call to sr_3d_uv_moved
+// in here grew the frame, which cost even untextured meshes 2% on the ESP32.
 static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
 {
+    if (SR_NEVER_TAKEN((material->compositing & SR_3D_TEXCOORDS_MOVED) != 0))
+    {
+        sr_3d_assemble_vertex_moved(vertex, v, color, mesh, projected_positions, normals, lighting, material);
+        return;
+    }
     if (mesh->skin != NULL)
     {
         sr_3d_assemble_vertex_skinned(vertex, v, color, mesh, projected_positions, normals, lighting, material);
         return;
     }
-    sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, false);
+    sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, false, false);
 }
 
 // A vertex's attributes (vertex[SR_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
 // by SR_3D_ONE_OVER_Z_SHIFT) has it if the material corrects perspective: with
 // SR_3D_ONE_OVER_Z_UNIT, not divided at all.
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned)
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned, bool moved)
 {
     assert(v < mesh->vertices_count);
     if (!sr_3d_writes_color(material)) { return; }
@@ -6324,7 +6389,10 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint3
     if (material->diffuse_map != NULL)
     {
         assert(mesh->texcoords0 != NULL);
-        sr_3d_uv(&vertex[replace ? SR_3D_VERTEX_TEXCOORD_REPLACE : lighting->texcoord], &mesh->texcoords0[v * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective, material->diffuse_map);
+        sr_fixed_t* uv = &vertex[replace ? SR_3D_VERTEX_TEXCOORD_REPLACE : lighting->texcoord];
+        const uint16_t* texcoord = &mesh->texcoords0[v * SR_3D_TEXCOORD_SIZE];
+        if (moved) { sr_3d_uv_moved(uv, texcoord, mesh, one_over_z, perspective, material); }
+        else { sr_3d_uv(uv, texcoord, mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective, material->diffuse_map); }
     }
 }
 
@@ -7712,7 +7780,7 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
     for (int32_t k = 0; k < 3; ++k)
     {
         sr_fixed_t raw[SR_3D_VERTEX_SIZE_MAX];
-        sr_3d_assemble_attributes(raw, v[k], color, mesh, normals, lighting, material, SR_3D_ONE_OVER_Z_UNIT, mesh->skin != NULL);
+        sr_3d_assemble_attributes(raw, v[k], color, mesh, normals, lighting, material, SR_3D_ONE_OVER_Z_UNIT, mesh->skin != NULL, (material->compositing & SR_3D_TEXCOORDS_MOVED) != 0);
         // A fogged material never corrects perspective (its fog is NULL with a texture), so
         // fogging before or after the division by z makes no difference.
         if (context->fog != NULL && flat == NULL) { sr_3d_fog_color(&raw[SR_3D_VERTEX_COLOR], T[k][2], SR_3D_ONE_OVER_Z_UNIT, context); }
@@ -9168,6 +9236,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             if (orthographic) { copy->perspective = SR_3D_PERSPECTIVE_AFFINE; }
             if (depth_only) { copy->compositing |= SR_3D_COLOR_WRITE_OFF; }
             sr_3d_keyed_depth(copy);
+            if (sr_3d_moves_texcoords(copy)) { copy->compositing |= SR_3D_TEXCOORDS_MOVED; }
             assembled = copy;
         }
         const bool color = sr_3d_writes_color(assembled);
@@ -9478,8 +9547,9 @@ static bool sr_3d_offsets_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_me
 
 // True if a mesh's geometry (its material, or its submeshes' own) has one of submeshes that draws a
 // keyed or an alpha map's depth alone into z_buffer (SR_3D_COLOR_WRITE_OFF, sr_3d_keyed,
-// sr_3d_alpha), or that blends (sr_3d_blends), which sr_3d_emit_apart draws.
-static SR_ALWAYS_INLINE bool sr_3d_keys_depth_or_blends(const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, uint32_t submeshes)
+// sr_3d_alpha), that blends (sr_3d_blends), or that scales or offsets its texture coordinates
+// (sr_3d_moves_texcoords), which sr_3d_emit_apart draws.
+static SR_ALWAYS_INLINE bool sr_3d_materials_draw_apart(const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, uint32_t submeshes)
 {
     const sr_3d_mesh_t* mesh = geometry->mesh;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
@@ -9487,17 +9557,17 @@ static SR_ALWAYS_INLINE bool sr_3d_keys_depth_or_blends(const sr_3d_z_buffer_t* 
         const sr_3d_material_t* m = geometry->material != NULL ? geometry->material : mesh->submeshes[i].material;
         if (m == NULL || !sr_3d_submesh_drawn(submeshes, i)) { continue; }
         if (z_buffer != NULL && !sr_3d_writes_color(m) && (sr_3d_keyed(m) || sr_3d_alpha(m))) { return true; }
-        if (sr_3d_blends(m, geometry->fade)) { return true; }
+        if (sr_3d_blends(m, geometry->fade) || sr_3d_moves_texcoords(m)) { return true; }
     }
     return false;
 }
 
 // Whether sr_3d_emit_apart draws a mesh's geometry: drawing depth alone (sr_3d_depth_only), a
-// keyed map's, or blending (sr_3d_keys_depth_or_blends). Not an orthographic camera, which its
-// callers test on its own.
+// keyed map's, blending or moving texture coordinates (sr_3d_materials_draw_apart). Not an
+// orthographic camera, which its callers test on its own.
 static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, uint32_t submeshes)
 {
-    return sr_3d_depth_only(backbuffer, z_buffer) || sr_3d_keys_depth_or_blends(z_buffer, geometry, submeshes);
+    return sr_3d_depth_only(backbuffer, z_buffer) || sr_3d_materials_draw_apart(z_buffer, geometry, submeshes);
 }
 
 // sr_3d_emit under an orthographic projection, or drawing depth alone (sr_3d_emits_apart): copies
@@ -9505,8 +9575,8 @@ static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer
 // sr_3d_emit), and their frame alone holds the material copied and what blending takes. The
 // orthographic copy takes depth alone and blending as they come; in perspective a copy of its
 // own draws depth alone, and the meshes that draw a keyed map's depth alone into a colour
-// target or that blend (sr_3d_keys_depth_or_blends). It works out which from the camera and the
-// target, so that its callers pass what sr_3d_emit takes.
+// target, that blend or that move texture coordinates (sr_3d_materials_draw_apart). It works out
+// which from the camera and the target, so that its callers pass what sr_3d_emit takes.
 static SR_NOINLINE bool sr_3d_emit_apart(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
     sr_3d_material_t copy;
