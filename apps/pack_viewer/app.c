@@ -20,7 +20,8 @@
 //   loaded.
 // - Animation: what animates the selected node, or the world's first animator: its clip, speed and
 //   time, and the clip's key frames, to look at. A timeline has a line for each node and each bone of
-//   a skin that it changes: thick where they change from one key frame to the next. A click on one
+//   a skin that it changes: thick where they move from one key frame to the next, and grey if the clip
+//   leaves them still. A click on one
 //   shows its position, rotation or whatever else changes as a graph, with the numbers at the clip's
 //   time or at the key frame under the pointer. Drag in the timeline's seconds, or in the graph, to
 //   seek. A bone's are those that move its vertices from where they are at rest, in the mesh's space.
@@ -123,14 +124,13 @@ static int32_t turn_ms;
 static nk_bool play_once;
 
 // The timeline: a line for each node or bone that the animations played on tracks_node change, found
-// when that is another, the one chosen or -1, and which of its properties the graph is of, or -1 for the
-// first that changes.
+// when that is another, the one chosen or -1, and which of its properties the graph is of. That stays as
+// others are chosen, while they have it: -1, or one that they don't, makes way for the first that changes.
 typedef struct track_t track_t;
 static track_t* tracks;
 static int32_t tracks_count;
 static sr_3d_world_node_handle_t tracks_node;
 static sr_3d_world_node_handle_t tracks_selected;      // the node selected when the last one was chosen for it
-static uint32_t tracks_clip;
 static nk_uint tracks_scroll_x, tracks_scroll_y;
 static int32_t track_chosen;
 static int32_t track_property;
@@ -1146,6 +1146,7 @@ static void show_none(void)
 {
     forget_world_edits();
     forget_tracks();
+    track_property = -1;
     sr_3d_world_destroy(world);
     world = NULL;
     if (shown_lights != NULL) { display->allocator.free(display->allocator.data, shown_lights); }
@@ -2128,6 +2129,9 @@ static void inspector_window(void)
 static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotation", "scale", "visible", "fade", "frame" };
 static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1 };
 
+// Those that a key frame holds until the next, as bits: the rest are blended from one to the next.
+#define PROPERTIES_HELD (1u << SR_3D_NODE_CHANNEL_VISIBLE | 1u << SR_3D_NODE_CHANNEL_FRAME)
+
 // A line of the timeline: a node that one of the animations changes, or a bone of a skin that they
 // pose.
 struct track_t
@@ -2153,7 +2157,6 @@ static void find_tracks(sr_3d_world_node_handle_t node)
     forget_tracks();
     tracks_node = node;
     track_chosen = -1;
-    track_property = -1;
     tracks_selected = SR_3D_WORLD_NODE_NONE;
     tracks_scroll_x = 0;
     tracks_scroll_y = 0;
@@ -2231,12 +2234,12 @@ static void track_key(const track_t* track, uint32_t property, uint32_t frame, i
     }
 }
 
-// Whether a key frame's values for a track, of all its properties, differ from another's.
-static bool track_changes(const track_t* track, uint32_t frame, uint32_t other)
+// Whether a key frame's values for some of a track's properties, given as bits, differ from another's.
+static bool track_changes(const track_t* track, uint32_t properties, uint32_t frame, uint32_t other)
 {
     for (uint32_t p = 0; p < PROPERTIES_COUNT; ++p)
     {
-        if ((track->properties >> p & 1) == 0) { continue; }
+        if ((track->properties & properties & 1u << p) == 0) { continue; }
         int32_t a[4], b[4];
         track_key(track, p, frame, a);
         track_key(track, p, other, b);
@@ -2284,7 +2287,7 @@ static int32_t track_sample(const track_t* track, uint32_t property, const sr_3d
         if (other_apart < apart) { memcpy(values, other, sizeof(other)); }
         return 3;
     }
-    const bool held = property == SR_3D_NODE_CHANNEL_VISIBLE || property == SR_3D_NODE_CHANNEL_FRAME;
+    const bool held = (PROPERTIES_HELD >> property & 1) != 0;
     const bool whole = held || property == SR_3D_NODE_CHANNEL_FADE;
     const int32_t size = property_sizes[property];
     for (int32_t k = 0; k < size; ++k)
@@ -2295,12 +2298,12 @@ static int32_t track_sample(const track_t* track, uint32_t property, const sr_3d
     return size;
 }
 
-// Whether a clip changes a track at all.
-static bool track_moves(const track_t* track, const sr_3d_animation_clip_t* clip)
+// Whether a clip changes some of a track's properties, given as bits.
+static bool track_moves(const track_t* track, uint32_t properties, const sr_3d_animation_clip_t* clip)
 {
     for (uint32_t i = 1; i < clip->frames_count; ++i)
     {
-        if (track_changes(track, clip->first_frame + i - 1u, clip->first_frame + i)) { return true; }
+        if (track_changes(track, properties, clip->first_frame + i - 1u, clip->first_frame + i)) { return true; }
     }
     return false;
 }
@@ -2313,9 +2316,7 @@ static int32_t track_first_property(const track_t* track, const sr_3d_animation_
     {
         if ((track->properties >> p & 1) == 0) { continue; }
         if (first < 0) { first = p; }
-        track_t one = *track;
-        one.properties = (uint8_t)(1u << p);
-        if (track_moves(&one, clip)) { return p; }
+        if (track_moves(track, 1u << p, clip)) { return p; }
     }
     return first;
 }
@@ -2408,8 +2409,9 @@ static void ruler(sr_3d_animator_t* animator, const time_axis_t* axis)
     draw_now(axis, animator->time, &bounds);
 }
 
-// A track's line: thick between key frames that differ and thin between those that don't, with a mark
-// at each key frame, a large one where something starts, stops or goes on changing. A click chooses it.
+// A track's line: thick between key frames that it blends between and thin between those that are the
+// same, with a mark at each key frame, a large one where something changes: at the ends of the thick
+// parts, and where what is held, such as whether it is visible, takes another value. A click chooses it.
 static void track_line(int32_t index, const sr_3d_animator_t* animator, const time_axis_t* axis)
 {
     struct nk_rect bounds;
@@ -2419,7 +2421,6 @@ static void track_line(int32_t index, const sr_3d_animator_t* animator, const ti
     if (state == NK_WIDGET_VALID && nk_input_is_mouse_click_in_rect(&nk.input, NK_BUTTON_LEFT, bounds))
     {
         track_chosen = index;
-        track_property = -1;
     }
     const struct nk_color background = index == track_chosen ? TIMELINE_CHOSEN : TIMELINE_BACKGROUND;
     const int32_t middle = (int32_t)bounds.y + (int32_t)bounds.h / 2;
@@ -2427,24 +2428,26 @@ static void track_line(int32_t index, const sr_3d_animator_t* animator, const ti
 
     const sr_3d_animation_clip_t* clip = &track->clips[animator->clip];
     const uint32_t count = clip->frames_count;
-    bool changes = false;
+    bool blends = false;
     bool any = false;
     // Each key frame's mark goes over the line on both sides of it, so it waits for the next one's.
     for (uint32_t i = 0; i < count; ++i)
     {
         const int32_t x = time_x(axis, key_time(clip, i));
-        const bool changed = changes;
-        const bool last = i + 1 == count;
-        changes = (!last || clip->loops) && track_changes(track, clip->first_frame + i, clip->first_frame + (last ? 0 : i + 1));
-        if (!last || clip->loops)
+        const uint32_t frame = clip->first_frame + i;
+        const bool blended = blends;
+        const bool goes_on = i + 1 < count || clip->loops;
+        blends = goes_on && track_changes(track, ~PROPERTIES_HELD, frame, i + 1 < count ? frame + 1 : clip->first_frame);
+        const bool switches = (i > 0 || clip->loops) && track_changes(track, PROPERTIES_HELD, frame, i > 0 ? frame - 1 : frame + count - 1);
+        if (goes_on)
         {
             const int32_t next = time_x(axis, key_time(clip, i + 1));
-            if (changes) { fill(x, middle - 2, next - x, 5, TIMELINE_CHANGE); }
+            if (blends) { fill(x, middle - 2, next - x, 5, TIMELINE_CHANGE); }
             else { fill(x, middle, next - x, 1, TIMELINE_LINE); }
         }
-        if (changed || changes) { fill(x - 1, middle - 4, 2, 9, TIMELINE_KEY); }
+        if (blended || blends || switches) { fill(x - 1, middle - 4, 2, 9, TIMELINE_KEY); }
         else { fill(x, middle - 2, 1, 5, TIMELINE_TEXT); }
-        any = any || changes;
+        any = any || blends || switches;
     }
     draw_now(axis, animator->time, &bounds);
 
@@ -2468,7 +2471,7 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
     const sr_3d_animation_clip_t* clip = &track->clips[animator->clip];
     const uint32_t property = (uint32_t)track_property;
     const bool turns = property == SR_3D_NODE_CHANNEL_ROTATION;
-    const bool held = property == SR_3D_NODE_CHANNEL_VISIBLE || property == SR_3D_NODE_CHANNEL_FRAME;
+    const bool held = (PROPERTIES_HELD >> property & 1) != 0;
 
     nk_layout_row_dynamic(&nk, GRAPH_HEIGHT, 1);
     struct nk_rect bounds;
@@ -2614,7 +2617,7 @@ static void timeline(sr_3d_world_node_handle_t node, sr_3d_animator_t* animator)
             for (int32_t t = 0; t < tracks_count; ++t)
             {
                 if (of_any == 0 && tracks[t].node != selected) { continue; }
-                const bool moves = track_moves(&tracks[t], &tracks[t].clips[animator->clip]);
+                const bool moves = track_moves(&tracks[t], tracks[t].properties, &tracks[t].clips[animator->clip]);
                 if (chosen < 0 || moves) { chosen = t; }
                 if (moves) { break; }
             }
@@ -2622,15 +2625,9 @@ static void timeline(sr_3d_world_node_handle_t node, sr_3d_animator_t* animator)
         if (chosen >= 0)
         {
             track_chosen = chosen;
-            track_property = -1;
             tracks_scroll_y = (nk_uint)(chosen > 1 ? (chosen - 1) * TRACK_HEIGHT : 0);
         }
         tracks_selected = selected;
-    }
-    if (tracks_clip != animator->clip)
-    {
-        tracks_clip = animator->clip;
-        track_property = -1;
     }
 
     // The scrollbar's width is left free on the right, whether there is one or not.
@@ -2656,7 +2653,7 @@ static void timeline(sr_3d_world_node_handle_t node, sr_3d_animator_t* animator)
     nk_style_pop_vec2(&nk);
 
     const track_t* track = &tracks[track_chosen];
-    if (track_property < 0) { track_property = track_first_property(track, &track->clips[animator->clip]); }
+    if (track_property < 0 || (track->properties >> track_property & 1) == 0) { track_property = track_first_property(track, &track->clips[animator->clip]); }
     char text[128];
     track_text(track, true, text, sizeof(text));
     nk_layout_row_dynamic(&nk, ROW, 1);
@@ -2756,11 +2753,19 @@ static void animation_window(void)
                 sr_3d_world_node_play(world, node, animator->clip, 0, play_once ? SR_3D_PLAY_ONCE : SR_3D_PLAY_FROM_START);
             }
 
-            nk_layout_row_dynamic(&nk, ROW + 2, 1);
-            int speed = (int)((int64_t)animator->speed * 100 / SR_FIXED_1);
-            const int speed_was = speed;
-            nk_property_int(&nk, "#speed, %", -400, &speed, 400, 10, 1.0f);
-            if (speed != speed_was) { animator->speed = (sr_fixed_t)((int64_t)speed * SR_FIXED_1 / 100); }
+            // In tenths, from 4 times as fast backwards to 4 times as fast.
+            const int32_t speed_was = (to_thousandths(animator->speed) + 4000 + 50) / 100 - 40;
+            nk_layout_row_template_begin(&nk, ROW);
+            nk_layout_row_template_push_static(&nk, 40);
+            nk_layout_row_template_push_dynamic(&nk);
+            nk_layout_row_template_push_static(&nk, 34);
+            nk_layout_row_template_end(&nk);
+            nk_label(&nk, "Speed", NK_TEXT_LEFT);
+            int speed = (int)speed_was;
+            nk_slider_int(&nk, -40, &speed, 40, 1);
+            if (speed != speed_was) { animator->speed = from_thousandths((int32_t)speed * 100); }
+            decimal_text((int32_t)speed * 100, text, sizeof(text));
+            nk_labelf(&nk, NK_TEXT_RIGHT, "%sx", text);
 
             timeline(node, animator);
         }
