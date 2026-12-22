@@ -2900,7 +2900,7 @@ static const uint16_t utah_teapot_red_strip_lengths[] PROGMEM = {
     206,
 };
 static const sr_3d_material_t utah_teapot_red PROGMEM = {
-    .ambient = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
+    .emissive = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
     .diffuse = { SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.1492524), SR_FLOAT_TO_FIXED(0.1492524) },
     .specular = { SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.8113208) },
     .shininess = SR_FLOAT_TO_FIXED(36.224),

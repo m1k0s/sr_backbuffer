@@ -708,7 +708,7 @@ typedef struct
  *  - **The light**: the first visible directional light whose scope shares a bit with the camera's.
  *    Within each instance, lights are considered in prefab order; the order among instances is
  *    unspecified. The selected light illuminates nodes whose scope shares a bit with its own.
- *    Other nodes, or all nodes when no such light is selected, have only their materials' ambient
+ *    Other nodes, or all nodes when no such light is selected, have only their materials' emissive
  *    colours.
  *  - **The order**: by layer, lowest first (sr_3d_material_t::layer, sr_3d_sprite_t::layer). In a
  *    layer what is opaque is drawn first, from front to back, as what is hidden costs less to draw
@@ -2078,7 +2078,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     if (args.camera != NULL) { world->drawn_camera = *args.camera; }
     else { scope = sr_3d_world_node_camera(world, backbuffer, &world->drawn_camera); }
 
-    // A black light leaves the materials' ambient.
+    // A black light leaves the materials' emissive.
     sr_3d_light_t unlit;
     memset(&unlit, 0, sizeof(unlit));
     sr_3d_transform_identity(&unlit.transform);

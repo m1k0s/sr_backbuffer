@@ -3996,7 +3996,7 @@ namespace Editor
 				var s = material.Specular;
 				var textureName = material.DiffuseMap != null ?  $"&{baseName}_{material.DiffuseMap.Name}_backbuffer" : "NULL";
 				sb.Append($"static const sr_3d_material_t {baseName}_{material.Name} PROGMEM = {{\n");
-				sb.Append($"    .ambient = {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
+				sb.Append($"    .emissive = {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
 				sb.Append($"    .diffuse = {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
 				sb.Append($"    .specular = {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
 				sb.Append($"    .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");

@@ -175,7 +175,7 @@ typedef struct
     sr_fixed_t intensity;
 } color_edit_t;
 static color_edit_t light_color;
-static color_edit_t material_colors[3];         // ambient, diffuse and specular
+static color_edit_t material_colors[3];         // emissive, diffuse and specular
 
 // The inspector's edits, oldest first, to undo and redo: those before undo_done are done, and the
 // rest undone. The oldest makes way once there are UNDO_MAX.
@@ -703,7 +703,7 @@ static const lathe_ring_t cube_rings[] = { { LATHE_UNITS(-0.2f), 0 }, { LATHE_UN
 // The gizmos' materials: the axes', the other way along each, the cube's, what the pointer is over, and
 // the planes across each axis.
 enum { GIZMO_MATERIAL_BACK = 3, GIZMO_MATERIAL_CUBE = 4, GIZMO_MATERIAL_HOVERED = 5, GIZMO_MATERIAL_PLANE = 6, GIZMO_MATERIALS_COUNT = 9 };
-#define GIZMO_MATERIAL(r, g, b, ...) { .ambient = { SR_FLOAT_TO_FIXED(0.5f * (r)), SR_FLOAT_TO_FIXED(0.5f * (g)), SR_FLOAT_TO_FIXED(0.5f * (b)) }, \
+#define GIZMO_MATERIAL(r, g, b, ...) { .emissive = { SR_FLOAT_TO_FIXED(0.5f * (r)), SR_FLOAT_TO_FIXED(0.5f * (g)), SR_FLOAT_TO_FIXED(0.5f * (b)) }, \
     .diffuse = { SR_FLOAT_TO_FIXED(0.6f * (r)), SR_FLOAT_TO_FIXED(0.6f * (g)), SR_FLOAT_TO_FIXED(0.6f * (b)) }, \
     .shading = SR_3D_SHADE_FLAT, .culling = SR_3D_CULL_NONE, __VA_ARGS__ }
 #define GIZMO_PLANE_MATERIAL(r, g, b) GIZMO_MATERIAL(r, g, b, .transparency = SR_FLOAT_TO_FIXED(0.45f), .compositing = SR_3D_DEPTH_WRITE_OFF)
@@ -1894,7 +1894,7 @@ static void inspect_material(const sr_3d_material_t* material, bool opened)
     const int32_t percent = (int32_t)(((int64_t)edited->transparency * 100 + SR_FIXED_1 / 2) / SR_FIXED_1);
     const int32_t new_percent = edit_slider("Transp. %", 0, percent, 100);
     if (new_percent != percent) { edited->transparency = SR_INT32_TO_FIXED(new_percent) / 100; }
-    edit_color("Ambient", &edited->ambient, &material_colors[0], opened);
+    edit_color("Emissive", &edited->emissive, &material_colors[0], opened);
     // A texture takes the diffuse colour's place.
     if (edited->diffuse_map == NULL) { edit_color("Diffuse", &edited->diffuse, &material_colors[1], opened); }
     edit_color("Specular", &edited->specular, &material_colors[2], opened);

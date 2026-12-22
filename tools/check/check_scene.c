@@ -1038,7 +1038,7 @@ static void check_random_tree(uint32_t seed)
 // What the order is checked with: cubes whose submeshes, all the same strips, have these
 // materials, and sprites.
 enum { ORDER_OPAQUE, ORDER_GLASS, ORDER_GLOW, ORDER_DEPTH_ALONE, ORDER_UNDER, ORDER_GLASS_OVER, ORDER_SKY, ORDER_MATERIALS };
-#define ORDER_AMBIENT(r_, g_, b_) .ambient = { SR_FLOAT_TO_FIXED(r_), SR_FLOAT_TO_FIXED(g_), SR_FLOAT_TO_FIXED(b_) }, .shading = SR_3D_SHADE_FLAT
+#define ORDER_AMBIENT(r_, g_, b_) .emissive = { SR_FLOAT_TO_FIXED(r_), SR_FLOAT_TO_FIXED(g_), SR_FLOAT_TO_FIXED(b_) }, .shading = SR_3D_SHADE_FLAT
 static const sr_3d_material_t order_materials[ORDER_MATERIALS] =
 {
     [ORDER_OPAQUE] = { ORDER_AMBIENT(0.8f, 0.2f, 0.1f) },
@@ -1422,7 +1422,7 @@ static void check_picking(uint32_t seed)
 {
     enum { WIDTH = 64, HEIGHT = 48, STEPS = 40 };
     static const sr_3d_node_camera_t lens = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
-    static const sr_3d_material_t unlit = { .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT };
+    static const sr_3d_material_t unlit = { .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT };
     static sr_3d_mesh_t meshes[PICK_OBJECTS];
     static sr_3d_sprite_t sprites[PICK_OBJECTS];
     static int32_t picked[HEIGHT][WIDTH];

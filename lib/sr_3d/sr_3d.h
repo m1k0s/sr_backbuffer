@@ -507,8 +507,8 @@ struct sr_3d_z_buffer_t
  *  How a surface is lit, textured, culled and depth tested. Zero is the default for every option
  *  except the colours:
  *  @code
- *  untextured:  colour = (ambient + N.L * diffuse * light) * mesh colour + specular
- *  textured:    colour = (ambient + N.L * light) * mesh colour * texel + specular
+ *  untextured:  colour = (emissive + N.L * diffuse * light) * mesh colour + specular
+ *  textured:    colour = (emissive + N.L * light) * mesh colour * texel + specular
  *  specular:    (N.H)^shininess * specular colour * light, or 0 where N.L <= 0
  *  @endcode
  *  Here, light is sr_3d_light_t::color, and the mesh colour is per triangle or per vertex (see
@@ -552,20 +552,20 @@ struct sr_3d_z_buffer_t
  *      .compositing = SR_3D_DEPTH_WRITE_OFF };
  *  static const sr_3d_material_t glow = { .diffuse_map = &glow_map, .texture_blend = SR_3D_TEXTURE_REPLACE,
  *      .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
- *  static const sr_3d_material_t leaves = { .ambient = ..., .diffuse_map = &leaves_alpha,
+ *  static const sr_3d_material_t leaves = { .emissive = ..., .diffuse_map = &leaves_alpha,
  *      .culling = SR_3D_CULL_NONE };
  *  @endcode
  *
  *  A decal drawn on the surface it lies on has the same depth, so the two compete for pixels.
  *  The material's depth offset pulls the decal forward, regardless of distance or surface angle:
  *  @code
- *  static const sr_3d_material_t poster = { .ambient = ..., .diffuse_map = &poster_texture,
+ *  static const sr_3d_material_t poster = { .emissive = ..., .diffuse_map = &poster_texture,
  *      .depth_offset_factor = SR_FLOAT_TO_FIXED(-1.0f), .depth_offset_units = SR_FLOAT_TO_FIXED(-1.0f) };
  *  @endcode
  */
 typedef struct
 {
-    sr_3d_color_t ambient;              ///< The ambient colour: lit whatever the light and modulated by the mesh colour and texel as diffuse is.
+    sr_3d_color_t emissive;             ///< The colour it gives off whatever the lights, modulated by the mesh colour and texel as diffuse is. The whole of an unlit surface's colour, with no diffuse or specular.
     sr_3d_color_t diffuse;              ///< The diffuse colour, for untextured materials. Times the light's colour, each channel under 128.
     sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
@@ -875,7 +875,7 @@ typedef struct
 typedef struct
 {
     sr_3d_transform_t transform;    ///< Its placement: only its +z axis is used, as the direction towards the light.
-    sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the ambient. Channels over 1 make a brighter light. Times the material's diffuse and specular colours (white for a textured material's diffuse), each channel under 128.
+    sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the emissive. Channels over 1 make a brighter light. Times the material's diffuse and specular colours (white for a textured material's diffuse), each channel under 128.
 } sr_3d_light_t;
 
 /** @} */
@@ -5866,7 +5866,7 @@ typedef struct
     sr_fixed_t direction[3];        // Towards the light: L.
     sr_fixed_t half[3];             // Halfway between L and the viewer (view space's +z): H.
     const sr_3d_bone_lighting_t* per_bone; // If lit per bone, how; otherwise NULL.
-    sr_3d_color_t ambient;                // The material's ambient.
+    sr_3d_color_t ambient;                // The material's emissive.
     sr_3d_color_t diffuse;                // The material's diffuse (white for a textured material) times the light's colour.
     sr_3d_color_t specular;               // The material's specular times the light's colour; an untextured material's only (a textured one's is the scanline's: sr_3d_interpolation_context_t::specular).
     uint32_t shininess;             // The material's, as a whole number.
@@ -5931,7 +5931,7 @@ static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t
         lighting->half[i] = half[i];
     }
     lighting->per_bone = NULL;
-    lighting->ambient = material->ambient;
+    lighting->ambient = material->emissive;
     lighting->textured = material->diffuse_map != NULL;
     const sr_3d_color_t diffuse = material->diffuse_map != NULL ? (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } : material->diffuse;
     lighting->diffuse.r = SR_FIXED_MUL(diffuse.r, color->r);
@@ -6742,7 +6742,7 @@ static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material
         sr_3d_hash_words(hash, &none, sizeof(none));
         return;
     }
-    sr_3d_hash_words(hash, &material->ambient, sizeof(material->ambient));
+    sr_3d_hash_words(hash, &material->emissive, sizeof(material->emissive));
     sr_3d_hash_words(hash, &material->diffuse, sizeof(material->diffuse));
     sr_3d_hash_words(hash, &material->specular, sizeof(material->specular));
     sr_3d_hash_words(hash, &material->shininess, sizeof(material->shininess));

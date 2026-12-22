@@ -104,19 +104,19 @@ static void orthographic_scene_create(sr_backbuffer_t* backbuffer)
     scene->plain.vertex_colors = NULL;
     for (uint32_t c = 0; c < 4; ++c) { scene->plain.color[c] = 255; }
     static const sr_3d_material_t glossy = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.25f) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.25f) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.9f) },
         .specular = { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.6f) },
         .shininess = SR_INT32_TO_FIXED(16),
         .shading = SR_3D_SHADE_SMOOTH,
     };
     static const sr_3d_material_t flat = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.1f) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.1f) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.45f), SR_FLOAT_TO_FIXED(0.35f) },
         .shading = SR_3D_SHADE_FLAT,
     };
     static const sr_3d_material_t decal = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.1f), 0 },
+        .emissive = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.1f), 0 },
         .diffuse = { SR_FIXED_1, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.1f) },
         .depth_offset_factor = -SR_FIXED_1,
         .depth_offset_units = -SR_FIXED_1,

@@ -47,7 +47,7 @@ static const uint8_t floor_vertex_colors[] = { 0, 1, 2, 3 };
 static const uint16_t floor_strip[] = { 0, 1, 2, 3 };
 static const uint16_t floor_strip_lengths[] = { 4 };
 static const sr_3d_material_t floor_material = {
-    .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
+    .emissive = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
     .diffuse = { SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3 },
 };
 static const sr_3d_submesh_t floor_submesh = {

@@ -120,7 +120,7 @@ static void skinning_build_frame(uint32_t frame, sr_fixed_t bend, sr_fixed_t twi
 static const sr_3d_mesh_t* skinning_mesh(void)
 {
     static const sr_3d_material_t material = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.15), SR_FLOAT_TO_FIXED(0.15), SR_FLOAT_TO_FIXED(0.2) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.15), SR_FLOAT_TO_FIXED(0.15), SR_FLOAT_TO_FIXED(0.2) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.75), SR_FLOAT_TO_FIXED(0.9) },
         .specular = { SR_FLOAT_TO_FIXED(0.3), SR_FLOAT_TO_FIXED(0.3), SR_FLOAT_TO_FIXED(0.3) },
         .shininess = SR_FLOAT_TO_FIXED(20),

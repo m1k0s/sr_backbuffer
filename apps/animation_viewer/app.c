@@ -81,7 +81,7 @@ static const uint16_t floor_strip_lengths[] = { 4 };
 // character drawn after it covers it correctly, and the z-buffer is only touched where the
 // character is. It covers most of the screen, so its depth was most of the frame's.
 static const sr_3d_material_t floor_material = {
-    .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
+    .emissive = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
     .diffuse = { SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3 },
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
 };

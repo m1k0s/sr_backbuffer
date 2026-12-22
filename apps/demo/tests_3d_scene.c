@@ -189,7 +189,7 @@ static void scene_texel_metal(int32_t x, int32_t y, int32_t* r, int32_t* g, int3
 static sr_3d_material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const sr_backbuffer_t* texture)
 {
     sr_3d_material_t material = {
-        .ambient = { ambient, ambient, ambient },
+        .emissive = { ambient, ambient, ambient },
         .diffuse = { diffuse, diffuse, diffuse },
         .shininess = SCENE_FIXED(0),
         .diffuse_map = texture,
@@ -886,7 +886,7 @@ static void scene_initialize(sr_allocator_t allocator)
     metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
     leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
     leaves.culling = SR_3D_CULL_NONE;
-    // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
+    // The sky: its vertex colour as it is (all emissive, no diffuse), with no depth.
     sky = scene_material(SR_FIXED_1, 0, NULL);
     sky.compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
     // Only the floor and walls, whose triangles reach from under the camera to far away,
@@ -1222,9 +1222,9 @@ bool test_3d_scene_press(int32_t x, int32_t y)
         // The crate's own material, lit up warm.
         scene_selected = picked;
         scene_selected_material = *scene_instances[picked].mesh->submeshes[0].material;
-        scene_selected_material.ambient.r = SCENE_FIXED(1.1f);
-        scene_selected_material.ambient.g = SCENE_FIXED(0.9f);
-        scene_selected_material.ambient.b = SCENE_FIXED(0.5f);
+        scene_selected_material.emissive.r = SCENE_FIXED(1.1f);
+        scene_selected_material.emissive.g = SCENE_FIXED(0.9f);
+        scene_selected_material.emissive.b = SCENE_FIXED(0.5f);
     }
     return false;
 }

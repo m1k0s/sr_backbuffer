@@ -167,7 +167,7 @@ static sr_3d_z_buffer_t* graph_z_buffer;
 // Makes what isn't made yet: the meshes, the stars' image and a z-buffer of the backbuffer's size.
 static void graph_prepare(sr_backbuffer_t* backbuffer)
 {
-    static const sr_3d_material_t matte = { .ambient = { GRAPH_F(0.35f), GRAPH_F(0.35f), GRAPH_F(0.35f) }, .diffuse = { GRAPH_F(0.65f), GRAPH_F(0.65f), GRAPH_F(0.65f) } };
+    static const sr_3d_material_t matte = { .emissive = { GRAPH_F(0.35f), GRAPH_F(0.35f), GRAPH_F(0.35f) }, .diffuse = { GRAPH_F(0.65f), GRAPH_F(0.65f), GRAPH_F(0.65f) } };
     static sr_3d_submesh_t submesh;
     const sr_allocator_t allocator = backbuffer->display->allocator;
     if (graph_box.submeshes == NULL)
@@ -510,7 +510,7 @@ static const uint16_t order_strip_lengths[] = { 4, 4, 4, 4, 4, 4 };
 static const uint8_t order_car_colors[] = { 200, 50, 45, 255, 120, 170, 220, 255 };
 static const uint8_t order_body_colors[12] = { 0 };
 static const uint8_t order_window_colors[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
-#define ORDER_LIT .ambient = { GRAPH_F(0.35f), GRAPH_F(0.35f), GRAPH_F(0.35f) }, .diffuse = { GRAPH_F(0.65f), GRAPH_F(0.65f), GRAPH_F(0.65f) }, .shading = SR_3D_SHADE_FLAT
+#define ORDER_LIT .emissive = { GRAPH_F(0.35f), GRAPH_F(0.35f), GRAPH_F(0.35f) }, .diffuse = { GRAPH_F(0.65f), GRAPH_F(0.65f), GRAPH_F(0.65f) }, .shading = SR_3D_SHADE_FLAT
 static const sr_3d_material_t order_paint = { ORDER_LIT };
 static const sr_3d_material_t order_glass = { ORDER_LIT, .transparency = GRAPH_F(0.6f), .compositing = SR_3D_DEPTH_WRITE_OFF };
 static const sr_3d_material_t order_over = { ORDER_LIT, .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF, .layer = 1 };

@@ -63,11 +63,11 @@ static void depth_offset_scene_create(const sr_allocator_t* allocator)
     scene->cube.vertex_colors = NULL;
     for (uint32_t c = 0; c < 4; ++c) { scene->cube.color[c] = 255; }
     static const sr_3d_material_t wall = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.6f) },
     };
     static const sr_3d_material_t decal = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.1f), 0 },
+        .emissive = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.1f), 0 },
         .diffuse = { SR_FIXED_1, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.1f) },
     };
     scene->wall = wall;

@@ -359,7 +359,7 @@ typedef struct
 // A material: sr_3d_material_t, its diffuse map a texture's index.
 typedef struct
 {
-    int32_t ambient[3];             // sr_3d_material_t::ambient: red, green and blue.
+    int32_t emissive[3];            // sr_3d_material_t::emissive: red, green and blue. In older packs the scene's ambient light is baked into it.
     int32_t diffuse[3];             // sr_3d_material_t::diffuse.
     int32_t specular[3];            // sr_3d_material_t::specular.
     int32_t shininess;              // sr_3d_material_t::shininess.
@@ -1256,7 +1256,7 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
         if ((record->texture != SR_ASSETS_NONE && record->texture >= textures->count) || !sr_assets_layer_fits(record->layer)) { return false; }
         sr_3d_material_t* material = (sr_3d_material_t*)materials->objects + i;
         *material = (sr_3d_material_t){
-            .ambient = { record->ambient[0], record->ambient[1], record->ambient[2] },
+            .emissive = { record->emissive[0], record->emissive[1], record->emissive[2] },
             .diffuse = { record->diffuse[0], record->diffuse[1], record->diffuse[2] },
             .specular = { record->specular[0], record->specular[1], record->specular[2] },
             .shininess = record->shininess, .transparency = record->transparency,
@@ -1940,7 +1940,7 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
                 const sr_3d_material_t* m = (const sr_3d_material_t*)object;
                 assert(sr_assets_layer_fits(m->layer));
                 record.material = (sr_assets_file_material_t){
-                    { m->ambient.r, m->ambient.g, m->ambient.b }, { m->diffuse.r, m->diffuse.g, m->diffuse.b },
+                    { m->emissive.r, m->emissive.g, m->emissive.b }, { m->diffuse.r, m->diffuse.g, m->diffuse.b },
                     { m->specular.r, m->specular.g, m->specular.b }, m->shininess, m->transparency, m->depth_offset_factor, m->depth_offset_units,
                     sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, m->diffuse_map),
                     m->compositing, m->texture_blend, m->texture_wrap, m->shading, m->culling, m->perspective, m->layer, 0,

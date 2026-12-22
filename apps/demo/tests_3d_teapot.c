@@ -51,7 +51,7 @@ static int16_t teapot_saved_scissor[4];    // the caller's: x0, y0, x1, y1 (incl
 
 // The mesh with a glaze of its own in place of the exported grey.
 static const sr_3d_material_t teapot_glaze = {
-    .ambient = { SR_FLOAT_TO_FIXED(0.1027f), SR_FLOAT_TO_FIXED(0.0149f), SR_FLOAT_TO_FIXED(0.0207f) },
+    .emissive = { SR_FLOAT_TO_FIXED(0.1027f), SR_FLOAT_TO_FIXED(0.0149f), SR_FLOAT_TO_FIXED(0.0207f) },
     .diffuse = { SR_FLOAT_TO_FIXED(0.7171f), SR_FLOAT_TO_FIXED(0.0771f), SR_FLOAT_TO_FIXED(0.0771f) },
     .shading = SR_3D_SHADE_SMOOTH,
     .culling = SR_3D_CULL_BACK,

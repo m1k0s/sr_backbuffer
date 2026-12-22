@@ -33,14 +33,14 @@
 
 static const sr_3d_material_t shading_materials[3] = {
     {
-        .ambient = SHADING_AMBIENT,
+        .emissive = SHADING_AMBIENT,
         .diffuse = SHADING_DIFFUSE,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
     },
     {
-        .ambient = SHADING_AMBIENT,
+        .emissive = SHADING_AMBIENT,
         .diffuse = SHADING_DIFFUSE,
         .specular = SHADING_SPECULAR,
         .shininess = SR_INT32_TO_FIXED(16),
@@ -49,7 +49,7 @@ static const sr_3d_material_t shading_materials[3] = {
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
     },
     {
-        .ambient = SHADING_AMBIENT,
+        .emissive = SHADING_AMBIENT,
         .diffuse = SHADING_DIFFUSE,
         .specular = SHADING_SPECULAR,
         .shininess = SR_INT32_TO_FIXED(16),

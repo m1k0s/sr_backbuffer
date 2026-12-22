@@ -797,7 +797,7 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool co
     const sr_fixed_t ambient = SR_FLOAT_TO_FIXED(0.4f);
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
     sr_3d_material_t material = {
-        .ambient = { ambient, ambient, ambient },
+        .emissive = { ambient, ambient, ambient },
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .specular = { shine, shine, shine },
         .shininess = SR_INT32_TO_FIXED(32),
@@ -966,7 +966,7 @@ static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t dep
 {
     // Ambient alone: each vertex in its own colour, as an unlit floor.
     sr_3d_material_t material = {
-        .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
@@ -984,7 +984,7 @@ static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bo
 {
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
     sr_3d_material_t material = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .specular = { shine, shine, shine },
         .shininess = SR_INT32_TO_FIXED(16),
@@ -1657,7 +1657,7 @@ static uint32_t perf_graph_crates_count;
 static perf_graph_draw_t* perf_graph_draws;
 static uint32_t perf_graph_draws_count;
 
-static const sr_3d_material_t perf_graph_glass = { .ambient = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
+static const sr_3d_material_t perf_graph_glass = { .emissive = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
     .diffuse = { SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f) }, .transparency = SR_FIXED_1 / 2, .compositing = SR_3D_DEPTH_WRITE_OFF };
 
 enum { PERF_GRAPH_INSTANCE, PERF_GRAPH_PIVOT, PERF_GRAPH_CRATE, PERF_GRAPH_CRATE_NODES };

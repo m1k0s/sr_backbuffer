@@ -120,7 +120,7 @@ static const uint16_t raid_box_strip_lengths[] PROGMEM = {
     4,
     4,
 };
-static const sr_3d_material_t raid_box_material = { .ambient = { F(0.4f), F(0.4f), F(0.4f) }, .diffuse = { F(0.6f), F(0.6f), F(0.6f) } };
+static const sr_3d_material_t raid_box_material = { .emissive = { F(0.4f), F(0.4f), F(0.4f) }, .diffuse = { F(0.6f), F(0.6f), F(0.6f) } };
 static const sr_3d_submesh_t raid_box_submesh =
 {
     .strips = raid_box_strips, .strips_count = sizeof(raid_box_strips) / sizeof(*raid_box_strips),

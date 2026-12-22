@@ -63,11 +63,11 @@ static void assets_make(sr_backbuffer_t* backbuffer)
 
     const sr_3d_mesh_t* cube = &cube_mesh;
     const sr_backbuffer_t* checkerboard = cube->submeshes[0].material->diffuse_map;
-    // Textured, so tinted by their ambient colours: a textured material has no diffuse one.
+    // Textured, so tinted by their emissive colours: a textured material has no diffuse one.
     red = *cube->submeshes[0].material;
-    red.ambient = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.05f), SR_FLOAT_TO_FIXED(0.05f) };
+    red.emissive = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.05f), SR_FLOAT_TO_FIXED(0.05f) };
     blue = *cube->submeshes[0].material;
-    blue.ambient = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.05f), SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(0.6f) };
+    blue.emissive = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.05f), SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(0.6f) };
     blue.specular = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) };
     // The cube's strips split in two, each half of them in a submesh of its own.
     const sr_3d_submesh_t* whole = &cube->submeshes[0];

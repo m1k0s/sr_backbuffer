@@ -22,7 +22,7 @@ extern const sr_3d_mesh_t buckyball_mesh;
 #define BUCKYBALL_IMPLEMENTED_
 
 static sr_3d_material_t buckyball_gold = {
-    .ambient = { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },
+    .emissive = { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },
     .diffuse = { SR_FLOAT_TO_FIXED(0.780392), SR_FLOAT_TO_FIXED(0.568627), SR_FLOAT_TO_FIXED(0.113725) },
     .specular = { SR_FLOAT_TO_FIXED(0.992157), SR_FLOAT_TO_FIXED(0.941176), SR_FLOAT_TO_FIXED(0.807843) },
     .shininess = SR_FLOAT_TO_FIXED(80),

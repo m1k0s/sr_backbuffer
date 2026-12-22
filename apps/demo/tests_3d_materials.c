@@ -31,7 +31,7 @@
  * In each cell the cube turns with the angle between two pieces that depth-test and write as
  * usual: a blue slab across its front half, drawn before it, and a small checkered cube in
  * its lower right corner, drawn after it. The small cube is unlit (SR_3D_TEXTURE_MODULATE,
- * white ambient and vertex colours, drawn with a black light), so sr_3d.h draws its
+ * white emissive and vertex colours, drawn with a black light), so sr_3d.h draws its
  * triangles as SR_3D_TEXTURE_REPLACE (see SR_3D_SHADE_SMOOTH). Testing and writing, both cut into the cube where they
  * meet it. A cube that doesn't test is drawn whole over the slab; one that doesn't write
  * leaves the small cube to draw whole over it. The slab is narrower than the turning cube,
@@ -138,20 +138,20 @@ static void materials_scene_create(const sr_allocator_t* allocator)
     }
 
     static const sr_3d_material_t lit = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f) },
         .specular = { SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) },
         .shininess = SR_INT32_TO_FIXED(16),
         .shading = SR_3D_SHADE_SMOOTH,
     };
     static const sr_3d_material_t slab = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.08f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.2f) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.08f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.2f) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.7f) },
         .shading = SR_3D_SHADE_SMOOTH,
     };
     // The small cube's diffuse map is set below: a static initialiser can't take it.
     const sr_3d_material_t unlit = {
-        .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .diffuse_map = checkerboard,
         .shading = SR_3D_SHADE_SMOOTH,
@@ -249,7 +249,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
     sr_3d_transform_rotate_y(&light.transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
     sr_3d_transform_rotate_x(&light.transform, -s, c);
-    // The small cube's: black, so that its white ambient alone lights it.
+    // The small cube's: black, so that its white emissive alone lights it.
     sr_3d_light_t unlit = light;
     unlit.color.r = 0;
     unlit.color.g = 0;

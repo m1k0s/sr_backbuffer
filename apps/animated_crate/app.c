@@ -159,7 +159,7 @@ static const sr_backbuffer_t crate_texture = {
     .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
 };
 static const sr_3d_material_t crate_material = {
-    .ambient = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 },
+    .emissive = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 },
     .diffuse = { SR_FIXED_1 * 3 / 4, SR_FIXED_1 * 3 / 4, SR_FIXED_1 * 3 / 4 },
     .diffuse_map = &crate_texture,
     .texture_blend = SR_3D_TEXTURE_MODULATE,
@@ -201,7 +201,7 @@ static const uint8_t floor_vertex_colors[] = { 0, 1, 2, 3 };
 static const uint16_t floor_strip[] = { 0, 1, 2, 3 };
 static const uint16_t floor_strip_lengths[] = { 4 };
 static const sr_3d_material_t floor_material = {
-    .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
+    .emissive = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
     .diffuse = { SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3 },
 };
 static const sr_3d_submesh_t floor_submesh = {
@@ -228,7 +228,7 @@ static const int16_t dust_positions[] = {
 };
 static const uint16_t dust_strip[] = { 0, 1, 2, 3 };
 static const sr_3d_material_t dust_material = {
-    .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 },
+    .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 },
     .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 },
 };
 static const sr_3d_submesh_t dust_submesh = {

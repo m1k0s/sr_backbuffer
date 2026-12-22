@@ -1735,7 +1735,7 @@ class Converter:
 
         transparency = fixed(1.0 - constant / 255.0 * alpha_factor) if blends else 0
         fields = (
-            "    .ambient = { " + ", ".join(fixed_text(fixed(c)) for c in ambient) + " },",
+            "    .emissive = { " + ", ".join(fixed_text(fixed(c)) for c in ambient) + " },",
             "    .diffuse = { " + ", ".join(fixed_text(fixed(c)) for c in diffuse) + " },",
             "    .specular = { " + ", ".join(fixed_text(fixed(c)) for c in specular) + " },",
             f"    .shininess = {fixed_text(fixed(min(max(shininess, 0.0), 128.0)))},",

@@ -647,7 +647,7 @@ static void check_replaced(sr_allocator_t a, band_meshes_t* m)
     sr_clear(image, SR_PIXEL_RED);
     sr_3d_material_t textured;
     memset(&textured, 0, sizeof(textured));
-    textured.ambient.r = textured.ambient.g = textured.ambient.b = SR_FIXED_1;
+    textured.emissive.r = textured.emissive.g = textured.emissive.b = SR_FIXED_1;
     textured.diffuse_map = image;
     for (int32_t i = 0; i < 3; ++i) { mesh_frame(m, 0, &textured, NULL); }
     expect_sends("a texture, the same frame", mesh_frame(m, 0, &textured, NULL), 0);
@@ -774,7 +774,7 @@ static void check_band_skipping(sr_allocator_t a)
     sr_clear(texture, SR_PIXEL_RED);
     sr_3d_material_t textured;
     memset(&textured, 0, sizeof(textured));
-    textured.ambient.r = textured.ambient.g = textured.ambient.b = SR_FIXED_1;
+    textured.emissive.r = textured.emissive.g = textured.emissive.b = SR_FIXED_1;
     textured.diffuse_map = texture;
     mesh_frame(&m, 0, &textured, NULL);
     mesh_frame(&m, 0, &textured, NULL);
@@ -1718,7 +1718,7 @@ static void check_material_texcoords(sr_allocator_t a)
         sr_3d_triangle_list_t* list = (kind & 8) != 0 ? triangles : NULL;
         const bool affine = (kind & 4) != 0;
         const sr_fixed_t half = SR_FIXED_1 / 2;
-        sr_3d_material_t plain = { .ambient = { half, half, half }, .diffuse = { half, half, half }, .diffuse_map = texture,
+        sr_3d_material_t plain = { .emissive = { half, half, half }, .diffuse = { half, half, half }, .diffuse_map = texture,
             .texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V, .perspective = affine ? SR_3D_PERSPECTIVE_AFFINE : SR_3D_PERSPECTIVE_CORRECT };
         switch (kind & 3)
         {
@@ -2038,7 +2038,7 @@ static void check_staged_clear(sr_allocator_t a)
     s.light.color.r = s.light.color.g = s.light.color.b = SR_FIXED_1;
 
     const sr_3d_material_t both = { .culling = SR_3D_CULL_NONE };
-    const sr_3d_material_t test_only = { .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
+    const sr_3d_material_t test_only = { .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
     place_mesh(&s.still[0], &cube_mesh, NULL, SR_FLOAT_TO_FIXED(-1.0f), SR_FLOAT_TO_FIXED(0.3f), 0, SR_FLOAT_TO_FIXED(1.2f));
     place_mesh(&s.still[1], &utah_teapot_mesh, NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(1.6f));
     place_mesh(&s.still[2], &cube_mesh, &both, SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.9f));
@@ -2144,10 +2144,10 @@ static void check_staged_clear(sr_allocator_t a)
 // and drawn on both sides in turn.
 enum { PARTED_SUBMESHES = SR_3D_MESH_MAX_SUBMESHES };
 static const sr_3d_material_t parted_materials[4] = {
-    { .ambient = { SR_FIXED_1 / 8, SR_FIXED_1 / 8, SR_FIXED_1 / 8 }, .diffuse = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 } },
+    { .emissive = { SR_FIXED_1 / 8, SR_FIXED_1 / 8, SR_FIXED_1 / 8 }, .diffuse = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 } },
     { .diffuse = { SR_FIXED_1 / 4, SR_FIXED_1, SR_FIXED_1 / 2 }, .specular = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shininess = SR_INT32_TO_FIXED(20) },
-    { .ambient = { 0, 0, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT },
-    { .ambient = { SR_FIXED_1 / 4, 0, 0 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 / 4 }, .culling = SR_3D_CULL_NONE },
+    { .emissive = { 0, 0, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT },
+    { .emissive = { SR_FIXED_1 / 4, 0, 0 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 / 4 }, .culling = SR_3D_CULL_NONE },
 };
 
 static void part_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submeshes)
@@ -2235,7 +2235,7 @@ static void check_submeshes(sr_allocator_t a)
     p.light.color.r = p.light.color.g = p.light.color.b = SR_FIXED_1;
     place_mesh(&p.cube, &cube_mesh, NULL, 0, 0, 0, SR_FLOAT_TO_FIXED(1.0f));
 
-    const sr_3d_material_t pulled = { .ambient = { SR_FIXED_1 / 2, 0, SR_FIXED_1 / 2 }, .depth_offset_units = -SR_FIXED_1 };
+    const sr_3d_material_t pulled = { .emissive = { SR_FIXED_1 / 2, 0, SR_FIXED_1 / 2 }, .depth_offset_units = -SR_FIXED_1 };
     const struct
     {
         const char* what;
@@ -2998,7 +2998,7 @@ static void draw_two_cameras(const meshes_t* m, sr_backbuffer_t* backbuffer, con
     sr_3d_transform_translate(&cameras[1].transform, SR_FIXED_1 / 2, SR_FIXED_1, 0);
     sr_3d_light_t lights[2] = { m->light, m->light };
     lights[1].color.g = SR_FIXED_1 / 4;
-    static const sr_3d_material_t material = { .ambient = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    static const sr_3d_material_t material = { .emissive = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
     sr_3d_clear(backbuffer, m->z_buffer, sr_pack_pixel(30, 34, 46));
     for (int32_t i = 0; i < 12; ++i)
     {
@@ -3074,7 +3074,7 @@ static void draw_cube_pass(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_fi
 
 static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_display_t* display, int32_t passes, const sr_3d_z_buffer_t* staged, pass_clear_t clear)
 {
-    static const sr_3d_material_t unwritten = { .ambient = { SR_FIXED_1, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
+    static const sr_3d_material_t unwritten = { .emissive = { SR_FIXED_1, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
     static const sr_3d_material_t unseen = { .compositing = SR_3D_COLOR_WRITE_OFF };
     const sr_fixed_t behind = -SR_INT32_TO_FIXED(2);
     if (passes == PASSES_BACKGROUND)

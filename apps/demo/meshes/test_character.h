@@ -2339,7 +2339,7 @@ static const uint8_t test_character_colormap_triangle_colors[] PROGMEM = {
     64, 64, 64, 64, 64, 64, 65, 64, 64,
 };
 static const sr_3d_material_t test_character_colormap PROGMEM = {
-    .ambient = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
+    .emissive = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
     .diffuse = { SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1) },
     .specular = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
     .shininess = SR_FLOAT_TO_FIXED(10),
