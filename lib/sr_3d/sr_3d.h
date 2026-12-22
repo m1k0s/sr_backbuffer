@@ -6704,11 +6704,13 @@ typedef struct
 } sr_3d_triangle_list_segment_t;
 
 // Adds bytes, a whole number of words, to a hash of two 32-bit lanes, as sr_backbuffer.h hashes a
-// band's calls.
+// band's calls. What it reads may be of any type, pointers included, so it reads through a type
+// that may alias them: otherwise the compiler can leave out the store of a pointer hashed next.
 static void sr_3d_hash_words(uint32_t* hash, const void* data, size_t bytes)
 {
+    typedef uint32_t SR_MAY_ALIAS word_t;
     assert(bytes % 4 == 0);
-    const uint32_t* words = (const uint32_t*)data;
+    const word_t* words = (const word_t*)data;
     const uint32_t count = (uint32_t)(bytes / 4);
     uint32_t a = hash[0];
     uint32_t b = hash[1];
