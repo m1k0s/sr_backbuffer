@@ -29,6 +29,8 @@ namespace Editor
 
 		private static readonly Dictionary<Material, SimpleMaterial> MaterialPool = new ();
 		private static readonly Dictionary<Texture2D, SimpleTexture> TexturePool = new ();
+		// The materials WarnOfVertexColors has warned of in this export.
+		private static readonly HashSet<Object> VertexColorsWarned = new ();
 
 		// A material whose name contains this tag has its diffuse map baked into vertex colours
 		// on export, for palette textures that only stand in for vertex colours (as on the PS1).
@@ -230,11 +232,13 @@ namespace Editor
 			MaterialPool.Clear();
 		}
 
-		// Forgets the textures read so far. Each export reads a texture once, however many of
-		// its meshes use it, and starts and ends with this, so that the next reads it again.
+		// Forgets the textures read so far, and the materials warned of. Each export reads a
+		// texture once and warns of a material's vertex colours once, however many of its meshes
+		// use them, and starts and ends with this, so that the next does both again.
 		internal static void ForgetTextures()
 		{
 			TexturePool.Clear();
+			VertexColorsWarned.Clear();
 		}
 
 		// Adds the textures an export of renderer reads: its sprite's, or its materials' diffuse
@@ -738,6 +742,7 @@ namespace Editor
 				bool vertexColors = hasColors && !simpleMaterial.IgnoreVertexColors;
 
 				int[] triangles = m.GetTriangles(index);
+				if (vertexColors) { WarnOfVertexColors(simpleMaterial, m.name, triangles, colors); }
 				// With z mirrored back, Unity's triangles are clockwise in the right-handed space;
 				// take each one as vertices 0, 2, 1 so its front face is counter-clockwise.
 				int[] order = { 0, 2, 1 };
@@ -767,6 +772,29 @@ namespace Editor
 					s.Triangles.Add((corners[0], corners[1], corners[2]));
 				}
 			}
+		}
+
+		// Warns, once a material in an export, if it is textured and its triangles' vertex colours aren't all
+		// white: they multiply the texture, which Unity's own shaders don't do, so a model whose
+		// vertex colours are unused is exported darker than Unity shows it, or black. Only the user
+		// knows whether they are meant, so they are exported either way.
+		private static void WarnOfVertexColors(SimpleMaterial material, string meshName, int[] triangles, Color32[] colors)
+		{
+			if (material.DiffuseMap == null || VertexColorsWarned.Contains(material.Source)) return;
+
+			int tinted = 0;
+			for (int i = 0; i < triangles.Length; i += 3)
+			{
+				for (int k = 0; k < 3; ++k)
+				{
+					var c = colors[triangles[i + k]];
+					if (c.r != 255 || c.g != 255 || c.b != 255) { ++tinted; break; }
+				}
+			}
+			if (tinted == 0) return;
+
+			VertexColorsWarned.Add(material.Source);
+			Debug.LogWarning($"Material '{material.Source.name}': {tinted} of its {triangles.Length / 3} triangles in mesh '{meshName}' have vertex colours that aren't white, which tint its texture. Unity's own shaders ignore them, so it may look darker than in Unity: if they are unused, add {IgnoreVertexColorsTag} to the material's name.", material.Source);
 		}
 
 		// A wound triangle rotated so that its smallest index is first.
