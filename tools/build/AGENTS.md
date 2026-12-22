@@ -20,6 +20,8 @@ are side by side under `#if defined(_WIN32)`; each platform compiles only its ow
 - `regression.sh --compare` builds an older revision's driver with that revision's own program
   (`build check --out`), or its `check.mk` before there was one: keep `check`'s options
   working for later revisions' scripts.
+- `objects` compiles a tool's sources as `check` does (`tools/assets/make_pack.py`): test it with
+  `check_make_pack.py`, with gcc and clang.
 - Test a change to `check` with `tools/check/regression.sh`, `--sanitize`, `--compare`,
   `coverage.sh` and `regression.bat` with clang-cl and cl.
 - Test a change with `platforms/macos/build.sh`, `platforms/linux/build.sh` (gcc and clang) and

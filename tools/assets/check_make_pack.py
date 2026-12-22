@@ -4,7 +4,7 @@
     tools/assets/check_make_pack.py
 
 - scene_raid's pack and ids are what its header makes, so neither was left behind by a change.
-- With --names, scene_raid's and Ruin Dash's headers make packs that hold their names, and
+- With --names, scene_raid's and Ruin Dash's headers, and a font's, make packs that hold their names, and
   a prefab that is also scenes' environment has its clips named once, for the prefab.
 - A header of a listed mesh and sprite, a prefab of two animations and a scene without a camera packs,
   gives the ids it should, its clips' indices named for the prefab and the scene alike, matches itself (--compare), is drawn (--view) and listed (--dump).
@@ -23,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAID = os.path.join(REPO, "apps/scene_raid")
+sys.path.insert(0, os.path.join(REPO, "tools/assets"))
+from make_pack import build_objects
 
 # @DOOR@ and @LAMP@ are filled in with the hashes of their names.
 HEADER = """
@@ -151,8 +153,10 @@ def check_names(folder):
     raid = [os.path.join(RAID, "prefabs/raid.h"), os.path.join(REPO, "apps/content/meshes/character_male_g.h")]
     ruin_dash_folder = os.path.join(REPO, "apps/ruin_dash/make_pack_reference")
     ruin_dash = sorted(os.path.join(ruin_dash_folder, name) for name in os.listdir(ruin_dash_folder) if name.endswith(".h"))
+    # The font make_pack.c draws its labels with, which it must not clash with.
+    ruin_dash.append(os.path.join(REPO, "apps/content/fonts/noto_sans_regular_8pt_7b.h"))
     packs = (("RAID", "raid.srpack", raid, (b"hand", b"gate/opening", b"character_male_g/walk", b"yard")),
-             ("RUIN_DASH", "ruin_dash.srpack", ruin_dash, (b"tent", b"character_archer")))
+             ("RUIN_DASH", "ruin_dash.srpack", ruin_dash, (b"tent", b"character_archer", b"noto_sans_regular_8pt_7b")))
     for prefix, name, headers, names in packs:
         pack = os.path.join(folder, name)
         status, output = make_pack("--names", prefix, pack, "-", *headers)
@@ -219,12 +223,15 @@ def check_sample(folder):
 
 
 def main():
-    # Each compiles the libraries: at once, each in a folder of its own.
     checks = [check_raid, check_names, check_repeated_clip_names, check_shared_environment, check_sample] + [lambda folder, refusal=refusal: check_refusal(folder, refusal) for refusal in REFUSALS]
     with tempfile.TemporaryDirectory() as folder:
         folders = [os.path.join(folder, str(i)) for i in range(len(checks))]
         for path in folders:
             os.mkdir(path)
+        # The libraries and make_pack.c once for every run, with or without ccache.
+        objects = os.path.join(folder, "objects")
+        build_objects(objects)
+        os.environ["MAKE_PACK_OBJECTS"] = objects
         with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
             list(pool.map(lambda pair: pair[0](pair[1]), zip(checks, folders)))
     for failure in failures:

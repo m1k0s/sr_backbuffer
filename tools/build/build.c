@@ -54,6 +54,12 @@
 // Builds with CC: cc (the Mac's real clang, as for the apps) or clang for --coverage; clang-cl
 // or cl on Windows.
 //
+// Objects for a tool to link with a file of its own (tools/assets/make_pack.py):
+//
+//   tools/build/bin/build-<system>-<machine> objects --out DIR [-j N] [compiler flags...] SOURCE...
+//
+// compiles each SOURCE, a path in the checkout, into DIR as the check driver's sources compile.
+//
 // It depends on nothing in the repository but the lists it reads, so that a change to the code
 // it builds can't break it.
 #if defined(_WIN32)
@@ -2115,6 +2121,18 @@ static void build_check(const check_t *check)
     free(ccache);
 }
 
+// Compiles the sources into the folder, as the check driver's compile, with the flags.
+static void build_objects(const char *out, const list_t *sources, const list_t *flags,
+                          const char *jobs)
+{
+    check_t check = {0};
+    check_tools_t tools = {0};
+    check_tools(&check, &tools);
+    compile_t compile = check_compile(&check, &tools, NULL, flags, out);
+    list_t objects = {0};
+    compile_all(&compile, sources, job_count(jobs), &objects);
+}
+
 // The path as the caller gave it, from the folder it ran the program in, and relative to the
 // checkout when it is inside it: a new string.
 static char *from_caller(const char *caller, const char *repo, const char *path)
@@ -2183,6 +2201,14 @@ static void print_usage(FILE *file, const char *platform)
               "  Builds the check driver in each configuration (tools/check/configurations.txt)\n"
               "  and the examples (examples.txt), all of them by default; tools/check's scripts\n"
               "  run it. build.c's top says where they go.\n",
+              file);
+        return;
+    }
+    if (platform != NULL && strcmp(platform, "objects") == 0)
+    {
+        fputs("usage: tools/build/bin/build-<system>-<machine> objects --out DIR [-j N]\n"
+              "         [compiler flags...] SOURCE...\n"
+              "  Compiles each SOURCE, a path in the checkout, into DIR, for a tool to link.\n",
               file);
         return;
     }
@@ -2394,6 +2420,40 @@ int main(int argc, char **argv)
 #endif
         }
         build_check(&check);
+        return 0;
+    }
+    if (strcmp(platform, "objects") == 0)
+    {
+        const char *out = NULL;
+        const char *jobs = NULL;
+        list_t sources = {0};
+        list_t flags = {0};
+        for (int32_t i = 2; i < argc; i++)
+        {
+            bool is_out = strcmp(argv[i], "--out") == 0;
+            if ((is_out || strcmp(argv[i], "-j") == 0) && i + 1 >= argc)
+            {
+                fail("%s needs a value", argv[i]);
+            }
+            if (is_out)
+            {
+                out = from_caller(start_folder, repo, argv[++i]);
+            }
+            else if (strcmp(argv[i], "-j") == 0)
+            {
+                jobs = argv[++i];
+            }
+            else
+            {
+                list_add(is_flag(argv[i]) ? &flags : &sources, argv[i]);
+            }
+        }
+        if (out == NULL || sources.count == 0)
+        {
+            print_usage(stderr, platform);
+            return 1;
+        }
+        build_objects(out, &sources, &flags, jobs);
         return 0;
     }
     const char *cflags = getenv("CFLAGS");
