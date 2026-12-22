@@ -15,9 +15,9 @@
 # (the tested job; a merge with --no-ci goes unchecked), and nothing but that job when it changes
 # only notes and docs, by land.py's rule; a merge whose tree is new, as when master moved after the
 # branch last synced, runs every job. On GitHub, a push runs
-# the Linux and coverage jobs alone; the macOS, Windows and ESP32 jobs run only when started by hand
-# (Actions, this workflow, "Run workflow"), as the local CI has run them before anything reaches
-# GitHub.
+# the Linux and docs jobs alone; the others run only when started by hand (Actions, this workflow,
+# "Run workflow"), as the local CI has run them before anything reaches GitHub, whose included
+# minutes the sanitizers and coverage would use up.
 #
 # Actions are pinned to a commit, with its release in a comment, and PlatformIO to a version
 # (PLATFORMIO_VERSION, which debian's and the Mac's own installs match: tools/ci/AGENTS.md). Bump
@@ -164,7 +164,7 @@ jobs:
   # job of their own beside it.
   sanitize:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name == 'workflow_dispatch' || github.server_url != 'https://github.com') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -196,10 +196,11 @@ jobs:
           name: wiki
           path: build/wiki
 
-  # A measurement, not a check: on master (after tools/land.py) and by hand, not on wip/ branches.
+  # A measurement, not a check: on the local CI's master (after tools/land.py) and by hand, not on
+  # wip/ branches.
   coverage:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.docs_only != 'true' && (github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && needs.tested.outputs.docs_only != 'true' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/master' && github.server_url != 'https://github.com')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
