@@ -744,7 +744,7 @@ static uint32_t frame_mesh_count;
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
-static sr_3d_light_t light;
+static sr_3d_lighting_t lighting;
 static const sr_font_t* font;
 static const sr_font_t* const title_font = &font8x8_basic;
 static platform_screen_t screen;
@@ -808,7 +808,7 @@ static void draw_model(const model_t* model, int32_t color, int32_t left, int32_
     }
     const sr_fixed_t scale = SR_FIXED_MUL(world(1), placing->scale);
     sr_3d_transform_scale(&transform, scale, scale, scale);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, mesh, &placing->pose, &transform);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &lighting, mesh, &placing->pose, &transform);
 }
 
 // A figure in place of a sprite: its box's front is the sprite's bottom row.
@@ -1302,13 +1302,13 @@ void app_init(sr_display_t* app_display)
     }
 
     // A white light from above, to the left and behind the camera.
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     const sr_fixed_t light_position[3] = { SR_INT32_TO_FIXED(-3), SR_INT32_TO_FIXED(6), SR_INT32_TO_FIXED(4) };
     const sr_fixed_t origin[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&light.transform, light_position, origin, up);
+    sr_3d_transform_look_at(&lighting.lights[0].transform, light_position, origin, up);
 
     resize(display->backbuffer);
 }

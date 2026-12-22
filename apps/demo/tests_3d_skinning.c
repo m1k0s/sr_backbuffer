@@ -217,7 +217,7 @@ static const sr_3d_mesh_t* skinning_mesh(void)
 
 // Draws a cube on a posed column's top bone (sr_3d_skin_bone_transform()), sitting on its top,
 // turning and growing with it.
-static void skinning_draw_cube(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
+static void skinning_draw_cube(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     sr_3d_transform_t top;
     sr_3d_skin_bone_transform(mesh, pose, SKINNING_BONES - 1, &top);
@@ -225,7 +225,7 @@ static void skinning_draw_cube(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
     sr_3d_transform_multiply(&cube_model, model, &top);
     sr_3d_transform_translate(&cube_model, 0, SKINNING_SEGMENT * (SKINNING_RINGS - 1) + SR_FLOAT_TO_FIXED(0.3f), 0);
     sr_3d_transform_scale(&cube_model, SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f));
-    sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, &cube_mesh, NULL, &cube_model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, camera, lighting, &cube_mesh, NULL, &cube_model);
 }
 
 void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
@@ -261,16 +261,16 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     sr_3d_transform_translate(&camera.transform, SR_FIXED_DIV(-ox, pixels_per_unit), SR_FIXED_DIV(oy, pixels_per_unit), SKINNING_EYE_Z);
 
     // A white light from above, to the right and in front.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_maths_trig(SR_INT32_TO_FIXED(30), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(35), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
 
     sr_3d_z_buffer_clear(z_buffer);
     sr_fixed_t tilt_s, tilt_c;
@@ -285,8 +285,8 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     sr_3d_transform_translate(&model, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(-3), 0);
     sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
     sr_3d_transform_rotate_y(&model, sina, cosa);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
-    skinning_draw_cube(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, mesh, &pose, &model);
+    skinning_draw_cube(backbuffer, z_buffer, &camera, &lighting, mesh, &pose, &model);
 
     // Twisting, from -0.2 s to 1.2 s: held at either end for a little of the swing.
     sr_3d_animation_pose(&mesh->clips[SKINNING_CLIP_TWIST], SR_FLOAT_TO_FIXED(0.5f) + SR_FIXED_MUL(cosa, SR_FLOAT_TO_FIXED(0.7f)), &pose);
@@ -294,7 +294,7 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     sr_3d_transform_translate(&model, 0, SR_INT32_TO_FIXED(-3), 0);
     sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
     sr_3d_transform_scale(&model, SR_FLOAT_TO_FIXED(1.6f), SR_FIXED_1, SR_FIXED_1);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, mesh, &pose, &model);
 
     // From over to the right into twisted and grown, through a list, with a cube on top too.
     sr_3d_mesh_instance_t instance;
@@ -303,6 +303,7 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     instance.fog = NULL;
     instance.fade = 0;
     instance.submeshes = 0;
+    instance.lighting = NULL;
     instance.pose.frame = 1;
     instance.pose.next_frame = 5;
     instance.pose.blend = (sina + SR_FIXED_1) / 2;
@@ -310,7 +311,7 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     sr_3d_transform_translate(&instance.model, SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(-3), 0);
     sr_3d_transform_rotate_x(&instance.model, tilt_s, tilt_c);
     sr_3d_transform_rotate_y(&instance.model, -sina, cosa);
-    sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &light, &instance, 1);
+    sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &lighting, &instance, 1);
     sr_3d_draw_triangle_list(list, backbuffer);
-    skinning_draw_cube(backbuffer, z_buffer, &camera, &light, mesh, &instance.pose, &instance.model);
+    skinning_draw_cube(backbuffer, z_buffer, &camera, &lighting, mesh, &instance.pose, &instance.model);
 }

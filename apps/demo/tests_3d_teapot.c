@@ -190,15 +190,15 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3
 
     // A key light from the upper left, in front: turned 35 degrees to the left of +z, then
     // 35 up.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
     sr_maths_trig(SR_INT32_TO_FIXED(35), &s, &c);
-    sr_3d_transform_identity(&light.transform);
-    sr_3d_transform_rotate_y(&light.transform, -s, c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
 
     sr_3d_z_buffer_clear(teapot_z_buffer);
 
@@ -208,11 +208,12 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3
     instance.fog = NULL;
     instance.fade = 0;
     instance.submeshes = 0;
+    instance.lighting = NULL;
     teapot_pose(ms, turn, &instance.model);
 
     teapot_save_scissor(backbuffer);
     teapot_scissor(backbuffer);
-    sr_3d_prepare_meshes(teapot_triangles, backbuffer, teapot_z_buffer, &teapot_camera, &light, &instance, 1, .run = run);
+    sr_3d_prepare_meshes(teapot_triangles, backbuffer, teapot_z_buffer, &teapot_camera, &lighting, &instance, 1, .run = run);
     teapot_restore_scissor(backbuffer);
 }
 

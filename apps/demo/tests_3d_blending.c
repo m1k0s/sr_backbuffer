@@ -139,7 +139,7 @@ static void blending_images(sr_backbuffer_t* backbuffer)
 typedef struct
 {
     sr_3d_camera_t camera;
-    sr_3d_light_t light;
+    sr_3d_lighting_t lighting;
     sr_3d_mesh_instance_t floor;
     sr_3d_mesh_instance_t cube;
     sr_3d_mesh_instance_t blended[BLENDING_MESHES];
@@ -262,7 +262,8 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera->transform, eye, target, up);
 
-    sr_3d_light_t* light = &scene->light;
+    memset(&scene->lighting, 0, sizeof(scene->lighting));
+    sr_3d_light_t* light = &scene->lighting.lights[0];
     light->color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
     sr_fixed_t s, c;
     sr_3d_transform_identity(&light->transform);
@@ -383,12 +384,12 @@ void test_3d_blending(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     blending_scene_t scene;
     blending_scene(&scene, backbuffer, sina, cosa, frame, ox, oy);
     sr_3d_clear(backbuffer, blending_z_buffer, sr_pack_pixel(90, 140, 200));
-    sr_3d_draw_mesh(backbuffer, blending_z_buffer, &scene.camera, &scene.light, scene.floor.mesh, NULL, &scene.floor.model);
-    sr_3d_draw_mesh(backbuffer, blending_z_buffer, &scene.camera, &scene.light, scene.cube.mesh, NULL, &scene.cube.model);
+    sr_3d_draw_mesh(backbuffer, blending_z_buffer, &scene.camera, &scene.lighting, scene.floor.mesh, NULL, &scene.floor.model);
+    sr_3d_draw_mesh(backbuffer, blending_z_buffer, &scene.camera, &scene.lighting, scene.cube.mesh, NULL, &scene.cube.model);
     for (int32_t i = 0; i < BLENDING_MESHES; ++i)
     {
         const sr_3d_mesh_instance_t* instance = &scene.blended[i];
-        sr_3d_draw_mesh(backbuffer, blending_z_buffer, &scene.camera, &scene.light, instance->mesh, NULL, &instance->model, .fog = instance->fog, .fade = instance->fade);
+        sr_3d_draw_mesh(backbuffer, blending_z_buffer, &scene.camera, &scene.lighting, instance->mesh, NULL, &instance->model, .fog = instance->fog, .fade = instance->fade);
     }
     sr_3d_draw_sprites(backbuffer, blending_z_buffer, &scene.camera, scene.far, BLENDING_FAR, .fog = &blending_fog);
     sr_3d_draw_sprites(backbuffer, blending_z_buffer, &scene.camera, scene.standing, 8);
@@ -413,7 +414,7 @@ void test_3d_blending_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_f
     sr_3d_z_buffer_clear(blending_z_buffer);
     sr_3d_mesh_instance_t meshes[2 + BLENDING_MESHES] = { scene.floor, scene.cube };
     memcpy(&meshes[2], scene.blended, sizeof(scene.blended));
-    sr_3d_prepare_meshes(blending_list, backbuffer, blending_z_buffer, &scene.camera, &scene.light, meshes, 2 + BLENDING_MESHES, .run = run);
+    sr_3d_prepare_meshes(blending_list, backbuffer, blending_z_buffer, &scene.camera, &scene.lighting, meshes, 2 + BLENDING_MESHES, .run = run);
     sr_3d_prepare_sprites(blending_list, backbuffer, blending_z_buffer, &scene.camera, scene.far, BLENDING_FAR, .fog = &blending_fog);
     sr_3d_prepare_sprites(blending_list, backbuffer, blending_z_buffer, &scene.camera, scene.standing, 8);
     sr_3d_prepare_sprites(blending_list, backbuffer, blending_z_buffer, &scene.camera, scene.floating, 5);

@@ -49,16 +49,16 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
 
     // A white light from above, to the right and in front: turned 26.5 degrees to the right
     // of +z, then 42 up.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(26.5f), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
 
     sr_3d_z_buffer_clear(z_buffer);
 
@@ -68,12 +68,12 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, SR_FIXED_1 * 3, 0, 0);
     sr_3d_transform_rotate_y(&model, -sina, cosa);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &buckyball_mesh, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &buckyball_mesh, NULL, &model);
 
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, -SR_FIXED_1 * 3, 0, 0);
     sr_3d_transform_rotate_y(&model, -sina, cosa);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube_mesh, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &cube_mesh, NULL, &model);
 
     // The character faces -z, the others +z: half a turn more, so that it starts facing the
     // camera. Scaled from 0.67 tall to 1.7. Its NULL pose is its first key frame, idle's first.
@@ -81,5 +81,5 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     sr_3d_transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
     sr_3d_transform_rotate_y(&model, sina, -cosa);
     sr_3d_transform_scale(&model, CHARACTER_SCALE, CHARACTER_SCALE, CHARACTER_SCALE);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &test_character_mesh, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &test_character_mesh, NULL, &model);
 }

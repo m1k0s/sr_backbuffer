@@ -601,6 +601,7 @@ static void scene_add(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
     instance->fog = NULL;
     instance->fade = 0;
     instance->submeshes = 0;
+    instance->lighting = NULL;
     // The first key frame of an animated mesh (the character's idle), ignored by the others.
     instance->pose.frame = 0;
     instance->pose.next_frame = 0;
@@ -926,18 +927,18 @@ static void scene_size(const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t** z_b
 
 // Sunlight from above, to the left and in front: turned 48.5 degrees to the left of +z, then 53
 // up. Kept for picking (scene_towards_light).
-static void scene_light(sr_3d_light_t* light)
+static void scene_lighting(sr_3d_lighting_t* lighting)
 {
-    light->color.r = SR_FIXED_1;
-    light->color.g = SR_FIXED_1;
-    light->color.b = SR_FIXED_1;
-    sr_3d_transform_identity(&light->transform);
+    lighting->lights[0].color.r = SR_FIXED_1;
+    lighting->lights[0].color.g = SR_FIXED_1;
+    lighting->lights[0].color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&lighting->lights[0].transform);
     sr_fixed_t s, c;
     sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
-    sr_3d_transform_rotate_y(&light->transform, -s, c);
+    sr_3d_transform_rotate_y(&lighting->lights[0].transform, -s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
-    sr_3d_transform_rotate_x(&light->transform, -s, c);
-    for (int32_t i = 0; i < 3; ++i) { scene_towards_light[i] = light->transform.m[i][2]; }
+    sr_3d_transform_rotate_x(&lighting->lights[0].transform, -s, c);
+    for (int32_t i = 0; i < 3; ++i) { scene_towards_light[i] = lighting->lights[0].transform.m[i][2]; }
 }
 
 // The instances, in the order they are drawn: the sky, floor and walls, with no depth, first.
@@ -1023,8 +1024,8 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 
-    sr_3d_light_t light;
-    scene_light(&light);
+    sr_3d_lighting_t lighting = { 0 };
+    scene_lighting(&lighting);
     scene_camera = camera;
 
     // Only the z-buffer's segment masks, the scene covering the screen, unless asked to clear
@@ -1057,15 +1058,15 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
                 for (uint32_t j = background_count; j < scene_instance_count; ++j)
                 {
                     const sr_3d_mesh_instance_t* instance = &scene_instances[j];
-                    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instance->mesh, &instance->pose, &instance->model, .run = run, .material = &depth_only);
+                    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, instance->mesh, &instance->pose, &instance->model, .run = run, .material = &depth_only);
                 }
             }
             const sr_3d_mesh_instance_t* instance = &scene_instances[i];
-            sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instance->mesh, &instance->pose, &instance->model, .run = run);
+            sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, instance->mesh, &instance->pose, &instance->model, .run = run);
         }
         return;
     }
-    sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, .run = run);
+    sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &lighting, scene_instances, scene_instance_count, .run = run);
 }
 
 void test_3d_scene_limit_offset(uint16_t height, sr_fixed_t* ox, sr_fixed_t* oy)
@@ -1132,8 +1133,8 @@ void test_3d_scene_staged(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     const sr_fixed_t target[3] = { 0, SCENE_EYE_HEIGHT + SCENE_FIXED(0.4f) - SCENE_FIXED(1.0718f), 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
-    sr_3d_light_t light;
-    scene_light(&light);
+    sr_3d_lighting_t lighting = { 0 };
+    scene_lighting(&lighting);
     scene_camera = camera;
     scene_add_instances(sina, cosa, true);
 
@@ -1144,7 +1145,7 @@ void test_3d_scene_staged(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
         for (uint32_t i = 0; i < scene_instance_count; ++i)
         {
             const sr_3d_mesh_instance_t* instance = &scene_instances[i];
-            sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instance->mesh, &instance->pose, &instance->model, .material = instance->material, .run = run);
+            sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, instance->mesh, &instance->pose, &instance->model, .material = instance->material, .run = run);
         }
         return;
     }
@@ -1174,13 +1175,13 @@ void test_3d_scene_staged(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
         sr_3d_clear(background, background_depth, SR_PIXEL_BLACK);
         // Everything but the character, which is last.
         assert(scene_player_index == scene_instance_count - 1);
-        sr_3d_prepare_meshes(stage, background, background_depth, &camera, &light, scene_instances, scene_player_index, .run = run);
+        sr_3d_prepare_meshes(stage, background, background_depth, &camera, &lighting, scene_instances, scene_player_index, .run = run);
         sr_3d_draw_triangle_list(stage, background, .run = run);
         background_selected = scene_selected;
     }
     const sr_3d_mesh_instance_t* player = &scene_instances[scene_player_index];
     sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK, .image = background, .depth = background_depth);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, player->mesh, &player->pose, &player->model, .run = run);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, player->mesh, &player->pose, &player->model, .run = run);
 }
 
 // ---------------------------------------------------------------------------------------

@@ -79,7 +79,7 @@ static sr_display_t* display;
 static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static int16_t text_width;
 static int16_t text_height;
-static sr_3d_light_t light;
+static sr_3d_lighting_t lighting;
 
 // What depends on the backbuffer's size.
 static sr_3d_z_buffer_t* z_buffer;
@@ -193,13 +193,13 @@ void app_init(sr_display_t* app_display)
 
     // A white light from above, to the right and in front, fixed in the world as the camera
     // goes round.
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     const sr_fixed_t light_position[3] = { 3 * SR_FIXED_1, 6 * SR_FIXED_1, 4 * SR_FIXED_1 };
     const sr_fixed_t origin[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&light.transform, light_position, origin, up);
+    sr_3d_transform_look_at(&lighting.lights[0].transform, light_position, origin, up);
 
     resize(display->backbuffer);
     last_ms = platform_millis();
@@ -288,8 +288,8 @@ void app_frame(void)
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
     sr_3d_clear(target_backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model);
-    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, &utah_teapot_mesh, NULL, &model);
+    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &lighting, &floor_mesh, NULL, &model);
+    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &lighting, &utah_teapot_mesh, NULL, &model);
     sr_display_wait(display);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, fps_length, fps_text, (int16_t)(fps_right - fps_width), (int16_t)fps_y, 0, 0, font, SR_PIXEL_WHITE);

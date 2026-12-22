@@ -186,7 +186,7 @@ const sr_font_t* test_assets_font(sr_backbuffer_t* backbuffer, const sr_font_t* 
 }
 
 // Draws a mesh at (x, y), scaled, turned by the angle about y after a tilt towards the eye.
-static void assets_draw(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light,
+static void assets_draw(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting,
     const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_fixed_t x, sr_fixed_t y, sr_fixed_t scale, sr_fixed_t sina, sr_fixed_t cosa)
 {
     sr_fixed_t tilt_s, tilt_c;
@@ -197,7 +197,7 @@ static void assets_draw(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer,
     sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, scale, scale, scale);
-    sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, mesh, pose, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, camera, lighting, mesh, pose, &model);
 }
 
 void test_3d_assets(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool from_pack)
@@ -226,24 +226,24 @@ void test_3d_assets(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cos
     sr_3d_transform_translate(&camera.transform, SR_FIXED_DIV(-ox, pixels_per_unit), SR_FIXED_DIV(oy, pixels_per_unit), ASSETS_EYE_Z);
 
     // A white light from above, to the right and in front.
-    sr_3d_light_t light;
-    light.color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_maths_trig(SR_INT32_TO_FIXED(30), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(35), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
 
     sr_3d_z_buffer_clear(z_buffer);
-    assets_draw(backbuffer, z_buffer, &camera, &light, set->cube, NULL, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(2), SR_FIXED_1, sina, cosa);
-    assets_draw(backbuffer, z_buffer, &camera, &light, set->teapot, NULL, 0, SR_INT32_TO_FIXED(1), SR_FLOAT_TO_FIXED(0.5f), sina, cosa);
-    assets_draw(backbuffer, z_buffer, &camera, &light, set->split, NULL, SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(2), SR_FIXED_1, -sina, cosa);
+    assets_draw(backbuffer, z_buffer, &camera, &lighting, set->cube, NULL, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(2), SR_FIXED_1, sina, cosa);
+    assets_draw(backbuffer, z_buffer, &camera, &lighting, set->teapot, NULL, 0, SR_INT32_TO_FIXED(1), SR_FLOAT_TO_FIXED(0.5f), sina, cosa);
+    assets_draw(backbuffer, z_buffer, &camera, &lighting, set->split, NULL, SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(2), SR_FIXED_1, -sina, cosa);
 
     // Walking, from -2 s to 2 s and back with the angle.
     sr_3d_pose_t pose;
     sr_3d_animation_pose(set->walk, 2 * sina, &pose);
-    assets_draw(backbuffer, z_buffer, &camera, &light, set->character, &pose, 0, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(3), sina, cosa);
+    assets_draw(backbuffer, z_buffer, &camera, &lighting, set->character, &pose, 0, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(3), sina, cosa);
 
     // The glow last, as blended things are drawn after what they cover.
     sr_3d_sprite_instance_t sprites[4] =

@@ -794,12 +794,12 @@ static void draw_gizmo_mesh(sr_backbuffer_t* backbuffer, const lathe_t* lathe, i
         0, SR_INT32_TO_FIXED(16));
 
     // From above, to the right of the viewer.
-    sr_3d_light_t light;
-    sr_3d_transform_identity(&light.transform);
-    light.transform.m[0][2] = SR_FLOAT_TO_FIXED(0.3f);
-    light.transform.m[1][2] = SR_FLOAT_TO_FIXED(0.5f);
-    light.transform.m[2][2] = SR_FLOAT_TO_FIXED(0.81f);
-    light.color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    sr_3d_lighting_t lighting = { 0 };
+    sr_3d_transform_identity(&lighting.lights[0].transform);
+    lighting.lights[0].transform.m[0][2] = SR_FLOAT_TO_FIXED(0.3f);
+    lighting.lights[0].transform.m[1][2] = SR_FLOAT_TO_FIXED(0.5f);
+    lighting.lights[0].transform.m[2][2] = SR_FLOAT_TO_FIXED(0.81f);
+    lighting.lights[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
 
     sr_3d_transform_t model;
     for (int32_t row = 0; row < 3; ++row)
@@ -813,7 +813,7 @@ static void draw_gizmo_mesh(sr_backbuffer_t* backbuffer, const lathe_t* lathe, i
     model.t[0] = SR_INT32_TO_FIXED(2 * x - backbuffer->width) / (2 * GIZMO_UNIT);
     model.t[1] = SR_INT32_TO_FIXED(backbuffer->height - 2 * y) / (2 * GIZMO_UNIT);
     model.t[2] = 0;
-    sr_3d_draw_mesh(backbuffer, outline_z_buffer, &view, &light, &lathe->mesh, NULL, &model, .material = &gizmo_materials[material]);
+    sr_3d_draw_mesh(backbuffer, outline_z_buffer, &view, &lighting, &lathe->mesh, NULL, &model, .material = &gizmo_materials[material]);
 }
 
 // An axis of the world in the view space of the camera last drawn through.

@@ -112,16 +112,16 @@ void test_3d_depth_offset(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     sr_3d_transform_translate(&camera.transform, 0, 0, DEPTH_OFFSET_EYE_Z);
 
     // A white light from above, to the right and in front.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_maths_trig(SR_INT32_TO_FIXED(30), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(40), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
 
     // The background, every pixel of the scissor (a banded display keeps none).
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
@@ -146,11 +146,11 @@ void test_3d_depth_offset(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
             sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
             sr_3d_transform_rotate_y(&model, sina, cosa);
             sr_3d_transform_scale(&model, size, size, size);
-            sr_3d_draw_mesh(backbuffer, depth_offset_z_buffer, &camera, &light, &depth_offset_scene->cube, NULL, &model, .material = &depth_offset_scene->wall);
+            sr_3d_draw_mesh(backbuffer, depth_offset_z_buffer, &camera, &lighting, &depth_offset_scene->cube, NULL, &model, .material = &depth_offset_scene->wall);
             // The decal: a thin slab whose front face lies in the wall's (the cube's is at z = 1).
             sr_3d_transform_translate(&model, 0, 0, SR_FIXED_1 - DEPTH_OFFSET_DECAL_DEPTH);
             sr_3d_transform_scale(&model, SR_FIXED_1 / 2, SR_FIXED_1 / 2, DEPTH_OFFSET_DECAL_DEPTH);
-            sr_3d_draw_mesh(backbuffer, depth_offset_z_buffer, &camera, &light, &depth_offset_scene->cube, NULL, &model, .material = &depth_offset_scene->decals[column]);
+            sr_3d_draw_mesh(backbuffer, depth_offset_z_buffer, &camera, &lighting, &depth_offset_scene->cube, NULL, &model, .material = &depth_offset_scene->decals[column]);
         }
     }
 }

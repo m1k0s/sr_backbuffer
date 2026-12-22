@@ -692,7 +692,7 @@ static sr_backbuffer_t* perf_grid_texture;
 static sr_3d_triangle_list_t* perf_grid_triangles;
 static sr_3d_camera_t perf_grid_camera;
 static sr_3d_transform_t perf_grid_model;
-static sr_3d_light_t perf_grid_light;
+static sr_3d_lighting_t perf_grid_lighting;
 
 // Builds the grid, its texture and triangle list, and the camera (once), or returns false.
 static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
@@ -768,15 +768,15 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     sr_3d_perspective_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), PERF_GRID_NEAR, SR_FLOAT_TO_FIXED(30.0f));
 
     // test_3d_scene's sunlight: turned 48.5 degrees to the left of +z, then 53 up.
-    perf_grid_light.color.r = SR_FIXED_1;
-    perf_grid_light.color.g = SR_FIXED_1;
-    perf_grid_light.color.b = SR_FIXED_1;
+    perf_grid_lighting.lights[0].color.r = SR_FIXED_1;
+    perf_grid_lighting.lights[0].color.g = SR_FIXED_1;
+    perf_grid_lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&perf_grid_light.transform);
+    sr_3d_transform_identity(&perf_grid_lighting.lights[0].transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
-    sr_3d_transform_rotate_y(&perf_grid_light.transform, -s, c);
+    sr_3d_transform_rotate_y(&perf_grid_lighting.lights[0].transform, -s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
-    sr_3d_transform_rotate_x(&perf_grid_light.transform, -s, c);
+    sr_3d_transform_rotate_x(&perf_grid_lighting.lights[0].transform, -s, c);
 
     perf_grid_triangles = sr_3d_triangle_list_create(backbuffer->display->allocator, 1);
     return perf_grid_triangles != NULL;
@@ -786,7 +786,7 @@ static void perf_op_geometry(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_geometry_mesh, NULL, &perf_grid_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, perf_geometry_mesh, NULL, &perf_grid_model);
 }
 
 // Times preparing the grid, flat or corrugated, with a material: lit (untextured), lit and
@@ -914,7 +914,7 @@ static void perf_op_fill(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_z_buffer_clear(perf_z_buffer);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_mesh, NULL, &perf_quad_model);
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
@@ -930,7 +930,7 @@ static void perf_op_fill_depth(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_z_buffer_clear(perf_z_buffer);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_depth_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_depth_mesh, NULL, &perf_quad_model);
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
@@ -939,8 +939,8 @@ static void perf_op_fill_tested(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_z_buffer_clear(perf_z_buffer);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_depth_mesh, NULL, &perf_quad_model);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_depth_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_mesh, NULL, &perf_quad_model);
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
@@ -1580,6 +1580,7 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
             instance->fog = NULL;
             instance->fade = 0;
             instance->submeshes = 0;
+            instance->lighting = NULL;
             sr_3d_transform_identity(&instance->model);
             sr_3d_transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
                 (row * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2));
@@ -1593,7 +1594,7 @@ static void perf_op_crates_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_triangle_list_t* list = perf_crates_run != &sr_run_serial ? perf_crates_triangles_threads : perf_crates_triangles;
     sr_3d_triangle_list_clear(list);
-    sr_3d_prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_crates, PERF_CRATES * PERF_CRATES, .run = perf_crates_run);
+    sr_3d_prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, perf_crates, PERF_CRATES * PERF_CRATES, .run = perf_crates_run);
 }
 
 static void perf_op_crates(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -1783,7 +1784,7 @@ static void perf_op_graph_by_hand(sr_backbuffer_t* backbuffer, uint16_t i)
     for (uint32_t k = 0; k < perf_graph_draws_count; ++k)
     {
         const perf_graph_draw_t* draw = &perf_graph_draws[k];
-        sr_3d_draw_mesh(backbuffer, perf_z_buffer, &world->drawn_camera, &world->drawn_light, &perf_graph_crate, NULL, &draw->model, .submeshes = draw->submeshes);
+        sr_3d_draw_mesh(backbuffer, perf_z_buffer, &world->drawn_camera, &world->drawn_lighting, &perf_graph_crate, NULL, &draw->model, .submeshes = draw->submeshes);
     }
 }
 

@@ -589,14 +589,14 @@ static void view_mesh(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const s
     if (mesh.positions_extents[0] == 0 && mesh.positions_extents[1] == 0 && mesh.positions_extents[2] == 0) { sr_3d_mesh_compute_extents(&mesh); }
     sr_3d_camera_t camera;
     view_camera(&camera, cell, mesh.positions_center, mesh.positions_extents);
-    sr_3d_light_t light;
-    light.color = white;
-    sr_3d_transform_identity(&light.transform);
-    sr_3d_transform_rotate(&light.transform, &light_rotation);
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color = white;
+    sr_3d_transform_identity(&lighting.lights[0].transform);
+    sr_3d_transform_rotate(&lighting.lights[0].transform, &light_rotation);
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
     sr_3d_clear(cell, z_buffer, panel);
-    sr_3d_draw_mesh(cell, z_buffer, &camera, &light, &mesh, NULL, &model);
+    sr_3d_draw_mesh(cell, z_buffer, &camera, &lighting, &mesh, NULL, &model);
 }
 // The box round a world's visible meshes and sprites. A sprite's is as large as any way it faces.
 static void view_world_box(const sr_3d_world_t* world, sr_fixed_t* center, sr_fixed_t* extents)

@@ -387,7 +387,7 @@ typedef struct
     uint8_t clear;                              ///< What a frame clears first: SR_3D_SCENE_CLEAR_NONE (0) to SR_3D_SCENE_CLEAR_COLOR.
     sr_3d_world_node_handle_t root;             ///< To read: the node that every other is under, a group: the environment's instance.
     sr_3d_camera_t drawn_camera;                ///< To read: the camera that the last draw drew through.
-    sr_3d_light_t drawn_light;                  ///< To read: the light that the last draw lit with.
+    sr_3d_lighting_t drawn_lighting;            ///< To read: the light that the last draw lit with.
     sr_allocator_t allocator;                   ///< Internal: where its memory comes from.
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
@@ -734,7 +734,7 @@ typedef struct
  *    meshes, sprites, materials, textures, fog and background image must stay as they are until the
  *    frame is presented.
  *
- *  It sets sr_3d_world_node_t::world, sr_3d_world_t::drawn_camera and sr_3d_world_t::drawn_light.
+ *  It sets sr_3d_world_node_t::world, sr_3d_world_t::drawn_camera and sr_3d_world_t::drawn_lighting.
  *  Objects not held by the world can be drawn afterwards using those values and
  *  sr_3d_world_t::fog. The world itself allocates nothing.
  *  @param world        the world. Its camera is a camera node, unless args has a camera.
@@ -2078,18 +2078,15 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     if (args.camera != NULL) { world->drawn_camera = *args.camera; }
     else { scope = sr_3d_world_node_camera(world, backbuffer, &world->drawn_camera); }
 
-    // A black light leaves the materials' emissive.
-    sr_3d_light_t unlit;
-    memset(&unlit, 0, sizeof(unlit));
-    sr_3d_transform_identity(&unlit.transform);
-    world->drawn_light = unlit;
+    static const sr_3d_lighting_t unlit;
+    memset(&world->drawn_lighting, 0, sizeof(world->drawn_lighting));
     uint32_t light_scope = 0;
     const sr_3d_world_node_t* light = sr_3d_world_choose_light(world, scope);
     if (light != NULL)
     {
         const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)light->object;
-        world->drawn_light.transform = light->world;
-        world->drawn_light.color = held->color;
+        world->drawn_lighting.lights[0].transform = light->world;
+        world->drawn_lighting.lights[0].color = held->color;
         light_scope = sr_3d_node_scope(held->scope);
     }
 
@@ -2120,7 +2117,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
         if (is_mesh)
         {
             const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
-            sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, (node->scope & light_scope) != 0 ? &world->drawn_light : &unlit,
+            sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, (node->scope & light_scope) != 0 ? &world->drawn_lighting : &unlit,
                 mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
                 .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255, .submeshes = order.submeshes);
         }

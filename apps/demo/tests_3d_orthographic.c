@@ -188,17 +188,17 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     sr_3d_transform_translate(&camera.transform, -SR_FIXED_DIV(ox, pixels_per_unit), SR_FIXED_DIV(oy, pixels_per_unit), ORTHOGRAPHIC_EYE_DISTANCE);
 
     // A white light from above, to the right and in front.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
-    sr_3d_transform_identity(&light.transform);
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_maths_trig(SR_INT32_TO_FIXED(30), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(50), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
     orthographic_camera = camera;
-    for (int32_t i = 0; i < 3; ++i) { orthographic_towards_light[i] = light.transform.m[i][2]; }
+    for (int32_t i = 0; i < 3; ++i) { orthographic_towards_light[i] = lighting.lights[0].transform.m[i][2]; }
     orthographic_drawn_count = 0;
 
     // The background, every pixel of the scissor (a banded display keeps none), in the fog's colour.
@@ -213,7 +213,7 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, 0, -SR_FIXED_1 / 10, 0);
     sr_3d_transform_scale(&model, ORTHOGRAPHIC_FLOOR_SIZE, SR_FIXED_1 / 10, ORTHOGRAPHIC_FLOOR_SIZE);
-    sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->floor, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &lighting, &scene->floor, NULL, &model);
     orthographic_drawn_add(&scene->floor, &model);
 
     for (int32_t row = 0; row < ORTHOGRAPHIC_GRID; ++row)
@@ -230,9 +230,9 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
             sr_3d_transform_scale(&model, ORTHOGRAPHIC_CUBE_SIZE, height, ORTHOGRAPHIC_CUBE_SIZE);
             switch (cell % 3)
             {
-            case 0: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &cube_mesh, NULL, &model, .fog = fog); break;
-            case 1: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->glossy, .fog = fog); break;
-            default: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->flat, .fog = fog); break;
+            case 0: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &lighting, &cube_mesh, NULL, &model, .fog = fog); break;
+            case 1: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &lighting, &scene->plain, NULL, &model, .material = &scene->glossy, .fog = fog); break;
+            default: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &lighting, &scene->plain, NULL, &model, .material = &scene->flat, .fog = fog); break;
             }
             orthographic_drawn_add(cell % 3 == 0 ? &cube_mesh : &scene->plain, &model);
         }
@@ -243,7 +243,7 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, 0, 2 * ORTHOGRAPHIC_CUBE_SIZE - ORTHOGRAPHIC_DECAL_DEPTH, 0);
     sr_3d_transform_scale(&model, ORTHOGRAPHIC_DECAL_SIZE, ORTHOGRAPHIC_DECAL_DEPTH, ORTHOGRAPHIC_DECAL_SIZE);
-    sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->decal, .fog = fog);
+    sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &lighting, &scene->plain, NULL, &model, .material = &scene->decal, .fog = fog);
     orthographic_drawn_add(&scene->plain, &model);
 
     sr_3d_draw_sprites(backbuffer, orthographic_z_buffer, &camera, scene->trees, ORTHOGRAPHIC_TREES);

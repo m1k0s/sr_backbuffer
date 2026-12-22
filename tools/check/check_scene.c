@@ -725,7 +725,7 @@ static void check_draw(void)
     expect_near(drawn->transform.t, (const float[3]) { 2, -2, 4 }, 3, "where a camera is");
     expect(drawn->projection.type == SR_3D_PROJECTION_ORTHOGRAPHIC && drawn->projection.x_scale == 10 * SR_FIXED_1 && drawn->projection.y_scale == 5 * SR_FIXED_1
         && drawn->half_width == 16 * SR_FIXED_1 && drawn->half_height == 8 * SR_FIXED_1, "an orthographic camera's projection");
-    expect(world->drawn_light.color.r == 0 && world->drawn_light.color.g == 0 && world->drawn_light.color.b == 0, "a light with none in the world");
+    expect(world->drawn_lighting.lights[0].color.r == 0 && world->drawn_lighting.lights[0].color.g == 0 && world->drawn_lighting.lights[0].color.b == 0, "a light with none in the world");
     const sr_pixel_t* pixels = (const sr_pixel_t*)pixmap->buffer;
     expect(pixels[0] == SR_PIXEL_BLACK, "a clear not asked for");
 
@@ -736,13 +736,13 @@ static void check_draw(void)
     world->clear = SR_3D_SCENE_CLEAR_COLOR;
     world->background_color[0] = 255;
     sr_3d_world_draw(world, pixmap, NULL);
-    expect(world->drawn_light.color.r == 0 && world->drawn_light.color.b == SR_FIXED_1, "the light of the camera's scope");
-    expect(memcmp(&world->drawn_light.transform, &sr_3d_world_node(world, added[2])->world, sizeof(sr_3d_transform_t)) == 0, "where the light is");
+    expect(world->drawn_lighting.lights[0].color.r == 0 && world->drawn_lighting.lights[0].color.b == SR_FIXED_1, "the light of the camera's scope");
+    expect(memcmp(&world->drawn_lighting.lights[0].transform, &sr_3d_world_node(world, added[2])->world, sizeof(sr_3d_transform_t)) == 0, "where the light is");
     expect(pixels[0] == SR_PIXEL_RED && pixels[31] == SR_PIXEL_RED, "the colour cleared to");
     sr_3d_world_node(world, outer)->visible = false;
     sr_3d_world_node(world, camera)->placement.position[2] = 2 * SR_FIXED_1;
     sr_3d_world_draw(world, pixmap, NULL);
-    expect(world->drawn_light.color.b == 0, "a hidden light lights");
+    expect(world->drawn_lighting.lights[0].color.b == 0, "a hidden light lights");
     expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 8 }, 3, "where a hidden camera is");
     // Not pickable either, the camera isn't placed, and is still drawn through from where it is.
     sr_3d_world_node(world, outer)->pickable = false;
@@ -757,7 +757,7 @@ static void check_draw(void)
     place(world, outer, (const float[3]) { 0, 0, 0 }, 0, ones);
     own.transform.t[0] = 77;
     sr_3d_world_draw(world, pixmap, NULL, .camera = &own);
-    expect(world->drawn_camera.transform.t[0] == 77 && world->drawn_light.color.r == SR_FIXED_1, "the caller's camera");
+    expect(world->drawn_camera.transform.t[0] == 77 && world->drawn_lighting.lights[0].color.r == SR_FIXED_1, "the caller's camera");
     sr_3d_world_destroy(world);
     sr_backbuffer_destroy(pixmap);
     expect(live_blocks == 0, "a destroyed world left memory allocated");

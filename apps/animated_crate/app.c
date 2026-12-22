@@ -543,13 +543,13 @@ void app_frame(void)
     sr_3d_animator_pose(&light_animator, &pose);
     sr_3d_placement_t light_placement = { { 0, 0, 0 }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
     sr_3d_quaternion_interpolate(&light_placement.rotation, &light_rotations[pose.frame], &light_rotations[pose.next_frame], pose.blend);
-    sr_3d_light_t light;
-    sr_3d_transform_from_placement(&light.transform, &light_placement);
+    sr_3d_lighting_t lighting = { 0 };
+    sr_3d_transform_from_placement(&lighting.lights[0].transform, &light_placement);
     sr_fixed_t color[3];
     sr_3d_linear_interpolate(color, light_colors[pose.frame], light_colors[pose.next_frame], pose.blend, 3);
-    light.color.r = color[0];
-    light.color.g = color[1];
-    light.color.b = color[2];
+    lighting.lights[0].color.r = color[0];
+    lighting.lights[0].color.g = color[1];
+    lighting.lights[0].color.b = color[2];
 
     // Every mesh into the list, back to front, while the last frame may still be being sent.
     instance_count = 0;
@@ -577,7 +577,7 @@ void app_frame(void)
     add_instance(&crate_mesh, &model);
     sr_backbuffer_t* backbuffer = display->backbuffer;
     sr_3d_triangle_list_clear(triangles);
-    sr_3d_prepare_meshes(triangles, backbuffer, NULL, &camera, &light, instances, instance_count);
+    sr_3d_prepare_meshes(triangles, backbuffer, NULL, &camera, &lighting, instances, instance_count);
 
     sr_display_wait(display);
     backbuffer = display->backbuffer;

@@ -239,21 +239,21 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
 
     // A white light from above, to the right and in front: turned 26.5 degrees to the right
     // of +z, then 42 up.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(26.5f), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
     // The small cube's: black, so that its white emissive alone lights it.
-    sr_3d_light_t unlit = light;
-    unlit.color.r = 0;
-    unlit.color.g = 0;
-    unlit.color.b = 0;
+    sr_3d_lighting_t unlit = lighting;
+    unlit.lights[0].color.r = 0;
+    unlit.lights[0].color.g = 0;
+    unlit.lights[0].color.b = 0;
 
     // The background, every pixel of the scissor (a banded display keeps none).
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
@@ -278,7 +278,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         {
             const sr_3d_placement_t slab = { { x, y, SR_FLOAT_TO_FIXED(0.25f) }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(0.06f) } };
             sr_3d_transform_from_placement(&model, &slab);
-            sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[MATERIALS_CELLS], NULL, &model);
+            sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &lighting, &meshes[MATERIALS_CELLS], NULL, &model);
         }
 
         // The cube, tilted towards the eye and turning; the culling row's further (50 degrees),
@@ -289,7 +289,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         sr_3d_transform_rotate_x(&model, culling ? open_s : tilt_s, culling ? open_c : tilt_c);
         sr_3d_transform_rotate_y(&model, sina, cosa);
         sr_3d_transform_scale(&model, culling && materials_culling[column].mirrored ? -size : size, size, size);
-        sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[i], NULL, &model);
+        sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &lighting, &meshes[i], NULL, &model);
         if (culling) { continue; }
 
         // The small cube, in its lower right corner, unlit.
