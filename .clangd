@@ -19,3 +19,9 @@ If:
   PathMatch: lib/sr_assets/sr_assets\.h
 CompileFlags:
   Add: [-xc, -std=c99, -DSR_ASSETS_IMPLEMENTATION, -DSR_ASSETS_WRITER=1]
+---
+# The hashes in the single headers take pointers by value, as well as what they point to, and
+# this check reports each sizeof of a pointer to a struct as a mistake.
+Diagnostics:
+  ClangTidy:
+    Remove: [bugprone-sizeof-expression]
