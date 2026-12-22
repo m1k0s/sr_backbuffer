@@ -1,6 +1,6 @@
 #!/bin/bash
-# Type-checks MeshExporter.cs and TriangleStripper.cs, ExportTest.cs against them, and apart from
-# them sync/ExporterSync.cs (an assembly of its own in Unity), without opening Unity: compiles
+# Type-checks SrFade.cs, MeshExporter.cs and TriangleStripper.cs, ExportTest.cs against them, and
+# apart from them sync/ExporterSync.cs (an assembly of its own in Unity), without opening Unity: compiles
 # them with Mono's csc against the assemblies of the Unity editor the exporting project uses (its
 # ProjectSettings/ProjectVersion.txt), else of the newest editor Unity Hub installed. Then runs
 # PackCheck.cs, the exporter's pack writer on a prefab and a scene made by hand, and
@@ -52,9 +52,11 @@ compile() # OUTPUT ARGUMENTS..., OUTPUT a file name in $out
     grep -v '^$' "$out/log.txt" || true
     if [ $result -eq 0 ]; then echo "${name%.*} compiles"; else status=$result; fi
 }
-compile exporter.dll -t:library "$here/MeshExporter.cs" "$here/TriangleStripper.cs"
+compile SrFade.dll -t:library "$here/SrFade.cs"
+[ $status -eq 0 ] || exit $status
+compile exporter.dll -t:library -r:"$out/SrFade.dll" "$here/MeshExporter.cs" "$here/TriangleStripper.cs"
 compile ExporterSync.dll -t:library "$here/sync/ExporterSync.cs"
-compile ExportTest.dll -t:library -r:"$out/exporter.dll" "$here/ExportTest.cs"
+compile ExportTest.dll -t:library -r:"$out/exporter.dll" -r:"$out/SrFade.dll" "$here/ExportTest.cs"
 [ $status -eq 0 ] || exit $status
 compile PackCheck.exe -t:exe -r:"$out/exporter.dll" "$here/PackCheck.cs"
 [ $status -eq 0 ] || exit $status

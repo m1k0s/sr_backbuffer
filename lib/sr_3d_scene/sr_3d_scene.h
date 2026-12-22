@@ -202,11 +202,14 @@ typedef struct
 /** sr_3d_node_channel_t::property: a sprite's frame. 1 value, held between key frames rather than blended. */
 #define SR_3D_NODE_CHANNEL_FRAME 5
 
+/** sr_3d_node_channel_t::property: whether a node can be picked. 1 value, 0 to exclude it and its subtree from picking, held between key frames rather than blended. */
+#define SR_3D_NODE_CHANNEL_PICKABLE 6
+
 /** What one channel of an animation changes: a property of a node. */
 typedef struct
 {
     uint16_t node;      ///< The node, by its index in the prefab, not 0: the instance's group is the game's to place.
-    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_FRAME.
+    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_PICKABLE.
     uint8_t reserved;   ///< 0.
 } sr_3d_node_channel_t;
 
@@ -632,9 +635,9 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
  *  - **What is written**: the properties that the animation has channels for, at every call, whether
  *    or not the animator is paused or has finished. A node's other properties are the caller's
  *    alone.
- *  - **Between key frames** positions, rotations, scales and fades are blended. Visibility and
- *    sprites' frames are held until the next key frame. While one clip blends into another they
- *    keep what they had until the blend ends.
+ *  - **Between key frames** positions, rotations, scales and fades are blended. Visibility,
+ *    whether a node can be picked and sprites' frames are held until the next key frame. While
+ *    one clip blends into another they keep what they had until the blend ends.
  *  - **A skin that the animation poses** (sr_3d_node_t::animation) takes its mesh's clip of the
  *    same index at the animator's time, and blends from clip to clip as its animator does.
  *  - **Nodes that were removed** are left out. Reparented ones are still animated, in their new
@@ -1202,6 +1205,9 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
             break;
         case SR_3D_NODE_CHANNEL_FRAME:
             if (node != NULL) { node->frame = (uint16_t)from[0]; }
+            break;
+        case SR_3D_NODE_CHANNEL_PICKABLE:
+            if (node != NULL) { node->pickable = from[0] != 0; }
             break;
         default:
             assert(false);

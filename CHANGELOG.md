@@ -18,6 +18,15 @@ to the pixels drawn is listed under Changed.
 - `sr_3d_world_draw()` lights each mesh with its world's ambient lights, added up, its directional
   lights and the omni and spot lights that reach it, the strongest there if they are too many.
   `sr_3d_world_lighting()` gives the same lights for what is drawn outside the world.
+- Animations can change whether a node can be picked: `SR_3D_NODE_CHANNEL_PICKABLE`, held between key
+  frames as visibility is. Picking ignores visibility and fades, so a node that a clip hides or
+  fades out could be picked until the game cleared its `pickable`. Asset packs can hold the channel;
+  builds from before this refuse such packs. `m3g_to_header.py` converts animated picking, which it
+  dropped, and `pack_viewer`'s Animation panel shows it.
+- Fades from Unity: `SrFade`, a component that fades a GameObject and what is under it.
+  `MeshExporter.cs` exports it to asset packs as its node's fade, and as a channel where a clip
+  animates it. Unity shows the fade on materials that blend. Sync Exporter From... installs it in
+  `Assets/SrBackbuffer/`; copy the new `sync/` into the project before syncing.
 - `sr_3d_draw_mesh()` can draw single submeshes with other materials: `.materials` takes an array of
   a pointer per submesh, NULL for the submesh's own. The array and the materials are copied, so a
   material can change as soon as the call returns, which lets instances of one mesh each scroll,
@@ -934,6 +943,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `MeshExporter.cs` exports an object held on a bone, such as a sword in a hand, as a node on that
+  bone wherever the skin is in the hierarchy. When the skin came after the skeleton inside one plain
+  group, or was itself under a bone, the object was exported as a node under the animated root
+  instead. Export such packs again.
 - On macOS, `--snap` and `--record` no longer wait for the screen to refresh, so they finish while
   it is asleep or locked, or the app is hidden, rather than wait for ever.
 - `MeshExporter.cs` exports big scenes in minutes rather than hours. Stripping cost about the cube of

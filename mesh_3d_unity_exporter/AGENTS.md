@@ -5,6 +5,8 @@ selection) and `TriangleStripper.cs` (no Unity dependencies, so it can be compil
 outside Unity) aren't built here: they run in the Unity project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Assets/Editor/` holds
 copies. The user takes a checkout's or worktree's copies there with File > Export > Sync Exporter
 From... (`sync/`), so a change here reaches Unity only when synced: say so when handing one over.
+`SrFade.cs`, a component that fades a GameObject's subtree, goes to `Assets/SrBackbuffer/`, as
+Unity attaches none from an Editor folder.
 
 - `sync/` is its own editor assembly in Unity (`Assets/Editor/ExporterSync/`), so it survives
   an exporter that doesn't compile; it never overwrites itself. After changing it, the user
@@ -38,7 +40,9 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   (`lib/sr_assets`) and its ids header. Export Asset Pack (Flattened)... writes each prefab as one
   mesh instead, as Ruin Dash's pack is made. Assets > Export Asset Packs With Names, ticked, has
   both write the ids' names, for pack_viewer (`make_pack.py --names`). A node's
-  id is its name's hash only if it is tagged: untagged plain groups are folded away. An
+  id is its name's hash only if it is tagged: untagged plain groups are folded away. Its scope is
+  its layer's bit, so what Unity's raycasts ignore (layer 2) a pick misses by its scope, and picking
+  needs no flag or channel from Unity. An
   Animator's clips are sampled on every node under it
   (`SampleAnimation`) and baked into its skins, which loop only as `clip.isLooping` says so both
   agree; skins' bones aren't nodes (`AddOnBone`). Nothing outside Unity samples a clip:

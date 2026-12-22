@@ -2295,11 +2295,13 @@ namespace Editor
 			public Placement Placement;
 			public uint Id, Scope;
 			public int Object, Parent, Animation;
-			public byte Kind, Flags, Bone;
+			public byte Kind, Flags, Bone, Fade;
 		}
 
 		// sr_3d_node_channel_t::property.
-		private const byte ChannelTranslation = 0, ChannelRotation = 1, ChannelScale = 2, ChannelVisible = 3;
+		private const byte ChannelTranslation = 0, ChannelRotation = 1, ChannelScale = 2, ChannelVisible = 3, ChannelFade = 4;
+		// How far a fade blended between key frames may be from the clip's, of 255.
+		private const float FadeTolerance = 2.0f;
 
 		// A prefab's animation: sr_3d_prefab_animation_t, its key frames' values as the nodes hold
 		// them. With no channels it has no clips either, and plays its skins' meshes'. ClipNames
@@ -2372,8 +2374,9 @@ namespace Editor
 		// it has are nodes under it. A disabled renderer or light, which Unity doesn't draw or light
 		// with, is left out; a disabled camera is kept, for the game to switch to. A GameObject with
 		// none of these is a group. Its node's id is the hash of its name if it is tagged, else 0, and
-		// its scope the bit of its layer. An inactive one is hidden; one tagged EditorOnly is left out
-		// with its subtree, as a build leaves it out.
+		// its scope the bit of its layer, so a pick whose scope leaves out bit 2 misses what is on
+		// Unity's Ignore Raycast layer. An inactive one is hidden, and an SrFade is its node's fade; one
+		// tagged EditorOnly is left out with its subtree, as a build leaves it out.
 		//
 		// An Animator or Animation with clips makes an animation on its node, of every clip, sampled
 		// on what it moves (SampleAnimation): each node under it, down to the next Animator, gets
@@ -2381,8 +2384,8 @@ namespace Editor
 		// and their nodes SR_3D_NODE_SKIN_POSED_BY_ANIMATION. Their bones aren't nodes: a
 		// GameObject under one is a node on that bone of the first skin with it (AddOnBone).
 		//
-		// A group that a game can't find, being untagged, and that changes nothing, being active, is
-		// folded away, its placement multiplied into its children's, as each node costs each draw its
+		// A group that a game can't find, being untagged, and that changes nothing, being active and
+		// without an SrFade, is folded away, its placement multiplied into its children's, as each node costs each draw its
 		// placing: unless it scales unevenly above a child that turns, which no placement holds.
 		private sealed class PrefabBuilder
 		{
@@ -2477,21 +2480,25 @@ namespace Editor
 				public Transform Root;
 				public List<AnimationClip> Clips;
 				public int Node;
-				// The nodes its clips can move: each one's placement and whether it shows, as the
-				// GameObjects are posed now.
-				public readonly List<(int node, System.Func<Placement> place, System.Func<bool> shows, string user)> Moved = new ();
-				// Each bone's Transform, with the node of the first skin that has it, its mesh and the
-				// bone's index in it.
-				public readonly Dictionary<Transform, (int node, MeshExporter.SimpleMesh mesh, int bone)> Bones = new ();
+				// The nodes its clips can move: each one's placement, whether it shows and its fade,
+				// as the GameObjects are posed now.
+				public readonly List<(int node, System.Func<Placement> place, System.Func<bool> shows, System.Func<byte> fade, string user)> Moved = new ();
+				// Each bone's Transform, with the node of the first skin that has it, the skin's
+				// Transform and mesh, and the bone's index in it.
+				public readonly Dictionary<Transform, (int node, Transform skin, MeshExporter.SimpleMesh mesh, int bone)> Bones = new ();
 				// The skins' bones, and the Transforms between them and Root that hold nothing and
 				// aren't tagged. None is a node: the skins' key frames move them.
 				public readonly HashSet<Transform> Skeleton = new ();
 				// The groups under Root folded away, whose clips' turning them off hides the nodes
 				// under them.
 				public readonly HashSet<Transform> Folded = new ();
-				// Skeleton Transforms reached while the skins' nodes are made, whose subtrees are
-				// added once they all are.
+				// Its skins, whether or not they are exported.
+				public readonly List<SkinnedMeshRenderer> SkinRenderers = new ();
+				// Skeleton Transforms reached while nodes are made, whose subtrees are added once the
+				// rest are.
 				public readonly List<Transform> Deferred = new ();
+				// What the skeleton holds, found and not yet added (AddSkeletons).
+				public readonly List<(Transform t, Objects objects)> Held = new ();
 				// The nodes whose skins its clips pose.
 				public readonly List<int> Skins = new ();
 			}
@@ -2515,7 +2522,7 @@ namespace Editor
 				var objects = new Objects(t, true);
 				var clips = AnimatorClips(t);
 
-				if (clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && CanFold(t, placement))
+				if (clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SrFade>() == null && CanFold(t, placement))
 				{
 					++prefab.Folded;
 					animated?.Folded.Add(t);
@@ -2525,6 +2532,8 @@ namespace Editor
 
 				if (clips != null) { animated = NewAnimatedRoot(t, clips); }
 				int index = AddObjects(prefab, t, parent, placement, t.gameObject.activeSelf ? (byte)0 : NodeHidden, objects, animated);
+				byte FadeNow() => FadeOf(SrFade.AlphaOf(t));
+				prefab.Nodes[index].Fade = FadeNow();
 				if (animated != null)
 				{
 					// Shown while it and the groups folded away between it and its parent's node are.
@@ -2538,7 +2547,7 @@ namespace Editor
 						}
 						return true;
 					}
-					animated.Moved.Add((index, placementNow, ShowsNow, t.name));
+					animated.Moved.Add((index, placementNow, ShowsNow, FadeNow, t.name));
 				}
 				if (clips != null) { animated.Node = index; }
 				for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), index, Placement.Identity, () => Placement.Identity, false, animated); }
@@ -2557,6 +2566,7 @@ namespace Editor
 					var nearest = skin.transform;
 					while (nearest != root && !HasAnimator(nearest)) { nearest = nearest.parent; }
 					if (nearest != root) continue;
+					animated.SkinRenderers.Add(skin);
 					foreach (var bone in skin.bones)
 					{
 						if (bone == null || bone == root || !bone.IsChildOf(root) || HasAnimator(bone)) continue;
@@ -2570,49 +2580,72 @@ namespace Editor
 				return animated;
 			}
 
-			// Adds what is under s, a Transform of an animated subtree's skeleton: s itself as a
-			// node on its bone if it holds anything or is tagged, and else its children, those of
-			// the skeleton alike and the rest on their bones (AddOnBone).
-			private void AddSkeleton(PackPrefab prefab, AnimatedRoot animated, Transform s)
+			// Adds what the deferred parts of an animated subtree's skeleton hold, each on its bone
+			// (AddOnBone). A bone is known once a skin with it has its node, so what is under no bone,
+			// which needs none, is added first, then what holds a skin, then the rest: wherever the
+			// skins are in the hierarchy.
+			private void AddSkeletons(PackPrefab prefab, AnimatedRoot animated)
 			{
-				if (s.CompareTag("EditorOnly")) return;
-				var objects = new Objects(s, true);
-				if (objects.Any || !s.CompareTag("Untagged"))
+				var bones = new HashSet<Transform>();
+				foreach (var skin in animated.SkinRenderers) { bones.UnionWith(System.Array.FindAll(skin.bones, b => b != null && b != animated.Root)); }
+				int Order(Transform t)
 				{
-					AddOnBone(prefab, animated, s, objects);
-					return;
+					bool onBone = false;
+					for (var a = t; a != animated.Root && !onBone; a = a.parent) { onBone = bones.Contains(a); }
+					if (!onBone) return 0;
+					return animated.SkinRenderers.Exists(s => s.transform.IsChildOf(t)) ? 1 : 2;
 				}
-				for (int i = 0; i < s.childCount; ++i) { AddUnderSkeleton(prefab, animated, s.GetChild(i)); }
+
+				var held = animated.Held;
+				while (animated.Deferred.Count > 0 || held.Count > 0)
+				{
+					// Adding a node may defer more of the skeleton, under it.
+					foreach (var s in animated.Deferred) { FindHeld(prefab, animated, s); }
+					animated.Deferred.Clear();
+					if (held.Count == 0) break;
+					int next = 0;
+					for (int i = 1; i < held.Count; ++i) { if (Order(held[i].t) < Order(held[next].t)) { next = i; } }
+					var (t, objects) = held[next];
+					held.RemoveAt(next);
+					AddOnBone(prefab, animated, t, objects);
+				}
 			}
 
-			private void AddUnderSkeleton(PackPrefab prefab, AnimatedRoot animated, Transform c)
+			// Adds to animated.Held t, in its skeleton or under it, if it is to be a node, and else
+			// what is under it. A group that changes nothing is folded away, its children each on
+			// their own bone; one of the skeleton is never a node unless it holds anything or is tagged.
+			private static void FindHeld(PackPrefab prefab, AnimatedRoot animated, Transform t)
 			{
-				if (animated.Skeleton.Contains(c)) { AddSkeleton(prefab, animated, c); }
-				else if (!c.CompareTag("EditorOnly")) { AddOnBone(prefab, animated, c, new Objects(c, true)); }
+				if (t.CompareTag("EditorOnly")) return;
+				bool inSkeleton = animated.Skeleton.Contains(t);
+				var objects = new Objects(t, true);
+				if (objects.Any || !t.CompareTag("Untagged") || (!inSkeleton && !t.gameObject.activeSelf))
+				{
+					animated.Held.Add((t, objects));
+					return;
+				}
+				if (!inSkeleton) { ++prefab.Folded; }
+				for (int i = 0; i < t.childCount; ++i) { FindHeld(prefab, animated, t.GetChild(i)); }
 			}
 
 			// Adds d, under an animated subtree's skeleton, as a node under the node of the first skin
 			// with the nearest bone at or above it, on that bone (SR_3D_NODE_ON_BONE), placed in the
 			// skin's mesh's space against the mesh at rest, so that it moves with the bone as the
 			// skin is posed; or under the subtree's root node if no skin has such a bone. Then its
-			// subtree, as Add adds one. A group that changes nothing is folded away, its children each
-			// on their own bone. It is hidden if it or a GameObject above it, under the root, is
-			// inactive, as Unity hides it.
+			// subtree, as Add adds one. It is hidden if it or a GameObject above it, under the root, is
+			// inactive, as Unity hides it, and faded by their SrFades, but for those above the skin
+			// too, whose nodes fade the skin's and so d's.
 			private void AddOnBone(PackPrefab prefab, AnimatedRoot animated, Transform d, Objects objects)
 			{
-				if (!objects.Any && d.CompareTag("Untagged") && d.gameObject.activeSelf && !animated.Skeleton.Contains(d))
-				{
-					++prefab.Folded;
-					for (int i = 0; i < d.childCount; ++i) { AddUnderSkeleton(prefab, animated, d.GetChild(i)); }
-					return;
-				}
 				int parent = animated.Node, bone = -1;
+				Transform skin = null;
 				var root = animated.Root;
 				System.Func<Matrix4x4> fromWorld = () => root.worldToLocalMatrix;
 				for (var a = d; a != root && bone < 0; a = a.parent)
 				{
 					if (!animated.Bones.TryGetValue(a, out var found)) continue;
 					parent = found.node;
+					skin = found.skin;
 					bone = found.bone;
 					var boneTransform = a;
 					var fromRest = found.mesh.BoneFromRest[bone].inverse;
@@ -2624,21 +2657,26 @@ namespace Editor
 					for (var a = d; a != root; a = a.parent) { if (!a.gameObject.activeSelf) return false; }
 					return true;
 				}
+				byte Fade()
+				{
+					float alpha = 1.0f;
+					for (var a = d; a != root; a = a.parent) { if (skin == null || !skin.IsChildOf(a)) { alpha *= SrFade.AlphaOf(a); } }
+					return FadeOf(alpha);
+				}
 				var placement = PlacementOf(fromWorld() * d.localToWorldMatrix, d.name);
 				int node = AddObjects(prefab, d, parent, placement, Shows() ? (byte)0 : NodeHidden, objects, animated);
+				prefab.Nodes[node].Fade = Fade();
 				if (bone >= 0)
 				{
 					prefab.Nodes[node].Flags |= NodeOnBone;
 					prefab.Nodes[node].Bone = (byte)bone;
 				}
-				animated.Moved.Add((node, () => PlacementOf(fromWorld() * d.localToWorldMatrix, null), Shows, d.name));
-				for (int i = 0; i < d.childCount; ++i)
-				{
-					var c = d.GetChild(i);
-					if (animated.Skeleton.Contains(c)) { AddSkeleton(prefab, animated, c); }
-					else { Add(prefab, c, node, Placement.Identity, () => Placement.Identity, false, animated); }
-				}
+				animated.Moved.Add((node, () => PlacementOf(fromWorld() * d.localToWorldMatrix, null), Shows, Fade, d.name));
+				for (int i = 0; i < d.childCount; ++i) { Add(prefab, d.GetChild(i), node, Placement.Identity, () => Placement.Identity, false, animated); }
 			}
+
+			// sr_3d_node_t::fade of what is left, from 0 to 1.
+			private static byte FadeOf(float alpha) => (byte)(255 - Mathf.RoundToInt(alpha * 255.0f));
 
 			// A transform's placement. user names it in a warning if it shears, which no placement
 			// holds, or is null for none.
@@ -2663,7 +2701,7 @@ namespace Editor
 			// its skins (SR_3D_NODE_SKIN_POSED_BY_ANIMATION).
 			private void Finish(PackPrefab prefab, AnimatedRoot animated)
 			{
-				for (int i = 0; i < animated.Deferred.Count; ++i) { AddSkeleton(prefab, animated, animated.Deferred[i]); }
+				AddSkeletons(prefab, animated);
 				var animation = SampleAnimation(animated);
 				if (animation == null && animated.Skins.Count == 0)
 				{
@@ -2683,11 +2721,12 @@ namespace Editor
 				Debug.Log($"'{animated.Root.name}': {animated.Clips.Count} clips, {animation.Channels.Count} channels of {values} values, {animation.Frames.Count} key frames, {animated.Skins.Count} skins posed by them.");
 			}
 
-			// A node's sampled pose: its placement and whether it shows.
+			// The nodes' sampled pose: their placements, whether they show and their fades.
 			private sealed class Pose
 			{
 				public Placement[] Places;
 				public bool[] Shows;
+				public byte[] Fades;
 			}
 
 			// The channels of what animated's clips move, each clip sampled at the skins' rate on its
@@ -2699,11 +2738,12 @@ namespace Editor
 				var moved = animated.Moved;
 				Pose Sample()
 				{
-					var pose = new Pose { Places = new Placement[moved.Count], Shows = new bool[moved.Count] };
+					var pose = new Pose { Places = new Placement[moved.Count], Shows = new bool[moved.Count], Fades = new byte[moved.Count] };
 					for (int i = 0; i < moved.Count; ++i)
 					{
 						pose.Places[i] = moved[i].place();
 						pose.Shows[i] = moved[i].shows();
+						pose.Fades[i] = moved[i].fade();
 					}
 					return pose;
 				}
@@ -2751,7 +2791,7 @@ namespace Editor
 				for (int i = 0; i < moved.Count; ++i)
 				{
 					var at = rest.Places[i];
-					bool translated = false, turned = false, scaled = false, shown = false;
+					bool translated = false, turned = false, scaled = false, shown = false, faded = false;
 					foreach (var (poses, _, _) in clips)
 					{
 						foreach (var pose in poses)
@@ -2761,12 +2801,14 @@ namespace Editor
 							turned |= Quaternion.Angle(p.Rotation.normalized, at.Rotation.normalized) * Mathf.Deg2Rad * size > tolerance;
 							scaled |= (p.Scale - at.Scale).magnitude * size > tolerance;
 							shown |= pose.Shows[i] != rest.Shows[i];
+							faded |= pose.Fades[i] != rest.Fades[i];
 						}
 					}
 					if (translated) { channels.Add((i, ChannelTranslation)); }
 					if (turned) { channels.Add((i, ChannelRotation)); }
 					if (scaled) { channels.Add((i, ChannelScale)); }
 					if (shown) { channels.Add((i, ChannelVisible)); }
+					if (faded) { channels.Add((i, ChannelFade)); }
 				}
 				if (channels.Count == 0) return null;
 
@@ -2790,6 +2832,9 @@ namespace Editor
 							break;
 						case ChannelScale:
 							if ((Vector3.LerpUnclamped(pa.Scale, pb.Scale, weight) - pm.Scale).magnitude * size > tolerance) return false;
+							break;
+						case ChannelFade:
+							if (Mathf.Abs(Mathf.LerpUnclamped(a.Fades[i], b.Fades[i], weight) - middle.Fades[i]) > FadeTolerance) return false;
 							break;
 						default:
 							// Held until the next key frame.
@@ -2861,6 +2906,7 @@ namespace Editor
 								frame.AddRange(q);
 								break;
 							case ChannelScale: frame.AddRange(new[] { v[7], v[8], v[9] }); break;
+							case ChannelFade: frame.Add(poses[k].Fades[i]); break;
 							default: frame.Add(poses[k].Shows[i] ? 1 : 0); break;
 							}
 						}
@@ -2951,7 +2997,7 @@ namespace Editor
 					animated.Skins.Add(index);
 					for (int b = 0; b < mesh.BoneTransforms.Count; ++b)
 					{
-						if (!animated.Bones.ContainsKey(mesh.BoneTransforms[b])) { animated.Bones.Add(mesh.BoneTransforms[b], (index, mesh, b)); }
+						if (!animated.Bones.ContainsKey(mesh.BoneTransforms[b])) { animated.Bones.Add(mesh.BoneTransforms[b], (index, t, mesh, b)); }
 					}
 				}
 				return index;
@@ -3130,7 +3176,7 @@ namespace Editor
 			foreach (var v in PlacementValues(node.Placement, $"Node '{node.User}'")) { w.Write(v); }
 			w.Write(node.Id); w.Write(node.Scope);
 			w.Write((ushort)node.Object); w.Write((ushort)node.Parent); w.Write((ushort)0); w.Write((ushort)node.Animation);
-			w.Write(node.Bone); w.Write(node.Kind); w.Write(node.Flags); w.Write((byte)0);
+			w.Write(node.Bone); w.Write(node.Kind); w.Write(node.Flags); w.Write(node.Fade);
 			w.Write(0u);
 		}
 

@@ -9,11 +9,15 @@
 //
 //   tools/assets/make_pack.py --view anim_test.srpack view.png anim_test_assets.h --time 0.25
 //
-// The cases, each a prefab, and a scene of all three, whose clips' names differ:
+// and make_pack.py --dump shows each hand_slot on bone 3 of its skin.
+//
+// The cases, each a prefab, and a scene of them all, whose clips' names differ:
 // - walker: a skin with two clips, one looping, whose bones are no nodes;
 // - bearer: a skin holding a sword under its hand bone, which is a node on that bone;
-// - fan: rigid parts with no skin, turned, moved, and hidden by a clip turning off a group that is
-//   folded away.
+// - grouped: the bearer with its skeleton and then its skin in one plain group;
+// - nested: the bearer with its skin under its hips, after the bones that hold the sword;
+// - fan: rigid parts with no skin, turned, moved, hidden by a clip turning off a group that is
+//   folded away, and faded by an SrFade on the group of a globe that is half faded at rest.
 //
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one has no ExportMesh.PackOf. Install it by copying it into the project:
@@ -76,7 +80,7 @@ namespace Editor
 			RenderSettings.ambientMode = AmbientMode.Flat;
 			RenderSettings.ambientSkyColor = new Color(0.35f, 0.35f, 0.4f);
 
-			var walker = Character("walker", new Vector3(-1.9f, 0.0f, 0.0f), false, new Color(0.3f, 0.6f, 0.9f));
+			var walker = Character("walker", new Vector3(-2.9f, 0.0f, 0.0f), false, new Color(0.3f, 0.6f, 0.9f));
 			Animate(walker,
 				Clip("wave", 1.0f, true, c => Rotation(c, "hips/chest/upper_arm", t => Quaternion.Euler(0.0f, 0.0f, 50.0f * Wave(t)))),
 				Clip("bow", 1.0f, false, c =>
@@ -84,20 +88,19 @@ namespace Editor
 					Rotation(c, "hips/chest", t => Quaternion.Euler(35.0f * t, 0.0f, 0.0f));
 					Position(c, "hips", t => new Vector3(0.0f, 0.8f - 0.1f * t, 0.0f));
 				}));
-			var bearer = Character("bearer", Vector3.zero, true, new Color(0.9f, 0.5f, 0.3f));
-			Animate(bearer,
-				Clip("swing", 1.0f, true, c =>
-				{
-					Rotation(c, "hips/chest/upper_arm", t => Quaternion.Euler(0.0f, 60.0f * Wave(t), 0.0f));
-					Rotation(c, "hips/chest/upper_arm/hand", t => Quaternion.Euler(0.0f, 0.0f, 30.0f * Wave(t)));
-				}),
-				Clip("rest", 0.5f, false, c => Rotation(c, "hips/chest/upper_arm", t => Quaternion.Euler(0.0f, 0.0f, -120.0f * t))));
-			var fan = Fan(new Vector3(1.9f, 0.0f, 0.0f));
+			var bearer = Character("bearer", new Vector3(-1.5f, 0.0f, 0.0f), true, new Color(0.9f, 0.5f, 0.3f));
+			Animate(bearer, Swing("swing", "hips"), Rest("rest", "hips"));
+			var grouped = Character("grouped", Vector3.zero, true, new Color(0.5f, 0.8f, 0.4f), Layout.Grouped);
+			Animate(grouped, Swing("grouped_swing", "model/hips"), Rest("grouped_rest", "model/hips"));
+			var nested = Character("nested", new Vector3(1.5f, 0.0f, 0.0f), true, new Color(0.8f, 0.4f, 0.8f), Layout.Nested);
+			Animate(nested, Swing("nested_swing", "hips"), Rest("nested_rest", "hips"));
+			var fan = Fan(new Vector3(3.1f, 0.0f, 0.0f));
 			Animate(fan,
 				Clip("spin", 1.0f, true, c =>
 				{
 					Rotation(c, "hub", t => Quaternion.Euler(0.0f, 0.0f, 360.0f * t));
 					Active(c, "lamp", 0.25f, 0.75f);
+					c.clip.SetCurve("glow", typeof(SrFade), "fade", Keys(c, 1, t => new[] { Mathf.Abs(1.0f - 2.0f * t) })[0]);
 				}),
 				Clip("stop", 0.5f, false, c =>
 				{
@@ -107,7 +110,7 @@ namespace Editor
 
 			var camera = new GameObject("camera").AddComponent<Camera>();
 			camera.tag = "MainCamera";
-			camera.transform.position = new Vector3(0.0f, 1.1f, -6.5f);
+			camera.transform.position = new Vector3(0.0f, 1.1f, -8.0f);
 			camera.transform.LookAt(new Vector3(0.0f, 0.9f, 0.0f));
 			camera.fieldOfView = 40.0f;
 			camera.clearFlags = CameraClearFlags.SolidColor;
@@ -119,13 +122,13 @@ namespace Editor
 
 			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
 			if (packOf == null) { throw new InvalidOperationException("ExportTest: the synced exporter has no ExportMesh.PackOf: sync one that has."); }
-			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("fan", fan) };
+			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan) };
 			var scenes = new List<(string, Scene)> { (Name, scene) };
 			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { roots, scenes, Name });
 			File.WriteAllBytes(Path.Combine(output, Name + ".srpack"), pack);
 			File.WriteAllText(Path.Combine(output, Name + "_assets.h"), ids);
 
-			Render(camera, new[] { walker, bearer, fan }, output);
+			Render(camera, new[] { walker, bearer, grouped, nested, fan }, output);
 			Debug.Log($"ExportTest: {pack.Length} bytes, and Unity's view at {string.Join(", ", Array.ConvertAll(Times, Seconds))} seconds, in {output}.");
 			return output;
 		}
@@ -172,19 +175,34 @@ namespace Editor
 
 		private static string Seconds(float time) => time.ToString("0.00", CultureInfo.InvariantCulture);
 
+		// The clips of a figure holding a sword, whose hips are at the path hips.
+		private static AnimationClip Swing(string name, string hips) => Clip(name, 1.0f, true, c =>
+		{
+			Rotation(c, hips + "/chest/upper_arm", t => Quaternion.Euler(0.0f, 60.0f * Wave(t), 0.0f));
+			Rotation(c, hips + "/chest/upper_arm/hand", t => Quaternion.Euler(0.0f, 0.0f, 30.0f * Wave(t)));
+		});
+
+		private static AnimationClip Rest(string name, string hips) =>
+			Clip(name, 0.5f, false, c => Rotation(c, hips + "/chest/upper_arm", t => Quaternion.Euler(0.0f, 0.0f, -120.0f * t)));
+
+		// Where a figure's skin is, always after its hips in the hierarchy: beside them under the
+		// root, beside them in a plain group under the root, or under them.
+		private enum Layout { Beside, Grouped, Nested }
+
 		// A figure 1.8 high, its skin rigid boxes on the bones hips, chest, upper_arm and hand, its
 		// right arm held out sideways; with a sword in a hand_slot (tagged hand_right) under its hand
 		// if holdsSword.
-		private static Transform Character(string name, Vector3 position, bool holdsSword, Color color)
+		private static Transform Character(string name, Vector3 position, bool holdsSword, Color color, Layout layout = Layout.Beside)
 		{
 			AssetDatabase.CreateFolder(Folder, name);
 			var root = new GameObject(name).transform;
-			var hips = Group("hips", root, new Vector3(0.0f, 0.8f, 0.0f));
+			var top = layout == Layout.Grouped ? Group("model", root, Vector3.zero) : root;
+			var hips = Group("hips", top, new Vector3(0.0f, 0.8f, 0.0f));
 			var chest = Group("chest", hips, new Vector3(0.0f, 0.4f, 0.0f));
 			var upperArm = Group("upper_arm", chest, new Vector3(0.25f, 0.25f, 0.0f));
 			var hand = Group("hand", upperArm, new Vector3(0.5f, 0.0f, 0.0f));
 			var bones = new[] { hips, chest, upperArm, hand };
-			var body = Group("body", root, Vector3.zero);
+			var body = layout == Layout.Nested ? Group("body", hips, -hips.localPosition) : Group("body", top, Vector3.zero);
 
 			var boxes = new Boxes();
 			boxes.Add(new Vector3(-0.2f, 0.0f, -0.12f), new Vector3(0.2f, 1.0f, 0.12f), 0);
@@ -213,7 +231,8 @@ namespace Editor
 		}
 
 		// A stand with blades on a hub, a lamp group holding a bulb, and a slider, none tagged, so
-		// the hub and the lamp are folded away. The blades differ, so each quarter turn shows.
+		// the hub and the lamp are folded away; and a globe in a group with an SrFade, which isn't. The
+		// blades differ, so each quarter turn shows.
 		private static Transform Fan(Vector3 position)
 		{
 			AssetDatabase.CreateFolder(Folder, "fan");
@@ -227,6 +246,17 @@ namespace Editor
 			var lamp = Group("lamp", root, new Vector3(0.0f, 1.75f, 0.0f));
 			Shape(PrimitiveType.Sphere, "bulb", lamp, Vector3.zero, Vector3.one * 0.2f, Material("bulb", new Color(1.0f, 0.9f, 0.3f)));
 			Shape(PrimitiveType.Cube, "slider", root, new Vector3(-0.4f, 0.1f, 0.0f), Vector3.one * 0.2f, Material("slider", new Color(0.3f, 0.8f, 0.3f)));
+			var glow = Group("glow", root, new Vector3(0.45f, 0.5f, 0.0f));
+			glow.gameObject.AddComponent<SrFade>().fade = 0.5f;
+			var blended = Material("globe", new Color(0.4f, 0.6f, 1.0f));
+			// Standard's Fade rendering mode, so that Unity's view shows the fade.
+			blended.SetFloat("_Mode", 2.0f);
+			blended.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+			blended.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+			blended.SetInt("_ZWrite", 0);
+			blended.EnableKeyword("_ALPHABLEND_ON");
+			blended.renderQueue = (int)RenderQueue.Transparent;
+			Shape(PrimitiveType.Sphere, "globe", glow, Vector3.zero, Vector3.one * 0.35f, blended);
 			root.position = position;
 			return root;
 		}
