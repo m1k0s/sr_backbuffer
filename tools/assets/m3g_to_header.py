@@ -69,7 +69,8 @@ declaring const sr_3d_sprite_t <sprite>_sprite, named as a mesh is after the fir
 for. Its image is a texture as a mesh's is, by its CompositingMode's blending and alpha
 threshold; its crop is a sheet of that texture, or where the crop reaches past the image or is
 mirrored, an image of the crop, cut out outside the image as M3G does. A scaled sprite's size is
-its node's x and y axes' lengths in the root's space, an unscaled one's { 0, 0 }; it is anchored at
+1 by 1 (times --scale), which its node scales as it is drawn, or flattened its node's x and y axes'
+lengths in the root's space; an unscaled one's is { 0, 0 }. It is anchored at
 its centre, and its depth test and write and BLEND_ALPHA_ADD are its compositing. Flattened,
 nothing places sprites: <NAME>_SPRITES(X) lists them by layer, those that blend last in each, the
 node's alpha factor as stored multiplies their alpha where they blend, and their nodes' positions
@@ -113,8 +114,8 @@ alpha under the threshold, or 128, becomes the chroma key), vertex colours' alph
 varies, the decal, blend and add texture functions (modulate), further texture units,
 non-uniform scales in skins' animation (uniform), animation of anything but nodes' transforms,
 visibility and in a scene alpha factors (flattened, these keep their values as stored; morph
-weights, materials, cameras' and lights' properties, textures, sprites' crops), a sprite's size
-as its node's scale is animated, sprites that write no colour, node alignment, and in a scene
+weights, materials, cameras' and lights' properties, textures, sprites' crops), flattened a
+sprite's size as its node's scale is animated, sprites that write no colour, node alignment, and in a scene
 fogs but one. Flattened, sprites' places, fog, cameras, lights other than ambient and
 backgrounds are dropped too, and a node scaled to nothing however it is animated is skipped.
 
@@ -2367,8 +2368,9 @@ class Converter:
     def convert_sprite(self, sprite, objects, chain):
         """A Sprite3D as an sr_3d_sprite_t: (its layer, whether it blends, its fields' C text), or
         None for one that M3G doesn't draw or that is dropped. It is anchored at its centre, as
-        M3G's; a scaled one's size is its node's x and y axes' lengths in the root's space, an
-        unscaled one's { 0, 0 }, its crop's size in pixels. Its image is a texture as a mesh's is,
+        M3G's; a scaled one's size is 1 by 1, times --scale, in a scene, where its node scales it, or
+        flattened its node's x and y axes' lengths in the root's space; an unscaled one's is
+        { 0, 0 }, its crop's size in pixels. Its image is a texture as a mesh's is,
         by its CompositingMode's blending and alpha threshold, flattened the alpha factor as stored
         in its alpha."""
         appearance = get(objects, sprite["appearance"])
@@ -2414,7 +2416,9 @@ class Converter:
             sheet = self.sheet(texture)
 
         size = (0, 0)
-        if sprite["scaled"]:
+        if sprite["scaled"] and self.scene:
+            size = (max(1, fixed(self.scale)),) * 2  # 0 would be its crop's size in pixels.
+        elif sprite["scaled"]:
             m, _ = chain_transform(self.top, chain, None, self.warn)
             lengths = [math.sqrt(m[axis] ** 2 + m[4 + axis] ** 2 + m[8 + axis] ** 2) for axis in (0, 1)]
             if min(lengths) * FIXED_ONE < 0.5:
