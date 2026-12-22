@@ -21,6 +21,12 @@ to the pixels drawn is listed under Changed.
   and its size a power of two. It warns of what it can't match: other sizes, which are clamped, and
   the mirrored wrap modes. Colours baked from a texture take them too. Other materials export as
   before.
+- `MeshExporter.cs` exports meshes whose own texture coordinates go below 0 or above 1, which came
+  out wrong without a warning. They are moved by whole repeats of the texture to start from 0 up,
+  and `texcoords0_scale` is set to hold them. The texture repeats where they pass its edges, by the
+  same rules as for a material's tiling; in an asset pack, it then repeats for every mesh that
+  shares the material. Baked colours wrap around too. It warns of what it can't match, and refuses
+  coordinates beyond the library's range. Meshes whose coordinates are from 0 to 1 export as before.
 - An automatic pixel size on the desktops: `app_config_t::pixel_size` 0, the default, shows each
   backbuffer pixel at the scale of the display the window is on, 2 screen pixels across on a
   Retina display and 1 on one of ordinary density. On macOS, where the default was always 2, and

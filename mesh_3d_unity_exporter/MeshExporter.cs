@@ -86,7 +86,10 @@ namespace Editor
 			// The texture's tiling and offset, as Unity has them.
 			public Vector2 Tiling = Vector2.one;
 			public Vector2 Offset = Vector2.zero;
-			// Whether they repeat the texture along u and v (TexCoordMove): its texture_wrap flags.
+			// The texture's wrap modes along u and v.
+			public readonly TextureWrapMode[] Wrap = new TextureWrapMode[2];
+			// Whether the texture repeats along u and v, its texture_wrap flags: where the tiling
+			// and offset (SetTiling) or a mesh's own coordinates (FitTexCoords) pass its edges.
 			public readonly bool[] Repeats = new bool[2];
 			// sr_3d_material_t::texcoord_scale and texcoord_offset, in fixed point. 0 for a map
 			// that isn't tiled or offset, or is baked.
@@ -204,6 +207,9 @@ namespace Editor
 			public readonly List<Submesh.Vertex> LockstepVertices = new ();
 			// Whether the texture coordinates are exported: only if they differ.
 			public bool HasTexCoords;
+			// What they are stored as fractions of (sr_3d_mesh_t::texcoords0_scale): 1, or the
+			// power of two that holds those past 1 (FitTexCoords).
+			public int TexCoordsScale = 1;
 			// Whether a submesh takes its colours from its vertices (sr_3d_mesh_t::vertex_colors).
 			public bool HasVertexColors;
 			// The colour of the whole mesh if it has one (sr_3d_mesh_t::color), or -1.
@@ -358,8 +364,33 @@ namespace Editor
 			return (scale, move, Mathf.Min(move, move + scale) < -1 || Mathf.Max(move, move + scale) > 4097);
 		}
 
+		// Texture coordinates this far outside 0 to 1, a step of fixed point, are rounding.
+		private const float TexCoordRounding = 1.0f / 4096.0f;
+
+		// Whether a wrap mode repeats a texture, mirrored or not.
+		private static bool WrapsAround(TextureWrapMode wrap) => wrap == TextureWrapMode.Repeat || wrap == TextureWrapMode.Mirror;
+
+		// Whether a texture that user takes past its edges along an axis (0 for u, 1 for v) is
+		// exported repeating, by its wrap mode. Warns where sr_3d can't draw it as Unity does.
+		// size is the texture's along the axis, or 0 if it is baked, which repeats at any size.
+		private static bool RepeatsPastEdges(string user, TextureWrapMode wrap, int size, Object context)
+		{
+			var repeats = WrapsAround(wrap);
+			if (wrap == TextureWrapMode.Mirror || wrap == TextureWrapMode.MirrorOnce)
+			{
+				Debug.LogWarning($"{user}, where Unity mirrors it ({wrap}). sr_3d can't: it is {(repeats ? "repeated" : "clamped")} instead.", context);
+			}
+			if (repeats && (size & (size - 1)) != 0)
+			{
+				Debug.LogWarning($"{user}, but sr_3d repeats only sizes that are powers of two, not {size}: it is clamped instead. Resize the texture to repeat it.", context);
+				repeats = false;
+			}
+			return repeats;
+		}
+
 		// Takes the tiling and offset of the material's diffuse map into simpleMaterial. The map
-		// repeats only along an axis where they need it to: untiled, it stays clamped. baked is
+		// repeats only along an axis where they need it to, for coordinates from 0 to 1: untiled, it
+		// stays clamped unless a mesh's own coordinates go past its edges (FitTexCoords). baked is
 		// whether the map becomes vertex colours, which needs no texcoord_scale and texcoord_offset.
 		private static void SetTiling(SimpleMaterial simpleMaterial, Material material, bool baked)
 		{
@@ -371,22 +402,12 @@ namespace Editor
 			simpleMaterial.Offset = material.GetTextureOffset(prop);
 			for (int i = 0; i < 2; ++i)
 			{
+				simpleMaterial.Wrap[i] = i == 0 ? map.wrapModeU : map.wrapModeV;
 				if (simpleMaterial.Tiling[i] == 1.0f && simpleMaterial.Offset[i] == 0.0f) continue;
 
 				var (scale, offset, outside) = TexCoordMove(simpleMaterial.Tiling[i], simpleMaterial.Offset[i], i == 1);
-				var wrap = i == 0 ? map.wrapModeU : map.wrapModeV;
-				var size = i == 0 ? map.width : map.height;
-				var repeats = outside && (wrap == TextureWrapMode.Repeat || wrap == TextureWrapMode.Mirror);
 				var user = $"Material '{material.name}': its tiling or offset along {"uv"[i]} takes texture '{map.name}' past its edges";
-				if (outside && (wrap == TextureWrapMode.Mirror || wrap == TextureWrapMode.MirrorOnce))
-				{
-					Debug.LogWarning($"{user}, where Unity mirrors it ({wrap}). sr_3d can't: it is {(repeats ? "repeated" : "clamped")} instead.", material);
-				}
-				if (repeats && !baked && !Mathf.IsPowerOfTwo(size))
-				{
-					Debug.LogWarning($"{user}, but sr_3d repeats only sizes that are powers of two, not {size}: it is clamped instead. Resize the texture to repeat it.", material);
-					repeats = false;
-				}
+				var repeats = outside && RepeatsPastEdges(user, simpleMaterial.Wrap[i], baked ? 0 : i == 0 ? map.width : map.height, material);
 				simpleMaterial.Repeats[i] = repeats;
 				if (baked) continue;
 
@@ -526,13 +547,15 @@ namespace Editor
 			return index;
 		}
 
-		// Unity's uv tiled and offset as the material's texture is, for SampleTexel.
+		// Unity's uv tiled and offset as the material's texture is, for SampleTexel, and wrapped
+		// around where it passes an edge of a texture that repeats.
 		private static Vector2 TiledTexCoord(SimpleMaterial material, Vector2 uv)
 		{
 			for (int i = 0; i < 2; ++i)
 			{
 				uv[i] = uv[i] * material.Tiling[i] + material.Offset[i];
-				if (material.Repeats[i]) { uv[i] -= Mathf.Floor(uv[i]); }
+				var outside = uv[i] < -TexCoordRounding || uv[i] > 1.0f + TexCoordRounding;
+				if (material.Repeats[i] || (outside && WrapsAround(material.Wrap[i]))) { uv[i] -= Mathf.Floor(uv[i]); }
 			}
 			return uv;
 		}
@@ -887,6 +910,137 @@ namespace Editor
 			return (t.c, t.a, t.b);
 		}
 
+		// The whole turns to take off coordinates that start at low, so that they start from 0 up,
+		// on a texture that repeats every size texels: with a tiling of scale (fixed point), only
+		// turns that it takes to whole turns too leave the picture where it was. So the most turns
+		// that move it by half a texel or less, or if none of the first few do, those that move it
+		// least. moved is by how many texels.
+		internal static (int turns, float moved) WholeTurns(float low, int scale, int size)
+		{
+			int first = Mathf.FloorToInt(low + TexCoordRounding);
+			var best = (turns: first, moved: float.MaxValue);
+			for (int turns = first; turns > first - 16; --turns)
+			{
+				var part = (int)(((long)turns * scale) & 4095);
+				var moved = Mathf.Min(part, 4096 - part) * size / 4096.0f;
+				if (moved < best.moved) { best = (turns, moved); }
+				if (moved <= 0.5f) break;
+			}
+			return best;
+		}
+
+		// Makes a mesh's texture coordinates fit sr_3d_mesh_t::texcoords0, which holds 0 to
+		// TexCoordsScale. Those of each textured submesh that leave 0 to 1 are moved by whole turns
+		// to start from 0 up, if its texture repeats, and its material repeats the texture if they
+		// still pass its edges. Those that all lie from 0 to 1 are left as they are.
+		private static void FitTexCoords(SimpleMesh mesh)
+		{
+			var texCoords = mesh.TexCoords;
+			mesh.TexCoordsScale = 1;
+			if (System.Array.TrueForAll(texCoords, t => t.x >= 0.0f && t.x <= 1.0f && t.y >= 0.0f && t.y <= 1.0f)) return;
+
+			// sr_3d takes coordinates of under 2^19 texels.
+			const float MaxTexels = 1 << 19;
+			var turns = new Vector2Int[mesh.Submeshes.Count];
+			var furthest = 1.0f;
+			for (int index = 0; index < turns.Length; ++index)
+			{
+				var submesh = mesh.Submeshes[index];
+				var material = submesh.Material;
+				// Without a texture, nothing samples them: they are only clamped, below.
+				if (material.DiffuseMap == null || submesh.Triangles.Count == 0) continue;
+
+				for (int i = 0; i < 2; ++i)
+				{
+					float low = float.MaxValue, high = float.MinValue;
+					foreach (var (a, b, c) in submesh.Triangles)
+					{
+						float ta = texCoords[a.texCoord][i], tb = texCoords[b.texCoord][i], tc = texCoords[c.texCoord][i];
+						low = Mathf.Min(low, Mathf.Min(ta, Mathf.Min(tb, tc)));
+						high = Mathf.Max(high, Mathf.Max(ta, Mathf.Max(tb, tc)));
+					}
+					if (low >= -TexCoordRounding && high <= 1.0f + TexCoordRounding) continue;
+
+					var user = $"Mesh '{mesh.Name}', material '{material.Name}': its texture coordinates along {"uv"[i]}";
+					var size = i == 0 ? material.DiffuseMap.Width : material.DiffuseMap.Height;
+					if (!(low * size > -MaxTexels && high * size < MaxTexels))
+					{
+						throw new System.InvalidOperationException($"{user} run from {low} to {high}, further than the {MaxTexels} texels sr_3d reaches.");
+					}
+					var scale = material.TexCoordScale[i] != 0 ? material.TexCoordScale[i] : 4096;
+					if (WrapsAround(material.Wrap[i]))
+					{
+						var (whole, moved) = WholeTurns(low, scale, size);
+						if (moved > 0.5f)
+						{
+							Debug.LogWarning($"{user} start at {low}, and moving them to start from 0 up moves the texture by {moved:0.#} texels, as its tiling isn't whole.", material.Source);
+						}
+						turns[index][i] = whole;
+						low -= whole;
+						high -= whole;
+					}
+					else if (-low * size * Mathf.Abs(scale / 4096.0f) > 0.5f)
+					{
+						Debug.LogWarning($"{user} start at {low}, but on a texture that doesn't repeat sr_3d's start at 0: those below are moved to 0, which stretches the texture there.", material.Source);
+						low = 0.0f;
+					}
+
+					float from = low * scale / 4096.0f + material.TexCoordOffset[i] / 4096.0f;
+					float to = high * scale / 4096.0f + material.TexCoordOffset[i] / 4096.0f;
+					if (!material.Repeats[i] && (Mathf.Min(from, to) < -TexCoordRounding || Mathf.Max(from, to) > 1.0f + TexCoordRounding))
+					{
+						material.Repeats[i] = RepeatsPastEdges($"{user} take texture '{material.DiffuseMap.Name}' past its edges", material.Wrap[i], size, material.Source);
+					}
+					furthest = Mathf.Max(furthest, high);
+				}
+			}
+
+			// A power of two, so that whole turns and texels' edges are stored exactly.
+			while (mesh.TexCoordsScale + TexCoordRounding < furthest) { mesh.TexCoordsScale *= 2; }
+			if (mesh.TexCoordsScale > 1)
+			{
+				foreach (var submesh in mesh.Submeshes)
+				{
+					var material = submesh.Material;
+					if (material.DiffuseMap == null) continue;
+
+					var texels = 0.0f;
+					for (int i = 0; i < 2; ++i)
+					{
+						var tiling = material.TexCoordScale[i] != 0 ? Mathf.Abs(material.TexCoordScale[i] / 4096.0f) : 1.0f;
+						texels = Mathf.Max(texels, mesh.TexCoordsScale * tiling * (i == 0 ? material.DiffuseMap.Width : material.DiffuseMap.Height));
+					}
+					var user = $"Mesh '{mesh.Name}', material '{material.Name}': texture coordinates up to {furthest}";
+					if (texels >= MaxTexels)
+					{
+						throw new System.InvalidOperationException($"{user} reach further than the {MaxTexels} texels of texture '{material.DiffuseMap.Name}' that sr_3d does.");
+					}
+					if (texels > 65536.0f)
+					{
+						Debug.LogWarning($"{user} are stored in steps of {texels / 65536.0f:0.#} texels of texture '{material.DiffuseMap.Name}', which may show: split the mesh, or use its material's tiling.", material.Source);
+					}
+				}
+			}
+
+			mesh.TexCoordPool.Clear();
+			for (int index = 0; index < turns.Length; ++index)
+			{
+				var triangles = mesh.Submeshes[index].Triangles;
+				SimpleMesh.Submesh.Vertex Fitted(SimpleMesh.Submesh.Vertex v)
+				{
+					var t = texCoords[v.texCoord] - turns[index];
+					for (int i = 0; i < 2; ++i) { t[i] = Mathf.Clamp(t[i], 0.0f, mesh.TexCoordsScale); }
+					v.texCoord = Intern(mesh.TexCoordPool, t);
+					return v;
+				}
+				for (int i = 0; i < triangles.Count; ++i)
+				{
+					var (a, b, c) = triangles[i];
+					triangles[i] = (Fitted(a), Fitted(b), Fitted(c));
+				}
+			}
+		}
+
 		// Welds the submeshes' corners into lockstep vertices and strips them. A colour per
 		// triangle where every triangle of a submesh has one, as palette-coloured meshes do, so
 		// that colour seams don't split vertices or strips; else a colour per vertex; one colour
@@ -904,6 +1058,7 @@ namespace Editor
 			{
 				throw new System.InvalidOperationException($"Mesh '{mesh.Name}' has {mesh.ColorPool.Count} colours, more than sr_3d_mesh_t's 8-bit colour indices reach: tag its materials {IgnoreVertexColorsTag} if its vertex colours are unused.");
 			}
+			FitTexCoords(mesh);
 			mesh.HasTexCoords = mesh.TexCoordPool.Count > 1;
 			mesh.HasVertexColors = false;
 			mesh.LockstepVertices.Clear();
@@ -1853,6 +2008,10 @@ namespace Editor
 
 		// SR_3D_FLOAT_TO_TEXCOORD of the header's text: in float, truncated.
 		private static ushort TexCoordOfText(float value) => (ushort)(float)((float)CValue(value) * 65535.0f);
+
+		// A texture coordinate as sr_3d_mesh_t::texcoords0 holds it, of a mesh whose TexCoordsScale
+		// is over 1: 65536 stands for the scale.
+		private static ushort ScaledTexCoord(float value, int scale) => (ushort)System.Math.Min(System.Math.Round(value * 65536.0 / scale), 65535.0);
 
 		// A texel as a 565 value, red in the top 5 bits: sr_pixel() of an opaque one, and
 		// SR_PIXEL_MAGENTA, the chroma key, for any other.
@@ -3058,7 +3217,12 @@ namespace Editor
 			{
 				foreach (var submesh in pm.Mesh.Submeshes)
 				{
-					if (submesh.Material != null && MaterialIndex(submesh.Material) < 0) { materials.Add(submesh.Material); }
+					if (submesh.Material == null) continue;
+					var index = MaterialIndex(submesh.Material);
+					if (index < 0) { materials.Add(submesh.Material); continue; }
+					// Each mesh has its own copy of a material: one that repeats its texture makes
+					// the pack's repeat it.
+					for (int i = 0; i < 2; ++i) { materials[index].Repeats[i] |= submesh.Material.Repeats[i]; }
 				}
 			}
 			foreach (var m in materials)
@@ -3359,7 +3523,8 @@ namespace Editor
 			var texcoords = !mesh.HasTexCoords ? 0 : pack.Array(Bytes(w =>
 			{
 				var texCoords = mesh.TexCoords;
-				foreach (var v in vertices) { var t = texCoords[v.texCoord]; w.Write(TexCoordOfText(t.x)); w.Write(TexCoordOfText(t.y)); }
+				ushort Stored(float value) => mesh.TexCoordsScale > 1 ? ScaledTexCoord(value, mesh.TexCoordsScale) : TexCoordOfText(value);
+				foreach (var v in vertices) { var t = texCoords[v.texCoord]; w.Write(Stored(t.x)); w.Write(Stored(t.y)); }
 			}));
 			var colors = mesh.Colors;
 			var palette = mesh.MeshColor >= 0 ? 0 : pack.Array(Bytes(w => { foreach (var c in colors) { w.Write(c.r); w.Write(c.g); w.Write(c.b); w.Write(c.a); } }));
@@ -3409,7 +3574,7 @@ namespace Editor
 				w.Write(positions); w.Write((ushort)vertices.Count); w.Write((sbyte)stored.RangeLog2); w.Write((byte)0);
 				foreach (var c in stored.Center) { w.Write((int)c); }
 				foreach (var e in extents) { w.Write((int)e); }
-				w.Write(normals); w.Write(texcoords); w.Write(mesh.HasTexCoords ? 4096 : 0);
+				w.Write(normals); w.Write(texcoords); w.Write(mesh.HasTexCoords ? 4096 * mesh.TexCoordsScale : 0);
 				w.Write(palette); w.Write((ushort)(mesh.MeshColor >= 0 ? 0 : colors.Length)); w.Write((ushort)submeshes.Count);
 				w.Write(vertexColors); w.Write(color.r); w.Write(color.g); w.Write(color.b); w.Write(color.a);
 				w.Write(submeshRecords); w.Write(skinVertices); w.Write(skinFrames);
@@ -3693,7 +3858,9 @@ namespace Editor
 				foreach (var v in vertices)
 				{
 					var t = texCoords[v.texCoord];
-					sb.Append($"    SR_3D_FLOAT_TO_TEXCOORD({t.x}), SR_3D_FLOAT_TO_TEXCOORD({t.y}),\n");
+					sb.Append(mesh.TexCoordsScale > 1
+						? $"    {ScaledTexCoord(t.x, mesh.TexCoordsScale)}, {ScaledTexCoord(t.y, mesh.TexCoordsScale)},\n"
+						: $"    SR_3D_FLOAT_TO_TEXCOORD({t.x}), SR_3D_FLOAT_TO_TEXCOORD({t.y}),\n");
 				}
 				sb.Append("};\n");
 			}
@@ -3838,7 +4005,7 @@ namespace Editor
 				sb.Append("    .compositing = 0,\n");
 				// SR_3D_TEXTURE_REPLACE to change it by hand
 				sb.Append("    .texture_blend = SR_3D_TEXTURE_MODULATE,\n");
-				// Clamped, but along an axis that the material's tiling or offset repeats
+				// Clamped, but along an axis that the material's tiling or the mesh's coordinates repeat
 				// (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)
 				var repeat = new List<string>();
 				if (material.Repeats[0]) { repeat.Add("SR_3D_TEXTURE_REPEAT_U"); }
@@ -3912,8 +4079,8 @@ namespace Editor
 			if (mesh.HasTexCoords)
 			{
 				sb.Append($"    .texcoords0 = {baseName}_texcoords,\n");
-				// The texture coordinates span 0 to 1
-				sb.Append("    .texcoords0_scale = SR_FIXED_1,\n");
+				// The texture coordinates span 0 to this (FitTexCoords)
+				sb.Append($"    .texcoords0_scale = {(mesh.TexCoordsScale > 1 ? $"SR_INT32_TO_FIXED({mesh.TexCoordsScale})" : "SR_FIXED_1")},\n");
 			}
 			if (mesh.MeshColor >= 0)
 			{

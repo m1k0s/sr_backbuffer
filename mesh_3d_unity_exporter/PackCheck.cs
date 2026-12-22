@@ -15,7 +15,8 @@
 // the names must tell from the first's. Above the group is a square of a tiled material: a texture
 // whose top left quarter (as drawn) is red, top right green, bottom left blue and bottom right white,
 // tiled 3 across and 2 up and offset by a quarter across, so each row starts halfway through red
-// or blue, and the top left texel is red.
+// or blue, and the top left texel is red. Right of it is a square that must look the same, its own
+// texture coordinates tiling the texture, from below 0.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -124,9 +125,8 @@ static class PackCheck
 		return true;
 	}
 
-	// The tiled square, as above: 1.5 a side, facing Unity's +z, the side that
-	// make_pack.py --view sees.
-	static object TiledSquare(Type exporter)
+	// The tiled squares' texture, as above.
+	static object Quarters(Type exporter)
 	{
 		var texture = Activator.CreateInstance(exporter.GetNestedType("SimpleTexture"));
 		var pixels = new Color32[16 * 16];
@@ -136,21 +136,28 @@ static class PackCheck
 			pixels[i] = new Color32((byte)(right == bottom ? 255 : 0), (byte)(right ? 255 : 0), (byte)(bottom ? 255 : 0), 255);
 		}
 		Set(texture, "Name", "quarters"); Set(texture, "Width", 16); Set(texture, "Height", 16); Set(texture, "Pixels", pixels);
+		return texture;
+	}
 
-		var material = Activator.CreateInstance(exporter.GetNestedType("SimpleMaterial"));
-		Set(material, "Name", "tiled"); Set(material, "DiffuseMap", texture); Set(material, "Ambient", Vector3.one);
-		var tilings = new[] { (3.0f, 0.25f), (2.0f, 0.0f) };
+	// A square of a texture, 1.5 a side, facing Unity's +z, the side that make_pack.py --view
+	// sees, with strips built. Along u and v, its material's tiling and offset, as Unity has them,
+	// and its coordinates' range, as exported (v from the top).
+	static object Square(Type exporter, string name, object texture, (float, float)[] tilings, (float low, float high)[] ranges, TextureWrapMode wrap, out object material)
+	{
+		material = Activator.CreateInstance(exporter.GetNestedType("SimpleMaterial"));
+		Set(material, "Name", name); Set(material, "DiffuseMap", texture); Set(material, "Ambient", Vector3.one);
 		for (int i = 0; i < 2; ++i)
 		{
 			var move = Move(exporter, tilings[i].Item1, tilings[i].Item2, i == 1);
-			((bool[])Get(material, "Repeats"))[i] = move.outside;
+			((TextureWrapMode[])Get(material, "Wrap"))[i] = wrap;
+			((bool[])Get(material, "Repeats"))[i] = move.outside && wrap == TextureWrapMode.Repeat;
 			((int[])Get(material, "TexCoordScale"))[i] = move.scale;
 			((int[])Get(material, "TexCoordOffset"))[i] = move.offset;
 		}
 
 		var meshType = exporter.GetNestedType("SimpleMesh");
 		var mesh = Activator.CreateInstance(meshType);
-		Set(mesh, "Name", "square");
+		Set(mesh, "Name", name);
 		var track = exporter.GetNestedType("Track");
 		object Track(Vector3 v) => Activator.CreateInstance(track, new object[] { new[] { v } });
 		var vertexType = meshType.GetNestedType("Submesh").GetNestedType("Vertex");
@@ -162,7 +169,7 @@ static class PackCheck
 			// Counter-clockwise from the bottom left as seen from its front, right-handed; v from the top.
 			float u = i == 1 || i == 2 ? 1 : 0, v = i < 2 ? 1 : 0;
 			((IDictionary)Get(mesh, "VertexPool")).Add(Track(new Vector3(0.75f - u * 1.5f, 0.75f - v * 1.5f, 0)), i);
-			((IDictionary)Get(mesh, "TexCoordPool")).Add(new Vector2(u, v), i);
+			((IDictionary)Get(mesh, "TexCoordPool")).Add(new Vector2(u > 0 ? ranges[0].high : ranges[0].low, v > 0 ? ranges[1].high : ranges[1].low), i);
 			corners[i] = Activator.CreateInstance(vertexType);
 			Set(corners[i], "vertex", i); Set(corners[i], "texCoord", i);
 		}
@@ -174,11 +181,54 @@ static class PackCheck
 		triangles.Add(Activator.CreateInstance(triangle, corners[0], corners[2], corners[3]));
 		((IList)Get(mesh, "Submeshes")).Add(submesh);
 		exporter.GetMethod("BuildStrips", Any).Invoke(null, new[] { mesh });
+		return mesh;
+	}
 
+	static object Packed(string name, object mesh)
+	{
 		var packed = New("PackMesh");
-		Set(packed, "Name", "square"); Set(packed, "Mesh", mesh);
+		Set(packed, "Name", name); Set(packed, "Mesh", mesh);
 		Set(packed, "Order", E.GetMethod("OrderVertices", Any).Invoke(null, new[] { mesh }));
 		return packed;
+	}
+
+	// Whether meshes' own texture coordinates are exported from 0 to their scale, sampling what
+	// they did: the same point of the texture, or on one that repeats, any whole turns from it. The
+	// same range is taken along u and v, untiled along v.
+	static bool ChecksRanges(Type exporter, object texture)
+	{
+		const TextureWrapMode Repeat = TextureWrapMode.Repeat, Clamp = TextureWrapMode.Clamp;
+		foreach (var (low, high, tiling, wrap, scale, repeats) in new[] {
+			(0.0f, 1.0f, 1.0f, Repeat, 1, false), (0.25f, 0.75f, 1.0f, Clamp, 1, false), // Left as they are.
+			(-0.0001f, 1.0001f, 1.0f, Repeat, 1, false), // Rounding.
+			(0.0f, 4.0f, 1.0f, Repeat, 4, true), (-1.5f, 1.25f, 1.0f, Repeat, 4, true), (-7.75f, -7.25f, 1.0f, Repeat, 1, false),
+			(5.0f, 6.0f, 1.0f, Repeat, 1, false), (0.0f, 1.5f, 1.0f, Clamp, 2, false),
+			(-1.0f, 0.0f, 0.5f, Repeat, 2, false), // Moved by 2 turns, which the tiling makes 1.
+			(-3.0f, -2.0f, 2.0f, Repeat, 1, false) })
+		{
+			var mesh = Square(exporter, "range", texture, new[] { (tiling, 0.0f), (1.0f, 0.0f) }, new[] { (low, high), (low, high) }, wrap, out var material);
+			var exported = (Vector2[])mesh.GetType().GetProperty("TexCoords").GetValue(mesh);
+			var vertices = (IList)Get(mesh, "LockstepVertices");
+			var right = (int)Get(mesh, "TexCoordsScale") == scale && ((bool[])Get(material, "Repeats"))[1] == repeats && vertices.Count == 4;
+			foreach (var vertex in vertices)
+			{
+				int corner = (int)Get(vertex, "vertex");
+				var t = exported[(int)Get(vertex, "texCoord")];
+				for (int i = 0; i < 2; ++i)
+				{
+					bool far = i == 0 ? corner == 1 || corner == 2 : corner < 2;
+					double moved = (t[i] - (far ? high : low)) * (i == 0 ? tiling : 1.0f);
+					if (wrap == Repeat) { moved -= Math.Round(moved); }
+					right &= t[i] >= 0.0f && t[i] <= scale && Math.Abs(moved) < 1.0 / 4096.0;
+				}
+			}
+			if (!right)
+			{
+				Console.Error.WriteLine($"PackCheck: texture coordinates from {low} to {high}, tiled {tiling}, {wrap}: exported as {string.Join(", ", exported)}, scale {Get(mesh, "TexCoordsScale")}, repeating {((bool[])Get(material, "Repeats"))[1]}");
+				return false;
+			}
+		}
+		return true;
 	}
 
 	static int Main(string[] args)
@@ -187,7 +237,8 @@ static class PackCheck
 		E = assembly.GetType("Editor.ExportMesh");
 		var exporter = assembly.GetType("Editor.MeshExporter");
 		Debug.unityLogger.logHandler = new ConsoleLog();
-		if (!ChecksMoves(exporter)) { return 1; }
+		var quarters = Quarters(exporter);
+		if (!ChecksMoves(exporter) || !ChecksRanges(exporter, quarters)) { return 1; }
 		var hash = E.GetMethod("AssetHash", Any);
 		uint Hash(string name) => (uint)hash.Invoke(null, new object[] { name });
 
@@ -224,10 +275,16 @@ static class PackCheck
 		for (int i = -1; i <= 1; ++i) { Node(prefab, $"Disc {i}", group, Placement(new Vector3(i * 1.2f, 0, 0), Quaternion.identity, Vector3.one), 0, 2, 0); }
 		Node(prefab, "Sun", group, Placement(Vector3.zero, About(Vector3.right, 50.0f), Vector3.one), 0, 4, 0);
 
-		var square = TiledSquare(exporter);
-		meshes.Add(square);
-		((IList)Get(prefab, "Meshes")).Add(square);
-		Node(prefab, "Square", 0, Placement(new Vector3(0, 2.2f, 0), Quaternion.identity, Vector3.one), 0, 1, 0);
+		// The second square's v runs down the texture, so -1 to 1 is the first's 2 tiles.
+		var squares = new[] {
+			Packed("tiled", Square(exporter, "tiled", quarters, new[] { (3.0f, 0.25f), (2.0f, 0.0f) }, new[] { (0.0f, 1.0f), (0.0f, 1.0f) }, TextureWrapMode.Repeat, out _)),
+			Packed("spread", Square(exporter, "spread", quarters, new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (-1.75f, 1.25f), (-1.0f, 1.0f) }, TextureWrapMode.Repeat, out _)) };
+		for (int i = 0; i < 2; ++i)
+		{
+			meshes.Add(squares[i]);
+			((IList)Get(prefab, "Meshes")).Add(squares[i]);
+			Node(prefab, $"Square {i}", 0, Placement(new Vector3(i * 1.7f, 2.2f, 0), Quaternion.identity, Vector3.one), 0, 1, i);
+		}
 
 		// Its animation, as above: the group's rotation and the middle sprite's visibility, key
 		// frames as the exporter samples them (PlacementValues).
@@ -294,7 +351,7 @@ static class PackCheck
 		var (pack, ids) = Build(true);
 		if (Names(plain).Count != 0) { Console.Error.WriteLine("PackCheck: a pack without names holds some"); return 1; }
 		if (ids != plainIds) { Console.Error.WriteLine("PackCheck: names change the ids header"); return 1; }
-		var expected = new List<string> { "disc", "quarters", "tiled", "square", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "Main Camera", "Spawn Point" };
+		var expected = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "Main Camera", "Spawn Point" };
 		expected.Sort((a, b) => Hash(a).CompareTo(Hash(b)));
 		var held = Names(pack);
 		if (string.Join("\n", held.ConvertAll(n => $"{n.Item1:x8} {n.Item2}")) != string.Join("\n", expected.ConvertAll(n => $"{Hash(n):x8} {n}")))
