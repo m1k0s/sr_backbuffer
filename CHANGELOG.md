@@ -22,6 +22,12 @@ to the pixels drawn is listed under Changed.
   lasts as long as the nodes that its AnimationController moves plays in their clip, and any other
   in a clip of its own. Textures that turn stay as stored. `pack_viewer`'s Animation panel has a
   line for each submesh whose material changes, with a graph of each property.
+- `MeshExporter.cs` exports clips that animate materials to asset packs: a texture's tiling and
+  offset, and the diffuse, specular and emissive colours and shininess, and the alpha of a material
+  that blends in Unity. As in Unity, a curve changes every material of its renderer that has the
+  property. Textures flip on stepped keys and scroll through a clip's loop without sliding back. It
+  warns of properties that it doesn't export, and of colours and textures with curves of only some
+  components, whose others Unity takes as 0.
 - Several lights, and omni, spot and ambient ones. `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and
   `sr_3d_prepare_meshes()` take an `sr_3d_lighting_t`: an ambient light and up to
   `SR_3D_MAX_LIGHTS` (4) others, each directional, omni or spot (`sr_3d_light_t::type`), the last

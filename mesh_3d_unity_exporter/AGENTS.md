@@ -55,6 +55,13 @@ Unity attaches none from an Editor folder.
   `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an
   export against the headers of the same meshes. Atlas export rests on Unity's editor packing
   (`AddAtlasSprites`): test a change to it in Unity.
+- A clip's curves on materials become channels of the submeshes (`AnimatedMaterials`), read from the
+  curves, not from the posed renderers, whose property blocks `SrFade` writes too. Measured in Unity
+  2022.3: `material._Color.r` reaches every slot whose material has `_Color`; `material[1]._Color.r`
+  binds nothing; and once a clip has one component of a property, those without a curve are 0, not
+  the material's. An alpha is a transparency only on a material that blends in Unity.
+- `ExportTest.cs` can run while the user's project is open: copy it, the exporter and `SrFade.cs` into
+  an empty project whose TagManager has the tag `hand_right`.
 - A change to the mesh data's layout is made here too, and applied by script to every generated
   file in `apps/*/meshes/` and `apps/*/make_pack_reference/` (headers kept only to check a
   pack against); tell the user, who re-exports. Those files carry hand edits, so

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using System.Text;
 using UnityEditor;
@@ -94,6 +95,9 @@ namespace Editor
 			// that isn't tiled or offset, or is baked.
 			public readonly int[] TexCoordScale = new int[2];
 			public readonly int[] TexCoordOffset = new int[2];
+			// The shader's properties that its diffuse colour and alpha, and its texture, come from,
+			// or null for none.
+			public string DiffuseColorProperty, TextureProperty;
 		}
 
 		// Unity's render queues' bases: Background, Geometry, AlphaTest, Transparent and Overlay.
@@ -236,6 +240,8 @@ namespace Editor
 				// A colour pool index for each triangle the strips make, or null.
 				public List<int> TriangleColors;
 				public SimpleMaterial Material;
+				// The whole turns taken off its texture coordinates along u and v (FitTexCoords).
+				public Vector2Int TexCoordTurns;
 			}
 	
 			public readonly List<Submesh> Submeshes = new ();
@@ -366,13 +372,16 @@ namespace Editor
 		// Texture coordinates this far outside 0 to 1, a step of fixed point, are rounding.
 		private const float TexCoordRounding = 1.0f / 4096.0f;
 
+		// sr_3d takes texture coordinates of under this many texels.
+		internal const float MaxTexels = 1 << 19;
+
 		// Whether a wrap mode repeats a texture, mirrored or not.
 		private static bool WrapsAround(TextureWrapMode wrap) => wrap == TextureWrapMode.Repeat || wrap == TextureWrapMode.Mirror;
 
 		// Whether a texture that user takes past its edges along an axis (0 for u, 1 for v) is
 		// exported repeating, by its wrap mode. Warns where sr_3d can't draw it as Unity does.
 		// size is the texture's along the axis, or 0 if it is baked, which repeats at any size.
-		private static bool RepeatsPastEdges(string user, TextureWrapMode wrap, int size, Object context)
+		internal static bool RepeatsPastEdges(string user, TextureWrapMode wrap, int size, Object context)
 		{
 			var repeats = WrapsAround(wrap);
 			if (wrap == TextureWrapMode.Mirror || wrap == TextureWrapMode.MirrorOnce)
@@ -397,6 +406,7 @@ namespace Editor
 			if (prop == null) return;
 
 			var map = material.GetTexture(prop);
+			simpleMaterial.TextureProperty = prop;
 			simpleMaterial.Tiling = material.GetTextureScale(prop);
 			simpleMaterial.Offset = material.GetTextureOffset(prop);
 			for (int i = 0; i < 2; ++i)
@@ -482,6 +492,7 @@ namespace Editor
 						if (prop == "_Color" || prop == "_TintColor")
 						{
 							var c =  material.GetColor(prop);
+							simpleMaterial.DiffuseColorProperty = prop;
 							simpleMaterial.Diffuse = new Vector3(c.r, c.g, c.b);
 							simpleMaterial.Alpha = c.a;
 						}
@@ -937,8 +948,6 @@ namespace Editor
 			mesh.TexCoordsScale = 1;
 			if (System.Array.TrueForAll(texCoords, t => t.x >= 0.0f && t.x <= 1.0f && t.y >= 0.0f && t.y <= 1.0f)) return;
 
-			// sr_3d takes coordinates of under 2^19 texels.
-			const float MaxTexels = 1 << 19;
 			var turns = new Vector2Int[mesh.Submeshes.Count];
 			var furthest = 1.0f;
 			for (int index = 0; index < turns.Length; ++index)
@@ -1024,6 +1033,7 @@ namespace Editor
 			for (int index = 0; index < turns.Length; ++index)
 			{
 				var triangles = mesh.Submeshes[index].Triangles;
+				mesh.Submeshes[index].TexCoordTurns = turns[index];
 				SimpleMesh.Submesh.Vertex Fitted(SimpleMesh.Submesh.Vertex v)
 				{
 					var t = texCoords[v.texCoord] - turns[index];
@@ -2300,6 +2310,8 @@ namespace Editor
 
 		// sr_3d_node_channel_t::property.
 		private const byte ChannelTranslation = 0, ChannelRotation = 1, ChannelScale = 2, ChannelVisible = 3, ChannelFade = 4;
+		// The first of a material's channels, SR_3D_NODE_CHANNEL_EMISSIVE.
+		private const byte ChannelMaterial = 7;
 		// How far a fade blended between key frames may be from the clip's, of 255.
 		private const float FadeTolerance = 2.0f;
 
@@ -2309,7 +2321,8 @@ namespace Editor
 		private sealed class PackAnimation
 		{
 			public int Node;
-			public readonly List<(int node, byte property)> Channels = new ();
+			// A material's channel is of a submesh; a node's own has 0.
+			public readonly List<(int node, byte property, byte submesh)> Channels = new ();
 			public readonly List<int[]> Frames = new ();
 			public readonly List<MeshExporter.SimpleClip> Clips = new ();
 			public List<string> ClipNames = new ();
@@ -2380,7 +2393,7 @@ namespace Editor
 		//
 		// An Animator or Animation with clips makes an animation on its node, of every clip, sampled
 		// on what it moves (SampleAnimation): each node under it, down to the next Animator, gets
-		// channels of what its clips change. Its skins' meshes have key frames of the same clips,
+		// channels of what its clips change, its materials' too (AnimatedMaterials). Its skins' meshes have key frames of the same clips,
 		// and their nodes SR_3D_NODE_SKIN_POSED_BY_ANIMATION. Their bones aren't nodes: a
 		// GameObject under one is a node on that bone of the first skin with it (AddOnBone).
 		//
@@ -2480,9 +2493,9 @@ namespace Editor
 				public Transform Root;
 				public List<AnimationClip> Clips;
 				public int Node;
-				// The nodes its clips can move: each one's placement, whether it shows and its fade,
-				// as the GameObjects are posed now.
-				public readonly List<(int node, System.Func<Placement> place, System.Func<bool> shows, System.Func<byte> fade, string user)> Moved = new ();
+				// The nodes its clips can move: each one's GameObject, placement, whether it shows and
+				// its fade, as the GameObjects are posed now.
+				public readonly List<(int node, Transform t, System.Func<Placement> place, System.Func<bool> shows, System.Func<byte> fade, string user)> Moved = new ();
 				// Each bone's Transform, with the node of the first skin that has it, the skin's
 				// Transform and mesh, and the bone's index in it.
 				public readonly Dictionary<Transform, (int node, Transform skin, MeshExporter.SimpleMesh mesh, int bone)> Bones = new ();
@@ -2547,7 +2560,7 @@ namespace Editor
 						}
 						return true;
 					}
-					animated.Moved.Add((index, placementNow, ShowsNow, FadeNow, t.name));
+					animated.Moved.Add((index, t, placementNow, ShowsNow, FadeNow, t.name));
 				}
 				if (clips != null) { animated.Node = index; }
 				for (int i = 0; i < t.childCount; ++i) { Add(prefab, t.GetChild(i), index, Placement.Identity, () => Placement.Identity, false, animated); }
@@ -2671,7 +2684,7 @@ namespace Editor
 					prefab.Nodes[node].Flags |= NodeOnBone;
 					prefab.Nodes[node].Bone = (byte)bone;
 				}
-				animated.Moved.Add((node, () => PlacementOf(fromWorld() * d.localToWorldMatrix, null), Shows, Fade, d.name));
+				animated.Moved.Add((node, d, () => PlacementOf(fromWorld() * d.localToWorldMatrix, null), Shows, Fade, d.name));
 				for (int i = 0; i < d.childCount; ++i) { Add(prefab, d.GetChild(i), node, Placement.Identity, () => Placement.Identity, false, animated); }
 			}
 
@@ -2702,7 +2715,7 @@ namespace Editor
 			private void Finish(PackPrefab prefab, AnimatedRoot animated)
 			{
 				AddSkeletons(prefab, animated);
-				var animation = SampleAnimation(animated);
+				var animation = SampleAnimation(prefab, animated);
 				if (animation == null && animated.Skins.Count == 0)
 				{
 					Debug.LogWarning($"'{animated.Root.name}': its clips move nothing that is exported, so it has no animation.");
@@ -2721,9 +2734,253 @@ namespace Editor
 				Debug.Log($"'{animated.Root.name}': {animated.Clips.Count} clips, {animation.Channels.Count} channels of {values} values, {animation.Frames.Count} key frames, {animated.Skins.Count} skins posed by them.");
 			}
 
-			// The nodes' sampled pose: their placements, whether they show and their fades.
+			// A material that an Animator's clips change: one submesh's of a node's mesh.
+			private sealed class AnimatedMaterial
+			{
+				public int Node, Submesh;
+				public Transform Renderer;
+				public Material Source;
+				public MeshExporter.SimpleMaterial Simple;
+				public Vector2Int Turns;
+				// The most and least of its submesh's texture coordinates along u and v.
+				public Vector2 Low, High;
+				// How far a blend between key frames may be from each of its values.
+				public int[] Tolerances;
+			}
+
+			// The clips' curves of materials' properties, by the renderer's Transform and the curve's
+			// name after "material.", such as _Color.r.
+			private sealed class MaterialCurves
+			{
+				public readonly List<Dictionary<(Transform, string), AnimationCurve>> Clips = new ();
+
+				public bool Any(Transform renderer, string component) => Clips.Exists(c => c.ContainsKey((renderer, component)));
+			}
+
+			// A material's animated values, as its channels hold them: where each one's are among
+			// its values, from ChannelMaterial on: emissive, diffuse, specular, shininess,
+			// transparency, texture scale and offset.
+			private static readonly (int first, int count)[] MaterialChannels = { (0, 3), (3, 3), (6, 3), (9, 1), (10, 1), (11, 2), (13, 2) };
+			private const int MaterialValueCount = 15, MaterialTexCoordScale = 5;
+
+			// The materials that animated's clips change, and the curves that do. Unity gives a
+			// curve on a renderer's material property to every slot whose material has the property.
+			// Curves on what isn't exported are left out, with a warning.
+			private static (List<AnimatedMaterial>, MaterialCurves) AnimatedMaterials(PackPrefab prefab, AnimatedRoot animated)
+			{
+				var curves = new MaterialCurves();
+				var names = new SortedSet<string>(System.StringComparer.Ordinal);
+				foreach (var clip in animated.Clips)
+				{
+					var found = new Dictionary<(Transform, string), AnimationCurve>();
+					foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+					{
+						const string Prefix = "material.";
+						if (!binding.propertyName.StartsWith(Prefix, System.StringComparison.Ordinal)) continue;
+						if (AnimationUtility.GetAnimatedObject(animated.Root.gameObject, binding) is Renderer renderer)
+						{
+							var component = binding.propertyName.Substring(Prefix.Length);
+							found[(renderer.transform, component)] = AnimationUtility.GetEditorCurve(clip, binding);
+							names.Add(component.Split('.')[0]);
+						}
+					}
+					curves.Clips.Add(found);
+				}
+
+				var materials = new List<AnimatedMaterial>();
+				if (names.Count == 0) return (materials, curves);
+
+				var exported = new HashSet<string>();
+				foreach (var (node, t, _, _, _, user) in animated.Moved)
+				{
+					if (prefab.Nodes[node].Kind != NodeKindMesh || !curves.Clips.Exists(c => c.Keys.Any(k => k.Item1 == t))) continue;
+					var mesh = prefab.Meshes[prefab.Nodes[node].Object].Mesh;
+					var submeshes = mesh.Submeshes.FindAll(s => s.Material != null);
+					var texCoords = mesh.TexCoords;
+					for (int index = 0; index < submeshes.Count; ++index)
+					{
+						var submesh = submeshes[index];
+						var m = new AnimatedMaterial { Node = node, Submesh = index, Renderer = t, Simple = submesh.Material, Source = (Material)submesh.Material.Source, Turns = submesh.TexCoordTurns };
+						exported.UnionWith(new[] { "_EmissionColor", "_SpecColor", "_Shininess", m.Simple.DiffuseColorProperty });
+						if (m.Simple.DiffuseMap != null) { exported.Add(m.Simple.TextureProperty + "_ST"); }
+						WarnOfMissingComponents(curves, m, user);
+
+						m.Low = m.High = Vector2.zero;
+						if (submesh.Triangles.Count > 0) { m.Low = m.High = texCoords[submesh.Triangles[0].Item1.texCoord]; }
+						foreach (var (a, b, c) in submesh.Triangles)
+						{
+							foreach (var v in new[] { a, b, c })
+							{
+								m.Low = Vector2.Min(m.Low, texCoords[v.texCoord]);
+								m.High = Vector2.Max(m.High, texCoords[v.texCoord]);
+							}
+						}
+						m.Tolerances = MaterialTolerances(m.Simple.DiffuseMap, mesh.TexCoordsScale);
+						materials.Add(m);
+					}
+				}
+				names.RemoveWhere(n => exported.Contains(n) || n.EndsWith("_TexelSize", System.StringComparison.Ordinal) || n.EndsWith("_HDR", System.StringComparison.Ordinal));
+				if (names.Count > 0)
+				{
+					Debug.LogWarning($"'{animated.Root.name}': its clips animate {string.Join(", ", names)} of materials, which isn't exported.", animated.Root);
+				}
+				return (materials, curves);
+			}
+
+			// How far a blend may be from each of a material's values: 2 of 255 for a colour or a
+			// transparency, half of 1 for the shininess, and half a texel for the texture.
+			private static int[] MaterialTolerances(MeshExporter.SimpleTexture map, int texCoordsScale)
+			{
+				var tolerances = new int[MaterialValueCount];
+				for (int i = 0; i < tolerances.Length; ++i) { tolerances[i] = 2 * 4096 / 255; }
+				tolerances[9] = 2048;
+				for (int i = 0; i < 2; ++i)
+				{
+					var texel = map != null ? 2048 / (i == 0 ? map.Width : map.Height) : 0;
+					tolerances[11 + i] = Mathf.Max(1, texel / texCoordsScale);
+					tolerances[13 + i] = Mathf.Max(1, texel);
+				}
+				return tolerances;
+			}
+
+			// Warns of a colour or texture move that the clips have curves of some components of only:
+			// Unity then takes the others as 0, not as the material's, and so does the export.
+			private static void WarnOfMissingComponents(MaterialCurves curves, AnimatedMaterial m, string user)
+			{
+				foreach (var (property, components) in new[] { ("_EmissionColor", "rgb"), ("_SpecColor", "rgb"), (m.Simple.DiffuseColorProperty, Blends(m.Source) ? "rgba" : "rgb"),
+					(m.Simple.DiffuseMap != null ? m.Simple.TextureProperty + "_ST" : null, "xyzw") })
+				{
+					if (property == null) continue;
+					var missing = components.Where(c => !curves.Any(m.Renderer, $"{property}.{c}")).ToArray();
+					if (missing.Length == 0 || missing.Length == components.Length) continue;
+					Debug.LogWarning($"'{user}': its clips animate {property} without its {string.Join(", ", missing)}, which Unity takes as 0, not as material '{m.Source.name}' has it: add a curve of each.", m.Source);
+				}
+			}
+
+			// Whether Unity draws a material with what blends, by its alpha.
+			private static bool Blends(Material material) => material.renderQueue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast;
+
+			// A material's values at a time in a clip, or at rest if clip is -1, in fixed point.
+			private static int[] MaterialValues(AnimatedMaterial m, MaterialCurves curves, int clip, float time)
+			{
+				// A property's components: own, unless a clip has a curve of any. Then a component is
+				// this clip's curve's, own if only other clips have one, and 0 if none does.
+				Vector4 Value(string property, Vector4 own, string components)
+				{
+					if (clip < 0) return own;
+					var names = components.Select(c => $"{property}.{c}").ToArray();
+					if (!System.Array.Exists(names, n => curves.Any(m.Renderer, n))) return own;
+					var value = own;
+					for (int i = 0; i < 4; ++i)
+					{
+						if (curves.Clips[clip].TryGetValue((m.Renderer, names[i]), out var curve)) { value[i] = curve.Evaluate(time); }
+						else if (!curves.Any(m.Renderer, names[i])) { value[i] = 0.0f; }
+					}
+					return value;
+				}
+
+				var simple = m.Simple;
+				var user = $"Material '{simple.Name}' in a clip";
+				var values = new int[MaterialValueCount];
+				void Put(int first, Vector4 v) { for (int i = 0; i < 3; ++i) { values[first + i] = CheckedFixed(v[i], user); } }
+
+				// Unity's shaders leave out the emission of a material without the keyword, animated or not.
+				Put(0, m.Source.HasProperty("_EmissionColor") && m.Source.IsKeywordEnabled("_EMISSION") ? Value("_EmissionColor", simple.Emissive, "rgba") : (Vector4)simple.Emissive);
+				var diffuse = new Vector4(simple.Diffuse.x, simple.Diffuse.y, simple.Diffuse.z, simple.Alpha);
+				if (simple.DiffuseColorProperty != null) { diffuse = Value(simple.DiffuseColorProperty, diffuse, "rgba"); }
+				Put(3, diffuse);
+				Put(6, m.Source.HasProperty("_SpecColor") ? Value("_SpecColor", simple.Specular, "rgba") : (Vector4)simple.Specular);
+				var shininess = simple.Shininess;
+				if (clip >= 0 && m.Source.HasProperty("_Shininess") && curves.Clips[clip].TryGetValue((m.Renderer, "_Shininess"), out var shine)) { shininess = shine.Evaluate(time) * 128.0f; }
+				values[9] = CheckedFixed(shininess, user);
+				values[10] = Blends(m.Source) ? CheckedFixed(1.0f - Mathf.Clamp01(diffuse.w), user) : 0;
+				var move = new Vector4(simple.Tiling.x, simple.Tiling.y, simple.Offset.x, simple.Offset.y);
+				if (simple.DiffuseMap != null) { move = Value(simple.TextureProperty + "_ST", move, "xyzw"); }
+				for (int i = 0; i < 2; ++i)
+				{
+					var (scale, offset) = MovedTexCoord(move[i], move[2 + i], i == 1, m.Turns[i]);
+					values[11 + i] = scale;
+					values[13 + i] = offset;
+				}
+				return values;
+			}
+
+			// A tiling and offset along an axis as TexCoordMove has them, for texture coordinates that
+			// turns whole turns were taken off: the offset puts them back, scaled.
+			private static (int scale, int offset) MovedTexCoord(float tiling, float offset, bool topDown, int turns)
+			{
+				var (scale, moved, _) = MeshExporter.TexCoordMove(tiling, offset, topDown);
+				return (scale, moved + turns * scale);
+			}
+
+			// Where a clip's materials jump, in steps of sr_fixed_t from its start, each to be
+			// sampled: the step before a stepped key and the key's, and both of two keys closer than
+			// the clip's samples, which would miss the change between them. All are after the first
+			// key frame, and before last, the clip's last.
+			private static SortedSet<int> MaterialJumps(IEnumerable<AnimationCurve> curves, int last)
+			{
+				var jumps = new SortedSet<int>();
+				foreach (var curve in curves)
+				{
+					var keys = curve.keys;
+					for (int k = 1; k < keys.Length; ++k)
+					{
+						if (keys[k].value == keys[k - 1].value) continue;
+						if (float.IsInfinity(keys[k - 1].outTangent) || float.IsInfinity(keys[k].inTangent))
+						{
+							int step = Mathf.CeilToInt(keys[k].time * 4096.0f);
+							jumps.Add(step - 1);
+							jumps.Add(step);
+						}
+						else if (keys[k].time - keys[k - 1].time < 1.0f / MeshExporter.SampleRate)
+						{
+							jumps.Add(Mathf.RoundToInt(keys[k - 1].time * 4096.0f));
+							jumps.Add(Mathf.RoundToInt(keys[k].time * 4096.0f));
+						}
+					}
+				}
+				jumps.RemoveWhere(j => j <= 0 || j >= last);
+				return jumps;
+			}
+
+			// Sets the materials' textures to repeat where the clips' poses take them past their
+			// edges, as SetTiling does for a material at rest.
+			private static void RepeatAnimatedTextures(List<AnimatedMaterial> materials, IEnumerable<int> moved, List<Pose> poses)
+			{
+				foreach (int index in moved)
+				{
+					var m = materials[index];
+					var map = m.Simple.DiffuseMap;
+					for (int i = 0; i < 2; ++i)
+					{
+						float low = 0.0f, high = 1.0f;
+						foreach (var pose in poses)
+						{
+							float scale = pose.Materials[index][11 + i] / 4096.0f, offset = pose.Materials[index][13 + i] / 4096.0f;
+							float from = m.Low[i] * scale + offset, to = m.High[i] * scale + offset;
+							low = Mathf.Min(low, Mathf.Min(from, to));
+							high = Mathf.Max(high, Mathf.Max(from, to));
+						}
+						var size = i == 0 ? map.Width : map.Height;
+						var user = $"Material '{m.Source.name}': a clip that moves texture '{map.Name}' along {"uv"[i]} takes it past its edges";
+						if (Mathf.Max(-low, high) * size >= MeshExporter.MaxTexels)
+						{
+							throw new System.InvalidOperationException($"{user}, further than the {MeshExporter.MaxTexels} texels sr_3d reaches.");
+						}
+						// Within a step or two of the edges is rounding.
+						if (!m.Simple.Repeats[i] && (low < -2.0f / 4096.0f || high > 1.0f + 2.0f / 4096.0f))
+						{
+							m.Simple.Repeats[i] = MeshExporter.RepeatsPastEdges(user, m.Simple.Wrap[i], size, m.Source);
+						}
+					}
+				}
+			}
+
+			// The nodes' sampled pose: their placements, whether they show and their fades, and the
+			// animated materials' values.
 			private sealed class Pose
 			{
+				public int[][] Materials;
 				public Placement[] Places;
 				public bool[] Shows;
 				public byte[] Fades;
@@ -2732,13 +2989,16 @@ namespace Editor
 			// The channels of what animated's clips move, each clip sampled at the skins' rate on its
 			// root, with the key frames a blend of their neighbours doesn't reproduce: always the
 			// first, and the last unless the clip loops, as it is set to. A property is a channel if a
-			// clip changes it from its value at rest. Null if the clips move nothing.
-			private static PackAnimation SampleAnimation(AnimatedRoot animated)
+			// clip changes it from its value at rest. Materials come from the clips' curves, sampled
+			// where they jump as well, and one that a looping clip ends elsewhere than it starts, as
+			// a scroll does, has a last key frame just before the loop. Null if the clips move nothing.
+			private static PackAnimation SampleAnimation(PackPrefab prefab, AnimatedRoot animated)
 			{
 				var moved = animated.Moved;
-				Pose Sample()
+				var (materials, curves) = AnimatedMaterials(prefab, animated);
+				Pose Sample(int clip, float materialTime)
 				{
-					var pose = new Pose { Places = new Placement[moved.Count], Shows = new bool[moved.Count], Fades = new byte[moved.Count] };
+					var pose = new Pose { Materials = materials.ConvertAll(m => MaterialValues(m, curves, clip, materialTime)).ToArray(), Places = new Placement[moved.Count], Shows = new bool[moved.Count], Fades = new byte[moved.Count] };
 					for (int i = 0; i < moved.Count; ++i)
 					{
 						pose.Places[i] = moved[i].place();
@@ -2748,28 +3008,40 @@ namespace Editor
 					return pose;
 				}
 
-				var rest = Sample();
-				var clips = new List<(List<Pose> poses, List<float> times, int intervals)>();
+				var rest = Sample(-1, 0.0f);
+				var clips = new List<(List<Pose> poses, List<float> times, bool even)>();
 				bool wasSampling = AnimationMode.InAnimationMode();
 				if (!wasSampling) { AnimationMode.StartAnimationMode(); }
 				try
 				{
-					foreach (var clip in animated.Clips)
+					for (int c = 0; c < animated.Clips.Count; ++c)
 					{
+						var clip = animated.Clips[c];
 						var length = clip.length;
 						int intervals = length > 0.0f ? Mathf.Max(1, Mathf.RoundToInt(length * MeshExporter.SampleRate)) : 0;
-						var poses = new List<Pose>();
+						// A looping clip's last key frame, a step before the end, is after its jumps.
+						int end = (int)FixedFromFloat(length) - (clip.isLooping ? 1 : 0);
+						var jumps = MaterialJumps(curves.Clips[c].Where(p => materials.Exists(m => m.Renderer == p.Key.Item1)).Select(p => p.Value), end);
 						var times = new List<float>();
 						for (int i = 0; i <= intervals; ++i)
 						{
 							var time = intervals > 0 ? length * i / intervals : 0.0f;
-							AnimationMode.BeginSampling();
-							AnimationMode.SampleAnimationClip(animated.Root.gameObject, clip, time);
-							AnimationMode.EndSampling();
-							poses.Add(Sample());
-							times.Add(time);
+							int step = (int)FixedFromFloat(time);
+							// Jumps take the place of the samples beside them.
+							if (i == 0 || i == intervals || !jumps.Overlaps(new[] { step - 1, step, step + 1 })) { times.Add(time); }
 						}
-						clips.Add((poses, times, intervals));
+						foreach (var jump in jumps) { times.Add(jump / 4096.0f); }
+						times.Sort();
+						var poses = new List<Pose>();
+						for (int i = 0; i < times.Count; ++i)
+						{
+							AnimationMode.BeginSampling();
+							AnimationMode.SampleAnimationClip(animated.Root.gameObject, clip, times[i]);
+							AnimationMode.EndSampling();
+							// A looping clip's materials end as they are just before it starts again.
+							poses.Add(Sample(c, i > 0 && i == times.Count - 1 && clip.isLooping ? end / 4096.0f : times[i]));
+						}
+						clips.Add((poses, times, jumps.Count == 0));
 					}
 				}
 				finally
@@ -2787,7 +3059,7 @@ namespace Editor
 
 				// The channels, in the nodes' order. A placement decomposed from a matrix, as a node's
 				// on a bone is, is never quite its rest, which counts only beyond the tolerance.
-				var channels = new List<(int moved, byte property)>();
+				var channels = new List<(int index, byte property)>();
 				for (int i = 0; i < moved.Count; ++i)
 				{
 					var at = rest.Places[i];
@@ -2810,12 +3082,37 @@ namespace Editor
 					if (shown) { channels.Add((i, ChannelVisible)); }
 					if (faded) { channels.Add((i, ChannelFade)); }
 				}
+				// Then the materials', whose index is in materials.
+				bool Same(int index, byte property, Pose a, Pose b, float weight, Pose middle)
+				{
+					var (first, count) = MaterialChannels[property - ChannelMaterial];
+					for (int v = first; v < first + count; ++v)
+					{
+						double from = a.Materials[index][v], to = b.Materials[index][v];
+						if (System.Math.Abs(from + (to - from) * weight - middle.Materials[index][v]) > materials[index].Tolerances[v]) return false;
+					}
+					return true;
+				}
+				for (int i = 0; i < materials.Count; ++i)
+				{
+					for (int p = 0; p < MaterialChannels.Length; ++p)
+					{
+						var property = (byte)(ChannelMaterial + p);
+						if (clips.Exists(c => c.poses.Exists(pose => !Same(i, property, rest, rest, 0.0f, pose)))) { channels.Add((i, property)); }
+					}
+				}
 				if (channels.Count == 0) return null;
+				RepeatAnimatedTextures(materials, channels.Where(c => c.property >= ChannelMaterial + MaterialTexCoordScale).Select(c => c.index).Distinct(), clips.SelectMany(c => c.poses).ToList());
 
 				bool Reproduces(Pose a, Pose b, float weight, Pose middle)
 				{
 					foreach (var (i, property) in channels)
 					{
+						if (property >= ChannelMaterial)
+						{
+							if (!Same(i, property, a, b, weight, middle)) return false;
+							continue;
+						}
 						Placement pa = a.Places[i], pb = b.Places[i], pm = middle.Places[i];
 						switch (property)
 						{
@@ -2846,17 +3143,28 @@ namespace Editor
 				}
 
 				var animation = new PackAnimation();
-				foreach (var (i, property) in channels) { animation.Channels.Add((moved[i].node, property)); }
+				foreach (var (i, property) in channels)
+				{
+					animation.Channels.Add(property >= ChannelMaterial ? (materials[i].Node, property, (byte)materials[i].Submesh) : (moved[i].node, property, (byte)0));
+				}
 				// Each rotation the same way round as the one before it, so that a blend takes the
 				// short way.
 				var before = new int[channels.Count][];
 				for (int c = 0; c < animated.Clips.Count; ++c)
 				{
 					var clip = animated.Clips[c];
-					var (poses, times, intervals) = clips[c];
-					int last = intervals;
-					bool loops = intervals > 0 && clip.isLooping;
-					if (loops) { poses[last] = poses[0]; }
+					var (poses, times, even) = clips[c];
+					int last = poses.Count - 1;
+					bool loops = last > 0 && clip.isLooping;
+					// Whether a material jumps as the clip loops, and so needs its last key frame.
+					bool jumps = false;
+					if (loops)
+					{
+						var end = poses[last];
+						jumps = channels.Exists(n => n.property >= ChannelMaterial && !Same(n.index, n.property, poses[0], poses[0], 0.0f, end));
+						poses[last] = jumps ? new Pose { Places = poses[0].Places, Shows = poses[0].Shows, Fades = poses[0].Fades, Materials = end.Materials } : poses[0];
+						if (jumps) { times[last] = (FixedFromFloat(clip.length) - 1) / 4096.0f; }
+					}
 					var kept = new List<int> { 0 };
 					for (int from = 0; from < last;)
 					{
@@ -2874,17 +3182,18 @@ namespace Editor
 						kept.Add(to);
 						from = to;
 					}
-					if (loops) { kept.RemoveAt(kept.Count - 1); }
+					if (loops && !jumps) { kept.RemoveAt(kept.Count - 1); }
 
+					int sampled = loops && !jumps ? last : last + 1;
 					var simpleClip = new MeshExporter.SimpleClip
 					{
 						Name = clip.name,
 						FirstFrame = animation.Frames.Count,
 						Duration = clip.length,
 						Loops = loops,
-						EvenlySpaced = kept.Count == (loops ? intervals : intervals + 1),
-						FramesPerSecond = intervals > 0 ? intervals / clip.length : MeshExporter.SampleRate,
-						SampledCount = loops ? intervals : intervals + 1
+						EvenlySpaced = even && !jumps && kept.Count == sampled,
+						FramesPerSecond = last > 0 ? last / clip.length : MeshExporter.SampleRate,
+						SampledCount = sampled
 					};
 					foreach (var k in kept)
 					{
@@ -2892,6 +3201,12 @@ namespace Editor
 						for (int n = 0; n < channels.Count; ++n)
 						{
 							var (i, property) = channels[n];
+							if (property >= ChannelMaterial)
+							{
+								var (first, count) = MaterialChannels[property - ChannelMaterial];
+								frame.AddRange(poses[k].Materials[i].Skip(first).Take(count));
+								continue;
+							}
 							var v = PlacementValues(poses[k].Places[i], null);
 							switch (property)
 							{
@@ -3210,7 +3525,7 @@ namespace Editor
 			var animationRecords = new List<byte[]>();
 			foreach (var a in prefab.Animations)
 			{
-				var channels = pack.Array(Bytes(w => { foreach (var (node, property) in a.Channels) { w.Write((ushort)node); w.Write(property); w.Write((byte)0); } }));
+				var channels = pack.Array(Bytes(w => { foreach (var (node, property, submesh) in a.Channels) { w.Write((ushort)node); w.Write(property); w.Write(submesh); } }));
 				var frames = pack.Array(Bytes(w => { foreach (var frame in a.Frames) { foreach (var v in frame) { w.Write(v); } } }));
 				animationRecords.Add(Bytes(w =>
 				{
