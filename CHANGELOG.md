@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_draw_mesh()` can draw single submeshes with other materials: `.materials` takes an array of
+  a pointer per submesh, NULL for the submesh's own. The array and the materials are copied, so a
+  material can change as soon as the call returns, which lets instances of one mesh each scroll,
+  fade or recolour a part of it.
 - Materials can scale and offset their texture: `sr_3d_material_t::texcoord_scale` and
   `texcoord_offset`, for u and v. Changing the offset scrolls the texture, and meshes can share
   geometry while tiling a texture differently. Both are 0 by default, which changes nothing. Asset
