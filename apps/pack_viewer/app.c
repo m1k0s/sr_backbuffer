@@ -25,9 +25,9 @@
 //
 // The windows keep to the edges as the app's is resized, and are no larger than what they hold.
 //
-// The camera orbits what is shown, framed on its meshes' bounds: drag with the left button to
-// turn it, with the right to move it, and scroll or pinch to move nearer. A scene with a camera
-// is seen through it until Orbit is ticked.
+// The camera orbits what is shown, framed on its meshes' bounds: drag with the right button to turn
+// it, with the middle one to move it, and scroll or pinch to move nearer. A finger's drag turns it
+// and its tap selects. A scene with a camera is seen through it until Orbit is ticked.
 //
 // Nothing is allocated each frame: a world is made when an asset is chosen and destroyed with the
 // next choice, and a pack is loaded when chosen and unloaded with the next.
@@ -165,7 +165,8 @@ static bool control_down;
 static bool shift_down;
 
 // The pointer: a drag of the world, by the button that started it, and how far it went since the
-// last frame and in all. A left press that hardly moves picks a node when it goes up.
+// last frame and in all. The left button picks a node as it goes down, and a finger that hardly
+// moves, which might be about to drag, as it goes up.
 enum { DRAG_NONE, DRAG_ORBIT, DRAG_PAN };
 static int32_t drag;
 static int32_t drag_x, drag_y;
@@ -1586,7 +1587,15 @@ static void input_begin(void)
     }
 }
 
-// A press: Nuklear's if it is over one of its windows, otherwise the start of a drag.
+// Picks what is under a point of the world, before the next frame is drawn.
+static void pick(int32_t x, int32_t y)
+{
+    pick_pending = true;
+    pick_x = x;
+    pick_y = y;
+}
+
+// A press that starts a drag, unless it is Nuklear's: over one of its windows.
 static void pointer_down(int32_t x, int32_t y, int32_t kind)
 {
     if (nk_window_is_any_hovered(&nk)) { return; }
@@ -1606,15 +1615,10 @@ static void pointer_move(int32_t x, int32_t y)
     drag_y = y;
 }
 
-// A release: a left press that hardly moved picks what is under it.
-static void pointer_up(int32_t x, int32_t y)
+// A finger's release: one that hardly moved picks what is under it.
+static void touch_up(int32_t x, int32_t y)
 {
-    if (drag == DRAG_ORBIT && drag_travel <= PICK_TRAVEL_MAX)
-    {
-        pick_pending = true;
-        pick_x = x;
-        pick_y = y;
-    }
+    if (drag == DRAG_ORBIT && drag_travel <= PICK_TRAVEL_MAX) { pick(x, y); }
     drag = DRAG_NONE;
 }
 
@@ -1755,9 +1759,14 @@ void app_event(const app_event_t* event)
             input_button(NK_BUTTON_DOUBLE, b->x, b->y, down);
         }
         input_button(button, b->x, b->y, down);
-        if (button == NK_BUTTON_MIDDLE) { break; }
-        if (down) { pointer_down(b->x, b->y, button == NK_BUTTON_LEFT ? DRAG_ORBIT : DRAG_PAN); }
-        else { pointer_up(b->x, b->y); }
+        if (button == NK_BUTTON_LEFT)
+        {
+            if (down && !nk_window_is_any_hovered(&nk)) { pick(b->x, b->y); }
+            break;
+        }
+        const int32_t kind = button == NK_BUTTON_RIGHT ? DRAG_ORBIT : DRAG_PAN;
+        if (down) { pointer_down(b->x, b->y, kind); }
+        else if (drag == kind) { drag = DRAG_NONE; }
         break;
     }
     case APP_EVENT_TOUCH_DOWN:
@@ -1776,7 +1785,7 @@ void app_event(const app_event_t* event)
         else
         {
             input_button(NK_BUTTON_LEFT, event->touch.x, event->touch.y, false);
-            if (event->type == APP_EVENT_TOUCH_UP) { pointer_up(event->touch.x, event->touch.y); } else { drag = DRAG_NONE; }
+            if (event->type == APP_EVENT_TOUCH_UP) { touch_up(event->touch.x, event->touch.y); } else { drag = DRAG_NONE; }
         }
         break;
     case APP_EVENT_SCROLL:
