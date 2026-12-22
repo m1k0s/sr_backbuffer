@@ -38,6 +38,10 @@ the run takes. After it, compare what was measured with the estimate.
   (`-DPLACEMENT_PAD`): a change within an entry's spread is placement. A function changing size
   moves code against other code, which pads don't (`crates 64 prepare` +18%): pad it back with
   never-run `.fill`.
+- **Heap addresses**: an entry whose data nearly fills the 32 KB data cache (`advance 112`) moves
+  by several percent with where its blocks land, which any change to an allocation's size moves
+  and pads don't. Count its misses (`EXTMEM_DBUS_ACS_SPIRAM_MISS_CNT_REG`; clear with
+  `EXTMEM_CACHE_ACS_CNT_CLR_REG`), or time it with its blocks at several offsets.
 - **Probes**: to split one function's cost, put `SR_PROBE_BEGIN(x)`/`SR_PROBE_END(x)` around
   its parts and run `--perf --flags -DSR_PROBES=1`: each entry is followed by its probes' calls
   and mean cycles. Read timings from a run without probes. Probes are per investigation: remove
