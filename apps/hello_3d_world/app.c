@@ -50,7 +50,6 @@ static const uint8_t cube_triangle_colors[] = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5,
 // Lit from the colours: zeros elsewhere are the defaults (back faces culled, smooth shading,
 // depth tested and written).
 static const sr_3d_material_t cube_material = {
-    .ambient = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 },
     .diffuse = { SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5 },
 };
 static const sr_3d_submesh_t cube_submesh = {
@@ -75,7 +74,7 @@ static sr_display_t* display;
 static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static int16_t text_width;
 static int16_t text_height;
-static sr_3d_light_t light;
+static sr_3d_lighting_t lighting;
 static sr_fixed_t tilt_sin;
 static sr_fixed_t tilt_cos;
 
@@ -126,13 +125,14 @@ void app_init(sr_display_t* app_display)
     // A white light from above, to the right and in front. It shines down its -z as a camera
     // looks, so it is aimed as one would be: placed there, looking at the cube. Only its
     // direction matters, not how far away it is.
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    lighting.ambient = (sr_3d_color_t){ SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     const sr_fixed_t light_position[3] = { SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(3) };
     const sr_fixed_t cube_centre[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&light.transform, light_position, cube_centre, up);
+    sr_3d_transform_look_at(&lighting.lights[0].transform, light_position, cube_centre, up);
 
     // The cube is tipped 25 degrees towards the camera.
     sr_maths_trig(SR_INT32_TO_FIXED(25), &tilt_sin, &tilt_cos);
@@ -157,7 +157,7 @@ void app_frame(void)
     // The clear and the cube write no pixels until the text is drawn, so they go before the wait
     // for the last frame to be sent, which prepares the cube meanwhile.
     sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &cube, NULL, &model);
     sr_display_wait(display);
     sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
 

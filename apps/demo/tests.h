@@ -135,6 +135,9 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
 // Decals on turning walls (tests_3d_depth_offset.c): a column per depth offset, from none to one
 // that hides the decal, in a near row and a far one.
 void test_3d_depth_offset(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// Meshes under several lights (tests_3d_lights.c): an ambient, a directional and a spot light, and an
+// omni one that goes round with the angle, on a floor, teapots, a cube and a character.
+void test_3d_lights(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // An isometric view through an orthographic camera (tests_3d_orthographic.c), turning: a
 // textured floor, cubes of each kind in fog, a pillar the near plane cuts, a decal and trees.
 void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);

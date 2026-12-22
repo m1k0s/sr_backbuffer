@@ -73,7 +73,7 @@ draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a 
 box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
 and its right; each sprite's first frame scaled to a cell; each named texture scaled to a cell;
 each font's characters from space to '~'. Above them, each scene across the sheet, through its own
-camera; and each prefab in a cell, as a mesh is, its own light lighting it if it has one. Both are as
+camera; and each prefab in a cell, as a mesh is, lit by its own lights, or as a mesh is without any but ambient ones. Both are as
 they are instantiated, at the start of their first clips, or with --time once their animations
 have played that many seconds. A scene without a camera is seen as a
 prefab is.

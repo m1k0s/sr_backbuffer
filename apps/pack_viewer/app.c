@@ -77,7 +77,7 @@ static uint32_t shown_id;
 static uint32_t shown_count;           // how many assets have been, which tells their hierarchies apart
 static sr_3d_world_t* world;
 static sr_3d_world_node_handle_t selected;
-static sr_3d_world_node_handle_t viewer_light;
+static sr_3d_world_node_handle_t viewer_lights[2];
 static bool scene_camera;           // the world has a camera node
 static nk_bool orbit;               // seen through the orbit camera even so
 
@@ -88,8 +88,9 @@ static sr_3d_node_t mesh_prefab_nodes[2];
 static sr_3d_prefab_animation_t mesh_prefab_animation;
 static sr_3d_prefab_t mesh_prefab;
 
-// The light given to a prefab or a mesh that has none: white, from the side the camera starts on.
-static sr_3d_node_light_t viewer_light_object;
+// The lights given to a prefab or a mesh that has none but ambient ones: a white one from the side the
+// camera starts on, and a dim ambient one.
+static sr_3d_node_light_t viewer_light_objects[2];
 
 // The prefab shown, or the scene's environment, with a copy of its lights in place of the pack's,
 // which are read-only: the inspector changes their colours.
@@ -175,7 +176,7 @@ typedef struct
     sr_fixed_t intensity;
 } color_edit_t;
 static color_edit_t light_color;
-static color_edit_t material_colors[3];         // ambient, diffuse and specular
+static color_edit_t material_colors[3];         // emissive, diffuse and specular
 
 // The inspector's edits, oldest first, to undo and redo: those before undo_done are done, and the
 // rest undone. The oldest makes way once there are UNDO_MAX.
@@ -285,7 +286,8 @@ static void node_text(sr_3d_world_node_handle_t handle, char* text, size_t size)
     if (name != NULL) { snprintf(text, size, "%s", name); }
     else if (mesh_name != NULL) { snprintf(text, size, "%s #%u", mesh_name, (unsigned)index); }
     else if (handle == world->root) { snprintf(text, size, "world"); }
-    else if (handle == viewer_light) { snprintf(text, size, "viewer's light"); }
+    else if (handle == viewer_lights[0]) { snprintf(text, size, "viewer's light"); }
+    else if (handle == viewer_lights[1]) { snprintf(text, size, "viewer's ambient light"); }
     else if (node->id != 0) { snprintf(text, size, "%s #%u (0x%08x)", kind, (unsigned)index, (unsigned)node->id); }
     else { snprintf(text, size, "%s #%u", kind, (unsigned)index); }
 }
@@ -704,7 +706,7 @@ static const lathe_ring_t cube_rings[] = { { LATHE_UNITS(-0.2f), 0 }, { LATHE_UN
 // The gizmos' materials: the axes', the other way along each, the cube's, what the pointer is over, and
 // the planes across each axis.
 enum { GIZMO_MATERIAL_BACK = 3, GIZMO_MATERIAL_CUBE = 4, GIZMO_MATERIAL_HOVERED = 5, GIZMO_MATERIAL_PLANE = 6, GIZMO_MATERIALS_COUNT = 9 };
-#define GIZMO_MATERIAL(r, g, b, ...) { .ambient = { SR_FLOAT_TO_FIXED(0.5f * (r)), SR_FLOAT_TO_FIXED(0.5f * (g)), SR_FLOAT_TO_FIXED(0.5f * (b)) }, \
+#define GIZMO_MATERIAL(r, g, b, ...) { .emissive = { SR_FLOAT_TO_FIXED(0.5f * (r)), SR_FLOAT_TO_FIXED(0.5f * (g)), SR_FLOAT_TO_FIXED(0.5f * (b)) }, \
     .diffuse = { SR_FLOAT_TO_FIXED(0.6f * (r)), SR_FLOAT_TO_FIXED(0.6f * (g)), SR_FLOAT_TO_FIXED(0.6f * (b)) }, \
     .shading = SR_3D_SHADE_FLAT, .culling = SR_3D_CULL_NONE, __VA_ARGS__ }
 #define GIZMO_PLANE_MATERIAL(r, g, b) GIZMO_MATERIAL(r, g, b, .transparency = SR_FLOAT_TO_FIXED(0.45f), .compositing = SR_3D_DEPTH_WRITE_OFF)
@@ -795,12 +797,12 @@ static void draw_gizmo_mesh(sr_backbuffer_t* backbuffer, const lathe_t* lathe, i
         0, SR_INT32_TO_FIXED(16));
 
     // From above, to the right of the viewer.
-    sr_3d_light_t light;
-    sr_3d_transform_identity(&light.transform);
-    light.transform.m[0][2] = SR_FLOAT_TO_FIXED(0.3f);
-    light.transform.m[1][2] = SR_FLOAT_TO_FIXED(0.5f);
-    light.transform.m[2][2] = SR_FLOAT_TO_FIXED(0.81f);
-    light.color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    sr_3d_lighting_t lighting = { 0 };
+    sr_3d_transform_identity(&lighting.lights[0].transform);
+    lighting.lights[0].transform.m[0][2] = SR_FLOAT_TO_FIXED(0.3f);
+    lighting.lights[0].transform.m[1][2] = SR_FLOAT_TO_FIXED(0.5f);
+    lighting.lights[0].transform.m[2][2] = SR_FLOAT_TO_FIXED(0.81f);
+    lighting.lights[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
 
     sr_3d_transform_t model;
     for (int32_t row = 0; row < 3; ++row)
@@ -814,7 +816,7 @@ static void draw_gizmo_mesh(sr_backbuffer_t* backbuffer, const lathe_t* lathe, i
     model.t[0] = SR_INT32_TO_FIXED(2 * x - backbuffer->width) / (2 * GIZMO_UNIT);
     model.t[1] = SR_INT32_TO_FIXED(backbuffer->height - 2 * y) / (2 * GIZMO_UNIT);
     model.t[2] = 0;
-    sr_3d_draw_mesh(backbuffer, outline_z_buffer, &view, &light, &lathe->mesh, NULL, &model, .material = &gizmo_materials[material]);
+    sr_3d_draw_mesh(backbuffer, outline_z_buffer, &view, &lighting, &lathe->mesh, NULL, &model, .material = &gizmo_materials[material]);
 }
 
 // An axis of the world in the view space of the camera last drawn through.
@@ -1162,22 +1164,24 @@ static void show_none(void)
     selected = SR_3D_WORLD_NODE_NONE;
     inspected = SR_3D_WORLD_NODE_NONE;
     inspected_material = NULL;
-    viewer_light = SR_3D_WORLD_NODE_NONE;
+    viewer_lights[0] = viewer_lights[1] = SR_3D_WORLD_NODE_NONE;
     scene_camera = false;
 }
 
-// Adds the viewer's light, shining from above and to the right of where the camera starts.
-static void add_viewer_light(void)
+// Adds the viewer's lights, the first shining from above and to the right of where the camera starts.
+static void add_viewer_lights(void)
 {
-    memset(&viewer_light_object, 0, sizeof(viewer_light_object));
-    viewer_light_object.color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
-    viewer_light_object.type = SR_3D_NODE_LIGHT_DIRECTIONAL;
-    viewer_light = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &viewer_light_object, world->root);
-    if (viewer_light == SR_3D_WORLD_NODE_NONE) { return; }
+    memset(viewer_light_objects, 0, sizeof(viewer_light_objects));
+    viewer_light_objects[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    viewer_light_objects[0].type = SR_3D_NODE_LIGHT_DIRECTIONAL;
+    viewer_light_objects[1].color = (sr_3d_color_t){ SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 };
+    viewer_light_objects[1].type = SR_3D_NODE_LIGHT_AMBIENT;
+    for (uint32_t i = 0; i < 2; ++i) { viewer_lights[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &viewer_light_objects[i], world->root); }
+    if (viewer_lights[0] == SR_3D_WORLD_NODE_NONE) { return; }
     sr_3d_quaternion_t down, round;
     sr_3d_quaternion_rotation(&down, -PITCH_START - SR_INT32_TO_FIXED(20), SR_FIXED_1, 0, 0);
     sr_3d_quaternion_rotation(&round, YAW_START + SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
-    sr_3d_quaternion_multiply(&sr_3d_world_node(world, viewer_light)->placement.rotation, &round, &down);
+    sr_3d_quaternion_multiply(&sr_3d_world_node(world, viewer_lights[0])->placement.rotation, &round, &down);
 }
 
 // Makes shown_prefab the prefab with lights of its own. Returns false if it runs out of memory.
@@ -1244,7 +1248,9 @@ static void show(sr_assets_type_t type, uint32_t id)
             }
             else if (type == SR_ASSETS_TYPE_MESH) { selected = sr_3d_world_instance_node(world, shown_instance, 1); }
         }
-        if (world != NULL && prefab->lights_count == 0) { add_viewer_light(); }
+        bool lit = false;
+        for (uint32_t i = 0; i < prefab->lights_count; ++i) { lit = lit || prefab->lights[i].type != SR_3D_NODE_LIGHT_AMBIENT; }
+        if (world != NULL && !lit) { add_viewer_lights(); }
     }
     if (world == NULL)
     {
@@ -1895,7 +1901,7 @@ static void inspect_material(const sr_3d_material_t* material, bool opened)
     const int32_t percent = (int32_t)(((int64_t)edited->transparency * 100 + SR_FIXED_1 / 2) / SR_FIXED_1);
     const int32_t new_percent = edit_slider("Transp. %", 0, percent, 100);
     if (new_percent != percent) { edited->transparency = SR_INT32_TO_FIXED(new_percent) / 100; }
-    edit_color("Ambient", &edited->ambient, &material_colors[0], opened);
+    edit_color("Emissive", &edited->emissive, &material_colors[0], opened);
     // A texture takes the diffuse colour's place.
     if (edited->diffuse_map == NULL) { edit_color("Diffuse", &edited->diffuse, &material_colors[1], opened); }
     edit_color("Specular", &edited->specular, &material_colors[2], opened);
@@ -2046,7 +2052,7 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         static const char* const types[] = { "ambient light", "directional light", "omni light", "spot light" };
         const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
         property_text("Kind", held->type < 4 ? types[held->type] : "unknown light");
-        sr_3d_color_t* color = held == &viewer_light_object ? &viewer_light_object.color : &shown_lights[held - shown_lights].color;
+        sr_3d_color_t* color = held == &viewer_light_objects[0] || held == &viewer_light_objects[1] ? &viewer_light_objects[held - viewer_light_objects].color : &shown_lights[held - shown_lights].color;
         edit_value_t before, after;
         before.light = *color;
         edit_color("Colour", color, &light_color, other);

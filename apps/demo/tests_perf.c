@@ -692,7 +692,7 @@ static sr_backbuffer_t* perf_grid_texture;
 static sr_3d_triangle_list_t* perf_grid_triangles;
 static sr_3d_camera_t perf_grid_camera;
 static sr_3d_transform_t perf_grid_model;
-static sr_3d_light_t perf_grid_light;
+static sr_3d_lighting_t perf_grid_lighting;
 
 // Builds the grid, its texture and triangle list, and the camera (once), or returns false.
 static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
@@ -768,15 +768,15 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     sr_3d_perspective_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), PERF_GRID_NEAR, SR_FLOAT_TO_FIXED(30.0f));
 
     // test_3d_scene's sunlight: turned 48.5 degrees to the left of +z, then 53 up.
-    perf_grid_light.color.r = SR_FIXED_1;
-    perf_grid_light.color.g = SR_FIXED_1;
-    perf_grid_light.color.b = SR_FIXED_1;
+    perf_grid_lighting.lights[0].color.r = SR_FIXED_1;
+    perf_grid_lighting.lights[0].color.g = SR_FIXED_1;
+    perf_grid_lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&perf_grid_light.transform);
+    sr_3d_transform_identity(&perf_grid_lighting.lights[0].transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
-    sr_3d_transform_rotate_y(&perf_grid_light.transform, -s, c);
+    sr_3d_transform_rotate_y(&perf_grid_lighting.lights[0].transform, -s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
-    sr_3d_transform_rotate_x(&perf_grid_light.transform, -s, c);
+    sr_3d_transform_rotate_x(&perf_grid_lighting.lights[0].transform, -s, c);
 
     perf_grid_triangles = sr_3d_triangle_list_create(backbuffer->display->allocator, 1);
     return perf_grid_triangles != NULL;
@@ -786,7 +786,7 @@ static void perf_op_geometry(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_geometry_mesh, NULL, &perf_grid_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, perf_geometry_mesh, NULL, &perf_grid_model);
 }
 
 // Times preparing the grid, flat or corrugated, with a material: lit (untextured), lit and
@@ -797,7 +797,7 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool co
     const sr_fixed_t ambient = SR_FLOAT_TO_FIXED(0.4f);
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
     sr_3d_material_t material = {
-        .ambient = { ambient, ambient, ambient },
+        .emissive = { ambient, ambient, ambient },
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .specular = { shine, shine, shine },
         .shininess = SR_INT32_TO_FIXED(32),
@@ -885,6 +885,26 @@ static void perf_geometries(sr_backbuffer_t* backbuffer)
     perf_geometry(backbuffer, "3d clip near lit textured perspective", true, true, true, false, false, correct, true);
     perf_geometry(backbuffer, "3d clip near flat specular", true, false, true, true, true, affine, true);
     perf_geometry(backbuffer, "3d clip near unlit textured perspective", true, true, false, false, false, correct, true);
+    // Lit at each vertex by the sun and omni lights a unit in front of the grid, fading.
+    for (uint32_t lamps = 1; lamps < SR_3D_MAX_LIGHTS; lamps += 2)
+    {
+        const sr_3d_lighting_t sunlit = perf_grid_lighting;
+        for (uint32_t k = 1; k <= lamps; ++k)
+        {
+            sr_3d_light_t* lamp = &perf_grid_lighting.lights[k];
+            sr_3d_transform_identity(&lamp->transform);
+            sr_3d_transform_translate(&lamp->transform, (sr_fixed_t)k * SR_FIXED_1 - 2 * SR_FIXED_1, 0, -3 * SR_FIXED_1);
+            lamp->color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 };
+            lamp->attenuation[0] = lamp->attenuation[2] = SR_FIXED_1;
+            lamp->type = SR_3D_LIGHT_OMNI;
+        }
+        char name[64];
+        snprintf(name, sizeof(name), "3d geometry lit, %u omni", (unsigned)lamps);
+        perf_geometry(backbuffer, name, false, false, true, false, false, SR_3D_PERSPECTIVE_AFFINE, true);
+        snprintf(name, sizeof(name), "3d geometry lit, %u omni, specular", (unsigned)lamps);
+        perf_geometry(backbuffer, name, false, false, true, true, false, SR_3D_PERSPECTIVE_AFFINE, true);
+        perf_grid_lighting = sunlit;
+    }
 }
 
 // Smooth spans, as a floor in four corner colours draws them: a quad facing the camera,
@@ -914,7 +934,7 @@ static void perf_op_fill(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_z_buffer_clear(perf_z_buffer);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_mesh, NULL, &perf_quad_model);
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
@@ -930,7 +950,7 @@ static void perf_op_fill_depth(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_z_buffer_clear(perf_z_buffer);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_depth_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_depth_mesh, NULL, &perf_quad_model);
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
@@ -939,8 +959,8 @@ static void perf_op_fill_tested(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_z_buffer_clear(perf_z_buffer);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_depth_mesh, NULL, &perf_quad_model);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_depth_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, &perf_quad_mesh, NULL, &perf_quad_model);
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
@@ -966,7 +986,7 @@ static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t dep
 {
     // Ambient alone: each vertex in its own colour, as an unlit floor.
     sr_3d_material_t material = {
-        .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
@@ -984,7 +1004,7 @@ static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bo
 {
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
     sr_3d_material_t material = {
-        .ambient = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
+        .emissive = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .specular = { shine, shine, shine },
         .shininess = SR_INT32_TO_FIXED(16),
@@ -1580,6 +1600,7 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
             instance->fog = NULL;
             instance->fade = 0;
             instance->submeshes = 0;
+            instance->lighting = NULL;
             sr_3d_transform_identity(&instance->model);
             sr_3d_transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
                 (row * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2));
@@ -1593,7 +1614,7 @@ static void perf_op_crates_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     sr_3d_triangle_list_t* list = perf_crates_run != &sr_run_serial ? perf_crates_triangles_threads : perf_crates_triangles;
     sr_3d_triangle_list_clear(list);
-    sr_3d_prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_crates, PERF_CRATES * PERF_CRATES, .run = perf_crates_run);
+    sr_3d_prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_lighting, perf_crates, PERF_CRATES * PERF_CRATES, .run = perf_crates_run);
 }
 
 static void perf_op_crates(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -1657,7 +1678,7 @@ static uint32_t perf_graph_crates_count;
 static perf_graph_draw_t* perf_graph_draws;
 static uint32_t perf_graph_draws_count;
 
-static const sr_3d_material_t perf_graph_glass = { .ambient = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
+static const sr_3d_material_t perf_graph_glass = { .emissive = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
     .diffuse = { SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(0.7f) }, .transparency = SR_FIXED_1 / 2, .compositing = SR_3D_DEPTH_WRITE_OFF };
 
 enum { PERF_GRAPH_INSTANCE, PERF_GRAPH_PIVOT, PERF_GRAPH_CRATE, PERF_GRAPH_CRATE_NODES };
@@ -1780,10 +1801,13 @@ static void perf_op_graph_by_hand(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     const sr_3d_world_t* world = perf_graph_world;
     sr_3d_clear(backbuffer, perf_z_buffer, SR_PIXEL_BLACK);
+    static const sr_fixed_t origin[3] = { 0, 0, 0 };
+    sr_3d_lighting_t lighting;
+    sr_3d_world_lighting(world, origin, 0, SR_3D_NODE_SCOPE_ALL, &lighting);
     for (uint32_t k = 0; k < perf_graph_draws_count; ++k)
     {
         const perf_graph_draw_t* draw = &perf_graph_draws[k];
-        sr_3d_draw_mesh(backbuffer, perf_z_buffer, &world->drawn_camera, &world->drawn_light, &perf_graph_crate, NULL, &draw->model, .submeshes = draw->submeshes);
+        sr_3d_draw_mesh(backbuffer, perf_z_buffer, &world->drawn_camera, &lighting, &perf_graph_crate, NULL, &draw->model, .submeshes = draw->submeshes);
     }
 }
 
@@ -1897,6 +1921,19 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
                 perf_run(backbuffer, name, &perf_op_graph_moving_by_hand, 1);
             }
         }
+
+        // Lamps among the crates, which each crate chooses its lights from.
+        static const sr_3d_node_light_t lamp = { .color = { SR_FIXED_1, SR_FIXED_1 / 2, 0 }, .attenuation = { SR_FIXED_1, 0, SR_INT32_TO_FIXED(4) }, .type = SR_3D_NODE_LIGHT_OMNI };
+        sr_3d_world_node_handle_t lamps[8];
+        uint32_t lamps_count = 0;
+        for (; lamps_count < 8; ++lamps_count)
+        {
+            lamps[lamps_count] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &lamp, perf_graph_crates[lamps_count * perf_graph_crates_count / 8]);
+            if (lamps[lamps_count] == SR_3D_WORLD_NODE_NONE) { break; }
+        }
+        snprintf(name, sizeof(name), "scene graph %u nodes %u lamps", nodes, (unsigned)lamps_count);
+        perf_run(backbuffer, name, &perf_op_graph, 1);
+        while (lamps_count > 0) { sr_3d_world_node_remove(world, lamps[--lamps_count]); }
 
         // Hidden but pickable, every node is placed and none drawn: the transform pass. Neither, none
         // is placed, which leaves what a draw costs besides.

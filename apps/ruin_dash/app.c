@@ -127,12 +127,12 @@ static const uint8_t floor_colors[] = {
 enum { FLOOR_GRASS = 0, FLOOR_VERGE = 4, FLOOR_STONE = 6, FLOOR_WATER = 10 };
 static const uint8_t floor_shades[] = { 4, 2, 4, 2 };   // grass, verge, stone, water
 
-// The floor is level, so the light falls on all of it alike: lit as ambient alone, it needs no
-// normals. An ambient of 2/5 and a diffuse of 7/10 at N.L = 6 / sqrt(61), from the light at
+// The floor is level, so the light falls on all of it alike: drawn as emissive alone, it needs no
+// normals. An emissive of 2/5 and a diffuse of 7/10 at N.L = 6 / sqrt(61), from the light at
 // (-3, 6, 4), make 0.938.
 #define FLOOR_LIGHT F(0.938f)
 static const sr_3d_material_t floor_material = {
-    .ambient = { FLOOR_LIGHT, FLOOR_LIGHT, FLOOR_LIGHT },
+    .emissive = { FLOOR_LIGHT, FLOOR_LIGHT, FLOOR_LIGHT },
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
     .shading = SR_3D_SHADE_FLAT,
 };
@@ -153,7 +153,7 @@ static sr_3d_mesh_t floor_mesh;
 #define MAX_SHADOWS 48
 static const uint8_t shadow_color[] = { 50, 70, 40, 255 };
 static const sr_3d_material_t shadow_material = {
-    .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+    .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
     .shading = SR_3D_SHADE_FLAT,
     .culling = SR_3D_CULL_NONE,
@@ -169,7 +169,7 @@ static sr_3d_mesh_t shadow_mesh;
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
-static sr_3d_light_t light;
+static sr_3d_lighting_t lighting;
 static const sr_font_t* small_font;
 static const sr_font_t* large_font;
 static const sr_font_t* font;
@@ -562,7 +562,7 @@ static void draw_placed(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* frame
         sr_3d_transform_rotate_z(&model, sina, cosa);
     }
     sr_3d_transform_scale(&model, sx, sy, sz);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, mesh, NULL, &model, .fog = &fog);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &lighting, mesh, NULL, &model, .fog = &fog);
 }
 
 // Bits mixed from a number, for whatever is picked at random from where it is on the track.
@@ -681,7 +681,7 @@ static void draw_floor(void)
     floor_lay(first_row);
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model, .fog = &fog);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &lighting, &floor_mesh, NULL, &model, .fog = &fog);
 }
 
 // Which side of the track an archer stands, from where it is: -1 left, 1 right.
@@ -824,7 +824,7 @@ static void draw_shadows(void)
     sr_3d_mesh_compute_extents(&shadow_mesh);
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, &shadow_mesh, NULL, &model, .fog = &fog);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &lighting, &shadow_mesh, NULL, &model, .fog = &fog);
 }
 
 // An archer beside the track, on a rock when it shoots high, facing across it with its bow in
@@ -845,7 +845,7 @@ static void draw_archer(const obstacle_t* obstacle, const sr_3d_transform_t* fra
     sr_3d_transform_translate(&model, x, high ? ARCHER_ROCK : 0, 0);
     // Turned a quarter from facing -z to face the track: -z turns towards -x.
     sr_3d_transform_rotate_y(&model, side > 0 ? SR_FIXED_1 : -SR_FIXED_1, 0);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, archer, &pose, &model, .fog = &fog);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &lighting, archer, &pose, &model, .fog = &fog);
 
     // The bow, its grip in the hand: modelled upright from its grip.
     sr_3d_transform_t bone;
@@ -854,7 +854,7 @@ static void draw_archer(const obstacle_t* obstacle, const sr_3d_transform_t* fra
     sr_3d_transform_multiply(&bow, &model, &bone);
     sr_3d_transform_translate(&bow, archer_hand[0], archer_hand[1], archer_hand[2]);
     sr_3d_transform_translate(&bow, 0, -pieces[PIECE_BOW]->positions_center[1], 0);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, pieces[PIECE_BOW], NULL, &bow, .fog = &fog);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &lighting, pieces[PIECE_BOW], NULL, &bow, .fog = &fog);
 
     for (int32_t k = 0; k < ARROWS_IN_FLIGHT; ++k)
     {
@@ -1067,7 +1067,7 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
             sr_maths_trig(SR_INT32_TO_FIXED(turn * 360 / IMPOSTOR_TURNS), &sina, &cosa);
             sr_3d_transform_rotate_y(&model, sina, cosa);
         }
-        sr_3d_draw_mesh(frame, frame_z_buffer, &view, &light, mesh, NULL, &model);
+        sr_3d_draw_mesh(frame, frame_z_buffer, &view, &lighting, mesh, NULL, &model);
         sr_backbuffer_destroy(frame);
     }
     sr_3d_z_buffer_destroy(frame_z_buffer);
@@ -1273,7 +1273,7 @@ static void draw_runner(sr_3d_pose_t* pose)
         // Facing the camera.
         sr_3d_transform_rotate_y(&model, 0, -SR_FIXED_1);
     }
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, runner, pose, &model, .fog = &fog);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &lighting, runner, pose, &model, .fog = &fog);
 }
 
 static void draw_sprites(const sr_3d_pose_t* pose)
@@ -1541,13 +1541,13 @@ void app_init(sr_display_t* app_display)
     relic_create(display->allocator);
 
     // A white light from above, behind the camera and to the left.
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     const sr_fixed_t light_position[3] = { SR_INT32_TO_FIXED(-3), SR_INT32_TO_FIXED(6), SR_INT32_TO_FIXED(4) };
     const sr_fixed_t origin[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&light.transform, light_position, origin, up);
+    sr_3d_transform_look_at(&lighting.lights[0].transform, light_position, origin, up);
     impostors_create(display->allocator);
 
     game_init();

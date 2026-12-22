@@ -33,14 +33,14 @@
 
 static const sr_3d_material_t shading_materials[3] = {
     {
-        .ambient = SHADING_AMBIENT,
+        .emissive = SHADING_AMBIENT,
         .diffuse = SHADING_DIFFUSE,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
     },
     {
-        .ambient = SHADING_AMBIENT,
+        .emissive = SHADING_AMBIENT,
         .diffuse = SHADING_DIFFUSE,
         .specular = SHADING_SPECULAR,
         .shininess = SR_INT32_TO_FIXED(16),
@@ -49,7 +49,7 @@ static const sr_3d_material_t shading_materials[3] = {
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
     },
     {
-        .ambient = SHADING_AMBIENT,
+        .emissive = SHADING_AMBIENT,
         .diffuse = SHADING_DIFFUSE,
         .specular = SHADING_SPECULAR,
         .shininess = SR_INT32_TO_FIXED(16),
@@ -74,15 +74,15 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
 
     // A warm key light from the upper left, in front: turned 35 degrees to the left of +z,
     // then 35 up.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FLOAT_TO_FIXED(0.95f);
-    light.color.b = SR_FLOAT_TO_FIXED(0.85f);
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FLOAT_TO_FIXED(0.95f);
+    lighting.lights[0].color.b = SR_FLOAT_TO_FIXED(0.85f);
     sr_fixed_t light_s, light_c;
     sr_maths_trig(SR_INT32_TO_FIXED(35), &light_s, &light_c);
-    sr_3d_transform_identity(&light.transform);
-    sr_3d_transform_rotate_y(&light.transform, -light_s, light_c);
-    sr_3d_transform_rotate_x(&light.transform, -light_s, light_c);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, -light_s, light_c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -light_s, light_c);
 
     // The teapot with each material in place of the exported one.
     if (shading_meshes[0].submeshes == NULL)
@@ -142,6 +142,7 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
         instances[count].fog = NULL;
         instances[count].fade = 0;
         instances[count].submeshes = 0;
+        instances[count].lighting = NULL;
         ++count;
         sr_3d_transform_identity(model);
         sr_3d_transform_translate(model, alone ? 0 : (i - 1) * SHADING_SPACING, 0, 0);
@@ -153,7 +154,7 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     }
     // Prepared and drawn as a list, which a banded display draws a band at a time (where
     // sr_3d_draw_mesh would render each mesh again in every band).
-    sr_3d_prepare_meshes(shading_triangles, backbuffer, shading_z_buffer, camera, &light, instances, count, .run = run);
+    sr_3d_prepare_meshes(shading_triangles, backbuffer, shading_z_buffer, camera, &lighting, instances, count, .run = run);
 }
 
 void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)

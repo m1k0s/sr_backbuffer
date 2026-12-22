@@ -21,6 +21,7 @@
 #define sr_3d_world_node_play check_scene_world_node_play
 #define sr_3d_world_node_animator check_scene_world_node_animator
 #define sr_3d_world_draw_with_args check_scene_world_draw_with_args
+#define sr_3d_world_lighting check_scene_world_lighting
 #define sr_3d_world_node_sprite_instance check_scene_world_node_sprite_instance
 #define sr_3d_world_pick check_scene_world_pick
 #define sr_3d_prefab_node_find check_scene_prefab_node_find
@@ -695,7 +696,129 @@ static void expect_near(const sr_fixed_t* values, const float* right, uint32_t c
     }
 }
 
-// The camera and light a world is drawn with, with nothing in it to draw: the pixels are for
+// The lights of the last draw for a sphere of radius 1 at x on the x axis, for every scope.
+static sr_3d_lighting_t lit_at(const sr_3d_world_t* world, float x)
+{
+    const sr_fixed_t center[3] = { SR_FLOAT_TO_FIXED(x), 0, 0 };
+    sr_3d_lighting_t lighting;
+    memset(&lighting, 0xa5, sizeof(lighting));
+    sr_3d_world_lighting(world, center, SR_FIXED_1, SR_3D_NODE_SCOPE_ALL, &lighting);
+    return lighting;
+}
+
+// Whether a lighting has just these reds, in order, each light after them being off.
+static bool lit_red(const sr_3d_lighting_t* lighting, const float* reds, uint32_t count)
+{
+    bool same = true;
+    for (uint32_t i = 0; i < SR_3D_MAX_LIGHTS; ++i)
+    {
+        const sr_fixed_t off = lighting->lights[i].color.r - (i < count ? SR_FLOAT_TO_FIXED(reds[i]) : 0);
+        same = same && off >= -8 && off <= 8;
+    }
+    return same;
+}
+
+// Which lights a world lights something with (sr_3d_world_lighting()).
+static void check_lighting(void)
+{
+    // Every light fades as 1 / (1 + d * d), but the directional ones.
+    static const sr_3d_node_light_t ambients[2] =
+    {
+        { .color = { SR_FIXED_1 / 8, 0, 0 }, .type = SR_3D_NODE_LIGHT_AMBIENT },
+        { .color = { SR_FIXED_1 / 4, SR_FIXED_1 / 2, 0 }, .type = SR_3D_NODE_LIGHT_AMBIENT },
+    };
+    static const sr_3d_node_light_t suns[2] = { { .color = { 7 * SR_FIXED_1, 0, 0 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL }, { .color = { 6 * SR_FIXED_1, 0, 0 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL } };
+    static const sr_3d_node_light_t off = { .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
+    static const sr_3d_node_light_t lamp = { .color = { SR_FIXED_1, 0, 0 }, .attenuation = { SR_FIXED_1, 0, SR_FIXED_1 }, .type = SR_3D_NODE_LIGHT_OMNI };
+    static const sr_3d_node_light_t torch = { .color = { 2 * SR_FIXED_1, 0, 0 }, .spot_angle = SR_INT32_TO_FIXED(30), .type = SR_3D_NODE_LIGHT_SPOT };
+    static const float ones[3] = { 1, 1, 1 };
+    countdown = INT32_MAX;
+    sr_backbuffer_t* pixmap = sr_pixmap_create(16, 16, NULL, scene_allocator, scene_allocator);
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    sr_3d_camera_t camera;
+    memset(&camera, 0, sizeof(camera));
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_orthographic_init(&camera.projection, SR_INT32_TO_FIXED(10), SR_INT32_TO_FIXED(10), SR_FIXED_1, SR_INT32_TO_FIXED(100));
+    camera.half_width = camera.half_height = SR_INT32_TO_FIXED(8);
+
+    // Ambient lights add up, a black one takes no place, and the directional ones come first though
+    // the lamps are made before them.
+    sr_3d_world_node_handle_t lamps[6];
+    lamps[0] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &lamp, world->root);
+    const sr_3d_world_node_handle_t beam = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &torch, world->root);
+    for (uint32_t i = 0; i < 2; ++i) { sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &ambients[i], world->root); }
+    sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &off, world->root);
+    sr_3d_world_node_handle_t sun[2];
+    for (uint32_t i = 0; i < 2; ++i) { sun[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &suns[i], world->root); }
+    sr_3d_lighting_t lighting = lit_at(world, 0);
+    expect(lighting.ambient.r == 0 && lit_red(&lighting, NULL, 0), "lights before the first draw");
+    // The beam is at x = 10, shining down.
+    sr_3d_quaternion_rotation(&sr_3d_world_node(world, beam)->placement.rotation, SR_INT32_TO_FIXED(-90), SR_FIXED_1, 0, 0);
+    sr_3d_world_node(world, beam)->placement.position[0] = 10 * SR_FIXED_1;
+    sr_3d_world_node(world, beam)->placement.position[1] = 10 * SR_FIXED_1;
+    sr_3d_world_draw(world, pixmap, NULL, .camera = &camera);
+    lighting = lit_at(world, 0);
+    expect(lighting.ambient.r == 3 * SR_FIXED_1 / 8 && lighting.ambient.g == SR_FIXED_1 / 2 && lighting.ambient.b == 0, "ambient lights add up");
+    expect(lit_red(&lighting, (const float[]) { 7, 6, 1 }, 3) && lighting.lights[2].type == SR_3D_LIGHT_OMNI, "directional lights, then a lamp");
+    // At y = 0 its edge is 5.8 from its axis, so a sphere of radius 1 touches it from 6.9.
+    lighting = lit_at(world, 10);
+    expect(lit_red(&lighting, (const float[]) { 7, 6, 1, 2 }, 4) && lighting.lights[3].type == SR_3D_LIGHT_SPOT
+        && abs(lighting.lights[3].transform.m[1][2] - SR_FIXED_1) < 16, "a sphere in a spot light");
+    lighting = lit_at(world, 16.5f);
+    expect(lit_red(&lighting, (const float[]) { 7, 6, 2 }, 3) || lit_red(&lighting, (const float[]) { 7, 6, 1, 2 }, 4), "a sphere across a spot light's edge");
+    lighting = lit_at(world, 17.5f);
+    expect(lighting.lights[2].type != SR_3D_LIGHT_SPOT && lighting.lights[3].type != SR_3D_LIGHT_SPOT, "a sphere outside a spot light");
+    lighting = lit_at(world, 1000);
+    expect(lit_red(&lighting, (const float[]) { 7, 6 }, 2), "a lamp out of reach");
+
+    // Six lamps in a row, 1.5 apart, and room for four: those left out are the furthest, and as a
+    // sphere passes, no light changes by much from step to step.
+    for (uint32_t i = 0; i < 2; ++i) { sr_3d_world_node(world, sun[i])->visible = false; }
+    sr_3d_world_node(world, beam)->visible = false;
+    for (uint32_t i = 1; i < 6; ++i) { lamps[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &lamp, world->root); }
+    for (uint32_t i = 0; i < 6; ++i) { place(world, lamps[i], (const float[3]) { 1.5f * (float)i, 0, 0 }, 0, ones); }
+    sr_3d_world_draw(world, pixmap, NULL, .camera = &camera);
+    sr_fixed_t before[6] = { 0 };
+    bool smooth = true, all_dark = false;
+    sr_fixed_t least = SR_FIXED_1;
+    for (int32_t step = -400; step < 1200; ++step)
+    {
+        const sr_fixed_t center[3] = { step * (SR_FIXED_1 / 100), 0, 0 };
+        sr_3d_world_lighting(world, center, SR_FIXED_1, SR_3D_NODE_SCOPE_ALL, &lighting);
+        sr_fixed_t now[6] = { 0 };
+        sr_fixed_t brightest = 0;
+        for (uint32_t k = 0; k < SR_3D_MAX_LIGHTS; ++k)
+        {
+            if (lighting.lights[k].color.r == 0) { continue; }
+            const int32_t which = (lighting.lights[k].transform.t[0] * 2 + SR_FIXED_1) / (3 * SR_FIXED_1);
+            now[which] = lighting.lights[k].color.r;
+            if (now[which] > brightest) { brightest = now[which]; }
+        }
+        for (uint32_t i = 0; i < 6; ++i)
+        {
+            if (step > -400 && abs(now[i] - before[i]) > SR_FIXED_1 / 8) { smooth = false; }
+            before[i] = now[i];
+        }
+        all_dark = all_dark || brightest == 0;
+        if (brightest < least) { least = brightest; }
+    }
+    expect(smooth, "a light appears or disappears at once");
+    expect(!all_dark && least == SR_FIXED_1, "the nearest lamp is dimmed");
+
+    // All in one place tie: each is dimmed to black, whichever is kept. One less than there is room for isn't.
+    for (uint32_t i = 0; i < 6; ++i) { place(world, lamps[i], (const float[3]) { 0, 0, 0 }, 0, ones); }
+    sr_3d_world_draw(world, pixmap, NULL, .camera = &camera);
+    lighting = lit_at(world, 0);
+    expect(lit_red(&lighting, NULL, 0), "lamps that tie");
+    for (uint32_t i = 0; i < 2; ++i) { sr_3d_world_node(world, lamps[i])->visible = false; }
+    lighting = lit_at(world, 0);
+    expect(lit_red(&lighting, (const float[]) { 1, 1, 1, 1 }, 4), "as many lamps as there is room for");
+    sr_3d_world_destroy(world);
+    sr_backbuffer_destroy(pixmap);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
+// The camera and lights a world is drawn with, with nothing in it to draw: the pixels are for
 // test_scene_graph (apps/demo/tests_scene_graph.c).
 static void check_draw(void)
 {
@@ -726,24 +849,27 @@ static void check_draw(void)
     expect_near(drawn->transform.t, (const float[3]) { 2, -2, 4 }, 3, "where a camera is");
     expect(drawn->projection.type == SR_3D_PROJECTION_ORTHOGRAPHIC && drawn->projection.x_scale == 10 * SR_FIXED_1 && drawn->projection.y_scale == 5 * SR_FIXED_1
         && drawn->half_width == 16 * SR_FIXED_1 && drawn->half_height == 8 * SR_FIXED_1, "an orthographic camera's projection");
-    expect(world->drawn_light.color.r == 0 && world->drawn_light.color.g == 0 && world->drawn_light.color.b == 0, "a light with none in the world");
+    sr_3d_lighting_t lighting = lit_at(world, 0);
+    expect(lighting.lights[0].color.r == 0 && lighting.lights[0].color.g == 0 && lighting.lights[0].color.b == 0, "a light with none in the world");
     const sr_pixel_t* pixels = (const sr_pixel_t*)pixmap->buffer;
     expect(pixels[0] == SR_PIXEL_BLACK, "a clear not asked for");
 
-    // Lights in the order of their indices: one of another scope, one that isn't directional and
-    // the one. Hidden, there is none, though the camera is hidden too and still drawn through.
+    // Lights of the camera's scope alone: not the first, and the directional one before the omni one.
+    // Hidden, there are none, though the camera is hidden too and still drawn through.
     sr_3d_world_node_handle_t added[3];
     for (uint32_t i = 0; i < 3; ++i) { added[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &lights[i], outer); }
     world->clear = SR_3D_SCENE_CLEAR_COLOR;
     world->background_color[0] = 255;
     sr_3d_world_draw(world, pixmap, NULL);
-    expect(world->drawn_light.color.r == 0 && world->drawn_light.color.b == SR_FIXED_1, "the light of the camera's scope");
-    expect(memcmp(&world->drawn_light.transform, &sr_3d_world_node(world, added[2])->world, sizeof(sr_3d_transform_t)) == 0, "where the light is");
+    lighting = lit_at(world, 0);
+    expect(lighting.lights[0].color.b == SR_FIXED_1 && lighting.lights[1].color.g == SR_FIXED_1 && lighting.lights[2].color.r == 0, "the lights of the camera's scope");
+    expect(memcmp(&lighting.lights[0].transform, &sr_3d_world_node(world, added[2])->world, sizeof(sr_3d_transform_t)) == 0, "where the light is");
     expect(pixels[0] == SR_PIXEL_RED && pixels[31] == SR_PIXEL_RED, "the colour cleared to");
     sr_3d_world_node(world, outer)->visible = false;
     sr_3d_world_node(world, camera)->placement.position[2] = 2 * SR_FIXED_1;
     sr_3d_world_draw(world, pixmap, NULL);
-    expect(world->drawn_light.color.b == 0, "a hidden light lights");
+    lighting = lit_at(world, 0);
+    expect(lighting.lights[0].color.b == 0 && lighting.lights[1].color.g == 0, "a hidden light lights");
     expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 8 }, 3, "where a hidden camera is");
     // Not pickable either, the camera isn't placed, and is still drawn through from where it is.
     sr_3d_world_node(world, outer)->pickable = false;
@@ -752,13 +878,14 @@ static void check_draw(void)
     expect_near(world->drawn_camera.transform.t, (const float[3]) { 2, -2, 4 }, 3, "where a camera that isn't placed is");
     sr_3d_world_node(world, outer)->pickable = true;
 
-    // A camera of the caller's own draws every scope, so the first light is the first directional.
+    // A camera of the caller's own draws every scope, so every light lights.
     sr_3d_world_node(world, outer)->visible = true;
     sr_3d_camera_t own = world->drawn_camera;
     place(world, outer, (const float[3]) { 0, 0, 0 }, 0, ones);
     own.transform.t[0] = 77;
     sr_3d_world_draw(world, pixmap, NULL, .camera = &own);
-    expect(world->drawn_camera.transform.t[0] == 77 && world->drawn_light.color.r == SR_FIXED_1, "the caller's camera");
+    lighting = lit_at(world, 0);
+    expect(world->drawn_camera.transform.t[0] == 77 && lighting.lights[0].color.r == SR_FIXED_1 && lighting.lights[1].color.b == SR_FIXED_1, "the caller's camera");
     sr_3d_world_destroy(world);
     sr_backbuffer_destroy(pixmap);
     expect(live_blocks == 0, "a destroyed world left memory allocated");
@@ -924,8 +1051,9 @@ static void compare_transforms(sr_3d_world_t* world)
     }
 }
 
-// The light chosen against the one of the lowest index in the list that nothing above it hides.
-static void compare_light(const sr_3d_world_t* world)
+// The first light that shines, of those placed, against the one of the lowest index in the list that
+// nothing above it hides.
+static void compare_light(sr_3d_world_t* world)
 {
     const sr_3d_world_node_t* lowest = NULL;
     uint32_t lowest_index = UINT32_MAX;
@@ -934,11 +1062,14 @@ static void compare_light(const sr_3d_world_t* world)
         const sr_3d_world_node_t* node = sr_3d_world_node(world, tree[i].handle);
         bool visible = true;
         for (const sr_3d_world_node_t* at = node; at != NULL; at = sr_3d_world_node(world, at->parent)) { visible = visible && at->visible; }
-        if (node->kind != SR_3D_NODE_KIND_LIGHT || !visible || (tree[i].handle & 0xffff) >= lowest_index) { continue; }
+        if (node->kind != SR_3D_NODE_KIND_LIGHT || !visible || !node->placed || (tree[i].handle & 0xffff) >= lowest_index) { continue; }
         lowest = node;
         lowest_index = tree[i].handle & 0xffff;
     }
-    expect(sr_3d_world_choose_light(world, 1) == lowest, "a light other than the first that shows");
+    world->drawn_scope = 1;
+    uint32_t first = world->first_light;
+    while (first != SR_3D_WORLD_NO_RUN && !sr_3d_world_light_shines(world, sr_3d_world_at(world, first), 1)) { first = sr_3d_world_at(world, first)->next_drawn; }
+    expect((first != SR_3D_WORLD_NO_RUN ? sr_3d_world_at(world, first) : NULL) == lowest, "a light other than the first that shows");
 }
 
 // Instances and nodes made, moved and removed in a random order, every walk and the light against
@@ -1039,7 +1170,7 @@ static void check_random_tree(uint32_t seed)
 // What the order is checked with: cubes whose submeshes, all the same strips, have these
 // materials, and sprites.
 enum { ORDER_OPAQUE, ORDER_GLASS, ORDER_GLOW, ORDER_DEPTH_ALONE, ORDER_UNDER, ORDER_GLASS_OVER, ORDER_SKY, ORDER_MATERIALS };
-#define ORDER_AMBIENT(r_, g_, b_) .ambient = { SR_FLOAT_TO_FIXED(r_), SR_FLOAT_TO_FIXED(g_), SR_FLOAT_TO_FIXED(b_) }, .shading = SR_3D_SHADE_FLAT
+#define ORDER_AMBIENT(r_, g_, b_) .emissive = { SR_FLOAT_TO_FIXED(r_), SR_FLOAT_TO_FIXED(g_), SR_FLOAT_TO_FIXED(b_) }, .shading = SR_3D_SHADE_FLAT
 static const sr_3d_material_t order_materials[ORDER_MATERIALS] =
 {
     [ORDER_OPAQUE] = { ORDER_AMBIENT(0.8f, 0.2f, 0.1f) },
@@ -1423,7 +1554,7 @@ static void check_picking(uint32_t seed)
 {
     enum { WIDTH = 64, HEIGHT = 48, STEPS = 40 };
     static const sr_3d_node_camera_t lens = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
-    static const sr_3d_material_t unlit = { .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT };
+    static const sr_3d_material_t unlit = { .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT };
     static sr_3d_mesh_t meshes[PICK_OBJECTS];
     static sr_3d_sprite_t sprites[PICK_OBJECTS];
     static int32_t picked[HEIGHT][WIDTH];
@@ -2124,6 +2255,7 @@ bool check_scene(void)
     check_transforms();
     check_in_place();
     check_draw();
+    check_lighting();
     check_defaults();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_random_tree(seed); }
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_order(seed); }

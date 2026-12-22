@@ -10,6 +10,14 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Several lights, and omni, spot and ambient ones. `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and
+  `sr_3d_prepare_meshes()` take an `sr_3d_lighting_t`: an ambient light and up to
+  `SR_3D_MAX_LIGHTS` (4) others, each directional, omni or spot (`sr_3d_light_t::type`), the last
+  two fading with distance as M3G's do. `sr_3d_mesh_instance_t::lighting` gives an instance lights of its own.
+  Scenes lit by one directional light take up to about 2% longer than before on the ESP32-S3.
+- `sr_3d_world_draw()` lights each mesh with its world's ambient lights, added up, its directional
+  lights and the omni and spot lights that reach it, the strongest there if they are too many.
+  `sr_3d_world_lighting()` gives the same lights for what is drawn outside the world.
 - `sr_3d_sprite_instance_t::scale` multiplies a sprite's width and height, so that instances of one
   sprite can differ in size and change it over time. It is 0 by default, which means 1. Sprites
   drawn at their frame's pixel size ignore it.
@@ -631,6 +639,23 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The light argument of `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and `sr_3d_prepare_meshes()` is
+  an `sr_3d_lighting_t`: pass one that is zeroed but for `lights[0]`, which holds what the light
+  did. `sr_3d_mesh_instance_t` has a new field, `lighting`: zero instances before filling them.
+- `sr_3d_material_t::ambient` is called `emissive`, which it always was: no light multiplied it.
+  `sr_3d_lighting_t::ambient` is the ambient light, which the material's diffuse colour multiplies.
+  Packs are unchanged.
+- Worlds' ambient, omni, spot and further directional lights, which were stored and ignored, light
+  them, so scenes that have any look different.
+- `m3g_to_header.py` and `MeshExporter.cs` no longer multiply the scene's ambient light into
+  materials, but export it as a light, a Unity scene's sky colour included, and a material's own
+  emissive colour as `emissive`. A mesh or prefab exported alone has no ambient light: give it one in
+  `sr_3d_lighting_t::ambient` or a node. Packs and headers from before look as they did, but for a
+  scene that holds an ambient light too, which then lights twice until it is exported again.
+  `m3g_to_header.py` has no `--ambient`, and warns where a material's ambient colour, which is
+  dropped, isn't its diffuse.
+- `pack_viewer` and `make_pack.py --view` give what has no light of its own a dim ambient light as
+  well as a directional one.
 - A world's sprites take the scale of their node and its ancestors, animated or not, in
   `sr_3d_world_draw()` and `sr_3d_world_pick()`. Only their position did before, so a sprite under a
   scaled node changes size. Sprites drawn at their frame's pixel size don't change.
@@ -917,6 +942,7 @@ to the pixels drawn is listed under Changed.
 
 ### Removed
 
+- `sr_3d_world_t::drawn_light`: `sr_3d_world_lighting()` gives the lights in its place.
 - `sr_draw_aa_line()`: `sr_draw_line()` with `SR_DRAW_ANTIALIAS` draws the same pixels.
 - Key frames of a mesh's positions and normals (`sr_3d_mesh_t::frames_count`): an animated mesh
   has a skin, and its positions and normals are the mesh at rest. `test_3d_animation` goes with

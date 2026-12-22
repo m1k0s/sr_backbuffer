@@ -165,6 +165,7 @@ static void draw_lines(const frame_t* f) { test_lines(f->bb, f->s, f->c, f->ox, 
 static void draw_3d(const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_shading(const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_materials(const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_lights(const frame_t* f) { test_3d_lights(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_depth_offset(const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_orthographic(const frame_t* f) { test_3d_orthographic(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_orthographic_picking(const frame_t* f) { test_3d_orthographic_picking(f->bb, f->s, f->c, f->ox, f->oy); }
@@ -236,6 +237,7 @@ static const scene_t scene_list[] =
     { "3d_shading", draw_3d_shading, false, NULL },
     { "3d_materials", draw_3d_materials, false, NULL },
     { "3d_depth_offset", draw_3d_depth_offset, false, NULL },
+    { "3d_lights", draw_3d_lights, false, NULL },
     { "3d_orthographic", draw_3d_orthographic, false, NULL },
     { "image_scaling", draw_image_scaling, false, NULL },
     { "image_bilinear", draw_image_bilinear, false, NULL },
@@ -550,7 +552,7 @@ typedef struct
     sr_3d_z_buffer_t* z_buffer;
     const sr_3d_z_buffer_t* depth;          // What mesh_frame clears z_buffer to, or NULL for far.
     sr_3d_camera_t camera;
-    sr_3d_light_t light;
+    sr_3d_lighting_t lighting;
 } band_meshes_t;
 
 // A cube in the top band, or with angle nonzero, turned (rows 4 to 12 or so either way), with
@@ -564,14 +566,14 @@ static uint32_t mesh_frame(const band_meshes_t* m, int32_t angle, const sr_3d_ma
     sr_3d_transform_t model;
     sr_3d_transform_from_placement(&model, &place);
     sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK, .depth = m->depth);
-    sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, &cube_mesh, NULL, &model, .material = material);
+    sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, &cube_mesh, NULL, &model, .material = material);
     if (sprite != NULL)
     {
         const sr_3d_sprite_instance_t instance = { sprite, { 0, 0, 0 }, 0, 0 };
         sr_3d_draw_sprites(bb, m->z_buffer, &m->camera, &instance, 1);
         place.position[1] = -SR_FLOAT_TO_FIXED(1.6f);
         sr_3d_transform_from_placement(&model, &place);
-        sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, &cube_mesh, NULL, &model);
+        sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, &cube_mesh, NULL, &model);
     }
     sr_display_wait(m->display);
     return present_counting_sends(m->display);
@@ -579,7 +581,7 @@ static uint32_t mesh_frame(const band_meshes_t* m, int32_t angle, const sr_3d_ma
 
 // A cube in the top band and one in the bottom one of 3, each with a camera and light of its own,
 // prepared at one wait: how many bands sending it took.
-static uint32_t two_cameras_frame(const band_meshes_t* m, const sr_3d_camera_t* cameras, const sr_3d_light_t* lights)
+static uint32_t two_cameras_frame(const band_meshes_t* m, const sr_3d_camera_t* cameras, const sr_3d_lighting_t* lightings)
 {
     sr_backbuffer_t* bb = m->display->backbuffer;
     sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
@@ -589,7 +591,7 @@ static uint32_t two_cameras_frame(const band_meshes_t* m, const sr_3d_camera_t* 
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_t model;
         sr_3d_transform_from_placement(&model, &place);
-        sr_3d_draw_mesh(bb, m->z_buffer, &cameras[i], &lights[i], &cube_mesh, NULL, &model);
+        sr_3d_draw_mesh(bb, m->z_buffer, &cameras[i], &lightings[i], &cube_mesh, NULL, &model);
     }
     sr_display_wait(m->display);
     return present_counting_sends(m->display);
@@ -647,7 +649,7 @@ static void check_replaced(sr_allocator_t a, band_meshes_t* m)
     sr_clear(image, SR_PIXEL_RED);
     sr_3d_material_t textured;
     memset(&textured, 0, sizeof(textured));
-    textured.ambient.r = textured.ambient.g = textured.ambient.b = SR_FIXED_1;
+    textured.emissive.r = textured.emissive.g = textured.emissive.b = SR_FIXED_1;
     textured.diffuse_map = image;
     for (int32_t i = 0; i < 3; ++i) { mesh_frame(m, 0, &textured, NULL); }
     expect_sends("a texture, the same frame", mesh_frame(m, 0, &textured, NULL), 0);
@@ -753,8 +755,9 @@ static void check_band_skipping(sr_allocator_t a)
     sr_3d_perspective_init(&m.camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(m.camera.half_width, m.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
     sr_3d_transform_identity(&m.camera.transform);
     sr_3d_transform_translate(&m.camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
-    m.light.color.r = m.light.color.g = m.light.color.b = SR_FIXED_1;
-    sr_3d_transform_identity(&m.light.transform);
+    memset(&m.lighting, 0, sizeof(m.lighting));
+    m.lighting.lights[0].color.r = m.lighting.lights[0].color.g = m.lighting.lights[0].color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&m.lighting.lights[0].transform);
     // Its triangles are hashed once what it was drawn from is the last frame's, so a mesh that
     // stops is skipped from its third frame: the second hashes, the first was stamped.
     expect_sends("a mesh, the first frame", mesh_frame(&m, 0, NULL, NULL), 3);
@@ -774,7 +777,7 @@ static void check_band_skipping(sr_allocator_t a)
     sr_clear(texture, SR_PIXEL_RED);
     sr_3d_material_t textured;
     memset(&textured, 0, sizeof(textured));
-    textured.ambient.r = textured.ambient.g = textured.ambient.b = SR_FIXED_1;
+    textured.emissive.r = textured.emissive.g = textured.emissive.b = SR_FIXED_1;
     textured.diffuse_map = texture;
     mesh_frame(&m, 0, &textured, NULL);
     mesh_frame(&m, 0, &textured, NULL);
@@ -801,16 +804,16 @@ static void check_band_skipping(sr_allocator_t a)
     // Two cameras and lights: a frame whose only change is one mesh's camera, or its light,
     // sends that mesh's band and not the other's.
     sr_3d_camera_t cameras[2] = { m.camera, m.camera };
-    sr_3d_light_t lights[2] = { m.light, m.light };
+    sr_3d_lighting_t lightings[2] = { m.lighting, m.lighting };
     sr_3d_transform_translate(&cameras[1].transform, SR_FIXED_1 / 4, 0, 0);
-    lights[1].color.g = SR_FIXED_1 / 2;
+    lightings[1].lights[0].color.g = SR_FIXED_1 / 2;
     for (int32_t i = 0; i < 4; ++i)
     {
-        for (int32_t k = 0; k < 2; ++k) { two_cameras_frame(&m, cameras, lights); }
-        expect_sends("two cameras, the same frame", two_cameras_frame(&m, cameras, lights), 0);
+        for (int32_t k = 0; k < 2; ++k) { two_cameras_frame(&m, cameras, lightings); }
+        expect_sends("two cameras, the same frame", two_cameras_frame(&m, cameras, lightings), 0);
         if (i < 2) { sr_3d_transform_translate(&cameras[i].transform, SR_FIXED_1 / 4, 0, 0); }
-        else { lights[i - 2].color.r = SR_FIXED_1 / 2; }
-        expect_sends(i < 2 ? "two cameras, one moved" : "two lights, one changed", two_cameras_frame(&m, cameras, lights), 1);
+        else { lightings[i - 2].lights[0].color.r = SR_FIXED_1 / 2; }
+        expect_sends(i < 2 ? "two cameras, one moved" : "two lights, one changed", two_cameras_frame(&m, cameras, lightings), 1);
     }
     check_replaced(a, &m);
     sr_display_destroy(m.display);
@@ -1708,9 +1711,9 @@ static void draw_cube_in(sr_backbuffer_t* target, sr_3d_z_buffer_t* z_buffer, sr
     const sr_fixed_t look[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, look, up);
-    sr_3d_light_t light;
-    sr_3d_transform_identity(&light.transform);
-    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    sr_3d_transform_identity(&lighting.lights[0].transform);
+    lighting.lights[0].color.r = lighting.lights[0].color.g = lighting.lights[0].color.b = SR_FIXED_1;
     sr_3d_mesh_t mesh = cube_mesh;
     mesh.texcoords0_scale = texcoords_scale;
     sr_3d_transform_t model;
@@ -1720,7 +1723,7 @@ static void draw_cube_in(sr_backbuffer_t* target, sr_3d_z_buffer_t* z_buffer, sr
     sr_3d_clear(target, z_buffer, SR_PIXEL_BLACK);
     if (list == NULL)
     {
-        sr_3d_draw_mesh(target, z_buffer, &camera, &light, &mesh, NULL, &model, .material = material, .run = &sr_run_serial);
+        sr_3d_draw_mesh(target, z_buffer, &camera, &lighting, &mesh, NULL, &model, .material = material, .run = &sr_run_serial);
         return;
     }
     sr_3d_mesh_instance_t instance;
@@ -1728,7 +1731,7 @@ static void draw_cube_in(sr_backbuffer_t* target, sr_3d_z_buffer_t* z_buffer, sr
     instance.mesh = &mesh;
     instance.material = material;
     instance.model = model;
-    sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, &instance, 1, .run = &sr_run_serial);
+    sr_3d_prepare_meshes(list, target, z_buffer, &camera, &lighting, &instance, 1, .run = &sr_run_serial);
     sr_3d_draw_triangle_list(list, target, .run = &sr_run_serial);
 }
 
@@ -1777,7 +1780,7 @@ static void check_material_texcoords(sr_allocator_t a)
         sr_3d_triangle_list_t* list = (kind & 8) != 0 ? triangles : NULL;
         const bool affine = (kind & 4) != 0;
         const sr_fixed_t half = SR_FIXED_1 / 2;
-        sr_3d_material_t plain = { .ambient = { half, half, half }, .diffuse = { half, half, half }, .diffuse_map = texture,
+        sr_3d_material_t plain = { .emissive = { half, half, half }, .diffuse = { half, half, half }, .diffuse_map = texture,
             .texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V, .perspective = affine ? SR_3D_PERSPECTIVE_AFFINE : SR_3D_PERSPECTIVE_CORRECT };
         switch (kind & 3)
         {
@@ -1930,10 +1933,9 @@ static void check_depth_only(sr_allocator_t a)
         const sr_fixed_t scale = SR_FIXED_DIV(places[i][3], sources[i]->positions_extents[1]);
         sr_3d_transform_scale(&meshes[i].model, scale, scale, scale);
     }
-    sr_3d_light_t light;
-    memset(&light, 0, sizeof(light));
-    sr_3d_transform_identity(&light.transform);
-    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    sr_3d_transform_identity(&lighting.lights[0].transform);
+    lighting.lights[0].color.r = lighting.lights[0].color.g = lighting.lights[0].color.b = SR_FIXED_1;
 
     for (int32_t projection = 0; projection < 2; ++projection)
     {
@@ -1951,11 +1953,11 @@ static void check_depth_only(sr_allocator_t a)
         sr_3d_clear(pixmap, references[0], SR_PIXEL_BLACK);
         for (int32_t i = 0; i < 4; ++i)
         {
-            sr_3d_draw_mesh(pixmap, references[0], &camera, &light, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = &sr_run_serial);
+            sr_3d_draw_mesh(pixmap, references[0], &camera, &lighting, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = &sr_run_serial);
         }
         sr_3d_draw_sprites(pixmap, references[0], &camera, sprites, 3, .run = &sr_run_serial);
         sr_3d_clear(pixmap, references[1], SR_PIXEL_BLACK);
-        sr_3d_prepare_meshes(list, pixmap, references[1], &camera, &light, meshes, 4, .run = &sr_run_serial);
+        sr_3d_prepare_meshes(list, pixmap, references[1], &camera, &lighting, meshes, 4, .run = &sr_run_serial);
         sr_3d_prepare_sprites(list, pixmap, references[1], &camera, sprites, 3);
         sr_3d_draw_triangle_list(list, pixmap, .run = &sr_run_serial);
 
@@ -1996,7 +1998,7 @@ static void check_depth_only(sr_allocator_t a)
 typedef struct
 {
     sr_3d_camera_t camera;
-    sr_3d_light_t light;
+    sr_3d_lighting_t lighting;
     sr_3d_mesh_instance_t still[3];
     sr_3d_sprite_instance_t still_sprites[2];
     sr_3d_mesh_instance_t moving[2];        // A cube, and a teapot that tests depth without writing it.
@@ -2018,18 +2020,18 @@ static void place_mesh(sr_3d_mesh_instance_t* instance, const sr_3d_mesh_t* mesh
 
 // Meshes and sprites, through a list if there is one, as a display draws them, or with
 // sr_3d_draw_mesh and sr_3d_draw_sprites.
-static void draw_staged_part(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* meshes, uint32_t mesh_count, const sr_3d_sprite_instance_t* sprites, uint32_t sprite_count, sr_run_parallel_t run)
+static void draw_staged_part(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* meshes, uint32_t mesh_count, const sr_3d_sprite_instance_t* sprites, uint32_t sprite_count, sr_run_parallel_t run)
 {
     if (list != NULL)
     {
-        sr_3d_prepare_meshes(list, backbuffer, z_buffer, &s->camera, light, meshes, mesh_count, .run = run);
+        sr_3d_prepare_meshes(list, backbuffer, z_buffer, &s->camera, lighting, meshes, mesh_count, .run = run);
         sr_3d_prepare_sprites(list, backbuffer, z_buffer, &s->camera, sprites, sprite_count);
         sr_3d_draw_triangle_list(list, backbuffer, .run = run);
         return;
     }
     for (uint32_t i = 0; i < mesh_count; ++i)
     {
-        sr_3d_draw_mesh(backbuffer, z_buffer, &s->camera, light, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = run);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &s->camera, lighting, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = run);
     }
     sr_3d_draw_sprites(backbuffer, z_buffer, &s->camera, sprites, sprite_count, .run = run);
 }
@@ -2050,14 +2052,14 @@ static void draw_moving(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer
     const sr_fixed_t teapot_scale = SR_FIXED_DIV(SR_FLOAT_TO_FIXED(1.3f), s->moving[1].mesh->positions_extents[1]);
     sr_3d_transform_scale(&s->moving[1].model, teapot_scale, teapot_scale, teapot_scale);
     s->moving_sprite.position[0] = x / 2;
-    draw_staged_part(list, backbuffer, z_buffer, s, &s->light, s->moving, 2, &s->moving_sprite, 1, run);
+    draw_staged_part(list, backbuffer, z_buffer, s, &s->lighting, s->moving, 2, &s->moving_sprite, 1, run);
 }
 
 // The still meshes and sprites, through a list; from frame 7, with the hidden cube's depth
 // alone.
 static void draw_still(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, int32_t f)
 {
-    draw_staged_part(list, backbuffer, z_buffer, s, &s->light, s->still, 3, s->still_sprites, 2, &sr_run_serial);
+    draw_staged_part(list, backbuffer, z_buffer, s, &s->lighting, s->still, 3, s->still_sprites, 2, &sr_run_serial);
     if (f >= 7) { draw_staged_part(list, NULL, z_buffer, s, NULL, &s->hidden, 1, NULL, 0, &sr_run_serial); }
 }
 
@@ -2093,11 +2095,12 @@ static void check_staged_clear(sr_allocator_t a)
     const sr_fixed_t look[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&s.camera.transform, eye, look, up);
-    sr_3d_transform_identity(&s.light.transform);
-    s.light.color.r = s.light.color.g = s.light.color.b = SR_FIXED_1;
+    memset(&s.lighting, 0, sizeof(s.lighting));
+    sr_3d_transform_identity(&s.lighting.lights[0].transform);
+    s.lighting.lights[0].color.r = s.lighting.lights[0].color.g = s.lighting.lights[0].color.b = SR_FIXED_1;
 
     const sr_3d_material_t both = { .culling = SR_3D_CULL_NONE };
-    const sr_3d_material_t test_only = { .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
+    const sr_3d_material_t test_only = { .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
     place_mesh(&s.still[0], &cube_mesh, NULL, SR_FLOAT_TO_FIXED(-1.0f), SR_FLOAT_TO_FIXED(0.3f), 0, SR_FLOAT_TO_FIXED(1.2f));
     place_mesh(&s.still[1], &utah_teapot_mesh, NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(1.6f));
     place_mesh(&s.still[2], &cube_mesh, &both, SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.9f));
@@ -2203,10 +2206,10 @@ static void check_staged_clear(sr_allocator_t a)
 // and drawn on both sides in turn.
 enum { PARTED_SUBMESHES = SR_3D_MESH_MAX_SUBMESHES };
 static const sr_3d_material_t parted_materials[4] = {
-    { .ambient = { SR_FIXED_1 / 8, SR_FIXED_1 / 8, SR_FIXED_1 / 8 }, .diffuse = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 } },
+    { .emissive = { SR_FIXED_1 / 8, SR_FIXED_1 / 8, SR_FIXED_1 / 8 }, .diffuse = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 } },
     { .diffuse = { SR_FIXED_1 / 4, SR_FIXED_1, SR_FIXED_1 / 2 }, .specular = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shininess = SR_INT32_TO_FIXED(20) },
-    { .ambient = { 0, 0, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT },
-    { .ambient = { SR_FIXED_1 / 4, 0, 0 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 / 4 }, .culling = SR_3D_CULL_NONE },
+    { .emissive = { 0, 0, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT },
+    { .emissive = { SR_FIXED_1 / 4, 0, 0 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 / 4 }, .culling = SR_3D_CULL_NONE },
 };
 
 static void part_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submeshes)
@@ -2237,7 +2240,7 @@ static void part_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submeshes)
 typedef struct
 {
     sr_3d_camera_t camera;
-    sr_3d_light_t light;
+    sr_3d_lighting_t lighting;
     sr_3d_z_buffer_t* z_buffer;
     sr_3d_mesh_instance_t parts[2];         // The mesh, in one draw or two.
     uint32_t count;
@@ -2251,7 +2254,7 @@ static void draw_parted(const parted_t* p, sr_3d_triangle_list_t* list, sr_backb
     sr_backbuffer_t* target = p->depth_alone ? NULL : backbuffer;
     if (list != NULL)
     {
-        sr_3d_prepare_meshes(list, target, p->z_buffer, &p->camera, &p->light, p->parts, p->count, .run = run);
+        sr_3d_prepare_meshes(list, target, p->z_buffer, &p->camera, &p->lighting, p->parts, p->count, .run = run);
         sr_3d_draw_triangle_list(list, target, .run = run);
     }
     else
@@ -2259,10 +2262,10 @@ static void draw_parted(const parted_t* p, sr_3d_triangle_list_t* list, sr_backb
         for (uint32_t i = 0; i < p->count; ++i)
         {
             const sr_3d_mesh_instance_t* part = &p->parts[i];
-            sr_3d_draw_mesh(target, p->z_buffer, &p->camera, &p->light, part->mesh, NULL, &part->model, .run = run, .material = part->material, .fade = part->fade, .submeshes = part->submeshes);
+            sr_3d_draw_mesh(target, p->z_buffer, &p->camera, &p->lighting, part->mesh, NULL, &part->model, .run = run, .material = part->material, .fade = part->fade, .submeshes = part->submeshes);
         }
     }
-    if (p->depth_alone) { sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->light, p->cube.mesh, NULL, &p->cube.model, .run = run); }
+    if (p->depth_alone) { sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->lighting, p->cube.mesh, NULL, &p->cube.model, .run = run); }
 }
 
 // Some of a mesh's submeshes (sr_3d_draw_mesh_args_t::submeshes) draw what the mesh does with the
@@ -2290,11 +2293,12 @@ static void check_submeshes(sr_allocator_t a)
     p.camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
     sr_3d_transform_identity(&p.camera.transform);
     sr_3d_transform_translate(&p.camera.transform, 0, 0, SR_INT32_TO_FIXED(4));
-    sr_3d_transform_identity(&p.light.transform);
-    p.light.color.r = p.light.color.g = p.light.color.b = SR_FIXED_1;
+    memset(&p.lighting, 0, sizeof(p.lighting));
+    sr_3d_transform_identity(&p.lighting.lights[0].transform);
+    p.lighting.lights[0].color.r = p.lighting.lights[0].color.g = p.lighting.lights[0].color.b = SR_FIXED_1;
     place_mesh(&p.cube, &cube_mesh, NULL, 0, 0, 0, SR_FLOAT_TO_FIXED(1.0f));
 
-    const sr_3d_material_t pulled = { .ambient = { SR_FIXED_1 / 2, 0, SR_FIXED_1 / 2 }, .depth_offset_units = -SR_FIXED_1 };
+    const sr_3d_material_t pulled = { .emissive = { SR_FIXED_1 / 2, 0, SR_FIXED_1 / 2 }, .depth_offset_units = -SR_FIXED_1 };
     const struct
     {
         const char* what;
@@ -2390,7 +2394,7 @@ static void check_submeshes(sr_allocator_t a)
                         // Its meshes recorded, by drawing 2D after them, and not yet drawn.
                         other = sr_display_create(WIDTH, HEIGHT / 2, 8, a, NULL, &send, NULL, a);
                         other_depth = sr_3d_z_buffer_create(WIDTH, HEIGHT / 2, a);
-                        sr_3d_draw_mesh(other->backbuffer, other_depth, &p.camera, &p.light, p.cube.mesh, NULL, &p.cube.model);
+                        sr_3d_draw_mesh(other->backbuffer, other_depth, &p.camera, &p.lighting, p.cube.mesh, NULL, &p.cube.model);
                         sr_fill_rect(other->backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, 1, 1, SR_PIXEL_WHITE);
                     }
                     draw_parted(&p, NULL, display->backbuffer, 0);
@@ -2461,8 +2465,8 @@ static void draw_replaced(const parted_t* p, sr_backbuffer_t* backbuffer, const 
     memcpy(used, replacements, sizeof(used));
     for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i) { materials[i] = i % 3 == 0 ? NULL : &used[i % REPLACEMENTS]; }
     sr_3d_clear(backbuffer, p->z_buffer, SR_PIXEL_BLACK);
-    sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->light, p->cube.mesh, NULL, &p->cube.model, .run = run);
-    sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->light, p->parts[0].mesh, NULL, &p->parts[0].model, .run = run,
+    sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->lighting, p->cube.mesh, NULL, &p->cube.model, .run = run);
+    sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->lighting, p->parts[0].mesh, NULL, &p->parts[0].model, .run = run,
         .material = material, .materials = materials, .fade = p->parts[0].fade, .submeshes = p->parts[0].submeshes);
     memset(used, 0x5a, sizeof(used));
     for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i) { materials[i] = NULL; }
@@ -2511,13 +2515,13 @@ static void check_materials(sr_allocator_t a)
         for (int32_t x = 0; x < 16; ++x) { ((sr_pixel_t*)sr_backbuffer_row(texture, y))[x] = sr_pack_pixel((uint8_t)(x * 16), (uint8_t)(y * 16), (uint8_t)((x ^ y) * 16)); }
     }
     sr_3d_material_t replacements[REPLACEMENTS] = {
-        { .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .diffuse_map = texture, .texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V, .texcoord_offset = { SR_FIXED_1 / 3, SR_FIXED_1 / 5 } },
-        { .ambient = { 0, SR_FIXED_1, SR_FIXED_1 }, .transparency = SR_FIXED_1 / 2 },
-        { .ambient = { SR_FIXED_1, 0, SR_FIXED_1 }, .depth_offset_units = -SR_FIXED_1 },
+        { .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .diffuse_map = texture, .texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V, .texcoord_offset = { SR_FIXED_1 / 3, SR_FIXED_1 / 5 } },
+        { .emissive = { 0, SR_FIXED_1, SR_FIXED_1 }, .transparency = SR_FIXED_1 / 2 },
+        { .emissive = { SR_FIXED_1, 0, SR_FIXED_1 }, .depth_offset_units = -SR_FIXED_1 },
         { .diffuse = { SR_FIXED_1, 0, 0 }, .specular = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shininess = SR_INT32_TO_FIXED(9), .shading = SR_3D_SHADE_FLAT },
-        { .ambient = { SR_FIXED_1, SR_FIXED_1, 0 }, .culling = SR_3D_CULL_FRONT },
+        { .emissive = { SR_FIXED_1, SR_FIXED_1, 0 }, .culling = SR_3D_CULL_FRONT },
     };
-    const sr_3d_material_t over = { .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 3, 0 } };
+    const sr_3d_material_t over = { .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 3, 0 } };
 
     sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
     parted_t p;
@@ -2528,8 +2532,9 @@ static void check_materials(sr_allocator_t a)
     sr_3d_perspective_init(&p.camera.projection, SR_INT32_TO_FIXED(45), SR_FIXED_DIV(p.camera.half_width, p.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(20));
     sr_3d_transform_identity(&p.camera.transform);
     sr_3d_transform_translate(&p.camera.transform, 0, 0, SR_INT32_TO_FIXED(4));
-    sr_3d_transform_identity(&p.light.transform);
-    p.light.color.r = p.light.color.g = p.light.color.b = SR_FIXED_1;
+    memset(&p.lighting, 0, sizeof(p.lighting));
+    sr_3d_transform_identity(&p.lighting.lights[0].transform);
+    p.lighting.lights[0].color.r = p.lighting.lights[0].color.g = p.lighting.lights[0].color.b = SR_FIXED_1;
     place_mesh(&p.cube, &cube_mesh, NULL, SR_FLOAT_TO_FIXED(0.5f), 0, SR_FLOAT_TO_FIXED(-1.0f), SR_FLOAT_TO_FIXED(1.6f));
     place_mesh(&p.parts[0], &mesh, NULL, 0, SR_FLOAT_TO_FIXED(-0.6f), 0, SR_FLOAT_TO_FIXED(1.3f));
 
@@ -2574,8 +2579,8 @@ static void check_materials(sr_allocator_t a)
         {
             // The mesh as it is, then with the materials its own.
             sr_3d_clear(pixmap, p.z_buffer, SR_PIXEL_BLACK);
-            sr_3d_draw_mesh(pixmap, p.z_buffer, &p.camera, &p.light, p.cube.mesh, NULL, &p.cube.model, .run = &sr_run_serial);
-            sr_3d_draw_mesh(pixmap, p.z_buffer, &p.camera, &p.light, k == 0 ? &mesh : &replaced_mesh, NULL, &p.parts[0].model, .run = &sr_run_serial,
+            sr_3d_draw_mesh(pixmap, p.z_buffer, &p.camera, &p.lighting, p.cube.mesh, NULL, &p.cube.model, .run = &sr_run_serial);
+            sr_3d_draw_mesh(pixmap, p.z_buffer, &p.camera, &p.lighting, k == 0 ? &mesh : &replaced_mesh, NULL, &p.parts[0].model, .run = &sr_run_serial,
                 .material = cases[c].material, .fade = cases[c].fade, .submeshes = cases[c].submeshes);
             sr_pixel_t* pixels = k == 0 ? plain : expected;
             for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(pixels + row * WIDTH, sr_backbuffer_row(pixmap, row), sizeof(sr_pixel_t) * WIDTH); }
@@ -2598,7 +2603,7 @@ static void check_materials(sr_allocator_t a)
                 {
                     other = sr_display_create(WIDTH, HEIGHT / 2, 8, a, NULL, &send, NULL, a);
                     other_depth = sr_3d_z_buffer_create(WIDTH, HEIGHT / 2, a);
-                    sr_3d_draw_mesh(other->backbuffer, other_depth, &p.camera, &p.light, p.cube.mesh, NULL, &p.cube.model);
+                    sr_3d_draw_mesh(other->backbuffer, other_depth, &p.camera, &p.lighting, p.cube.mesh, NULL, &p.cube.model);
                     sr_fill_rect(other->backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, 1, 1, SR_PIXEL_WHITE);
                 }
                 draw_replaced(&p, display->backbuffer, replacements, cases[c].material, 0);
@@ -2610,8 +2615,8 @@ static void check_materials(sr_allocator_t a)
                     static sr_pixel_t drawn[HEIGHT * WIDTH];
                     for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(drawn + row * WIDTH, &screen[row * CAPTURE_MAX_WIDTH], sizeof(sr_pixel_t) * WIDTH); }
                     sr_3d_clear(display->backbuffer, p.z_buffer, SR_PIXEL_BLACK);
-                    sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.light, p.cube.mesh, NULL, &p.cube.model);
-                    sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.light, &replaced_mesh, NULL, &p.parts[0].model,
+                    sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.lighting, p.cube.mesh, NULL, &p.cube.model);
+                    sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.lighting, &replaced_mesh, NULL, &p.parts[0].model,
                         .material = cases[c].material, .fade = cases[c].fade, .submeshes = cases[c].submeshes);
                     sr_display_present(display);
                     same = same_pixels(NULL, drawn, WIDTH, HEIGHT);
@@ -2643,7 +2648,7 @@ static void check_materials(sr_allocator_t a)
     {
         if (f == 3) { replacements[0].texcoord_offset[0] += SR_FIXED_1 / 2; }
         if (f == 6) { replacements[1].transparency = SR_FIXED_1 / 4; }
-        if (f == 9) { replacements[2].ambient.r = SR_FIXED_1 / 4; }
+        if (f == 9) { replacements[2].emissive.r = SR_FIXED_1 / 4; }
         draw_replaced(&p, pixmap, replacements, NULL, &sr_run_serial);
         for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(expected + row * WIDTH, sr_backbuffer_row(pixmap, row), sizeof(sr_pixel_t) * WIDTH); }
         draw_replaced(&p, display->backbuffer, replacements, NULL, 0);
@@ -2659,8 +2664,8 @@ static void check_materials(sr_allocator_t a)
     // The mesh small in the bottom bands, lit another way and so a batch of its own, drawn first:
     // from the fifth frame on, with materials in every other one, so that the larger one's copy
     // moves, and only the small one's bands are drawn again.
-    sr_3d_light_t dim = p.light;
-    dim.color.r = SR_FIXED_1 / 2;
+    sr_3d_lighting_t dim = p.lighting;
+    dim.lights[0].color.r = SR_FIXED_1 / 2;
     sr_3d_mesh_instance_t small;
     memset(&small, 0, sizeof(small));
     place_mesh(&small, &mesh, NULL, SR_FLOAT_TO_FIXED(-1.9f), SR_FLOAT_TO_FIXED(-1.4f), 0, SR_FLOAT_TO_FIXED(0.15f));
@@ -2675,7 +2680,7 @@ static void check_materials(sr_allocator_t a)
             sr_backbuffer_t* backbuffer = k == 0 ? pixmap : display->backbuffer;
             sr_3d_clear(backbuffer, p.z_buffer, SR_PIXEL_BLACK);
             sr_3d_draw_mesh(backbuffer, p.z_buffer, &p.camera, &dim, small.mesh, NULL, &small.model, .materials = small_materials);
-            sr_3d_draw_mesh(backbuffer, p.z_buffer, &p.camera, &p.light, &mesh, NULL, &p.parts[0].model, .materials = mesh_materials);
+            sr_3d_draw_mesh(backbuffer, p.z_buffer, &p.camera, &p.lighting, &mesh, NULL, &p.parts[0].model, .materials = mesh_materials);
         }
         const uint32_t sends = present_counting_sends(display);
         for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(expected + row * WIDTH, sr_backbuffer_row(pixmap, row), sizeof(sr_pixel_t) * WIDTH); }
@@ -2702,14 +2707,14 @@ static void check_materials(sr_allocator_t a)
         const sr_3d_material_t* materials[PARTED_SUBMESHES] = { NULL };
         for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i) { materials[i] = i % 3 == 0 ? NULL : &replacements[i % REPLACEMENTS]; }
         sr_3d_clear(display->backbuffer, p.z_buffer, SR_PIXEL_BLACK);
-        sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.light, p.cube.mesh, NULL, &p.cube.model);
+        sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.lighting, p.cube.mesh, NULL, &p.cube.model);
         const int32_t refused = failing.refused;
         for (int32_t i = 0; i < 24; ++i)
         {
             // The first allocation of each draw, the copy's if it needs one; whole-frame, every one.
             failing.countdown = 0;
             failing.exhausted = band_rows == 0;
-            sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.light, &mesh, NULL, &p.parts[0].model, .materials = materials);
+            sr_3d_draw_mesh(display->backbuffer, p.z_buffer, &p.camera, &p.lighting, &mesh, NULL, &p.parts[0].model, .materials = materials);
         }
         failing.countdown = INT32_MAX;
         failing.exhausted = false;
@@ -2818,7 +2823,7 @@ static void draw_clear_image(sr_3d_triangle_list_t* list, sr_backbuffer_t* backb
     {
         sr_3d_clear(backbuffer, z_buffer, color, .image = image, .depth = depth);
     }
-    if (cube) { draw_staged_part(list, backbuffer, z_buffer, s, &s->light, s->still, 1, NULL, 0, list != NULL ? &sr_run_serial : 0); }
+    if (cube) { draw_staged_part(list, backbuffer, z_buffer, s, &s->lighting, s->still, 1, NULL, 0, list != NULL ? &sr_run_serial : 0); }
 }
 
 // sr_3d_clear to an image of another size than the backbuffer's gives the pixels of
@@ -2847,8 +2852,9 @@ static void check_clear_image(sr_allocator_t a)
     sr_3d_perspective_init(&s.camera.projection, SR_INT32_TO_FIXED(55), SR_FIXED_DIV(s.camera.half_width, s.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(40));
     sr_3d_transform_identity(&s.camera.transform);
     sr_3d_transform_translate(&s.camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
-    sr_3d_transform_identity(&s.light.transform);
-    s.light.color.r = s.light.color.g = s.light.color.b = SR_FIXED_1;
+    memset(&s.lighting, 0, sizeof(s.lighting));
+    sr_3d_transform_identity(&s.lighting.lights[0].transform);
+    s.lighting.lights[0].color.r = s.lighting.lights[0].color.g = s.lighting.lights[0].color.b = SR_FIXED_1;
     place_mesh(&s.still[0], &cube_mesh, NULL, 0, 0, 0, SR_INT32_TO_FIXED(1));
     // In the staged depth alone, before part of the cube.
     place_mesh(&s.hidden, &cube_mesh, NULL, SR_FIXED_1 / 2, 0, SR_INT32_TO_FIXED(1), SR_FIXED_1 / 2);
@@ -3278,7 +3284,7 @@ typedef struct
     sr_run_parallel_t target_run;           // what the calls into target run on
     sr_3d_z_buffer_t* z_buffer;
     sr_3d_camera_t camera;
-    sr_3d_light_t light;
+    sr_3d_lighting_t lighting;
     sr_3d_mesh_instance_t instances[3];     // cubes in a row
     sr_3d_mesh_instance_t teapots[2];
     sr_3d_mesh_instance_t unbuffered[4];    // the first teapot, then the cubes
@@ -3298,7 +3304,7 @@ static void draw_teapots(const meshes_t* m, sr_3d_triangle_list_t* list)
 {
     sr_clear(m->target, SR_PIXEL_BLACK);
     sr_3d_z_buffer_clear(m->z_buffer);
-    sr_3d_prepare_meshes(list, m->target, m->z_buffer, &m->camera, &m->light, m->teapots, 2, .run = m->target_run);
+    sr_3d_prepare_meshes(list, m->target, m->z_buffer, &m->camera, &m->lighting, m->teapots, 2, .run = m->target_run);
     sr_3d_draw_triangle_list(list, m->target, .run = m->target_run);
 }
 
@@ -3307,21 +3313,21 @@ static void draw_deferred(const meshes_t* m, sr_backbuffer_t* backbuffer)
 {
     sr_clear(backbuffer, SR_PIXEL_BLACK);
     sr_3d_z_buffer_clear(m->z_buffer);
-    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[0].mesh, &m->teapots[0].pose, &m->teapots[0].model, .run = run_for(m, backbuffer));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->lighting, m->teapots[0].mesh, &m->teapots[0].pose, &m->teapots[0].model, .run = run_for(m, backbuffer));
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
-    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[1].mesh, &m->teapots[1].pose, &m->teapots[1].model, .run = run_for(m, backbuffer));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->lighting, m->teapots[1].mesh, &m->teapots[1].pose, &m->teapots[1].model, .run = run_for(m, backbuffer));
     sr_3d_z_buffer_clear(m->z_buffer);
-    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->instances[1].mesh, NULL, &m->instances[1].model, .run = run_for(m, backbuffer));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->lighting, m->instances[1].mesh, NULL, &m->instances[1].model, .run = run_for(m, backbuffer));
 }
 
 // sr_3d_clear, a teapot and a cube, a display's wait, the other teapot and 2D over them.
 static void draw_cleared(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_display_t* display)
 {
     sr_3d_clear(backbuffer, m->z_buffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[0].mesh, &m->teapots[0].pose, &m->teapots[0].model, .run = run_for(m, backbuffer));
-    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->instances[1].mesh, NULL, &m->instances[1].model, .run = run_for(m, backbuffer));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->lighting, m->teapots[0].mesh, &m->teapots[0].pose, &m->teapots[0].model, .run = run_for(m, backbuffer));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->lighting, m->instances[1].mesh, NULL, &m->instances[1].model, .run = run_for(m, backbuffer));
     if (display != NULL) { sr_display_wait(display); }
-    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[1].mesh, &m->teapots[1].pose, &m->teapots[1].model, .run = run_for(m, backbuffer));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->lighting, m->teapots[1].mesh, &m->teapots[1].pose, &m->teapots[1].model, .run = run_for(m, backbuffer));
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
 }
 
@@ -3333,15 +3339,15 @@ static void draw_two_cameras(const meshes_t* m, sr_backbuffer_t* backbuffer, con
     sr_3d_camera_t cameras[2] = { m->camera, m->camera };
     sr_3d_orthographic_init(&cameras[1].projection, SR_INT32_TO_FIXED(8), SR_INT32_TO_FIXED(6), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(20));
     sr_3d_transform_translate(&cameras[1].transform, SR_FIXED_1 / 2, SR_FIXED_1, 0);
-    sr_3d_light_t lights[2] = { m->light, m->light };
-    lights[1].color.g = SR_FIXED_1 / 4;
-    static const sr_3d_material_t material = { .ambient = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    sr_3d_lighting_t lightings[2] = { m->lighting, m->lighting };
+    lightings[1].lights[0].color.g = SR_FIXED_1 / 4;
+    static const sr_3d_material_t material = { .emissive = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
     sr_3d_clear(backbuffer, m->z_buffer, sr_pack_pixel(30, 34, 46));
     for (int32_t i = 0; i < 12; ++i)
     {
         sr_3d_transform_t model = m->instances[i % 3].model;
         sr_3d_transform_translate(&model, 0, SR_INT32_TO_FIXED(i / 3 - 1), 0);
-        sr_3d_draw_mesh(backbuffer, m->z_buffer, &cameras[i & 1], &lights[(i >> 1) & 1], m->instances[i % 3].mesh, NULL, &model, .run = run_for(m, backbuffer), .material = &material, .fog = fog);
+        sr_3d_draw_mesh(backbuffer, m->z_buffer, &cameras[i & 1], &lightings[(i >> 1) & 1], m->instances[i % 3].mesh, NULL, &model, .run = run_for(m, backbuffer), .material = &material, .fog = fog);
         if (i == 6)
         {
             const sr_3d_sprite_instance_t instance = { sprite, { 0, 0, SR_INT32_TO_FIXED(2) }, 0, 0 };
@@ -3357,7 +3363,7 @@ static void draw_unbuffered(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_3
     for (int32_t i = 0; i < 4; ++i)
     {
         const sr_3d_mesh_t* mesh = !undepthed ? m->unbuffered[i].mesh : i == 0 ? &m->undepthed_teapot.mesh : &m->undepthed_cube.mesh;
-        sr_3d_draw_mesh(backbuffer, depth, &m->camera, &m->light, mesh, &m->unbuffered[i].pose, &m->unbuffered[i].model, .run = run_for(m, backbuffer));
+        sr_3d_draw_mesh(backbuffer, depth, &m->camera, &m->lighting, mesh, &m->unbuffered[i].pose, &m->unbuffered[i].model, .run = run_for(m, backbuffer));
     }
 }
 
@@ -3405,13 +3411,13 @@ static void draw_cube_pass(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_fi
         sr_3d_transform_t model = m->instances[i].model;
         model.t[1] += y;
         model.t[2] += z;
-        sr_3d_draw_mesh(backbuffer, m->z_buffer, &camera, &m->light, m->instances[i].mesh, NULL, &model, .run = run_for(m, backbuffer), .material = material);
+        sr_3d_draw_mesh(backbuffer, m->z_buffer, &camera, &m->lighting, m->instances[i].mesh, NULL, &model, .run = run_for(m, backbuffer), .material = material);
     }
 }
 
 static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_display_t* display, int32_t passes, const sr_3d_z_buffer_t* staged, pass_clear_t clear)
 {
-    static const sr_3d_material_t unwritten = { .ambient = { SR_FIXED_1, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
+    static const sr_3d_material_t unwritten = { .emissive = { SR_FIXED_1, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
     static const sr_3d_material_t unseen = { .compositing = SR_3D_COLOR_WRITE_OFF };
     const sr_fixed_t behind = -SR_INT32_TO_FIXED(2);
     if (passes == PASSES_BACKGROUND)
@@ -3430,7 +3436,7 @@ static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_displ
         const sr_run_parallel_t run = run_for(m, backbuffer);
         sr_clear(backbuffer, SR_PIXEL_BLACK);
         sr_3d_z_buffer_clear(m->z_buffer);
-        sr_3d_prepare_meshes(m->pass_lists[0], backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots, 2, .run = run);
+        sr_3d_prepare_meshes(m->pass_lists[0], backbuffer, m->z_buffer, &m->camera, &m->lighting, m->teapots, 2, .run = run);
         sr_3d_draw_triangle_list(m->pass_lists[0], backbuffer, .run = run);
         clear_between_passes(m, backbuffer, clear);
         sr_3d_mesh_instance_t cubes[3];
@@ -3439,7 +3445,7 @@ static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_displ
             cubes[i] = m->instances[i];
             cubes[i].model.t[2] += behind;
         }
-        sr_3d_prepare_meshes(m->pass_lists[1], backbuffer, m->z_buffer, &m->camera, &m->light, cubes, 3, .run = run);
+        sr_3d_prepare_meshes(m->pass_lists[1], backbuffer, m->z_buffer, &m->camera, &m->lighting, cubes, 3, .run = run);
         sr_3d_draw_triangle_list(m->pass_lists[1], backbuffer, .run = run);
         return;
     }
@@ -3452,7 +3458,7 @@ static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_displ
     }
     for (int32_t i = 0; i < 2; ++i)
     {
-        sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[i].mesh, &m->teapots[i].pose, &m->teapots[i].model, .run = run_for(m, backbuffer));
+        sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->lighting, m->teapots[i].mesh, &m->teapots[i].pose, &m->teapots[i].model, .run = run_for(m, backbuffer));
     }
     if (passes == PASSES_WAITED && display != NULL) { sr_display_wait(display); }
     if (full)
@@ -3587,8 +3593,9 @@ static void mesh_checks(sr_allocator_t a)
     sr_3d_perspective_init(&m.camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(m.camera.half_width, m.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
     sr_3d_transform_identity(&m.camera.transform);
     sr_3d_transform_translate(&m.camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
-    m.light.color.r = m.light.color.g = m.light.color.b = SR_FIXED_1;
-    sr_3d_transform_identity(&m.light.transform);
+    memset(&m.lighting, 0, sizeof(m.lighting));
+    m.lighting.lights[0].color.r = m.lighting.lights[0].color.g = m.lighting.lights[0].color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&m.lighting.lights[0].transform);
     for (int32_t i = 0; i < 3; ++i)
     {
         m.instances[i].mesh = &cube_mesh;
@@ -3596,6 +3603,7 @@ static void mesh_checks(sr_allocator_t a)
         m.instances[i].fog = NULL;
         m.instances[i].fade = 0;
         m.instances[i].submeshes = 0;
+        m.instances[i].lighting = NULL;
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&m.instances[i].model, &place);
@@ -3609,7 +3617,7 @@ static void mesh_checks(sr_allocator_t a)
         sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
         failing.countdown = allocation;
         sr_3d_z_buffer_clear(m.z_buffer);
-        sr_3d_prepare_meshes(list, m.target, m.z_buffer, &m.camera, &m.light, m.instances, 3, .run = m.target_run);
+        sr_3d_prepare_meshes(list, m.target, m.z_buffer, &m.camera, &m.lighting, m.instances, 3, .run = m.target_run);
         sr_3d_draw_triangle_list(list, m.target, .run = m.target_run);
         const bool failed = allocation_failed();
         sr_3d_triangle_list_destroy(list);
@@ -3629,6 +3637,7 @@ static void mesh_checks(sr_allocator_t a)
         m.teapots[i].fog = NULL;
         m.teapots[i].fade = 0;
         m.teapots[i].submeshes = 0;
+        m.teapots[i].lighting = NULL;
         memset(&m.teapots[i].pose, 0, sizeof(m.teapots[i].pose));
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);
@@ -3691,10 +3700,10 @@ static void mesh_checks(sr_allocator_t a)
         fprintf(stderr, "sr_3d_draw_mesh into a display: the meshes it defers draw other pixels than a pixmap's\n");
         check.failed = true;
     }
-    sr_3d_draw_mesh(deferring->backbuffer, m.z_buffer, &m.camera, &m.light, m.instances[0].mesh, NULL, &m.instances[0].model);
+    sr_3d_draw_mesh(deferring->backbuffer, m.z_buffer, &m.camera, &m.lighting, m.instances[0].mesh, NULL, &m.instances[0].model);
     sr_display_resize(deferring, 80, 60);
     sr_display_resize(deferring, 64, 48);
-    sr_3d_draw_mesh(deferring->backbuffer, m.z_buffer, &m.camera, &m.light, m.instances[0].mesh, NULL, &m.instances[0].model);
+    sr_3d_draw_mesh(deferring->backbuffer, m.z_buffer, &m.camera, &m.lighting, m.instances[0].mesh, NULL, &m.instances[0].model);
     sr_display_destroy(deferring);
     draw_deferred(&m, target);
 
@@ -3715,7 +3724,7 @@ static void mesh_checks(sr_allocator_t a)
         {
             memset(bb->buffer, 0x5a, target_bytes);
             sr_3d_clear(bb, m.z_buffer, SR_PIXEL_BLACK);
-            sr_3d_draw_mesh(bb, m.z_buffer, &m.camera, &m.light, m.teapots[0].mesh, &m.teapots[0].pose, &m.teapots[0].model);
+            sr_3d_draw_mesh(bb, m.z_buffer, &m.camera, &m.lighting, m.teapots[0].mesh, &m.teapots[0].pose, &m.teapots[0].model);
             bool untouched = true;
             for (size_t b = 0; b < target_bytes; ++b) { untouched = untouched && bb->buffer[b] == 0x5a; }
             if (!untouched)
@@ -3825,7 +3834,7 @@ static void mesh_checks(sr_allocator_t a)
         {
             sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 2);
             sr_clear(target, sr_pack_pixel(30, 34, 46));
-            sr_3d_prepare_meshes(list, target, NULL, &m.camera, &m.light, m.unbuffered, 4, .run = m.target_run);
+            sr_3d_prepare_meshes(list, target, NULL, &m.camera, &m.lighting, m.unbuffered, 4, .run = m.target_run);
             sr_3d_draw_triangle_list(list, target, .run = m.target_run);
             sr_3d_triangle_list_destroy(list);
         }

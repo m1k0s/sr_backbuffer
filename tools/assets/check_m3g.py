@@ -71,7 +71,7 @@ def converter():
     c.name = "check"
     c.notes = []
     c.warn = c.notes.append
-    c.ambient = (0.2, 0.2, 0.2)
+    c.ambient_lit = True
     c.textures, c.texture_text, c.materials, c.material_text = {}, [], {}, []
     c.crops, c.sheets, c.sheet_text = {}, {}, []
     c.top = m3g.identity()
@@ -147,6 +147,27 @@ def check_materials():
     c.notes.clear()
     text, blended = material(c, objects(m3g.BLEND_ALPHA, lit=False), vertex_alpha=None)
     check(transparency(text) == 0.0 and "vertex colours' alpha dropped" in c.notes, "varying vertex alpha: dropped, and said")
+
+
+def check_lighting():
+    dropped = "ambient colours other than the diffuse dropped: the ambient light takes the diffuse"
+
+    def lit(**changes):
+        c = converter()
+        o = objects(alphas=changes.pop("alphas", None))
+        o[3].update(changes)
+        text, _ = material(c, o)
+        found = re.search(r"\.emissive = \{ (.*?) \}", text).group(1)
+        return [float(v) for v in re.findall(r"\(([-0-9.e]+)\)", found)] or [0.0] * 3, dropped in c.notes
+
+    check(lit() == ([0.0, 0.0, 0.0], True), f"an ambient colour isn't baked, and is said to be dropped: {lit()}")
+    check(not lit(ambient=(200, 100, 50))[1], "an ambient colour that is the diffuse is kept, and nothing said")
+    check(not lit(tracking=1)[1], "with colour tracking, the vertex colours are both")
+    emissive, _ = lit(emissive=(51, 51, 51))
+    check(all(abs(v - 0.2) < 1e-3 for v in emissive), f"an emissive colour: {emissive}")
+    # Textured, the mesh colour is the diffuse, which multiplies the emissive too.
+    emissive, _ = lit(emissive=(50, 50, 50), alphas=[255] * 4)
+    check(all(abs(v - e) < 1e-3 for v, e in zip(emissive, (0.25, 0.5, 1.0))), f"a textured material's emissive colour: {emissive}")
 
 
 def texels(text, condition):
@@ -652,6 +673,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(line_buffering=True)
     check_kinds()
     check_materials()
+    check_lighting()
     check_texels()
     check_sprites()
     check_placements()

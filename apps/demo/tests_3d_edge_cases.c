@@ -97,16 +97,16 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_translate(&camera.transform, SR_FIXED_DIV(-ox, pixels_per_unit), SR_FIXED_DIV(oy, pixels_per_unit), EDGE_3D_EYE_Z);
 
     // A white light from above, to the right and in front.
-    sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    sr_3d_lighting_t lighting = { 0 };
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(26.5f), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&lighting.lights[0].transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&lighting.lights[0].transform, -s, c);
 
     sr_3d_z_buffer_clear(z_buffer);
     sr_fixed_t tilt_s, tilt_c;
@@ -119,7 +119,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, SR_FLOAT_TO_FIXED(1.2f), SR_FLOAT_TO_FIXED(1.2f), SR_FLOAT_TO_FIXED(1.2f));
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &repeated_cube, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &repeated_cube, NULL, &model);
 
     // Flattened onto the plane, then the line: world z, then y and z, zeroed (sr_3d_transform_scale
     // takes no zero scale, and flattens model space, not the world's).
@@ -128,19 +128,19 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
     for (int32_t column = 0; column < 3; ++column) { model.m[2][column] = 0; }
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, cube, NULL, &model);
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, SR_INT32_TO_FIXED(3), 0, 0);
     sr_3d_transform_rotate_y(&model, sina, cosa);
     for (int32_t column = 0; column < 3; ++column) { model.m[1][column] = 0; model.m[2][column] = 0; }
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, cube, NULL, &model);
 
     // The cube far off to the right: 2500 units across, 500 further away than the cubes.
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, SR_INT32_TO_FIXED(2500), 0, SR_INT32_TO_FIXED(-500));
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(100));
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, cube, NULL, &model);
 
     // The floor: a slab 2 units thick, its top 2 units below the eye (whatever the panning)
     // before the roll, centred under it. At the near plane, half a unit out, it reaches about
@@ -154,15 +154,15 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_rotate_y(&model, turn_s, turn_c);
     sr_3d_transform_translate(&model, 0, SR_INT32_TO_FIXED(-3), 0);
     sr_3d_transform_scale(&model, SR_INT32_TO_FIXED(1000), SR_FIXED_1, SR_INT32_TO_FIXED(1000));
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &floor_slab, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &floor_slab, NULL, &model);
 
     // The over-lit cubes, affine, without specular and with: a light 20 times white takes their
     // lit colour past what modulating a texel fits in 32 bits (SR_3D_LIT_MAX and
     // SR_3D_LIT_MAX_SPECULAR), where it is held.
-    sr_3d_light_t bright = light;
-    bright.color.r = SR_INT32_TO_FIXED(20);
-    bright.color.g = SR_INT32_TO_FIXED(20);
-    bright.color.b = SR_INT32_TO_FIXED(20);
+    sr_3d_lighting_t bright = lighting;
+    bright.lights[0].color.r = SR_INT32_TO_FIXED(20);
+    bright.lights[0].color.g = SR_INT32_TO_FIXED(20);
+    bright.lights[0].color.b = SR_INT32_TO_FIXED(20);
     for (int32_t i = 0; i < 2; ++i)
     {
         sr_3d_transform_identity(&model);
@@ -182,7 +182,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         sr_3d_transform_rotate_y(&model, (i & 1) != 0 ? -sina : sina, cosa);
         sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
         sr_3d_transform_scale(&model, SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5);
-        sr_3d_prepare_mesh(list, backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
+        sr_3d_prepare_mesh(list, backbuffer, z_buffer, &camera, &lighting, cube, NULL, &model);
     }
     sr_3d_draw_triangle_list(list, backbuffer);
 }

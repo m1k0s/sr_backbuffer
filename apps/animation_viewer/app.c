@@ -81,7 +81,7 @@ static const uint16_t floor_strip_lengths[] = { 4 };
 // character drawn after it covers it correctly, and the z-buffer is only touched where the
 // character is. It covers most of the screen, so its depth was most of the frame's.
 static const sr_3d_material_t floor_material = {
-    .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
+    .emissive = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
     .diffuse = { SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3 },
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
 };
@@ -123,7 +123,7 @@ static const char* const mode_names[MODE_COUNT] = { "normal", "1/4 speed", "key 
 static sr_display_t* display;
 static const sr_font_t* font = &proggy_clean_8pt_7b;
 static const sr_3d_mesh_t* character;
-static sr_3d_light_t light;
+static sr_3d_lighting_t lighting;
 static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
 
@@ -418,13 +418,13 @@ void app_init(sr_display_t* app_display)
     assert(character->clips_count == CHARACTER_MALE_G_CLIP_COUNT);
 
     // From in front of the character, which faces -z, high and to one side.
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
+    lighting.lights[0].color.r = SR_FIXED_1;
+    lighting.lights[0].color.g = SR_FIXED_1;
+    lighting.lights[0].color.b = SR_FIXED_1;
     const sr_fixed_t light_position[3] = { -2 * SR_FIXED_1, 5 * SR_FIXED_1, -4 * SR_FIXED_1 };
     const sr_fixed_t origin[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&light.transform, light_position, origin, up);
+    sr_3d_transform_look_at(&lighting.lights[0].transform, light_position, origin, up);
 
     resize(display->backbuffer);
     last_us = platform_micros();
@@ -706,8 +706,8 @@ void app_frame(void)
     sr_3d_transform_identity(&model);
     sr_backbuffer_t* backbuffer = display->backbuffer;
     sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, character, &pose, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &floor_mesh, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, character, &pose, &model);
     sr_display_wait(display);
     draw_overlay(backbuffer, &pose);
     sr_display_present(display);

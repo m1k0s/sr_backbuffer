@@ -101,7 +101,7 @@ static void sprites_images(sr_backbuffer_t* backbuffer)
 typedef struct
 {
     sr_3d_camera_t camera;
-    sr_3d_light_t light;
+    sr_3d_lighting_t lighting;
     sr_3d_mesh_instance_t floor;
     sr_3d_mesh_instance_t cube;
     sr_3d_sprite_instance_t trees[SPRITES_TREES];
@@ -168,7 +168,8 @@ static void sprites_scene(sprites_scene_t* scene, sr_backbuffer_t* backbuffer, s
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera->transform, eye, target, up);
 
-    sr_3d_light_t* light = &scene->light;
+    memset(&scene->lighting, 0, sizeof(scene->lighting));
+    sr_3d_light_t* light = &scene->lighting.lights[0];
     light->color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
     sr_fixed_t s, c;
     sr_3d_transform_identity(&light->transform);
@@ -282,9 +283,9 @@ void test_3d_sprites(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
     sprites_scene_t scene;
     sprites_scene(&scene, backbuffer, sina, cosa, frame, ox, oy);
     sr_3d_clear(backbuffer, sprites_z_buffer, sr_pack_pixel(90, 140, 200));
-    sr_3d_draw_mesh(backbuffer, sprites_z_buffer, &scene.camera, &scene.light, scene.floor.mesh, NULL, &scene.floor.model);
+    sr_3d_draw_mesh(backbuffer, sprites_z_buffer, &scene.camera, &scene.lighting, scene.floor.mesh, NULL, &scene.floor.model);
     sr_3d_draw_sprites(backbuffer, sprites_z_buffer, &scene.camera, scene.trees, SPRITES_TREES);
-    sr_3d_draw_mesh(backbuffer, sprites_z_buffer, &scene.camera, &scene.light, scene.cube.mesh, NULL, &scene.cube.model);
+    sr_3d_draw_mesh(backbuffer, sprites_z_buffer, &scene.camera, &scene.lighting, scene.cube.mesh, NULL, &scene.cube.model);
     sr_3d_draw_sprites(backbuffer, sprites_z_buffer, &scene.camera, scene.others, 3);
     sprites_2d(backbuffer, frame, ox, oy);
     sprites_last = scene;
@@ -325,9 +326,9 @@ void test_3d_sprites_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     sprites_scene_t scene;
     sprites_scene(&scene, backbuffer, sina, cosa, frame, ox, oy);
     sr_3d_z_buffer_clear(sprites_z_buffer);
-    sr_3d_prepare_meshes(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, &scene.light, &scene.floor, 1, .run = run);
+    sr_3d_prepare_meshes(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, &scene.lighting, &scene.floor, 1, .run = run);
     sr_3d_prepare_sprites(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, scene.trees, SPRITES_TREES);
-    sr_3d_prepare_meshes(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, &scene.light, &scene.cube, 1, .run = run);
+    sr_3d_prepare_meshes(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, &scene.lighting, &scene.cube, 1, .run = run);
     sr_3d_prepare_sprites(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, scene.others, 3);
     sprites_last = scene;
     sprites_drawn = true;

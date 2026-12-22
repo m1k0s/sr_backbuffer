@@ -169,9 +169,9 @@ typedef struct
 #define SR_3D_NODE_LIGHT_SPOT 3
 
 /**
- *  A light that a node holds and places. A world is lit with one directional light
- *  (sr_3d_world_draw()), so any others and the other types are held but light nothing. Its layout is
- *  the asset packs' format, as sr_3d_node_t's is.
+ *  A light that a node holds and places, as sr_3d_light_t has it, or an ambient light.
+ *  sr_3d_world_draw() says which lights each mesh is lit with. Its layout is the asset packs' format,
+ *  as sr_3d_node_t's is.
  */
 typedef struct
 {
@@ -390,7 +390,7 @@ typedef struct
     uint8_t clear;                              ///< What a frame clears first: SR_3D_SCENE_CLEAR_NONE (0) to SR_3D_SCENE_CLEAR_COLOR.
     sr_3d_world_node_handle_t root;             ///< To read: the node that every other is under, a group: the environment's instance.
     sr_3d_camera_t drawn_camera;                ///< To read: the camera that the last draw drew through.
-    sr_3d_light_t drawn_light;                  ///< To read: the light that the last draw lit with.
+    uint32_t drawn_scope;                       ///< Internal: the scope of the last draw's camera. 0 before the first draw.
     sr_allocator_t allocator;                   ///< Internal: where its memory comes from.
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
@@ -712,11 +712,18 @@ typedef struct
  *    negative scale doesn't mirror it. A sprite drawn at its frame's pixel size keeps that size.
  *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
  *    ancestors', doesn't change what it sees but for where it puts the camera.
- *  - **The light**: the first visible directional light whose scope shares a bit with the camera's.
- *    Within each instance, lights are considered in prefab order; the order among instances is
- *    unspecified. The selected light illuminates nodes whose scope shares a bit with its own.
- *    Other nodes, or all nodes when no such light is selected, have only their materials' ambient
- *    colours.
+ *  - **The lights**: each mesh is lit by the visible lights whose scope shares a bit with its own and
+ *    with the camera's. The ambient lights are added up. The directional lights come next, then the
+ *    omni and spot lights that reach the mesh's bounding box, up to SR_3D_MAX_LIGHTS in all. A mesh
+ *    that no light reaches has only its materials' emissive colours.
+ *  - **Too many lights**: the directional lights with the lowest indices are kept, and the omni and
+ *    spot lights that are strongest at the mesh. Ties go to the lowest index, so that reparenting
+ *    nodes changes nothing. An omni or spot light that is kept is dimmed as its strength comes within
+ *    a quarter of the strongest one left out, down to black where they are equal, so that no light
+ *    appears or disappears at once as things move. A mesh among more lights than it can have is
+ *    therefore darker than they would make it. Split a large mesh, such as a floor, so that each part
+ *    has the lights near it, or raise SR_3D_MAX_LIGHTS. Within each instance, lights' indices are in
+ *    prefab order; the order among instances is unspecified.
  *  - **The order**: by layer, lowest first (sr_3d_material_t::layer, sr_3d_sprite_t::layer). In a
  *    layer what is opaque is drawn first, from front to back, as what is hidden costs less to draw
  *    after what hides it. What blends (sr_3d_material_blends()) follows, from back to front. A mesh whose materials differ in layer, or in whether they blend, is drawn in parts,
@@ -741,9 +748,9 @@ typedef struct
  *    meshes, sprites, materials, textures, fog and background image must stay as they are until the
  *    frame is presented.
  *
- *  It sets sr_3d_world_node_t::world, sr_3d_world_t::drawn_camera and sr_3d_world_t::drawn_light.
- *  Objects not held by the world can be drawn afterwards using those values and
- *  sr_3d_world_t::fog. The world itself allocates nothing.
+ *  It sets sr_3d_world_node_t::world and sr_3d_world_t::drawn_camera. Objects not held by the world
+ *  can be drawn afterwards with that camera, sr_3d_world_t::fog and the lights that
+ *  sr_3d_world_lighting() gives. The world itself allocates nothing.
  *  @param world        the world. Its camera is a camera node, unless args has a camera.
  *  @param backbuffer   the target: a pixmap, or a display's backbuffer.
  *  @param args         the z-buffer and the optional arguments (sr_3d_world_draw_args_t).
@@ -768,6 +775,25 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  */
 #define sr_3d_world_draw(world, backbuffer, ...) \
     sr_3d_world_draw_with_args(world, backbuffer, SR_ARGS(sr_3d_world_draw_args_t){ .z_buffer = __VA_ARGS__ })
+
+/**
+ *  Gives the lights that a world's last draw would have lit a mesh with, had it been in the world, to
+ *  draw something that isn't:
+ *  @code
+ *  sr_3d_world_draw(world, backbuffer, z_buffer);
+ *  sr_3d_lighting_t lighting;
+ *  sr_3d_world_lighting(world, rocket.t, rocket_radius, SR_3D_NODE_SCOPE_ALL, &lighting);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &world->drawn_camera, &lighting, &rocket_mesh, NULL, &rocket);
+ *  @endcode
+ *  @param world        the world. Before its first draw it gives no lights.
+ *  @param center       the centre in the world of a sphere around the mesh.
+ *  @param radius       the sphere's radius, at least 0. The omni and spot lights that reach the sphere
+ *                      are chosen from.
+ *  @param scope        the mesh's scope: lights whose scope shares a bit with it light it.
+ *                      SR_3D_NODE_SCOPE_ALL for every light.
+ *  @param lighting     receives the lights, all of it written.
+ */
+void sr_3d_world_lighting(const sr_3d_world_t* world, const sr_fixed_t center[3], sr_fixed_t radius, uint32_t scope, sr_3d_lighting_t* lighting);
 
 /**
  *  Sets a sprite instance to what the world's last draw placed for a sprite node: its sprite, its
@@ -1819,21 +1845,227 @@ static void sr_3d_world_place_nodes(sr_3d_world_t* world)
     }
 }
 
-// Chooses the light to draw a scope with: of the visible directional lights whose scope meets it,
-// the one with the lowest index, so that the choice doesn't change as nodes are reparented. Or NULL.
-static const sr_3d_world_node_t* sr_3d_world_choose_light(const sr_3d_world_t* world, uint32_t scope)
+// The length of a vector whose parts are each at most 2^30 either way.
+static sr_fixed_t sr_3d_world_length(sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
 {
+    const uint64_t squared = (uint64_t)((int64_t)x * x) + (uint64_t)((int64_t)y * y) + (uint64_t)((int64_t)z * z);
+    // The root of its top 32 bits, a bit at a time.
+    uint32_t shift = 0;
+    while ((squared >> (2 * shift)) > UINT32_MAX) { ++shift; }
+    uint32_t left = (uint32_t)(squared >> (2 * shift));
+    uint32_t root = 0;
+    for (uint32_t bit = 1u << 30; bit != 0; bit >>= 2)
+    {
+        const uint32_t step = root + bit;
+        root >>= 1;
+        if (left >= step)
+        {
+            left -= step;
+            root += bit;
+        }
+    }
+    return (sr_fixed_t)(root << shift);
+}
+
+// The brightest channel of a light, whichever its sign (M3G has negative ones), under 128.
+static sr_fixed_t sr_3d_world_light_peak(const sr_3d_node_light_t* light)
+{
+    const sr_fixed_t channels[3] = { light->color.r, light->color.g, light->color.b };
+    sr_fixed_t peak = 0;
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const sr_fixed_t limit = SR_INT32_TO_FIXED(128) - 1;
+        const sr_fixed_t channel = channels[i] > limit || channels[i] < -limit ? limit : channels[i] < 0 ? -channels[i] : channels[i];
+        if (channel > peak) { peak = channel; }
+    }
+    return peak;
+}
+
+// A light's brightest channel at a distance from it, by its attenuation alone: under 2^31.
+static sr_fixed_t sr_3d_world_light_at(const sr_3d_node_light_t* light, sr_fixed_t peak, sr_fixed_t distance)
+{
+    const sr_fixed_t* attenuation = light->attenuation;
+    if ((attenuation[0] | attenuation[1] | attenuation[2]) == 0) { return peak; }
+    const int64_t slope = attenuation[1] + (((int64_t)attenuation[2] * distance) >> SR_FIXED_SHIFT);
+    if (slope > INT32_MAX) { return 0; }
+    const int64_t divisor = attenuation[0] + ((slope * distance) >> SR_FIXED_SHIFT);
+    const int64_t scaled = (int64_t)peak << SR_FIXED_SHIFT;
+    if (divisor > scaled) { return 0; }
+    const int64_t strength = divisor < 1 ? scaled : scaled / divisor;
+    return strength > INT32_MAX ? INT32_MAX : (sr_fixed_t)strength;
+}
+
+// Whether an omni or spot light reaches a sphere, and how strong it is there, to rank it by, which
+// must change smoothly as either moves. So it isn't taken at the sphere's nearest point, as all the
+// lights inside a large sphere would tie, but at d * d / (d + radius) from the light: no nearer than
+// that point, and nearer as the light nears the centre. A spot light's falls to 0 as the sphere
+// leaves its cone, and ignores its exponent.
+static bool sr_3d_world_light_reaches(const sr_3d_world_node_t* node, const sr_fixed_t* center, sr_fixed_t radius, sr_fixed_t* strength)
+{
+    const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
+    const sr_fixed_t peak = sr_3d_world_light_peak(light);
+    if (peak == 0) { return false; }
+    sr_fixed_t from[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        // Further than this, sr_3d.h's lights reach nothing either.
+        const int64_t difference = (int64_t)center[i] - node->world.t[i];
+        if (difference > ((int64_t)1 << 30) || difference < -((int64_t)1 << 30)) { return false; }
+        from[i] = (sr_fixed_t)difference;
+    }
+    const sr_fixed_t distance = sr_3d_world_length(from[0], from[1], from[2]);
+    // Under this it lights nothing by a whole step of 255.
+    if (sr_3d_world_light_at(light, peak, distance > radius ? distance - radius : 0) < SR_FIXED_1 / 256) { return false; }
+
+    const int64_t span = (int64_t)distance + radius;
+    *strength = sr_3d_world_light_at(light, peak, span == 0 ? 0 : (sr_fixed_t)((int64_t)distance * distance / span));
+    if (light->type != SR_3D_NODE_LIGHT_SPOT) { return true; }
+
+    // How far the centre is outside the cone: from its position along the axis and away from it.
+    const sr_fixed_t (*m)[3] = node->world.m;
+    const sr_fixed_t scale = sr_3d_world_length(m[0][2], m[1][2], m[2][2]);
+    if (scale == 0) { return true; }
+    const int64_t along = -((int64_t)from[0] * m[0][2] + (int64_t)from[1] * m[1][2] + (int64_t)from[2] * m[2][2]) / scale;
+    const sr_fixed_t across[3] = {
+        (sr_fixed_t)(from[0] + along * m[0][2] / scale),
+        (sr_fixed_t)(from[1] + along * m[1][2] / scale),
+        (sr_fixed_t)(from[2] + along * m[2][2] / scale),
+    };
+    const sr_fixed_t away = sr_3d_world_length(across[0], across[1], across[2]);
+    sr_fixed_t sina, cosa;
+    sr_maths_trig(light->spot_angle < 0 ? 0 : light->spot_angle > SR_INT32_TO_FIXED(90) ? SR_INT32_TO_FIXED(90) : light->spot_angle, &sina, &cosa);
+    const int64_t outside = ((int64_t)away * cosa - along * sina) >> SR_FIXED_SHIFT;
+    if (outside > radius) { return false; }
+    if (outside > 0) { *strength = (sr_fixed_t)(*strength * (radius - outside) / radius); }
+    return true;
+}
+
+// Whether a light lights a scope in the last draw: visible, with every ancestor so too, and placed.
+static bool sr_3d_world_light_shines(const sr_3d_world_t* world, const sr_3d_world_node_t* node, uint32_t scope)
+{
+    const uint32_t own = sr_3d_node_scope(((const sr_3d_node_light_t*)node->object)->scope);
+    if ((own & scope) == 0 || (own & world->drawn_scope) == 0 || !node->placed) { return false; }
+    const sr_3d_world_node_t* above = node;
+    while (above->visible && above->parent != SR_3D_WORLD_NODE_NONE) { above = sr_3d_world_live_node(world, above->parent); }
+    return above->visible;
+}
+
+static void sr_3d_world_set_light(sr_3d_light_t* light, const sr_3d_world_node_t* node)
+{
+    const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
+    light->transform = node->world;
+    light->color = held->color;
+    memcpy(light->attenuation, held->attenuation, sizeof(light->attenuation));
+    light->spot_angle = held->spot_angle;
+    light->spot_exponent = held->spot_exponent;
+    light->type = held->type == SR_3D_NODE_LIGHT_OMNI ? SR_3D_LIGHT_OMNI : held->type == SR_3D_NODE_LIGHT_SPOT ? SR_3D_LIGHT_SPOT : SR_3D_LIGHT_DIRECTIONAL;
+}
+
+// sr_3d_world_lighting(). Returns whether the lights depend on the sphere: not if no omni or spot
+// light could be among them.
+static bool sr_3d_world_light_sphere(const sr_3d_world_t* world, const sr_fixed_t* center, sr_fixed_t radius, uint32_t scope, sr_3d_lighting_t* lighting)
+{
+    memset(lighting, 0, sizeof(*lighting));
+    int64_t ambient[3] = { 0, 0, 0 };
+    uint32_t count = 0;
+    bool placed = false;
     const sr_3d_world_node_t* node;
     for (uint32_t i = world->first_light; i != SR_3D_WORLD_NO_RUN; i = node->next_drawn)
     {
         node = sr_3d_world_at(world, i);
         const sr_3d_node_light_t* light = (const sr_3d_node_light_t*)node->object;
-        if (light->type != SR_3D_NODE_LIGHT_DIRECTIONAL || (sr_3d_node_scope(light->scope) & scope) == 0) { continue; }
-        const sr_3d_world_node_t* above = node;
-        while (above->visible && above->parent != SR_3D_WORLD_NODE_NONE) { above = sr_3d_world_live_node(world, above->parent); }
-        if (above->visible) { return node; }
+        if (!sr_3d_world_light_shines(world, node, scope)) { continue; }
+        if (light->type == SR_3D_NODE_LIGHT_AMBIENT)
+        {
+            ambient[0] += light->color.r;
+            ambient[1] += light->color.g;
+            ambient[2] += light->color.b;
+        }
+        else if (light->type != SR_3D_NODE_LIGHT_DIRECTIONAL)
+        {
+            placed = true;
+        }
+        else if (count < SR_3D_MAX_LIGHTS && sr_3d_world_light_peak(light) != 0)
+        {
+            sr_3d_world_set_light(&lighting->lights[count++], node);
+        }
     }
-    return NULL;
+    const int64_t limit = SR_INT32_TO_FIXED(128) - 1;
+    lighting->ambient.r = (sr_fixed_t)(ambient[0] < 0 ? 0 : ambient[0] > limit ? limit : ambient[0]);
+    lighting->ambient.g = (sr_fixed_t)(ambient[1] < 0 ? 0 : ambient[1] > limit ? limit : ambient[1]);
+    lighting->ambient.b = (sr_fixed_t)(ambient[2] < 0 ? 0 : ambient[2] > limit ? limit : ambient[2]);
+    if (!placed || count == SR_3D_MAX_LIGHTS) { return false; }
+
+    // The strongest that there is room for, in index order.
+    const sr_3d_world_node_t* chosen[SR_3D_MAX_LIGHTS];
+    sr_fixed_t strengths[SR_3D_MAX_LIGHTS];
+    const uint32_t room = SR_3D_MAX_LIGHTS - count;
+    uint32_t chosen_count = 0;
+    sr_fixed_t left_out = 0;
+    for (uint32_t i = world->first_light; i != SR_3D_WORLD_NO_RUN; i = node->next_drawn)
+    {
+        node = sr_3d_world_at(world, i);
+        const uint32_t type = ((const sr_3d_node_light_t*)node->object)->type;
+        sr_fixed_t strength;
+        if ((type != SR_3D_NODE_LIGHT_OMNI && type != SR_3D_NODE_LIGHT_SPOT) || !sr_3d_world_light_shines(world, node, scope)
+            || !sr_3d_world_light_reaches(node, center, radius, &strength))
+        {
+            continue;
+        }
+        if (chosen_count == room)
+        {
+            // The weakest makes way, the last of those that tie: this one if it is no stronger.
+            uint32_t weakest = 0;
+            for (uint32_t k = 1; k < room; ++k) { if (strengths[k] <= strengths[weakest]) { weakest = k; } }
+            const sr_fixed_t weaker = strength <= strengths[weakest] ? strength : strengths[weakest];
+            if (weaker > left_out) { left_out = weaker; }
+            if (strength <= strengths[weakest]) { continue; }
+            --chosen_count;
+            for (uint32_t k = weakest; k < chosen_count; ++k)
+            {
+                chosen[k] = chosen[k + 1];
+                strengths[k] = strengths[k + 1];
+            }
+        }
+        chosen[chosen_count] = node;
+        strengths[chosen_count++] = strength;
+    }
+    for (uint32_t k = 0; k < chosen_count; ++k)
+    {
+        sr_3d_light_t* light = &lighting->lights[count++];
+        sr_3d_world_set_light(light, chosen[k]);
+        if (left_out == 0) { continue; }
+        // Black where it ties with the strongest left out, and whole from 4/3 of that one's strength.
+        const int64_t share = ((int64_t)(strengths[k] - left_out) * 4 << SR_FIXED_SHIFT) / strengths[k];
+        if (share >= SR_FIXED_1) { continue; }
+        light->color.r = SR_FIXED_MUL(light->color.r, (sr_fixed_t)share);
+        light->color.g = SR_FIXED_MUL(light->color.g, (sr_fixed_t)share);
+        light->color.b = SR_FIXED_MUL(light->color.b, (sr_fixed_t)share);
+    }
+    return true;
+}
+
+void sr_3d_world_lighting(const sr_3d_world_t* world, const sr_fixed_t center[3], sr_fixed_t radius, uint32_t scope, sr_3d_lighting_t* lighting)
+{
+    assert(world != NULL && center != NULL && lighting != NULL);
+    assert(radius >= 0);
+    sr_3d_world_light_sphere(world, center, radius, scope, lighting);
+}
+
+// The sphere around a mesh node's bounding box as the last draw placed it. A mesh with no box has a
+// radius of 0.
+static sr_fixed_t sr_3d_world_mesh_sphere(const sr_3d_world_node_t* node, sr_fixed_t* center)
+{
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+    sr_3d_transform_point(center, &node->world, mesh->positions_center);
+    sr_fixed_t sides[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const sr_fixed_t scale = sr_3d_world_length(node->world.m[0][i], node->world.m[1][i], node->world.m[2][i]);
+        const int64_t side = ((int64_t)mesh->positions_extents[i] * scale) >> SR_FIXED_SHIFT;
+        sides[i] = side > (1 << 29) ? 1 << 29 : (sr_fixed_t)side;
+    }
+    return sr_3d_world_length(sides[0], sides[1], sides[2]);
 }
 
 // Sets a camera to the world's camera node, hidden or not, over the whole of a backbuffer, once the
@@ -2134,20 +2366,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     if (args.camera != NULL) { world->drawn_camera = *args.camera; }
     else { scope = sr_3d_world_node_camera(world, backbuffer, &world->drawn_camera); }
 
-    // A black light leaves the materials' ambient.
-    sr_3d_light_t unlit;
-    memset(&unlit, 0, sizeof(unlit));
-    sr_3d_transform_identity(&unlit.transform);
-    world->drawn_light = unlit;
-    uint32_t light_scope = 0;
-    const sr_3d_world_node_t* light = sr_3d_world_choose_light(world, scope);
-    if (light != NULL)
-    {
-        const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)light->object;
-        world->drawn_light.transform = light->world;
-        world->drawn_light.color = held->color;
-        light_scope = sr_3d_node_scope(held->scope);
-    }
+    world->drawn_scope = scope;
 
     if (world->clear == SR_3D_SCENE_CLEAR_COLOR)
     {
@@ -2163,6 +2382,10 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     order.first = sr_3d_world_sort_drawn(world, sr_3d_world_list_drawn(world, scope, order.has_z_buffer));
     sr_3d_sprite_instance_t sprites[SR_3D_WORLD_STAGED_SPRITES];
     uint32_t sprites_count = 0;
+    // The lights of the last mesh drawn, which the next one shares unless they depend on where it is.
+    sr_3d_lighting_t lighting;
+    uint32_t lit_scope = 0;
+    bool lit_by_place = true;
     while (sr_3d_world_order_next(world, &order) != SR_3D_WORLD_NO_RUN)
     {
         const sr_3d_world_node_t* node = sr_3d_world_at(world, order.node);
@@ -2176,7 +2399,14 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
         if (is_mesh)
         {
             const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
-            sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, (node->scope & light_scope) != 0 ? &world->drawn_light : &unlit,
+            if (lit_by_place || node->scope != lit_scope)
+            {
+                sr_fixed_t center[3];
+                const sr_fixed_t radius = sr_3d_world_mesh_sphere(node, center);
+                lit_by_place = sr_3d_world_light_sphere(world, center, radius, node->scope, &lighting);
+                lit_scope = node->scope;
+            }
+            sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, &lighting,
                 mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
                 .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255, .submeshes = order.submeshes);
         }

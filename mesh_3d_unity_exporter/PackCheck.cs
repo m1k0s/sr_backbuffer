@@ -146,7 +146,7 @@ static class PackCheck
 	static object Square(Type exporter, string name, object texture, (float, float)[] tilings, (float low, float high)[] ranges, TextureWrapMode wrap, out object material)
 	{
 		material = Activator.CreateInstance(exporter.GetNestedType("SimpleMaterial"));
-		Set(material, "Name", name); Set(material, "DiffuseMap", texture); Set(material, "Ambient", Vector3.one);
+		Set(material, "Name", name); Set(material, "DiffuseMap", texture); Set(material, "Emissive", Vector3.one);
 		for (int i = 0; i < 2; ++i)
 		{
 			var move = Move(exporter, tilings[i].Item1, tilings[i].Item2, i == 1);

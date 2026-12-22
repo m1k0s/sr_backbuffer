@@ -35,7 +35,8 @@ extern "C" {
  *    bone. An animator (sr_3d_animator_t) plays clips, pauses, changes speed and blends from one
  *    clip into another. Its clips can animate any values as well, such as a
  *    placement's parts, blended by sr_3d_linear_interpolate() and sr_3d_quaternion_interpolate().
- *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
+ *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from an ambient light and several
+ *    coloured directional, omni and spot lights (sr_3d_lighting_t),
  *    calculated per vertex or per triangle. Materials can use a diffuse texture, perspective-
  *    correct or affine interpolation, different face-culling and depth-test modes, and a depth
  *    offset for decals. They can also write depth without colour, for a depth pre-pass or
@@ -98,8 +99,9 @@ extern "C" {
  *  camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
  *  sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60),
  *      SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_HALF, SR_INT32_TO_FIXED(100));
- *  sr_3d_light_t light = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
- *  sr_3d_transform_identity(&light.transform);
+ *  sr_3d_lighting_t lighting = { .ambient = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 } };
+ *  lighting.lights[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+ *  sr_3d_transform_identity(&lighting.lights[0].transform);
  *  sr_3d_z_buffer_t* z_buffer =
  *      sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, allocator);
  *
@@ -108,7 +110,7 @@ extern "C" {
  *  sr_3d_transform_identity(&model);
  *  sr_3d_transform_rotate_y(&model, sina, cosa);
  *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube_mesh, NULL, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, &cube_mesh, NULL, &model);
  *  sr_display_wait(display);       // prepares the cube while the last frame is sent
  *  // 2D drawn here goes over the cube.
  *  sr_display_present(display);
@@ -256,6 +258,14 @@ extern "C" {
 #define SR_3D_SPLIT_PARTS 4
 #endif
 
+/**
+ *  The most lights a mesh is lit with at once (sr_3d_lighting_t::lights), besides the ambient light.
+ *  4 by default. Each one makes sr_3d_lighting_t 88 bytes larger, whether it is used or not.
+ */
+#ifndef SR_3D_MAX_LIGHTS
+#define SR_3D_MAX_LIGHTS 4
+#endif
+
 // ---------------------------------------------------------------------------------------
 
 /** @} */
@@ -357,8 +367,8 @@ typedef uint16_t sr_3d_depth_t;
  *  z-buffer is provided, it draws nothing.
  *  @code
  *  static const sr_3d_material_t depth_only = { .compositing = SR_3D_COLOR_WRITE_OFF };
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, city, NULL, &model, .material = &depth_only);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, city, NULL, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, city, NULL, &model, .material = &depth_only);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, city, NULL, &model);
  *  @endcode
  */
 #define SR_3D_COLOR_WRITE_OFF 0x4
@@ -509,16 +519,20 @@ struct sr_3d_z_buffer_t
  *  How a surface is lit, textured, culled and depth tested. Zero is the default for every option
  *  except the colours:
  *  @code
- *  untextured:  colour = (ambient + N.L * diffuse * light) * mesh colour + specular
- *  textured:    colour = (ambient + N.L * light) * mesh colour * texel + specular
+ *  untextured:  colour = (emissive + (ambient light + N.L * light) * diffuse) * mesh colour + specular
+ *  textured:    colour = (emissive + ambient light + N.L * light) * mesh colour * texel + specular
  *  specular:    (N.H)^shininess * specular colour * light, or 0 where N.L <= 0
  *  @endcode
- *  Here, light is sr_3d_light_t::color, and the mesh colour is per triangle or per vertex (see
- *  sr_3d_mesh_t). N is the normal, L points towards the light, and H is halfway between L and +z,
- *  as for a distant viewer (OpenGL's default). Specular is added after the texel, as with OpenGL's
+ *  Here, ambient light is sr_3d_lighting_t::ambient, and light is sr_3d_light_t::color times what an
+ *  omni or spot light's distance and cone leave of it. With several lights, their N.L * light terms
+ *  are added together, and so are their specular ones. The mesh colour is per triangle or per vertex
+ *  (see sr_3d_mesh_t). N is the normal, L points towards the light, and H is halfway between L and
+ *  +z, as for a distant viewer (OpenGL's default). Specular is added after the texel, as with OpenGL's
  *  GL_SEPARATE_SPECULAR_COLOR; a dark texel therefore does not dim the highlight. Textured
  *  materials with specular cost more per pixel than those without it. The product of the
- *  specular and light colours is capped at 4. SR_3D_TEXTURE_REPLACE materials are not lit.
+ *  specular and light colours is capped at 4. Several lights' highlights on a textured material all
+ *  take the colour of the first light that is on, each as bright as its own light is.
+ *  SR_3D_TEXTURE_REPLACE materials are not lit.
  *
  *  A keyed diffuse map (sr_backbuffer_type_keyed) omits pixels whose texels match its key. These
  *  pixels write neither colour nor depth, so the background shows through. The key is tested
@@ -554,20 +568,20 @@ struct sr_3d_z_buffer_t
  *      .compositing = SR_3D_DEPTH_WRITE_OFF };
  *  static const sr_3d_material_t glow = { .diffuse_map = &glow_map, .texture_blend = SR_3D_TEXTURE_REPLACE,
  *      .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
- *  static const sr_3d_material_t leaves = { .ambient = ..., .diffuse_map = &leaves_alpha,
+ *  static const sr_3d_material_t leaves = { .emissive = ..., .diffuse_map = &leaves_alpha,
  *      .culling = SR_3D_CULL_NONE };
  *  @endcode
  *
  *  A decal drawn on the surface it lies on has the same depth, so the two compete for pixels.
  *  The material's depth offset pulls the decal forward, regardless of distance or surface angle:
  *  @code
- *  static const sr_3d_material_t poster = { .ambient = ..., .diffuse_map = &poster_texture,
+ *  static const sr_3d_material_t poster = { .emissive = ..., .diffuse_map = &poster_texture,
  *      .depth_offset_factor = SR_FLOAT_TO_FIXED(-1.0f), .depth_offset_units = SR_FLOAT_TO_FIXED(-1.0f) };
  *  @endcode
  */
 typedef struct
 {
-    sr_3d_color_t ambient;              ///< The ambient colour: lit whatever the light and modulated by the mesh colour and texel as diffuse is.
+    sr_3d_color_t emissive;             ///< The colour it gives off whatever the lights, modulated by the mesh colour and texel as diffuse is. The whole of an unlit surface's colour, with no diffuse or specular.
     sr_3d_color_t diffuse;              ///< The diffuse colour, for untextured materials. Times the light's colour, each channel under 128.
     sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
@@ -869,16 +883,59 @@ typedef struct
     sr_fixed_t half_height;         ///< Half the viewport's height in pixels. It spans rows 0 to twice this.
 } sr_3d_camera_t;
 
+/** sr_3d_light_t::type: a directional light, which shines down its -z axis from far away, as the sun does. */
+#define SR_3D_LIGHT_DIRECTIONAL 0
+
+/** sr_3d_light_t::type: an omni light, which shines every way from its position, as a bulb does. */
+#define SR_3D_LIGHT_OMNI 1
+
+/** sr_3d_light_t::type: a spot light, which shines a cone from its position down its -z axis, as a torch does. */
+#define SR_3D_LIGHT_SPOT 2
+
 /**
- *  A directional light shines along its own -z axis, as in M3G; its transform's +z axis therefore
- *  points towards the light. Only its direction matters. The identity transform lights the world
- *  from +z.
+ *  A light, one of sr_3d_lighting_t::lights. A light whose colour is black, as a zeroed one's is, is
+ *  off and costs nothing.
+ *
+ *  A directional light shines along its transform's -z axis, as in M3G, so the +z axis points towards
+ *  it. The identity transform lights the world from +z. Omni and spot lights shine from their
+ *  transform's position, and fade with the distance d from it:
+ *  @code
+ *  strength = 1 / (attenuation[0] + attenuation[1] * d + attenuation[2] * d * d)
+ *  @endcode
+ *  A spot light lights only what is inside its cone. There its strength is also multiplied by
+ *  c^spot_exponent, where c is the cosine of the angle from the cone's axis.
  */
 typedef struct
 {
-    sr_3d_transform_t transform;    ///< Its placement: only its +z axis is used, as the direction towards the light.
-    sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the ambient. Channels over 1 make a brighter light. Times the material's diffuse and specular colours (white for a textured material's diffuse), each channel under 128.
+    sr_3d_transform_t transform;    ///< Its placement in the world. A directional light uses its +z axis alone, an omni light its position alone.
+    sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the emissive. Channels over 1 make a brighter light. Times the material's diffuse and specular colours (white for a textured material's diffuse), each channel under 128.
+    sr_fixed_t attenuation[3];      ///< Omni and spot: the constant, linear and quadratic attenuation, each at least 0. All 0, the default, for a light that doesn't fade with distance.
+    sr_fixed_t spot_angle;          ///< Spot: the angle in degrees from the cone's axis to its edge, from 0 to 90.
+    sr_fixed_t spot_exponent;       ///< Spot: how fast the light fades towards the cone's edge, rounded to a whole number from 0, for not at all, to 128.
+    uint8_t type;                   ///< SR_3D_LIGHT_DIRECTIONAL (0), SR_3D_LIGHT_OMNI or SR_3D_LIGHT_SPOT.
+    uint8_t reserved[3];            ///< 0.
 } sr_3d_light_t;
+
+/**
+ *  What lights a mesh: an ambient light and up to SR_3D_MAX_LIGHTS others. Zero it before setting any
+ *  of it, as a light left uninitialised would shine:
+ *  @code
+ *  sr_3d_lighting_t lighting = { .ambient = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 4 } };
+ *  sr_3d_transform_identity(&lighting.lights[0].transform);
+ *  lighting.lights[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+ *  @endcode
+ *
+ *  One directional light is the fastest. With any omni or spot light, or more than one light, the
+ *  mesh's normals are transformed and every vertex is lit by each light in turn. A flat material
+ *  (SR_3D_SHADE_FLAT) is lit at each triangle's last vertex. The lights are worked out at the
+ *  vertices, so an omni or spot light near a large triangle's middle shows only where the mesh has
+ *  vertices.
+ */
+typedef struct
+{
+    sr_3d_color_t ambient;                  ///< The ambient light, which reaches every surface from every side. It is multiplied by the diffuse colour, as the other lights are.
+    sr_3d_light_t lights[SR_3D_MAX_LIGHTS]; ///< The other lights, in any order. Those whose colour is black are off.
+} sr_3d_lighting_t;
 
 /** @} */
 
@@ -1318,7 +1375,7 @@ void sr_3d_skin_bone_transform(const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pos
  *  }
  *  sr_3d_pose_t pose;
  *  sr_3d_animator_pose(&hero, &pose);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, mesh, &pose, &model);
  *  @endcode
  *  During a blend, the animator holds the nearest frame from the old clip. The new clip does not
  *  advance until the blend ends. A short blend (about 0.2 seconds) can make the transition look
@@ -1430,7 +1487,7 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
  *  draw_static_meshes(background, background_depth);
  *  // Each frame: what moves, over it.
  *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK, .image = background, .depth = background_depth);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, character, &pose, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, character, &pose, &model);
  *  @endcode
  */
 typedef struct
@@ -1465,8 +1522,8 @@ typedef struct
  *    different z-buffer or scissor. The resulting pixels match those drawn to a pixmap.
  *  @code
  *  sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, floor_mesh, NULL, &floor_model);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, character, &pose, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, floor_mesh, NULL, &floor_model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, character, &pose, &model);
  *  sr_display_wait(display);       // prepares both meshes while the last frame is sent
  *  draw_overlay(backbuffer);       // the clear and the meshes are drawn first
  *  sr_display_present(display);
@@ -1487,9 +1544,9 @@ void sr_3d_clear_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buff
  *  Two passes, the second over the first whatever their depths:
  *  @code
  *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, level, NULL, &level_model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, level, NULL, &level_model);
  *  sr_3d_clear(backbuffer, z_buffer, 0, .z_buffer_only = true);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &weapon_camera, &light, weapon, NULL, &weapon_model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &weapon_camera, &weapon_lighting, weapon, NULL, &weapon_model);
  *  sr_display_wait(display);       // prepares both passes while the last frame is sent
  *  sr_display_present(display);
  *  @endcode
@@ -1593,7 +1650,7 @@ typedef struct
  *                      Every material is then drawn as SR_3D_COLOR_WRITE_OFF.
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), the backbuffer's size, or NULL for none.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
- *  @param light        the light (sr_3d_light_t), placed in the world by its transform, or NULL
+ *  @param lighting     the lights (sr_3d_lighting_t), placed in the world by their transforms, or NULL
  *                      when backbuffer is NULL.
  *  @param mesh         the mesh (sr_3d_mesh_t).
  *  @param pose         an animated mesh's pose (sr_3d_pose_t), the blend of key frames to draw;
@@ -1602,25 +1659,25 @@ typedef struct
  *                      (sr_3d_draw_mesh_args_t).
  *  @see sr_3d_prepare_mesh() and sr_3d_draw_triangle_list(), which split the work in two.
  */
-void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_draw_mesh_args_t args);
+void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_draw_mesh_args_t args);
 
 /**
  *  Draws a mesh: sr_3d_draw_mesh_with_args() with the model transform last, then any optional
  *  arguments by name (sr_3d_draw_mesh_args_t). In C++, which needs C++20, they go in the order
  *  they are declared.
  *  @code
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model, .run = &sr_run_serial);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model, .submeshes = 1u << 2);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, mesh, &pose, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, mesh, &pose, &model, .run = &sr_run_serial);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, mesh, &pose, &model, .submeshes = 1u << 2);
  *
  *  sr_3d_material_t water = *river->submeshes[RIVER_WATER].material;
  *  water.texcoord_offset[1] = scroll;
  *  const sr_3d_material_t* materials[RIVER_SUBMESHES] = { [RIVER_WATER] = &water };
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, river, NULL, &model, .materials = materials);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, river, NULL, &model, .materials = materials);
  *  @endcode
  */
-#define sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, mesh, pose, ...) \
-    sr_3d_draw_mesh_with_args(backbuffer, z_buffer, camera, light, mesh, pose, SR_ARGS(sr_3d_draw_mesh_args_t){ .model = __VA_ARGS__ })
+#define sr_3d_draw_mesh(backbuffer, z_buffer, camera, lighting, mesh, pose, ...) \
+    sr_3d_draw_mesh_with_args(backbuffer, z_buffer, camera, lighting, mesh, pose, SR_ARGS(sr_3d_draw_mesh_args_t){ .model = __VA_ARGS__ })
 
 /// sr_3d_sprite_t::anchor: the sprite's centre is at its position, as M3G's.
 #define SR_3D_SPRITE_CENTER 0
@@ -1794,14 +1851,14 @@ void sr_3d_triangle_list_clear(sr_3d_triangle_list_t* list);
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against,
  *                      or NULL for none.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
- *  @param light        the light (sr_3d_light_t), placed in the world by its transform: or NULL
+ *  @param lighting     the lights (sr_3d_lighting_t), placed in the world by their transforms: or NULL
  *                      into a NULL backbuffer.
  *  @param mesh         the mesh (sr_3d_mesh_t).
  *  @param pose         an animated mesh's pose (sr_3d_pose_t), or NULL for its first frame, as
  *                      sr_3d_draw_mesh() takes it.
  *  @param model        the mesh's model transform, from model space to world space.
  */
-void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model);
+void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model);
 
 /**
  *  A mesh, the model transform that places it and its pose, for sr_3d_prepare_meshes().
@@ -1815,6 +1872,7 @@ typedef struct
     const sr_3d_fog_t* fog;             ///< The fog to draw it in, as sr_3d_draw_mesh_args_t::fog, or NULL for none.
     sr_fixed_t fade;                    ///< How far it is faded out, as sr_3d_draw_mesh_args_t::fade: 0 for not at all.
     uint32_t submeshes;                 ///< Which submeshes to draw, as sr_3d_draw_mesh_args_t::submeshes: 0 for all.
+    const sr_3d_lighting_t* lighting;   ///< The lights of this mesh alone, in place of those given for them all, or NULL for those. Only read while the meshes are prepared.
 } sr_3d_mesh_instance_t;
 
 /**
@@ -1841,24 +1899,24 @@ typedef struct
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against,
  *                      or NULL for none.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
- *  @param light        the light (sr_3d_light_t), placed in the world by its transform: or NULL
+ *  @param lighting     the lights (sr_3d_lighting_t), placed in the world by their transforms: or NULL
  *                      into a NULL backbuffer.
  *  @param instances    the meshes, their model transforms and poses, in the order to draw them.
  *  @param args         how many instances there are and the optional arguments
  *                      (sr_3d_prepare_meshes_args_t).
  */
-void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, sr_3d_prepare_meshes_args_t args);
+void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, sr_3d_prepare_meshes_args_t args);
 
 /**
  *  Prepares meshes: sr_3d_prepare_meshes_with_args() with the count last, then any optional
  *  arguments by name (sr_3d_prepare_meshes_args_t).
  *  @code
- *  sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &light, instances, count);
- *  sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &light, instances, count, .run = &sr_run_serial);
+ *  sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &lighting, instances, count);
+ *  sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &lighting, instances, count, .run = &sr_run_serial);
  *  @endcode
  */
-#define sr_3d_prepare_meshes(list, backbuffer, z_buffer, camera, light, instances, ...) \
-    sr_3d_prepare_meshes_with_args(list, backbuffer, z_buffer, camera, light, instances, SR_ARGS(sr_3d_prepare_meshes_args_t){ .count = __VA_ARGS__ })
+#define sr_3d_prepare_meshes(list, backbuffer, z_buffer, camera, lighting, instances, ...) \
+    sr_3d_prepare_meshes_with_args(list, backbuffer, z_buffer, camera, lighting, instances, SR_ARGS(sr_3d_prepare_meshes_args_t){ .count = __VA_ARGS__ })
 
 /**
  *  sr_3d_prepare_sprites()'s last argument and the optional ones after it, given by name. Those
@@ -5860,16 +5918,38 @@ typedef struct
     sr_fixed_t half[3];
 } sr_3d_bone_t;
 
-// How a skin's mesh is lit per bone (sr_3d_lighting_t::per_bone): each vertex with its bone's
-// light and half vector, or two bones' blended by its weight, which lights the blended normal
-// as turning it would, specular included.
+// A light in view space, for a mesh that one directional light isn't all that lights: worked out
+// once a mesh, in its scratch, so whole words alone.
+typedef struct
+{
+    sr_fixed_t position[3];             // Omni and spot: where it is.
+    sr_fixed_t direction[3];            // Directional and spot: against the way it shines, of unit length.
+    sr_fixed_t half[3];                 // Directional: halfway between direction and the viewer, of unit length.
+    sr_3d_color_t color;                // Each channel under 128.
+    sr_fixed_t attenuation[3];          // Omni and spot.
+    sr_fixed_t cutoff;                  // Spot: the cosine of its angle, the least that it lights.
+    uint32_t exponent;                  // Spot: 0 to 128.
+    sr_fixed_t highlight;               // How bright it is next to the first light, for a textured material's highlights.
+    uint32_t type;                      // SR_3D_LIGHT_DIRECTIONAL to SR_3D_LIGHT_SPOT.
+} sr_3d_view_light_t;
+
+// How a mesh is lit where one light and half vector don't do for all of it
+// (sr_3d_submesh_lighting_t::apart), one of two ways:
+// - A skin's mesh per bone: each vertex with its bone's light and half vector, or two bones'
+//   blended by its weight, which lights the blended normal as turning it would, specular included.
+// - By several lights, or an omni or spot one (lights_count above 0): each vertex by every light,
+//   from its position, all in view space. The submesh lighting's diffuse and specular are then the
+//   material's own, not times a light's colour.
 typedef struct
 {
     const sr_3d_skin_vertex_t* vertices; // The skin's vertices,
     const sr_3d_bone_t* bones;          // its bones in the pose, with their light and half vector,
     uint32_t rigid_count;               // and how many vertices are on one bone.
-    bool reversed;                      // Whether to reverse the bones' light and half vector, for the triangles drawn clockwise.
-} sr_3d_bone_lighting_t;
+    bool reversed;                      // Whether to reverse the light and half vector, for the triangles drawn clockwise.
+    const sr_3d_view_light_t* lights;   // The lights,
+    uint32_t lights_count;              // how many there are, 0 for per bone,
+    const sr_fixed_t* positions;        // and the mesh's view-space positions.
+} sr_3d_apart_lighting_t;
 
 // A submesh's lighting: the light as its normals are lit (in view space for a flat
 // material, whose face normals are in view space; otherwise in the mesh's lit space, see
@@ -5881,8 +5961,8 @@ typedef struct
 {
     sr_fixed_t direction[3];        // Towards the light: L.
     sr_fixed_t half[3];             // Halfway between L and the viewer (view space's +z): H.
-    const sr_3d_bone_lighting_t* per_bone; // If lit per bone, how; otherwise NULL.
-    sr_3d_color_t ambient;                // The material's ambient.
+    const sr_3d_apart_lighting_t* apart;  // If lit per bone or by several lights, how; otherwise NULL.
+    sr_3d_color_t ambient;                // The material's emissive, and the ambient light times its diffuse.
     sr_3d_color_t diffuse;                // The material's diffuse (white for a textured material) times the light's colour.
     sr_3d_color_t specular;               // The material's specular times the light's colour; an untextured material's only (a textured one's is the scanline's: sr_3d_interpolation_context_t::specular).
     uint32_t shininess;             // The material's, as a whole number.
@@ -5890,8 +5970,8 @@ typedef struct
     uint8_t texcoord;               // Where a vertex's texture coordinate goes: SR_3D_VERTEX_TEXCOORD, or after s (SR_3D_VERTEX_TEXCOORD_SPECULAR).
     bool textured;                  // Whether the material has a diffuse map, which diffuse is then the light's colour for.
     bool specular_on;               // Whether specular isn't { 0, 0, 0 }.
-    bool shade_apart;               // Whether every vertex is shaded by sr_3d_shade_apart, not inline: with specular, or per bone reversed. Per bone, a vertex on two bones is too.
-} sr_3d_lighting_t;
+    bool shade_apart;               // Whether every vertex is shaded by sr_3d_shade_apart, not inline: with specular, by several lights, or per bone reversed. Per bone, a vertex on two bones is too.
+} sr_3d_submesh_lighting_t;
 
 // x^n, for x above 0 (1 for any x from 1 up), by squaring: at most 12 multiplies for n up to 128.
 // The result starts at the first power of x it takes (x^(2^k) for n's k low zero bits) rather
@@ -5937,19 +6017,30 @@ static sr_fixed_t sr_3d_specular_cutoff_of(uint32_t shininess)
     return low;
 }
 
+// Adds the ambient light times a material's diffuse. Not inlined, as what runs for every mesh barely
+// fits in the ESP32's instruction cache (worlds of small meshes were 5 to 15% slower with this and
+// a few more lines among it).
+static SR_NOINLINE void sr_3d_add_ambient(sr_3d_color_t* color, const sr_3d_color_t* diffuse, const sr_3d_color_t* ambient)
+{
+    color->r += SR_FIXED_MUL(diffuse->r, ambient->r);
+    color->g += SR_FIXED_MUL(diffuse->g, ambient->g);
+    color->b += SR_FIXED_MUL(diffuse->b, ambient->b);
+}
+
 // The submesh's lighting for a material, from the light's direction and half vector (as the
-// material's normals are lit) and colour: not per bone (sr_3d_lighting_per_bone).
-static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t* material, const sr_fixed_t* direction, const sr_fixed_t* half, const sr_3d_color_t* color)
+// material's normals are lit) and colour, and the ambient light: not per bone (sr_3d_lighting_apart).
+static void sr_3d_lighting_of(sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material, const sr_fixed_t* direction, const sr_fixed_t* half, const sr_3d_color_t* color, const sr_3d_color_t* ambient)
 {
     for (int32_t i = 0; i < 3; ++i)
     {
         lighting->direction[i] = direction[i];
         lighting->half[i] = half[i];
     }
-    lighting->per_bone = NULL;
-    lighting->ambient = material->ambient;
+    lighting->apart = NULL;
     lighting->textured = material->diffuse_map != NULL;
     const sr_3d_color_t diffuse = material->diffuse_map != NULL ? (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } : material->diffuse;
+    lighting->ambient = material->emissive;
+    if ((ambient->r | ambient->g | ambient->b) != 0) { sr_3d_add_ambient(&lighting->ambient, &diffuse, ambient); }
     lighting->diffuse.r = SR_FIXED_MUL(diffuse.r, color->r);
     lighting->diffuse.g = SR_FIXED_MUL(diffuse.g, color->g);
     lighting->diffuse.b = SR_FIXED_MUL(diffuse.b, color->b);
@@ -5968,24 +6059,39 @@ static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t
 }
 
 // Makes a submesh's lighting (sr_3d_lighting_of's), and lighting_cw if it draws clockwise
-// triangles, per bone: bones[0] as it is, bones[1] reversed. Not inlined, so that sr_3d_emit,
-// which the triangle loop is inlined into, changes as little as it can.
-static SR_NOINLINE void sr_3d_lighting_per_bone(sr_3d_lighting_t* lighting, sr_3d_lighting_t* lighting_cw, bool clockwise, const sr_3d_bone_lighting_t* bones)
+// triangles, per bone or by several lights: apart[0] as it is, apart[1] reversed. Not inlined, so
+// that sr_3d_emit, which the triangle loop is inlined into, changes as little as it can.
+static SR_NOINLINE void sr_3d_lighting_apart(sr_3d_submesh_lighting_t* lighting, sr_3d_submesh_lighting_t* lighting_cw, bool clockwise, const sr_3d_apart_lighting_t* apart)
 {
-    assert(!bones[0].reversed && bones[1].reversed);
-    lighting->per_bone = &bones[0];
+    assert(!apart[0].reversed && apart[1].reversed);
+    lighting->apart = &apart[0];
+    if (apart[0].lights_count != 0) { lighting->shade_apart = true; }
     if (clockwise)
     {
-        lighting_cw->per_bone = &bones[1];
+        lighting_cw->apart = &apart[1];
         lighting_cw->shade_apart = true;
     }
 }
 
-// The specular colour a textured material's scanlines add s times
-// (sr_3d_interpolation_context_t::specular): the material's times the light's. Not inlined: it is
-// only for textured materials with specular, once per submesh.
-static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_material_t* material, const sr_3d_color_t* light)
+static inline bool sr_3d_light_on(const sr_3d_light_t* light)
 {
+    return (light->color.r | light->color.g | light->color.b) != 0;
+}
+
+// The colour of the first light that is on, or black if none is.
+static const sr_3d_color_t* sr_3d_first_light(const sr_3d_lighting_t* lighting)
+{
+    uint32_t first = 0;
+    while (first < SR_3D_MAX_LIGHTS - 1 && !sr_3d_light_on(&lighting->lights[first])) { ++first; }
+    return &lighting->lights[first].color;
+}
+
+// The specular colour a textured material's scanlines add s times
+// (sr_3d_interpolation_context_t::specular): the material's times the first light's. Not inlined: it
+// is only for textured materials with specular, once per submesh.
+static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_material_t* material, const sr_3d_lighting_t* lighting)
+{
+    const sr_3d_color_t* light = sr_3d_first_light(lighting);
     const sr_fixed_t products[3] = {
         SR_FIXED_MUL(material->specular.r, light->r),
         SR_FIXED_MUL(material->specular.g, light->g),
@@ -6006,7 +6112,7 @@ static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_m
 // material's specular term is added after the texel, per pixel, so it isn't added here: the
 // highlight's strength s ((N.H)^shininess, 0 to 255) goes into color[3] instead, divided by
 // z likewise, and the scanline adds s times the specular colour.
-static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* L, const sr_fixed_t* H, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
+static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_submesh_lighting_t* lighting, const sr_fixed_t* L, const sr_fixed_t* H, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
 {
     // N.L from 0 to 1. A stored normal is rounded to 8 bits, so it can be a little longer than 1
     // (up to 0.7%), and N.L with it; past 1 is only that error, and would overflow the 32 bits
@@ -6066,18 +6172,167 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
     }
 }
 
-// shade for vertex v with a specular term, or lit per bone (see sr_3d_lighting_t), or both. Not
+// The most that a light's strength comes to where its attenuation is under 1: with a colour under
+// 128, their product fits in 64 bits, and is brought under 128 again.
+#define SR_3D_LIGHT_STRENGTH_MAX SR_INT32_TO_FIXED(128)
+
+// How strongly an omni or spot light reaches view-space position P, and L, the unit vector from P
+// towards it: 0 for not at all.
+static sr_fixed_t sr_3d_light_reach(sr_fixed_t* L, const sr_3d_view_light_t* light, const sr_fixed_t* P)
+{
+    int64_t squared = 0;
+    int64_t D[3];
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        // A difference of two sr_fixed_t is under 2^32, so three squares could wrap: one past
+        // 2^30, a quarter of a million units away, is out of any light's reach.
+        D[i] = (int64_t)light->position[i] - P[i];
+        if (D[i] > ((int64_t)1 << 30) || D[i] < -((int64_t)1 << 30)) { return 0; }
+        squared += D[i] * D[i];
+    }
+    // At the light itself, it shines from the viewer's side.
+    L[0] = 0;
+    L[1] = 0;
+    L[2] = SR_FIXED_1;
+    int64_t distance = 0;
+    if (squared != 0)
+    {
+        int32_t shift;
+        const sr_fixed_t r = sr_3d_reciprocal_sqrt64(squared, &shift);
+        for (int32_t i = 0; i < 3; ++i)
+        {
+            L[i] = sr_3d_scale_by_reciprocal(D[i], r, shift);
+            distance += (D[i] * L[i]) >> SR_FIXED_SHIFT;
+        }
+    }
+    sr_fixed_t strength = SR_FIXED_1;
+    if (light->type == SR_3D_LIGHT_SPOT)
+    {
+        const sr_fixed_t cosine = sr_3d_dot3(L, light->direction);
+        if (cosine < light->cutoff || cosine <= 0) { return 0; }
+        strength = sr_3d_power_of_unit(cosine, light->exponent);
+    }
+    // c + (l + q * d) * d, the distance under 2^31.
+    const int64_t slope = light->attenuation[1] + ((light->attenuation[2] * distance) >> SR_FIXED_SHIFT);
+    if (slope > INT32_MAX) { return 0; }
+    const int64_t divisor = light->attenuation[0] + ((slope * distance) >> SR_FIXED_SHIFT);
+    // Past this, a strength of 1 rounds to 0.
+    if (divisor > ((int64_t)SR_FIXED_1 << SR_FIXED_SHIFT)) { return 0; }
+    const uint32_t fades = divisor < 1 ? 1u : (uint32_t)divisor;
+    const uint32_t share = ((uint32_t)SR_FIXED_1 << SR_FIXED_SHIFT) / fades;
+    const int64_t reached = ((int64_t)strength * share) >> SR_FIXED_SHIFT;
+    return reached > SR_3D_LIGHT_STRENGTH_MAX ? SR_3D_LIGHT_STRENGTH_MAX : (sr_fixed_t)reached;
+}
+
+// A sum of lights times a material's colour, from 0 to under 128, so that times a mesh colour it
+// fits in 32 bits. Lights of negative colours, which M3G has, can take a sum below 0.
+static inline sr_fixed_t sr_3d_lights_times(int64_t sum, sr_fixed_t color)
+{
+    if (sum <= 0) { return 0; }
+    if (sum > INT32_MAX) { sum = INT32_MAX; }
+    const int64_t product = (sum * color) >> SR_FIXED_SHIFT;
+    return product < 0 ? 0 : product >= SR_INT32_TO_FIXED(128) ? SR_INT32_TO_FIXED(128) - 1 : (sr_fixed_t)product;
+}
+
+// shade for vertex v by several lights (sr_3d_apart_lighting_t::lights), with N of unit length as
+// sr_fixed_t, in view space. A light that N faces away from is skipped before its distance is
+// divided by, and before its specular.
+static SR_NOINLINE void sr_3d_shade_lights(sr_fixed_t *color, const sr_3d_submesh_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, uint32_t v)
+{
+    const sr_3d_apart_lighting_t* apart = lighting->apart;
+    const sr_fixed_t* P = &apart->positions[v * SR_3D_POSITION_SIZE];
+    const sr_fixed_t facing[3] = { apart->reversed ? -N[0] : N[0], apart->reversed ? -N[1] : N[1], apart->reversed ? -N[2] : N[2] };
+    int64_t diffuse[3] = { 0, 0, 0 };
+    int64_t specular[3] = { 0, 0, 0 };
+    int64_t highlight = 0;
+    for (uint32_t i = 0; i < apart->lights_count; ++i)
+    {
+        const sr_3d_view_light_t* light = &apart->lights[i];
+        sr_fixed_t reached[3];
+        const sr_fixed_t* L = light->direction;
+        sr_fixed_t strength = SR_FIXED_1;
+        if (light->type != SR_3D_LIGHT_DIRECTIONAL)
+        {
+            strength = sr_3d_light_reach(reached, light, P);
+            if (strength == 0) { continue; }
+            L = reached;
+        }
+        sr_fixed_t NdotL = sr_3d_dot3(facing, L);
+        if (NdotL <= 0) { continue; }
+        if (NdotL > SR_FIXED_1) { NdotL = SR_FIXED_1; }
+        // Each at most 1 times 128 times 128.
+        const int64_t lit = SR_FIXED_MUL(NdotL, strength);
+        diffuse[0] += (lit * light->color.r) >> SR_FIXED_SHIFT;
+        diffuse[1] += (lit * light->color.g) >> SR_FIXED_SHIFT;
+        diffuse[2] += (lit * light->color.b) >> SR_FIXED_SHIFT;
+        if (!lighting->specular_on) { continue; }
+        sr_fixed_t halfway[3];
+        const sr_fixed_t* H = light->half;
+        if (light->type != SR_3D_LIGHT_DIRECTIONAL)
+        {
+            halfway[0] = L[0];
+            halfway[1] = L[1];
+            halfway[2] = L[2] + SR_FIXED_1;
+            sr_3d_normalize3(halfway);
+            H = halfway;
+        }
+        const sr_fixed_t NdotH = sr_3d_dot3(facing, H);
+        if (NdotH < lighting->specular_cutoff) { continue; }
+        const int64_t factor = SR_FIXED_MUL(sr_3d_power_of_unit(NdotH, lighting->shininess), strength);
+        specular[0] += (factor * light->color.r) >> SR_FIXED_SHIFT;
+        specular[1] += (factor * light->color.g) >> SR_FIXED_SHIFT;
+        specular[2] += (factor * light->color.b) >> SR_FIXED_SHIFT;
+        highlight += (factor * light->highlight) >> SR_FIXED_SHIFT;
+    }
+
+    // As sr_3d_shade has them.
+    sr_fixed_t r = lighting->ambient.r * rgba[0] + sr_3d_lights_times(diffuse[0], lighting->diffuse.r) * rgba[0];
+    sr_fixed_t g = lighting->ambient.g * rgba[1] + sr_3d_lights_times(diffuse[1], lighting->diffuse.g) * rgba[1];
+    sr_fixed_t b = lighting->ambient.b * rgba[2] + sr_3d_lights_times(diffuse[2], lighting->diffuse.b) * rgba[2];
+    sr_fixed_t s = 0;
+    if (lighting->specular_on && lighting->textured)
+    {
+        s = (highlight > SR_FIXED_1 ? SR_FIXED_1 : (sr_fixed_t)highlight) * 255;
+    }
+    else if (lighting->specular_on)
+    {
+        r += sr_3d_lights_times(specular[0], lighting->specular.r) * 255;
+        g += sr_3d_lights_times(specular[1], lighting->specular.g) * 255;
+        b += sr_3d_lights_times(specular[2], lighting->specular.b) * 255;
+    }
+    if (perspective)
+    {
+        r = (sr_fixed_t)(((int64_t)r * one_over_z) >> (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT));
+        g = (sr_fixed_t)(((int64_t)g * one_over_z) >> (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT));
+        b = (sr_fixed_t)(((int64_t)b * one_over_z) >> (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT));
+        s = (sr_fixed_t)(((int64_t)s * one_over_z) >> (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT));
+    }
+    color[0] = r;
+    color[1] = g;
+    color[2] = b;
+    if (lighting->specular_on && lighting->textured) { color[3] = s; }
+}
+
+// shade for vertex v with a specular term, or lit per bone or by several lights (see
+// sr_3d_submesh_lighting_t), or both. Not
 // inlined: few materials have specular, and with it in the vertex assembly every vertex was
 // slower (its colour no longer fitted in registers); likewise blending two bones' light. A vertex
 // on two bones is lit with their light and half vector blended by its weight, which N.L and N.H
 // are linear in.
-static SR_NOINLINE void sr_3d_shade_apart(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, uint32_t v)
+static SR_NOINLINE void sr_3d_shade_apart(sr_fixed_t *color, const sr_3d_submesh_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, uint32_t v)
 {
     const sr_fixed_t* L = lighting->direction;
     const sr_fixed_t* H = lighting->half;
     sr_fixed_t bone_L[3];
     sr_fixed_t bone_H[3];
-    const sr_3d_bone_lighting_t* bones = lighting->per_bone;
+    const sr_3d_apart_lighting_t* bones = lighting->apart;
+    if (bones != NULL && bones->lights_count != 0)
+    {
+        // From a stored normal, 127 for 1, to SR_FIXED_1 for 1.
+        const sr_fixed_t unit[3] = { (N[0] * 8257 + 128) >> 8, (N[1] * 8257 + 128) >> 8, (N[2] * 8257 + 128) >> 8 };
+        sr_3d_shade_lights(color, lighting, unit, rgba, one_over_z, perspective, v);
+        return;
+    }
     if (bones != NULL)
     {
         const sr_3d_skin_vertex_t* skin_vertex = &bones->vertices[v];
@@ -6118,12 +6373,12 @@ static SR_NOINLINE void sr_3d_shade_apart(sr_fixed_t *color, const sr_3d_lightin
 // specular, is shaded here with its bone's light: through sr_3d_shade_apart, a skin's diffuse
 // vertices were each slower than turning their normals had been. Without skinned, the meshes
 // without a skin don't test for bones: it took them registers (sr_3d_assemble_vertex).
-static SR_ALWAYS_INLINE void sr_3d_shade_vertex(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, uint32_t v, bool skinned)
+static SR_ALWAYS_INLINE void sr_3d_shade_vertex(sr_fixed_t *color, const sr_3d_submesh_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, uint32_t v, bool skinned)
 {
-    assert(skinned || lighting->per_bone == NULL);
+    assert(skinned || lighting->apart == NULL || lighting->shade_apart);
     const sr_fixed_t* L = lighting->direction;
     const sr_fixed_t* H = lighting->half;
-    const sr_3d_bone_lighting_t* bones = lighting->per_bone;
+    const sr_3d_apart_lighting_t* bones = lighting->apart;
     if (skinned && bones != NULL && !lighting->shade_apart)
     {
         if (v >= bones->rigid_count)
@@ -6320,7 +6575,7 @@ static inline bool sr_3d_corrects_perspective(const sr_3d_material_t* material)
 // triangle's colour, or NULL for the vertex's own (sr_3d_vertex_color). skinned is whether the
 // lighting is per bone (see sr_3d_shade_vertex), and moved whether the material is a copy marked
 // SR_3D_TEXCOORDS_MOVED.
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned, bool moved);
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned, bool moved);
 
 // A vertex's colour: the triangle's (color, its triangle colour or the mesh's color), or NULL for
 // the vertex's own from vertex_colors.
@@ -6333,7 +6588,7 @@ static SR_ALWAYS_INLINE const uint8_t* sr_3d_vertex_color(const sr_3d_mesh_t* me
 }
 
 // A vertex for sr_interpolate_triangle: its projected position, then sr_3d_assemble_attributes.
-static SR_ALWAYS_INLINE void sr_3d_assemble_vertex_as(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, bool skinned, bool moved)
+static SR_ALWAYS_INLINE void sr_3d_assemble_vertex_as(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material, bool skinned, bool moved)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.vertices;
@@ -6352,12 +6607,12 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_vertex_as(sr_fixed_t* vertex, uint32
     sr_3d_assemble_attributes(vertex, v, color, mesh, normals, lighting, material, one_over_z, skinned, moved);
 }
 
-static SR_NOINLINE void sr_3d_assemble_vertex_skinned(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+static SR_NOINLINE void sr_3d_assemble_vertex_skinned(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material)
 {
     sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, true, false);
 }
 
-static SR_NOINLINE void sr_3d_assemble_vertex_moved(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+static SR_NOINLINE void sr_3d_assemble_vertex_moved(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material)
 {
     sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, mesh->skin != NULL, true);
 }
@@ -6367,7 +6622,7 @@ static SR_NOINLINE void sr_3d_assemble_vertex_moved(sr_fixed_t* vertex, uint32_t
 // testing the lighting takes (an unlit submesh's is unset). So does a material that scales or
 // offsets its texture coordinates, through sr_3d_assemble_vertex_moved: a call to sr_3d_uv_moved
 // in here grew the frame, which cost even untextured meshes 2% on the ESP32.
-static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material)
 {
     if (SR_NEVER_TAKEN((material->compositing & SR_3D_TEXCOORDS_MOVED) != 0))
     {
@@ -6385,7 +6640,7 @@ static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, co
 // A vertex's attributes (vertex[SR_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
 // by SR_3D_ONE_OVER_Z_SHIFT) has it if the material corrects perspective: with
 // SR_3D_ONE_OVER_Z_UNIT, not divided at all.
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned, bool moved)
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned, bool moved)
 {
     assert(v < mesh->vertices_count);
     if (!sr_3d_writes_color(material)) { return; }
@@ -6414,14 +6669,14 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint3
 
 // A flat triangle's lit colour, from its face normal (sr_3d_facing_normal's, in view space,
 // where the lighting is for a flat material) and its colour (sr_3d_vertex_color's, of its last
-// vertex), not divided by z: the same at every pixel. A textured material with specular has s
+// vertex, v, where several lights light it), not divided by z: the same at every pixel. A textured material with specular has s
 // too (see shade): lit has room for 4.
-static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* lit, sr_fixed_t* normal, const uint8_t* color, const sr_3d_lighting_t* lighting)
+static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* lit, sr_fixed_t* normal, const uint8_t* color, const sr_3d_submesh_lighting_t* lighting, uint32_t v)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.flat_triangles;
 #endif
-    assert(lighting->per_bone == NULL);
+    assert(lighting->apart == NULL || lighting->apart->lights_count != 0);
     if (!lighting->specular_on && (lighting->diffuse.r | lighting->diffuse.g | lighting->diffuse.b) == 0)
     {
         // Ambient alone, as sr_3d_shade works it out with N.L times no diffuse: no normal needed.
@@ -6431,11 +6686,26 @@ static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* lit, sr_fixed_t* normal, co
         return;
     }
     sr_3d_normalize3(normal);
+    if (lighting->apart != NULL)
+    {
+        sr_3d_shade_lights(lit, lighting, normal, color, 0, false, v);
+        return;
+    }
     sr_3d_shade_vertex(lit, lighting, normal, color, 0, false, 0, false);
 }
 
-// A run of what is queued, drawn with one camera: meshes, with one light, prepared together in
-// one sr_3d_prepare_meshes run, or the sprites of one or more sr_3d_draw_sprites calls, in one
+// Lights that queued meshes are drawn with: those from first_instance up to the next's.
+typedef struct
+{
+    sr_3d_lighting_t lighting;
+    uint32_t first_instance;
+} sr_3d_draw_mesh_lighting_t;
+
+// No lighting: a group of sprites before any mesh.
+#define SR_3D_DRAW_MESH_UNLIT UINT32_MAX
+
+// A run of what is queued, drawn with one camera: meshes, whose lights differ in omni and spot ones
+// at most, prepared together in one sr_3d_prepare_meshes run, or the sprites of one or more sr_3d_draw_sprites calls, in one
 // segment.
 typedef struct
 {
@@ -6444,7 +6714,7 @@ typedef struct
     uint32_t count;
     const sr_3d_fog_t* fog;             // Sprites': the fog they are drawn in (a mesh's is its instance's).
     sr_3d_camera_t camera;
-    sr_3d_light_t light;                // Meshes': sprites, which aren't lit, have the group before's, or zeros.
+    uint32_t lighting;                  // Meshes': their first's, in the queue's lightings. Sprites, which aren't lit, have the group before's, or SR_3D_DRAW_MESH_UNLIT.
     uint32_t first_segment;             // Its first segment of sr_3d_draw_mesh_list, once prepared: its last is before the next prepared group's first, or prepared_end_segment.
     bool clears_depth;                  // Led by a clear of the z-buffer alone (sr_3d_clear_args_t::z_buffer_only).
 } sr_3d_draw_mesh_group_t;
@@ -6453,7 +6723,7 @@ typedef struct
 // backbuffer (sr_backbuffer_defer), in groups drawn in the order called: consecutive calls with
 // the same backbuffer, z-buffer, scissor and threads, led or not by an sr_3d_clear with that
 // z-buffer and scissor. A call that differs in any of them draws those queued first; one with
-// another camera or light, or after a clear of the z-buffer alone, starts a group.
+// another camera, ambient or directional light, or after a clear of the z-buffer alone, starts a group.
 // sr_display_wait prepares them (sr_deferred_mode_prepare); those queued after that are prepared
 // as they are drawn. Like the scratch, it is shared by every call, its arrays allocated through
 // the first display's allocator, grown and kept.
@@ -6478,6 +6748,9 @@ typedef struct
     sr_3d_draw_mesh_group_t* groups;    // What is queued, in order.
     uint32_t group_count;
     size_t group_capacity;              // In bytes.
+    sr_3d_draw_mesh_lighting_t* lightings; // The meshes' lights, in order.
+    uint32_t lighting_count;
+    size_t lighting_capacity;           // In bytes.
     uint32_t prepared_groups;           // How many of the groups are prepared into sr_3d_draw_mesh_list, in its segments from the first group's first_segment to before prepared_end_segment. While any are, they hold the list as a recorded batch does (sr_3d_draw_mesh_pending).
     uint32_t prepared_end_segment;
     sr_allocator_t allocator;
@@ -6647,13 +6920,12 @@ static inline bool sr_3d_depth_only(const sr_backbuffer_t* backbuffer, const sr_
     return z_buffer != NULL && backbuffer == &z_buffer->target;
 }
 
-// The light meshes are drawn with: drawing depth alone (sr_3d_depth_only) takes NULL for none,
-// and a light of no colour stands in, which lights nothing drawn.
-static const sr_3d_light_t* sr_3d_light_or_none(const sr_3d_light_t* light, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer)
+// The lights meshes are drawn with: drawing depth alone (sr_3d_depth_only) takes NULL for none.
+static const sr_3d_lighting_t* sr_3d_lighting_or_none(const sr_3d_lighting_t* lighting, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer)
 {
-    static const sr_3d_light_t none = { { { { SR_FIXED_1, 0, 0 }, { 0, SR_FIXED_1, 0 }, { 0, 0, SR_FIXED_1 } }, { 0, 0, 0 } }, { 0, 0, 0 } };
-    assert(light != NULL || sr_3d_depth_only(backbuffer, z_buffer));
-    return light != NULL ? light : &none;
+    static const sr_3d_lighting_t none = { .ambient = { 0, 0, 0 } }; // All zeros: every light is off.
+    assert(lighting != NULL || sr_3d_depth_only(backbuffer, z_buffer));
+    return lighting != NULL ? lighting : &none;
 }
 
 // The scratch memory shared by every sr_3d_draw_mesh() call. It is freed through the allocator
@@ -6762,7 +7034,7 @@ static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material
         sr_3d_hash_words(hash, &none, sizeof(none));
         return;
     }
-    sr_3d_hash_words(hash, &material->ambient, sizeof(material->ambient));
+    sr_3d_hash_words(hash, &material->emissive, sizeof(material->emissive));
     sr_3d_hash_words(hash, &material->diffuse, sizeof(material->diffuse));
     sr_3d_hash_words(hash, &material->specular, sizeof(material->specular));
     sr_3d_hash_words(hash, &material->shininess, sizeof(material->shininess));
@@ -6785,6 +7057,45 @@ static void sr_3d_hash_whole_material(uint32_t* hash, const sr_3d_material_t* ma
         material->texcoord_scale[0], material->texcoord_scale[1], material->texcoord_offset[0], material->texcoord_offset[1],
     };
     sr_3d_hash_words(hash, prepared, sizeof(prepared));
+}
+
+// Adds the lights that are on, where they are and the ambient light to a hash.
+static void sr_3d_hash_lighting(uint32_t* hash, const sr_3d_lighting_t* lighting)
+{
+    sr_3d_hash_words(hash, &lighting->ambient, sizeof(lighting->ambient));
+    for (uint32_t i = 0; i < SR_3D_MAX_LIGHTS; ++i)
+    {
+        if (!sr_3d_light_on(&lighting->lights[i])) { continue; }
+        sr_3d_hash_words(hash, &i, sizeof(i));
+        sr_3d_hash_words(hash, &lighting->lights[i], sizeof(lighting->lights[i]));
+    }
+}
+
+// Copies the ambient light and the lights that are on, and zeroes the others, so that equal ones
+// record equal bytes whatever the caller left in a light that is off.
+static void sr_3d_lighting_copy(sr_3d_lighting_t* to, const sr_3d_lighting_t* from)
+{
+    to->ambient = from->ambient;
+    for (uint32_t i = 0; i < SR_3D_MAX_LIGHTS; ++i)
+    {
+        if (sr_3d_light_on(&from->lights[i])) { to->lights[i] = from->lights[i]; }
+        else { memset(&to->lights[i], 0, sizeof(to->lights[i])); }
+    }
+}
+
+// Whether two lightings light alike: with placed_too false, but for their omni and spot lights.
+static bool sr_3d_lighting_alike(const sr_3d_lighting_t* a, const sr_3d_lighting_t* b, bool placed_too)
+{
+    if (a->ambient.r != b->ambient.r || a->ambient.g != b->ambient.g || a->ambient.b != b->ambient.b) { return false; }
+    for (uint32_t i = 0; i < SR_3D_MAX_LIGHTS; ++i)
+    {
+        const sr_3d_light_t* one = &a->lights[i];
+        const sr_3d_light_t* other = &b->lights[i];
+        const bool one_on = sr_3d_light_on(one) && (placed_too || one->type == SR_3D_LIGHT_DIRECTIONAL);
+        const bool other_on = sr_3d_light_on(other) && (placed_too || other->type == SR_3D_LIGHT_DIRECTIONAL);
+        if (one_on != other_on || (one_on && memcmp(one, other, sizeof(*one)) != 0)) { return false; }
+    }
+    return true;
 }
 
 struct sr_3d_triangle_list_t
@@ -7753,8 +8064,8 @@ typedef struct
     const sr_3d_mesh_t* mesh;
     const sr_fixed_t* projected_positions;
     const int8_t* normals;          // As lit (see sr_3d_begin).
-    const sr_3d_lighting_t* lighting; // The submesh's: for the side it is drawn on, or, drawn on both, for its triangles counter-clockwise on the screen,
-    const sr_3d_lighting_t* lighting_cw; // and for its clockwise ones: the light and half vector reversed, so that N.L is (-N).L, as if the normals were.
+    const sr_3d_submesh_lighting_t* lighting; // The submesh's: for the side it is drawn on, or, drawn on both, for its triangles counter-clockwise on the screen,
+    const sr_3d_submesh_lighting_t* lighting_cw; // and for its clockwise ones: the light and half vector reversed, so that N.L is (-N).L, as if the normals were.
     const sr_3d_material_t* material;     // The submesh's.
     uint8_t sides;                  // The sides of the screen the submesh's triangles are drawn on (sr_3d_culling_sides).
     uint8_t outcodes;               // The planes some position of the mesh is outside of.
@@ -7800,7 +8111,7 @@ static SR_ALWAYS_INLINE void sr_3d_fog_vertex(sr_fixed_t* slot, const sr_fixed_t
 // is flat (NULL for a smooth one), which its vertices are given; a smooth triangle's vertices
 // are lit with color, the triangle's colour, or NULL for their own. Not inlined, so that the
 // triangle loop stays small.
-static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* context, const sr_3d_lighting_t* lighting, const uint32_t v[3], const uint8_t* color, const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
+static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* context, const sr_3d_submesh_lighting_t* lighting, const uint32_t v[3], const uint8_t* color, const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.clipped;
@@ -7951,7 +8262,7 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
 #if SR_3D_PROFILE_COUNTERS
                 ++sr_3d_profile_counters.facing;
 #endif
-                const sr_3d_lighting_t* lighting = side == SR_3D_SIDE_CCW ? context->lighting : context->lighting_cw;
+                const sr_3d_submesh_lighting_t* lighting = side == SR_3D_SIDE_CCW ? context->lighting : context->lighting_cw;
                 // The triangle's colour, and what the slots' vertices are lit for: always the
                 // same, but for a smooth submesh drawn on both sides or with triangle colours.
                 const uint8_t* triangle_color = mesh_color;
@@ -7967,7 +8278,7 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
                 if (flat)
                 {
                     if (!clipping) { sr_3d_facing_normal(V0, V1, V2, N, orthographic); }
-                    sr_3d_flat_color(color, N, sr_3d_vertex_color(mesh, triangle_color, v2), lighting);
+                    sr_3d_flat_color(color, N, sr_3d_vertex_color(mesh, triangle_color, v2), lighting, v2);
                     if (context->fog != NULL) { sr_3d_fog_color(color, (V0[2] + V1[2] + V2[2]) / 3, SR_3D_ONE_OVER_Z_UNIT, context); }
                 }
 
@@ -8163,16 +8474,18 @@ typedef struct
     bool renormalize;                   // and renormalised there.
     bool mirrored;                      // Whether the modelview's determinant is negative: its front faces are clockwise on the screen.
     bool skin_normals;                  // Whether a skin's normals are turned by their bones into transformed_normals, as they are lit,
-    bool light_bones;                   // or lit as they are stored, with each bone's light and half vector, as bone_lighting has it.
+    bool light_bones;                   // or lit as they are stored, with each bone's light and half vector, as apart_lighting has it.
     uint8_t outcodes;                   // The planes some position is outside of (see sr_3d_clip_outcode).
     uint16_t checked;                   // The scissor's sides the mesh's bounds cross.
     const sr_3d_fog_t* fog;             // The fog it is drawn in, or NULL.
     // Last, so that the fields before it keep the offsets that the ESP32's byte loads reach
     // without another register.
-    sr_3d_bone_lighting_t bone_lighting[2]; // If light_bones: the bones as they light, and reversed (sr_3d_lighting_per_bone).
+    sr_3d_apart_lighting_t apart_lighting[2]; // If light_bones or several_lights: the bones or lights as they light, and reversed (sr_3d_lighting_apart).
     bool positions_narrow;                  // Whether every position's row sums fit in 32 bits (sr_3d_positions_narrow).
     sr_fixed_t fade;                        // The mesh's fade (sr_3d_draw_mesh_args_t::fade): 0 for none.
     uint32_t submeshes;                     // The submeshes drawn (sr_3d_draw_mesh_args_t::submeshes). sr_3d_emit doesn't look: sr_3d_emit_submeshes gives it those alone.
+    const sr_3d_lighting_t* lighting;       // The lights it is prepared with, for the ambient light and the first one's colour.
+    bool several_lights;                    // Whether it is lit by sr_3d_shade_lights, with view-space normals: by several lights, or by an omni or spot one.
 } sr_3d_geometry_t;
 
 // Some of a mesh's projected positions' bounds, and how many of them are behind the near
@@ -8404,7 +8717,7 @@ static SR_NOINLINE bool sr_3d_positions_narrow(const sr_fixed_t (*m)[3], int32_t
 // their length if the modelview's normals do. With light_bones, the light and half vector (in
 // model space, not yet scaled for normals) turn the other way instead, into the bone's space
 // at rest, as (R n).L = n.(R^T L), scaled for normals (the half vector normalised only if
-// specular, as sr_3d_begin's), and the geometry's bone_lighting points at them. Not inlined:
+// specular, as sr_3d_begin's), and the geometry's apart_lighting points at them. Not inlined:
 // sr_3d_begin is, into each of its three callers, and this runs once a skinned mesh, so a copy
 // in each was 1.4 KB of flash.
 static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_bone_t* bones, bool light_bones, bool specular)
@@ -8463,48 +8776,154 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
     geometry->positions_narrow = sr_3d_positions_narrow(bound, geometry->positions_up);
     for (int32_t i = 0; i < 2 && light_bones; ++i)
     {
-        geometry->bone_lighting[i].vertices = geometry->skin->vertices;
-        geometry->bone_lighting[i].bones = bones;
-        geometry->bone_lighting[i].rigid_count = geometry->skin->rigid_count;
-        geometry->bone_lighting[i].reversed = i == 1;
+        geometry->apart_lighting[i].vertices = geometry->skin->vertices;
+        geometry->apart_lighting[i].bones = bones;
+        geometry->apart_lighting[i].rigid_count = geometry->skin->rigid_count;
+        geometry->apart_lighting[i].reversed = i == 1;
+        geometry->apart_lighting[i].lights = NULL;
+        geometry->apart_lighting[i].lights_count = 0;
+        geometry->apart_lighting[i].positions = NULL;
     }
 }
 
-// What sr_3d_begin takes from the camera and light alone, the same for every mesh drawn with
+// What sr_3d_begin takes from the camera and lights alone, the same for every mesh drawn with
 // them, so that sr_3d_prepare_meshes works it out once for all of its instances (sr_3d_view_init).
 typedef struct
 {
     sr_3d_transform_t view;             // The camera's view (sr_3d_camera_view).
     sr_fixed_t scale_x;                 // sr_3d_camera_scale_x.
     sr_fixed_t scale_y;                 // sr_3d_camera_scale_y.
-    sr_3d_color_t light_color;
+    sr_3d_color_t light_color;          // The one directional light's, black without lights. White with several.
     sr_fixed_t light_direction[3];      // Towards the light, in view space, of unit length.
     sr_fixed_t light_half[3];           // light_direction plus the direction to the viewer, far away along +z, not normalised.
     sr_fixed_t light_half_unit[3];      // light_half normalised: the half vector, for a mesh with a specular material.
+    const sr_3d_lighting_t* lighting;   // The lights,
+    uint32_t several_lights;            // and how many are on, if sr_3d_shade_lights lights with them: 0 for none, or one directional light.
 } sr_3d_view_t;
 
-// The view for a camera and light: a few dozen multiplies and two normalisations, which a scene
-// of many small meshes noticed done once a mesh.
-static void sr_3d_view_init(sr_3d_view_t* view, const sr_3d_camera_t* camera, const sr_3d_light_t* light)
+// Sets the view's lights, once it has its camera's view.
+static void sr_3d_view_light(sr_3d_view_t* view, const sr_3d_lighting_t* lighting)
 {
-    assert(camera != NULL);
-    assert(light != NULL);
-    const bool orthographic = sr_3d_camera_orthographic(camera);
-    sr_3d_camera_view(&view->view, camera);
-    view->scale_x = sr_3d_camera_scale_x(camera, orthographic);
-    view->scale_y = sr_3d_camera_scale_y(camera, orthographic);
-    // The light shines down its own -z axis: towards it is its transform's +z axis.
-    view->light_color = light->color;
+    const sr_3d_light_t* first = NULL;
+    uint32_t count = 0;
+    bool placed = false;
+    for (uint32_t i = 0; i < SR_3D_MAX_LIGHTS; ++i)
+    {
+        const sr_3d_light_t* light = &lighting->lights[i];
+        if (!sr_3d_light_on(light)) { continue; }
+        assert(light->type <= SR_3D_LIGHT_SPOT);
+        if (first == NULL) { first = light; }
+        if (light->type != SR_3D_LIGHT_DIRECTIONAL) { placed = true; }
+        ++count;
+    }
+    static const sr_3d_color_t black = { 0, 0, 0 };
+    static const sr_3d_color_t white = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    view->lighting = lighting;
+    view->several_lights = count > 1 || placed ? count : 0;
+    view->light_color = view->several_lights != 0 ? white : first != NULL ? first->color : black;
     sr_fixed_t* L = view->light_direction;
-    const sr_fixed_t (*light_m)[3] = light->transform.m;
-    const sr_fixed_t towards_light[3] = { light_m[0][2], light_m[1][2], light_m[2][2] };
-    sr_3d_transform_direction(L, &view->view, towards_light);
-    sr_3d_normalize3(L);
+    L[0] = 0;
+    L[1] = 0;
+    L[2] = SR_FIXED_1;
+    if (first != NULL && view->several_lights == 0)
+    {
+        // The light shines down its own -z axis: towards it is its transform's +z axis.
+        const sr_fixed_t (*light_m)[3] = first->transform.m;
+        const sr_fixed_t towards_light[3] = { light_m[0][2], light_m[1][2], light_m[2][2] };
+        sr_3d_transform_direction(L, &view->view, towards_light);
+        sr_3d_normalize3(L);
+    }
     view->light_half[0] = L[0];
     view->light_half[1] = L[1];
     view->light_half[2] = L[2] + SR_FIXED_1;
     for (int32_t i = 0; i < 3; ++i) { view->light_half_unit[i] = view->light_half[i]; }
     sr_3d_normalize3(view->light_half_unit);
+}
+
+// The view for a camera and lights: a few dozen multiplies and two normalisations, which a scene
+// of many small meshes noticed done once a mesh.
+static void sr_3d_view_init(sr_3d_view_t* view, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting)
+{
+    assert(camera != NULL);
+    assert(lighting != NULL);
+    const bool orthographic = sr_3d_camera_orthographic(camera);
+    sr_3d_camera_view(&view->view, camera);
+    view->scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    view->scale_y = sr_3d_camera_scale_y(camera, orthographic);
+    sr_3d_view_light(view, lighting);
+}
+
+// The view an instance is prepared with: the one shared by them all, or with lights of its own, a
+// copy in own that has those.
+static const sr_3d_view_t* sr_3d_view_of(const sr_3d_view_t* shared, const sr_3d_mesh_instance_t* instance, sr_3d_view_t* own)
+{
+    if (instance->lighting == NULL || instance->lighting == shared->lighting) { return shared; }
+    *own = *shared;
+    sr_3d_view_light(own, instance->lighting);
+    return own;
+}
+
+// A colour's brightest channel, at least 0.
+static inline sr_fixed_t sr_3d_color_peak(const sr_3d_color_t* color)
+{
+    sr_fixed_t peak = color->r > color->g ? color->r : color->g;
+    if (color->b > peak) { peak = color->b; }
+    return peak > 0 ? peak : 0;
+}
+
+// Takes a mesh's several lights to view space, into its scratch, and points its apart_lighting at
+// them. Not inlined: sr_3d_begin is, and few meshes have them.
+static SR_NOINLINE void sr_3d_begin_lights(sr_3d_geometry_t* geometry, const sr_3d_view_t* view, sr_3d_view_light_t* lights)
+{
+    const sr_fixed_t limit = SR_INT32_TO_FIXED(128) - 1;
+    uint32_t count = 0;
+    const sr_fixed_t first_peak = sr_3d_color_peak(sr_3d_first_light(view->lighting));
+    for (uint32_t i = 0; i < SR_3D_MAX_LIGHTS; ++i)
+    {
+        const sr_3d_light_t* light = &view->lighting->lights[i];
+        if (!sr_3d_light_on(light)) { continue; }
+        sr_3d_view_light_t* lit = &lights[count++];
+        const sr_fixed_t (*m)[3] = light->transform.m;
+        const sr_fixed_t back[3] = { m[0][2], m[1][2], m[2][2] };
+        sr_3d_transform_direction(lit->direction, &view->view, back);
+        sr_3d_normalize3(lit->direction);
+        sr_3d_transform_point(lit->position, &view->view, light->transform.t);
+        lit->half[0] = lit->direction[0];
+        lit->half[1] = lit->direction[1];
+        lit->half[2] = lit->direction[2] + SR_FIXED_1;
+        sr_3d_normalize3(lit->half);
+        lit->color.r = light->color.r > limit ? limit : light->color.r < -limit ? -limit : light->color.r;
+        lit->color.g = light->color.g > limit ? limit : light->color.g < -limit ? -limit : light->color.g;
+        lit->color.b = light->color.b > limit ? limit : light->color.b < -limit ? -limit : light->color.b;
+        const bool fades = (light->attenuation[0] | light->attenuation[1] | light->attenuation[2]) != 0;
+        for (int32_t k = 0; k < 3; ++k) { lit->attenuation[k] = light->attenuation[k] < 0 ? 0 : light->attenuation[k]; }
+        if (!fades) { lit->attenuation[0] = SR_FIXED_1; }
+        lit->cutoff = 0;
+        lit->exponent = 0;
+        if (light->type == SR_3D_LIGHT_SPOT)
+        {
+            const sr_fixed_t angle = light->spot_angle < 0 ? 0 : light->spot_angle > SR_INT32_TO_FIXED(90) ? SR_INT32_TO_FIXED(90) : light->spot_angle;
+            sr_fixed_t sina;
+            sr_maths_trig(angle, &sina, &lit->cutoff);
+            const sr_fixed_t exponent = (light->spot_exponent + SR_FIXED_1 / 2) >> SR_FIXED_SHIFT;
+            lit->exponent = exponent < 0 ? 0u : exponent > 128 ? 128u : (uint32_t)exponent;
+        }
+        const int64_t highlight = first_peak > 0 ? ((int64_t)sr_3d_color_peak(&lit->color) << SR_FIXED_SHIFT) / first_peak : 0;
+        lit->highlight = highlight > limit ? limit : (sr_fixed_t)highlight;
+        lit->type = light->type;
+    }
+    assert(count == view->several_lights);
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        sr_3d_apart_lighting_t* apart = &geometry->apart_lighting[i];
+        apart->vertices = NULL;
+        apart->bones = NULL;
+        apart->rigid_count = 0;
+        apart->reversed = i == 1;
+        apart->lights = lights;
+        apart->lights_count = count;
+        apart->positions = geometry->transformed_positions;
+    }
 }
 
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
@@ -8525,6 +8944,8 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     geometry->bones = NULL;
     geometry->skin_normals = false;
     geometry->light_bones = false;
+    geometry->several_lights = view->several_lights != 0;
+    geometry->lighting = view->lighting;
     geometry->positions = mesh->positions;
     geometry->normals = mesh->normals;
 
@@ -8586,16 +9007,18 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     // Trading off memory for speed: every triangle that shares a position or a normal reuses
     // them. A segment has scratch of its own, so that meshes can be prepared at the same time,
     // sr_3d_draw_mesh's list's included, which prepares the meshes deferred together. A skin's
-    // bones go between the positions and the normals.
+    // bones and several lights go between the positions and the normals.
     const uint32_t bone_entries = skin != NULL ? (uint32_t)skin->bones_count * (uint32_t)(sizeof(sr_3d_bone_t) / sizeof(sr_fixed_t)) : 0;
+    const uint32_t light_entries = view->several_lights * (uint32_t)(sizeof(sr_3d_view_light_t) / sizeof(sr_fixed_t));
     size_t scratch_size;
-    if (!sr_3d_size_mul(geometry->position_entries, 2, &scratch_size) || !sr_3d_size_add(scratch_size, bone_entries, &scratch_size) || !sr_3d_size_add(scratch_size, geometry->normal_entries, &scratch_size)) { return false; }
+    if (!sr_3d_size_mul(geometry->position_entries, 2, &scratch_size) || !sr_3d_size_add(scratch_size, bone_entries + light_entries, &scratch_size) || !sr_3d_size_add(scratch_size, geometry->normal_entries, &scratch_size)) { return false; }
     sr_fixed_t* scratch = segment != NULL ? sr_3d_triangle_list_scratch(list, segment, scratch_size) : sr_3d_mesh_scratch_reserve(scratch_size, sr_3d_allocator(backbuffer, z_buffer));
     if (scratch == NULL) { return false; }
     geometry->transformed_positions = scratch;
     geometry->projected_positions = scratch + geometry->position_entries;
     sr_3d_bone_t* bones = (sr_3d_bone_t*)(geometry->projected_positions + geometry->position_entries);
-    geometry->transformed_normals = (int8_t*)(geometry->projected_positions + geometry->position_entries + bone_entries);
+    geometry->transformed_normals = (int8_t*)(geometry->projected_positions + geometry->position_entries + bone_entries + light_entries);
+    if (geometry->several_lights) { sr_3d_begin_lights(geometry, view, (sr_3d_view_light_t*)(geometry->projected_positions + geometry->position_entries + bone_entries)); }
 
     // A position behind the near plane is counted instead of projected.
     assert(camera->projection.near > 0 || (SR_NEVER_TAKEN(orthographic) && camera->projection.near == 0));
@@ -8620,8 +9043,8 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     if (lit)
     {
         const bool renormalize = sr_3d_normal_matrix(geometry->normal_matrix, &geometry->modelview);
-        // SR_3D_DEBUG_STRIPS draws the view-space normals.
-        if (!renormalize && !SR_3D_DEBUG_STRIPS)
+        // SR_3D_DEBUG_STRIPS draws the view-space normals, and several lights light them there.
+        if (!renormalize && !SR_3D_DEBUG_STRIPS && !geometry->several_lights)
         {
             // The columns of R are the rows of R^T.
             sr_fixed_t (*normals)[3] = geometry->normal_matrix;
@@ -9143,7 +9566,7 @@ static sr_3d_color_t sr_3d_color_kept(sr_3d_color_t color, uint32_t keep)
 // context in. A copy that draws an alpha map's depth alone (sr_3d_keyed_depth) takes its
 // depth-alone function here. Returns false if the submesh draws nothing: its keep is 0. Out of
 // line, as sr_3d_keyed_scanline is (see sr_3d_emit).
-static SR_NOINLINE bool sr_3d_blend_submesh(const sr_3d_material_t* copy, sr_3d_blending_t* blending, const sr_3d_geometry_t* geometry, sr_3d_interpolation_context_t* context, sr_3d_lighting_t* lighting, sr_3d_lighting_t* lighting_cw, bool clockwise, sr_interpolate_scanline_t* interpolate_scanline, sr_interpolate_scanline_t* flat_scanline, uint32_t kind, bool perspective, uint32_t depth_mode)
+static SR_NOINLINE bool sr_3d_blend_submesh(const sr_3d_material_t* copy, sr_3d_blending_t* blending, const sr_3d_geometry_t* geometry, sr_3d_interpolation_context_t* context, sr_3d_submesh_lighting_t* lighting, sr_3d_submesh_lighting_t* lighting_cw, bool clockwise, sr_interpolate_scanline_t* interpolate_scanline, sr_interpolate_scanline_t* flat_scanline, uint32_t kind, bool perspective, uint32_t depth_mode)
 {
     blending->blended = false;
     blending->fogged = false;
@@ -9164,7 +9587,7 @@ static SR_NOINLINE bool sr_3d_blend_submesh(const sr_3d_material_t* copy, sr_3d_
     blending->context.add = add;
     if (kind != SR_3D_SCANLINE_ZUV)
     {
-        sr_3d_lighting_t* lightings[2] = { lighting, clockwise ? lighting_cw : NULL };
+        sr_3d_submesh_lighting_t* lightings[2] = { lighting, clockwise ? lighting_cw : NULL };
         for (uint32_t i = 0; i < 2; ++i)
         {
             if (lightings[i] == NULL) { continue; }
@@ -9217,8 +9640,8 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
     clip_context.mesh = mesh;
     clip_context.projected_positions = geometry->projected_positions;
     clip_context.normals = geometry->lit_normals;
-    sr_3d_lighting_t lighting;
-    sr_3d_lighting_t lighting_cw;
+    sr_3d_submesh_lighting_t lighting;
+    sr_3d_submesh_lighting_t lighting_cw;
     clip_context.lighting = &lighting;
     clip_context.lighting_cw = &lighting_cw;
     clip_context.outcodes = geometry->outcodes;
@@ -9303,7 +9726,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             if (flat_scanline != NULL) { flat_scanline = sr_3d_keyed_scanline(flat_scanline, copy); }
         }
         const uint32_t vertex_size = !color ? SR_3D_VERTEX_SIZE_Z : replace ? SR_3D_VERTEX_SIZE_ZUV : specular ? SR_3D_VERTEX_SIZE_ZRGBSUV : textured ? SR_3D_VERTEX_SIZE_ZRGBUV : SR_3D_VERTEX_SIZE_ZRGB;
-        if (specular) { sr_3d_specular_color_of(context.specular, material, &geometry->light_color); }
+        if (specular) { sr_3d_specular_color_of(context.specular, material, geometry->lighting); }
 #if SR_3D_PROFILE_COUNTERS
         context.scanline_pixels = &sr_3d_profile_counters.scanline_pixels[kind][depth_mode];
 #endif
@@ -9314,14 +9737,14 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         {
             const sr_fixed_t* direction = flat ? geometry->view_light_direction : geometry->light_direction;
             const sr_fixed_t* half = flat ? geometry->view_light_half : geometry->light_half;
-            sr_3d_lighting_of(&lighting, material, direction, half, &geometry->light_color);
+            sr_3d_lighting_of(&lighting, material, direction, half, &geometry->light_color, &geometry->lighting->ambient);
             if ((sides & SR_3D_SIDE_CW) != 0)
             {
                 const sr_fixed_t reversed_direction[3] = { -direction[0], -direction[1], -direction[2] };
                 const sr_fixed_t reversed_half[3] = { -half[0], -half[1], -half[2] };
-                sr_3d_lighting_of(&lighting_cw, material, reversed_direction, reversed_half, &geometry->light_color);
+                sr_3d_lighting_of(&lighting_cw, material, reversed_direction, reversed_half, &geometry->light_color, &geometry->lighting->ambient);
             }
-            if (geometry->light_bones && !flat) { sr_3d_lighting_per_bone(&lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, geometry->bone_lighting); }
+            if (geometry->several_lights || (geometry->light_bones && !flat)) { sr_3d_lighting_apart(&lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, geometry->apart_lighting); }
         }
         // A submesh that blends, premultiplied and with blended scanline functions, only apart.
         if (SR_NEVER_TAKEN(apart))
@@ -9673,10 +10096,10 @@ static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer
 {
     sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, true);
 }
-static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
+static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     sr_3d_view_t view;
-    sr_3d_view_init(&view, camera, light);
+    sr_3d_view_init(&view, camera, lighting);
     if (sr_3d_camera_orthographic(camera)) { sr_3d_draw_mesh_orthographic(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog, fade, submeshes); }
     else { sr_3d_draw_mesh_perspective(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog, fade, submeshes); }
 }
@@ -10109,7 +10532,7 @@ typedef struct
 {
     sr_3d_z_buffer_t* z_buffer;
     sr_3d_camera_t camera;
-    sr_3d_light_t light;
+    sr_3d_lighting_t lighting;
     const sr_3d_mesh_t* mesh;
     bool replaced;                      // Whether every submesh is drawn with material, or with its own.
     sr_3d_material_t material;          // Copied, as it may be one the draw call copies (sr_3d_draw_mesh_args_t::materials).
@@ -10125,10 +10548,10 @@ typedef struct
 static void sr_3d_draw_mesh_recorded(sr_backbuffer_t* backbuffer, const void* data)
 {
     const sr_3d_draw_mesh_recorded_t* recorded = (const sr_3d_draw_mesh_recorded_t*)data;
-    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->pose, &recorded->model, recorded->replaced ? &recorded->material : NULL, recorded->fog, recorded->fade, recorded->submeshes);
+    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->lighting, recorded->mesh, &recorded->pose, &recorded->model, recorded->replaced ? &recorded->material : NULL, recorded->fog, recorded->fade, recorded->submeshes);
 }
 
-static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run);
+static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run);
 
 // The triangle list sr_3d_draw_mesh prepares meshes into for a backbuffer that records, one
 // segment each, so that the bands it is replayed in draw them without each doing the geometry
@@ -10456,14 +10879,14 @@ static sr_3d_triangle_list_t* sr_3d_draw_mesh_list_ready(sr_backbuffer_t* backbu
 // Prepares meshes into sr_3d_draw_mesh_list on run's threads (or the calling one, run NULL), in
 // one sr_3d_prepare_meshes run, after what it holds: from segment *first_segment on. Returns
 // false, having prepared nothing, if the list has no room for them.
-static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run, uint32_t* first_segment)
+static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run, uint32_t* first_segment)
 {
     sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list_ready(backbuffer, z_buffer, run);
     if (list == NULL) { return false; }
     // A segment for each instance, which a big mesh on threads splits into parts, each a segment
     // of its own.
     *first_segment = list->segment_count;
-    sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, instances, count, run);
+    sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, lighting, instances, count, run);
     // What they were prepared from: every instance is whole words. One with materials of its own
     // is its mesh and what they hold, wherever they were copied to.
     bool copies = false;
@@ -10471,7 +10894,12 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
     sr_3d_hash_words(inputs, &z_buffer, sizeof(z_buffer));
     sr_3d_hash_words(inputs, &run, sizeof(run));
     sr_3d_hash_words(inputs, camera, sizeof(*camera));
-    sr_3d_hash_words(inputs, light, sizeof(*light));
+    sr_3d_hash_lighting(inputs, lighting);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        // Meshes in a row mostly share theirs.
+        if (instances[i].lighting != NULL && (i == 0 || instances[i].lighting != instances[i - 1].lighting)) { sr_3d_hash_lighting(inputs, instances[i].lighting); }
+    }
     for (uint32_t i = 0; i < count; ++i)
     {
         const sr_3d_draw_mesh_copy_t* copy = sr_3d_draw_mesh_copy_of(instances[i].mesh);
@@ -10615,10 +11043,10 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, sr_3d_z_buffer
 // Prepares meshes into sr_3d_draw_mesh_list, then draws them, or records drawing them. Returns
 // false, having drawn and recorded nothing, if the list has no room for them: the meshes are
 // then drawn as they are.
-static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
+static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
 {
     uint32_t first_segment;
-    if (!sr_3d_draw_mesh_add(backbuffer, z_buffer, camera, light, instances, count, run, &first_segment)) { return false; }
+    if (!sr_3d_draw_mesh_add(backbuffer, z_buffer, camera, lighting, instances, count, run, &first_segment)) { return false; }
     sr_3d_draw_mesh_segments(backbuffer, z_buffer, first_segment, sr_3d_draw_mesh_list->segment_count, run, NULL);
     return true;
 }
@@ -10657,11 +11085,11 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
     return true;
 }
 
-static void sr_3d_draw_mesh_parts_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes);
+static void sr_3d_draw_mesh_parts_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes);
 
 // Draws a mesh as it is, without sr_3d_draw_mesh_list: at once, or into a backbuffer that
 // records, recorded and transformed again in each band its bounding box reaches.
-static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
+static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     if (sr_backbuffer_is_recording(backbuffer))
     {
@@ -10671,13 +11099,13 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
         {
             const sr_3d_material_t* materials[SR_3D_MESH_MAX_SUBMESHES];
             for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { materials[i] = sr_3d_draw_mesh_copy_material(copy, i); }
-            sr_3d_draw_mesh_parts_as_is(backbuffer, z_buffer, camera, light, copy->source, pose, model, materials, fog, fade, submeshes);
+            sr_3d_draw_mesh_parts_as_is(backbuffer, z_buffer, camera, lighting, copy->source, pose, model, materials, fog, fade, submeshes);
             return;
         }
         sr_3d_draw_mesh_recorded_t recorded;
         recorded.z_buffer = z_buffer;
         memcpy(&recorded.camera, camera, sizeof(*camera));
-        recorded.light = *light;
+        sr_3d_lighting_copy(&recorded.lighting, lighting);
         recorded.mesh = mesh;
         recorded.replaced = material != NULL;
         memset(&recorded.material, 0, sizeof(recorded.material));
@@ -10698,13 +11126,13 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
         sr_3d_z_buffer_note_recorded(z_buffer, backbuffer);
         return;
     }
-    sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes);
+    sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, lighting, mesh, pose, model, material, fog, fade, submeshes);
 }
 
 // Draws a mesh with materials for some of its submeshes (sr_3d_draw_mesh_args_t::materials) as it
 // is, without copying it: in order, each of those submeshes in a draw of its own, and those
 // between them together.
-static void sr_3d_draw_mesh_parts_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
+static void sr_3d_draw_mesh_parts_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     uint32_t own = 0;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
@@ -10715,11 +11143,11 @@ static void sr_3d_draw_mesh_parts_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buf
             own |= 1u << i;
             continue;
         }
-        if (own != 0) { sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, NULL, fog, fade, own); }
+        if (own != 0) { sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, lighting, mesh, pose, model, NULL, fog, fade, own); }
         own = 0;
-        sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, materials[i], fog, fade, 1u << i);
+        sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, lighting, mesh, pose, model, materials[i], fog, fade, 1u << i);
     }
-    if (own != 0) { sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, NULL, fog, fade, own); }
+    if (own != 0) { sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, lighting, mesh, pose, model, NULL, fog, fade, own); }
 }
 
 // Swaps the backbuffer's scissor with the one the queue's meshes were drawn with: a second call
@@ -10740,6 +11168,17 @@ static void sr_3d_draw_mesh_swap_scissor(sr_backbuffer_t* backbuffer, sr_3d_draw
     queue->scissor_y1 = y1;
 }
 
+// Points a group's meshes at their lights, now that the queue's lightings no longer move.
+static void sr_3d_draw_mesh_light_group(const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* group)
+{
+    uint32_t lighting = group->lighting;
+    for (uint32_t i = group->first; i < group->first + group->count; ++i)
+    {
+        while (lighting + 1 < queue->lighting_count && queue->lightings[lighting + 1].first_instance <= i) { ++lighting; }
+        queue->instances[i].lighting = &queue->lightings[lighting].lighting;
+    }
+}
+
 // Prepares a group of what is queued into sr_3d_draw_mesh_list (sr_3d_draw_mesh_add or
 // sr_3d_draw_sprites_add), from segment *first_segment on.
 static bool sr_3d_draw_mesh_add_group(sr_backbuffer_t* backbuffer, const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* group, uint32_t* first_segment)
@@ -10748,13 +11187,17 @@ static bool sr_3d_draw_mesh_add_group(sr_backbuffer_t* backbuffer, const sr_3d_d
     {
         return sr_3d_draw_sprites_add(backbuffer, queue->z_buffer, &group->camera, &queue->sprites[group->first], group->count, group->fog, queue->run, first_segment);
     }
-    return sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &group->camera, &group->light, &queue->instances[group->first], group->count, queue->run, first_segment);
+    sr_3d_draw_mesh_light_group(queue, group);
+    return sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &group->camera, &queue->lightings[group->lighting].lighting, &queue->instances[group->first], group->count, queue->run, first_segment);
 }
 
-// Whether two groups have the same camera and light.
-static bool sr_3d_draw_mesh_groups_alike(const sr_3d_draw_mesh_group_t* a, const sr_3d_draw_mesh_group_t* b)
+// Whether two of the queue's groups have the same camera, ambient and directional lights.
+static bool sr_3d_draw_mesh_groups_alike(const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* a, const sr_3d_draw_mesh_group_t* b)
 {
-    return memcmp(&a->camera, &b->camera, sizeof(a->camera)) == 0 && memcmp(&a->light, &b->light, sizeof(a->light)) == 0;
+    if (memcmp(&a->camera, &b->camera, sizeof(a->camera)) != 0) { return false; }
+    if (a->lighting == b->lighting) { return true; }
+    return a->lighting != SR_3D_DRAW_MESH_UNLIT && b->lighting != SR_3D_DRAW_MESH_UNLIT &&
+        sr_3d_lighting_alike(&queue->lightings[a->lighting].lighting, &queue->lightings[b->lighting].lighting, false);
 }
 
 // sr_3d_clear_depth into a backbuffer that records: what it records.
@@ -10863,6 +11306,7 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
     queue->count = 0;
     queue->sprite_count = 0;
     queue->group_count = 0;
+    queue->lighting_count = 0;
     queue->prepared_groups = 0;
     queue->clear = false;
     queue->clears_depth = false;
@@ -10892,7 +11336,7 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
         {
             if (recording && queue->groups[g].clears_depth) { sr_3d_clear_depth(backbuffer, queue->z_buffer, NULL); }
             const uint32_t first_segment = queue->groups[g++].first_segment;
-            while (g < prepared_groups && (!recording || (!queue->groups[g].clears_depth && sr_3d_draw_mesh_groups_alike(&queue->groups[g - 1], &queue->groups[g])))) { ++g; }
+            while (g < prepared_groups && (!recording || (!queue->groups[g].clears_depth && sr_3d_draw_mesh_groups_alike(queue, &queue->groups[g - 1], &queue->groups[g])))) { ++g; }
             const uint32_t end_segment = g < prepared_groups ? queue->groups[g].first_segment : queue->prepared_end_segment;
             sr_3d_draw_mesh_segments(backbuffer, queue->z_buffer, first_segment, end_segment, queue->run, clear_args);
             clear_args = NULL;
@@ -10916,10 +11360,11 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
                 sr_3d_draw_sprites_as_is(backbuffer, queue->z_buffer, &group->camera, &queue->sprites[group->first], group->count, group->fog);
                 continue;
             }
+            sr_3d_draw_mesh_light_group(queue, group);
             for (uint32_t i = group->first; i < group->first + group->count; ++i)
             {
                 const sr_3d_mesh_instance_t* instance = &queue->instances[i];
-                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &group->camera, &group->light, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
+                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &group->camera, instance->lighting, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
             }
         }
         // Nothing queued.
@@ -10992,16 +11437,16 @@ static void* sr_3d_draw_mesh_queue_grow(void* items, size_t* capacity, size_t si
     return sr_3d_triangle_list_grow(sr_3d_draw_mesh_queue.allocator, items, size * used, capacity, needed, size * minimum);
 }
 
-// Readies sr_3d_draw_mesh_queue for count meshes (light given) or sprites (light NULL) deferred
+// Readies sr_3d_draw_mesh_queue for count meshes (lighting given) or sprites (lighting NULL) deferred
 // into a display's backbuffer, drawing what is queued first if they can't be queued with it, and
 // adds them to its last group, or a new one: the caller then writes them to the queue's instances
 // or sprites from their count on. Returns false if it can't, into a backbuffer that isn't a
 // display's or with no room for them, having drawn what was queued: draw them at once.
-static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_fog_t* sprite_fog, sr_run_parallel_t run, uint32_t count)
+static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_fog_t* sprite_fog, sr_run_parallel_t run, uint32_t count)
 {
     if (backbuffer->display == NULL) { return false; }
     sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
-    const bool sprites = light == NULL;
+    const bool sprites = lighting == NULL;
     if (sr_3d_draw_mesh_queue_differs(backbuffer, z_buffer) || (queue->group_count > 0 && queue->run != run))
     {
         sr_3d_draw_mesh_queued(false);
@@ -11018,7 +11463,16 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
     }
     sr_3d_draw_mesh_group_t* groups = (sr_3d_draw_mesh_group_t*)sr_3d_draw_mesh_queue_grow(queue->groups, &queue->group_capacity, sizeof(sr_3d_draw_mesh_group_t), queue->group_count, 1, 8);
     if (groups != NULL) { queue->groups = groups; }
-    if (items == NULL || groups == NULL)
+    // Meshes in a row mostly have the same lights, which are then kept once.
+    const bool relit = !sprites && (queue->lighting_count == 0 || !sr_3d_lighting_alike(&queue->lightings[queue->lighting_count - 1].lighting, lighting, true));
+    bool lit = true;
+    if (relit)
+    {
+        sr_3d_draw_mesh_lighting_t* lightings = (sr_3d_draw_mesh_lighting_t*)sr_3d_draw_mesh_queue_grow(queue->lightings, &queue->lighting_capacity, sizeof(sr_3d_draw_mesh_lighting_t), queue->lighting_count, 1, 2);
+        if (lightings != NULL) { queue->lightings = lightings; }
+        lit = lightings != NULL;
+    }
+    if (items == NULL || groups == NULL || !lit)
     {
         sr_3d_draw_mesh_queued(false);
         return false;
@@ -11026,11 +11480,17 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
 
     if (queue->backbuffer == NULL && !sr_3d_draw_mesh_start(backbuffer, z_buffer)) { return false; }
     if (queue->group_count == 0) { queue->run = run; }
+    if (relit)
+    {
+        sr_3d_draw_mesh_lighting_t* added = &queue->lightings[queue->lighting_count++];
+        sr_3d_lighting_copy(&added->lighting, lighting);
+        added->first_instance = queue->count;
+    }
     // The last group grows if it is drawn the same way, unless it is prepared already or the
     // z-buffer has been cleared since.
     sr_3d_draw_mesh_group_t* last = !queue->clears_depth && queue->group_count > queue->prepared_groups ? &queue->groups[queue->group_count - 1] : NULL;
     if (last != NULL && last->sprites == sprites && memcmp(&last->camera, camera, sizeof(*camera)) == 0 &&
-        (sprites ? last->fog == sprite_fog : memcmp(&last->light, light, sizeof(*light)) == 0))
+        (sprites ? last->fog == sprite_fog : (!relit && last->lighting == queue->lighting_count - 1) || sr_3d_lighting_alike(&queue->lightings[last->lighting].lighting, lighting, false)))
     {
         last->count += count;
     }
@@ -11042,9 +11502,8 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
         group->count = count;
         group->fog = sprite_fog;
         group->camera = *camera;
-        if (!sprites) { group->light = *light; }
-        else if (group != queue->groups) { group->light = group[-1].light; }
-        else { memset(&group->light, 0, sizeof(group->light)); }
+        if (!sprites) { group->lighting = queue->lighting_count - 1; }
+        else { group->lighting = group != queue->groups ? group[-1].lighting : SR_3D_DRAW_MESH_UNLIT; }
         group->clears_depth = queue->clears_depth;
         queue->clears_depth = false;
     }
@@ -11053,12 +11512,12 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
 
 // Defers a mesh into a display's backbuffer, in sr_3d_draw_mesh_queue. Returns false if it can't,
 // as sr_3d_draw_mesh_queue_add: draw it at once.
-static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
+static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
 {
     if (backbuffer->display == NULL) { return false; }
     // Drawing nothing, it leaves what is queued as it is.
     if (sr_scissor_is_empty(backbuffer)) { return true; }
-    if (!sr_3d_draw_mesh_queue_add(backbuffer, z_buffer, camera, light, NULL, run, 1)) { return false; }
+    if (!sr_3d_draw_mesh_queue_add(backbuffer, z_buffer, camera, lighting, NULL, run, 1)) { return false; }
     sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
     sr_3d_mesh_instance_t* instance = &queue->instances[queue->count++];
     instance->mesh = mesh;
@@ -11067,6 +11526,7 @@ static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     instance->fog = fog;
     instance->fade = fade;
     instance->submeshes = submeshes;
+    instance->lighting = NULL;
     // A NULL pose is the first frame, as a zeroed one is.
     memset(&instance->pose, 0, sizeof(instance->pose));
     if (pose != NULL) { instance->pose = *pose; }
@@ -11136,10 +11596,10 @@ void sr_3d_clear_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buff
 }
 
 // Draws a mesh, its arguments checked: deferred, prepared or as it is. run is the threads', or NULL.
-static void sr_3d_draw_mesh_run(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
+static void sr_3d_draw_mesh_run(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
 {
     // Into a display's backbuffer, prepared with the meshes drawn after it, all at once.
-    if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes, run)) { return; }
+    if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, lighting, mesh, pose, model, material, fog, fade, submeshes, run)) { return; }
     // Prepared once for every band, for several threads or for a depth offset (which only
     // prepared triangles take), unless the list has no room. The debug overlays are drawn by
     // sr_3d_draw_mesh_to, so their builds draw the mesh as it is, without an offset.
@@ -11153,23 +11613,24 @@ static void sr_3d_draw_mesh_run(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
         instance.fog = fog;
         instance.fade = fade;
         instance.submeshes = submeshes;
+        instance.lighting = NULL;
         // A NULL pose is the first frame, as a zeroed one is.
         memset(&instance.pose, 0, sizeof(instance.pose));
         if (pose != NULL) { instance.pose = *pose; }
-        if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, &instance, 1, run)) { return; }
+        if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, lighting, &instance, 1, run)) { return; }
     }
-    sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes);
+    sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, lighting, mesh, pose, model, material, fog, fade, submeshes);
 }
 
 // sr_3d_draw_mesh_run with materials for some of the submeshes (sr_3d_draw_mesh_args_t::materials).
 // Out of line, so that other meshes don't pay for it.
-static SR_NOINLINE void sr_3d_draw_mesh_replaced(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
+static SR_NOINLINE void sr_3d_draw_mesh_replaced(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
 {
     uint32_t count = 0;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { count += sr_3d_draw_mesh_replaces(mesh, materials, submeshes, i) ? 1u : 0u; }
     if (count == 0)
     {
-        sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, light, mesh, pose, model, NULL, fog, fade, submeshes, run);
+        sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, lighting, mesh, pose, model, NULL, fog, fade, submeshes, run);
         return;
     }
     if (sr_scissor_is_empty(backbuffer)) { return; }
@@ -11180,10 +11641,10 @@ static SR_NOINLINE void sr_3d_draw_mesh_replaced(sr_backbuffer_t* backbuffer, sr
     {
         // After what is queued, as nothing queued can point to the caller's materials.
         if (sr_3d_draw_mesh_queue.backbuffer == backbuffer) { sr_3d_draw_mesh_queued(false); }
-        sr_3d_draw_mesh_parts_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, materials, fog, fade, submeshes);
+        sr_3d_draw_mesh_parts_as_is(backbuffer, z_buffer, camera, lighting, mesh, pose, model, materials, fog, fade, submeshes);
         return;
     }
-    sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, light, &copy->mesh, pose, model, NULL, fog, fade, submeshes, run);
+    sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, lighting, &copy->mesh, pose, model, NULL, fog, fade, submeshes, run);
     if (!keep)
     {
         // Drawn, and the last in its block.
@@ -11208,10 +11669,10 @@ static SR_NOINLINE void sr_3d_draw_mesh_replaced(sr_backbuffer_t* backbuffer, sr
 // one outside, whichever triangle the edge is in, so triangles that share an edge still share the
 // clipped edge exactly. Inside the guard band, triangles are clipped to the scissor a row at a time
 // as they are rasterised, which moves no vertex.
-void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_draw_mesh_args_t args)
+void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_draw_mesh_args_t args)
 {
     backbuffer = sr_3d_target(backbuffer, z_buffer);
-    light = sr_3d_light_or_none(light, backbuffer, z_buffer);
+    lighting = sr_3d_lighting_or_none(lighting, backbuffer, z_buffer);
     assert(args.model != NULL);
     assert(mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES);
     // Faded out, it draws nothing.
@@ -11226,10 +11687,10 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 #endif
     if (args.materials != NULL && args.material == NULL)
     {
-        sr_3d_draw_mesh_replaced(backbuffer, z_buffer, camera, light, mesh, pose, args.model, args.materials, args.fog, fade, args.submeshes, run);
+        sr_3d_draw_mesh_replaced(backbuffer, z_buffer, camera, lighting, mesh, pose, args.model, args.materials, args.fog, fade, args.submeshes, run);
         return;
     }
-    sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, light, mesh, pose, args.model, args.material, args.fog, fade, args.submeshes, run);
+    sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, lighting, mesh, pose, args.model, args.material, args.fog, fade, args.submeshes, run);
 }
 
 // Sprites are drawn as sr_3d_draw_mesh draws meshes: deferred into a display's backbuffer, and
@@ -11346,17 +11807,17 @@ static sr_backbuffer_t* sr_3d_prepare_target(sr_3d_triangle_list_t* list, sr_bac
     return &z_buffer->target;
 }
 
-void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
+void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     assert(list != NULL);
     assert(mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES);
     backbuffer = sr_3d_prepare_target(list, backbuffer, z_buffer);
-    light = sr_3d_light_or_none(light, backbuffer, z_buffer);
+    lighting = sr_3d_lighting_or_none(lighting, backbuffer, z_buffer);
     if (sr_scissor_is_empty(backbuffer)) { return; }
     sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, z_buffer, 1);
     if (segment == NULL) { return; }
     sr_3d_view_t view;
-    sr_3d_view_init(&view, camera, light);
+    sr_3d_view_init(&view, camera, lighting);
     sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, &view, mesh, pose, model, NULL, NULL, 0, 0);
 }
 
@@ -11386,7 +11847,7 @@ typedef struct
     sr_backbuffer_t* backbuffer;
     sr_3d_z_buffer_t* z_buffer;
     const sr_3d_camera_t* camera;
-    const sr_3d_view_t* view;           // The camera's and light's, shared by every instance.
+    const sr_3d_view_t* view;           // The camera's and lights', shared by every instance without lights of its own.
     const sr_3d_mesh_instance_t* instances;
     uint32_t count;                     // How many instances there are.
     const uint32_t* order;              // What each job prepares (see sr_3d_prepare_meshes_job), or NULL for job i, instance i.
@@ -11492,7 +11953,8 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     {
         const sr_3d_mesh_instance_t* instance = &prepare->instances[code];
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[prepare->segment_of != NULL ? prepare->segment_of[code] : code];
-        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->view, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
+        sr_3d_view_t own;
+        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, sr_3d_view_of(prepare->view, instance, &own), instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
     }
     else
     {
@@ -11518,7 +11980,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
 }
 
 // sr_3d_prepare_meshes on run's threads, or the calling thread's alone (run NULL).
-static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
+static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
 {
     assert(list != NULL);
     assert(instances != NULL || count == 0);
@@ -11529,9 +11991,11 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     run = NULL;
 #endif
 
-    // What the camera and light give every instance, worked out once.
+    // What the camera and lights give every instance, worked out once, and those of an instance with
+    // lights of its own.
     sr_3d_view_t view;
-    sr_3d_view_init(&view, camera, light);
+    sr_3d_view_t own;
+    sr_3d_view_init(&view, camera, lighting);
 
     if (run == NULL)
     {
@@ -11539,7 +12003,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
         // (so that adding them can't move the others), in the instances' order.
         sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, z_buffer, count);
         if (segments == NULL) { return; }
-        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, &view, instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, instances[i].submeshes); }
+        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, sr_3d_view_of(&view, &instances[i], &own), instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, instances[i].submeshes); }
         return;
     }
 
@@ -11630,9 +12094,10 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
             split->segment = segment;
             split->parts = parts;
             const uint32_t submeshes = instances[i].submeshes;
+            const sr_3d_view_t* lit = sr_3d_view_of(&view, &instances[i], &own);
             split->visible = sr_3d_camera_orthographic(camera) ?
-                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes) :
-                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes, false);
+                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, lit, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes) :
+                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, lit, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes, false);
             sr_3d_prepare_meshes_cut(mesh, submeshes, parts, split->cuts);
             for (uint32_t k = 0; k < parts; ++k)
             {
@@ -11692,13 +12157,13 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     run(&sr_3d_prepare_meshes_job, &prepare, jobs);
 }
 
-void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, sr_3d_prepare_meshes_args_t args)
+void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, sr_3d_prepare_meshes_args_t args)
 {
     assert(list != NULL);
     for (uint32_t i = 0; i < args.count; ++i) { assert(instances[i].mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES); }
     backbuffer = sr_3d_prepare_target(list, backbuffer, z_buffer);
-    light = sr_3d_light_or_none(light, backbuffer, z_buffer);
-    sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, instances, args.count, sr_3d_run(backbuffer, args.run));
+    lighting = sr_3d_lighting_or_none(lighting, backbuffer, z_buffer);
+    sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, lighting, instances, args.count, sr_3d_run(backbuffer, args.run));
 }
 
 void sr_3d_prepare_sprites_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, sr_3d_prepare_sprites_args_t args)
