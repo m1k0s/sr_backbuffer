@@ -14,7 +14,7 @@ to the pixels drawn is listed under Changed.
   `sr_3d_prepare_meshes()` take an `sr_3d_lighting_t`: an ambient light and up to
   `SR_3D_MAX_LIGHTS` (4) others, each directional, omni or spot (`sr_3d_light_t::type`), the last
   two fading with distance as M3G's do. `sr_3d_mesh_instance_t::lighting` gives an instance lights of its own.
-  One directional light costs what it did.
+  Scenes lit by one directional light take up to about 2% longer than before on the ESP32-S3.
 - `sr_3d_world_draw()` lights each mesh with its world's ambient lights, added up, its directional
   lights and the omni and spot lights that reach it, the strongest there if they are too many.
   `sr_3d_world_lighting()` gives the same lights for what is drawn outside the world.

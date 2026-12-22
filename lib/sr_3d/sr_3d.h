@@ -6015,6 +6015,16 @@ static sr_fixed_t sr_3d_specular_cutoff_of(uint32_t shininess)
     return low;
 }
 
+// Adds the ambient light times a material's diffuse. Not inlined, as what runs for every mesh barely
+// fits in the ESP32's instruction cache (worlds of small meshes were 5 to 15% slower with this and
+// a few more lines among it).
+static SR_NOINLINE void sr_3d_add_ambient(sr_3d_color_t* color, const sr_3d_color_t* diffuse, const sr_3d_color_t* ambient)
+{
+    color->r += SR_FIXED_MUL(diffuse->r, ambient->r);
+    color->g += SR_FIXED_MUL(diffuse->g, ambient->g);
+    color->b += SR_FIXED_MUL(diffuse->b, ambient->b);
+}
+
 // The submesh's lighting for a material, from the light's direction and half vector (as the
 // material's normals are lit) and colour, and the ambient light: not per bone (sr_3d_lighting_apart).
 static void sr_3d_lighting_of(sr_3d_submesh_lighting_t* lighting, const sr_3d_material_t* material, const sr_fixed_t* direction, const sr_fixed_t* half, const sr_3d_color_t* color, const sr_3d_color_t* ambient)
@@ -6027,9 +6037,8 @@ static void sr_3d_lighting_of(sr_3d_submesh_lighting_t* lighting, const sr_3d_ma
     lighting->apart = NULL;
     lighting->textured = material->diffuse_map != NULL;
     const sr_3d_color_t diffuse = material->diffuse_map != NULL ? (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } : material->diffuse;
-    lighting->ambient.r = material->emissive.r + SR_FIXED_MUL(diffuse.r, ambient->r);
-    lighting->ambient.g = material->emissive.g + SR_FIXED_MUL(diffuse.g, ambient->g);
-    lighting->ambient.b = material->emissive.b + SR_FIXED_MUL(diffuse.b, ambient->b);
+    lighting->ambient = material->emissive;
+    if ((ambient->r | ambient->g | ambient->b) != 0) { sr_3d_add_ambient(&lighting->ambient, &diffuse, ambient); }
     lighting->diffuse.r = SR_FIXED_MUL(diffuse.r, color->r);
     lighting->diffuse.g = SR_FIXED_MUL(diffuse.g, color->g);
     lighting->diffuse.b = SR_FIXED_MUL(diffuse.b, color->b);
@@ -6062,11 +6071,25 @@ static SR_NOINLINE void sr_3d_lighting_apart(sr_3d_submesh_lighting_t* lighting,
     }
 }
 
-// The specular colour a textured material's scanlines add s times
-// (sr_3d_interpolation_context_t::specular): the material's times the light's. Not inlined: it is
-// only for textured materials with specular, once per submesh.
-static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_material_t* material, const sr_3d_color_t* light)
+static inline bool sr_3d_light_on(const sr_3d_light_t* light)
 {
+    return (light->color.r | light->color.g | light->color.b) != 0;
+}
+
+// The colour of the first light that is on, or black if none is.
+static const sr_3d_color_t* sr_3d_first_light(const sr_3d_lighting_t* lighting)
+{
+    uint32_t first = 0;
+    while (first < SR_3D_MAX_LIGHTS - 1 && !sr_3d_light_on(&lighting->lights[first])) { ++first; }
+    return &lighting->lights[first].color;
+}
+
+// The specular colour a textured material's scanlines add s times
+// (sr_3d_interpolation_context_t::specular): the material's times the first light's. Not inlined: it
+// is only for textured materials with specular, once per submesh.
+static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_material_t* material, const sr_3d_lighting_t* lighting)
+{
+    const sr_3d_color_t* light = sr_3d_first_light(lighting);
     const sr_fixed_t products[3] = {
         SR_FIXED_MUL(material->specular.r, light->r),
         SR_FIXED_MUL(material->specular.g, light->g),
@@ -7032,11 +7055,6 @@ static void sr_3d_hash_whole_material(uint32_t* hash, const sr_3d_material_t* ma
         material->texcoord_scale[0], material->texcoord_scale[1], material->texcoord_offset[0], material->texcoord_offset[1],
     };
     sr_3d_hash_words(hash, prepared, sizeof(prepared));
-}
-
-static inline bool sr_3d_light_on(const sr_3d_light_t* light)
-{
-    return (light->color.r | light->color.g | light->color.b) != 0;
 }
 
 // Adds the lights that are on, where they are and the ambient light to a hash.
@@ -8464,8 +8482,7 @@ typedef struct
     bool positions_narrow;                  // Whether every position's row sums fit in 32 bits (sr_3d_positions_narrow).
     sr_fixed_t fade;                        // The mesh's fade (sr_3d_draw_mesh_args_t::fade): 0 for none.
     uint32_t submeshes;                     // The submeshes drawn (sr_3d_draw_mesh_args_t::submeshes). sr_3d_emit doesn't look: sr_3d_emit_submeshes gives it those alone.
-    sr_3d_color_t ambient_light;            // The ambient light.
-    sr_3d_color_t specular_light;           // The colour of a textured material's highlights: light_color, or with several_lights the first light's, as light_color is then white.
+    const sr_3d_lighting_t* lighting;       // The lights it is prepared with, for the ambient light and the first one's colour.
     bool several_lights;                    // Whether it is lit by sr_3d_shade_lights, with view-space normals: by several lights, or by an omni or spot one.
 } sr_3d_geometry_t;
 
@@ -8778,8 +8795,6 @@ typedef struct
     sr_fixed_t light_direction[3];      // Towards the light, in view space, of unit length.
     sr_fixed_t light_half[3];           // light_direction plus the direction to the viewer, far away along +z, not normalised.
     sr_fixed_t light_half_unit[3];      // light_half normalised: the half vector, for a mesh with a specular material.
-    sr_3d_color_t ambient_light;
-    sr_3d_color_t specular_light;       // The first light's colour.
     const sr_3d_lighting_t* lighting;   // The lights,
     uint32_t several_lights;            // and how many are on, if sr_3d_shade_lights lights with them: 0 for none, or one directional light.
 } sr_3d_view_t;
@@ -8803,9 +8818,7 @@ static void sr_3d_view_light(sr_3d_view_t* view, const sr_3d_lighting_t* lightin
     static const sr_3d_color_t white = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
     view->lighting = lighting;
     view->several_lights = count > 1 || placed ? count : 0;
-    view->ambient_light = lighting->ambient;
-    view->specular_light = first != NULL ? first->color : black;
-    view->light_color = view->several_lights != 0 ? white : view->specular_light;
+    view->light_color = view->several_lights != 0 ? white : first != NULL ? first->color : black;
     sr_fixed_t* L = view->light_direction;
     L[0] = 0;
     L[1] = 0;
@@ -8862,7 +8875,7 @@ static SR_NOINLINE void sr_3d_begin_lights(sr_3d_geometry_t* geometry, const sr_
 {
     const sr_fixed_t limit = SR_INT32_TO_FIXED(128) - 1;
     uint32_t count = 0;
-    const sr_fixed_t first_peak = sr_3d_color_peak(&view->specular_light);
+    const sr_fixed_t first_peak = sr_3d_color_peak(sr_3d_first_light(view->lighting));
     for (uint32_t i = 0; i < SR_3D_MAX_LIGHTS; ++i)
     {
         const sr_3d_light_t* light = &view->lighting->lights[i];
@@ -8930,8 +8943,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     geometry->skin_normals = false;
     geometry->light_bones = false;
     geometry->several_lights = view->several_lights != 0;
-    geometry->ambient_light = view->ambient_light;
-    geometry->specular_light = view->specular_light;
+    geometry->lighting = view->lighting;
     geometry->positions = mesh->positions;
     geometry->normals = mesh->normals;
 
@@ -9712,7 +9724,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             if (flat_scanline != NULL) { flat_scanline = sr_3d_keyed_scanline(flat_scanline, copy); }
         }
         const uint32_t vertex_size = !color ? SR_3D_VERTEX_SIZE_Z : replace ? SR_3D_VERTEX_SIZE_ZUV : specular ? SR_3D_VERTEX_SIZE_ZRGBSUV : textured ? SR_3D_VERTEX_SIZE_ZRGBUV : SR_3D_VERTEX_SIZE_ZRGB;
-        if (specular) { sr_3d_specular_color_of(context.specular, material, &geometry->specular_light); }
+        if (specular) { sr_3d_specular_color_of(context.specular, material, geometry->lighting); }
 #if SR_3D_PROFILE_COUNTERS
         context.scanline_pixels = &sr_3d_profile_counters.scanline_pixels[kind][depth_mode];
 #endif
@@ -9723,12 +9735,12 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         {
             const sr_fixed_t* direction = flat ? geometry->view_light_direction : geometry->light_direction;
             const sr_fixed_t* half = flat ? geometry->view_light_half : geometry->light_half;
-            sr_3d_lighting_of(&lighting, material, direction, half, &geometry->light_color, &geometry->ambient_light);
+            sr_3d_lighting_of(&lighting, material, direction, half, &geometry->light_color, &geometry->lighting->ambient);
             if ((sides & SR_3D_SIDE_CW) != 0)
             {
                 const sr_fixed_t reversed_direction[3] = { -direction[0], -direction[1], -direction[2] };
                 const sr_fixed_t reversed_half[3] = { -half[0], -half[1], -half[2] };
-                sr_3d_lighting_of(&lighting_cw, material, reversed_direction, reversed_half, &geometry->light_color, &geometry->ambient_light);
+                sr_3d_lighting_of(&lighting_cw, material, reversed_direction, reversed_half, &geometry->light_color, &geometry->lighting->ambient);
             }
             if (geometry->several_lights || (geometry->light_bones && !flat)) { sr_3d_lighting_apart(&lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, geometry->apart_lighting); }
         }
@@ -11465,7 +11477,7 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
     // z-buffer has been cleared since.
     sr_3d_draw_mesh_group_t* last = !queue->clears_depth && queue->group_count > queue->prepared_groups ? &queue->groups[queue->group_count - 1] : NULL;
     if (last != NULL && last->sprites == sprites && memcmp(&last->camera, camera, sizeof(*camera)) == 0 &&
-        (sprites ? last->fog == sprite_fog : sr_3d_lighting_alike(&queue->lightings[last->lighting].lighting, lighting, false)))
+        (sprites ? last->fog == sprite_fog : (!relit && last->lighting == queue->lighting_count - 1) || sr_3d_lighting_alike(&queue->lightings[last->lighting].lighting, lighting, false)))
     {
         last->count += count;
     }
