@@ -36,8 +36,9 @@ to the pixels drawn is listed under Changed.
   scenes, prefabs and meshes with their animations, a hierarchy of the world's nodes and an
   inspector for editing a node, in Nuklear windows over an orbit camera. Packs written with names
   show them; other packs show ids.
-  The inspector lists a mesh's materials, and one chosen opens below the list to be edited: its
-  culling, shading, compositing, layer, colours, texture settings and depth offset.
+  The inspector lists a mesh's materials, and one chosen opens below the list to be edited, in
+  three groups: material (transparency, colours, shininess and texture), polygon (culling and
+  shading) and compositing (blending, colour and depth writes, depth test, depth offset and layer).
   The Animation panel shows the playing clip's key frames, read-only: a timeline with a line for each
   node or bone, thick where it changes, and a graph of the chosen one's position, rotation, scale,
   visibility, fade or sprite frame with its values at the clip's time or at a key frame. It shows the

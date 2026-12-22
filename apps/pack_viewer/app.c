@@ -233,6 +233,9 @@ static int32_t pick_x, pick_y;
 #define ROW ((float)ROW_HEIGHT)
 #define PROPERTY_NAME_WIDTH 72
 
+// The colour of the titles over the inspector's groups of properties.
+#define GROUP_TITLE nk_rgb(150, 200, 255)
+
 // The timeline's lines: their names' width, their height, and how many show before they scroll. And
 // the height of the graph under them.
 #define TRACK_NAME_WIDTH 88
@@ -1548,6 +1551,13 @@ static void separator(void)
     nk_rule_horizontal(&nk, nk.style.window.border_color, nk_false);
 }
 
+// The line above a group of properties.
+static void group_title(const char* title)
+{
+    nk_layout_row_dynamic(&nk, ROW, 1);
+    nk_label_colored(&nk, title, NK_TEXT_LEFT, GROUP_TITLE);
+}
+
 // A number and the label before it, typed in its field or changed by dragging the label: by step
 // thousandths a pixel, and to within limit thousandths of 0. f is its field. Returns whether it
 // changed.
@@ -1847,7 +1857,7 @@ static void inspect_texture(sr_3d_material_t* material)
     nk_label(&nk, "", NK_TEXT_LEFT);
     nk_image(&nk, nk_image_ptr((void*)map));
 
-    edit_choice("Blend", blends, 2, &material->texture_blend);
+    edit_choice("Tex. blend", blends, 2, &material->texture_blend);
     edit_choice("Persp.", perspectives, 2, &material->perspective);
     property_row("Repeat", 2);
     // Only a size that is a power of two repeats.
@@ -1857,7 +1867,19 @@ static void inspect_texture(sr_3d_material_t* material)
     else { nk_label(&nk, "V: clamped", NK_TEXT_LEFT); }
 }
 
-// The material open in the inspector, a property a line. opened is whether it was just opened.
+// A material's blending. Only adding is a setting of its own: without it, a transparency or a
+// texture's alpha decides, and the first choice says which way.
+static void edit_blending(sr_3d_material_t* material)
+{
+    sr_3d_material_t inferred = *material;
+    inferred.compositing &= (uint8_t)~SR_3D_BLEND_ADD;
+    const char* const blendings[] = { sr_3d_material_blends(&inferred) ? "alpha" : "opaque", "additive" };
+    uint8_t blending = (material->compositing & SR_3D_BLEND_ADD) != 0 ? 1 : 0;
+    edit_choice("Blending", blendings, 2, &blending);
+    material->compositing = (uint8_t)(inferred.compositing | (blending != 0 ? SR_3D_BLEND_ADD : 0));
+}
+
+// The material open in the inspector, a property a line, in three groups. opened is whether it was just opened.
 static void inspect_material(const sr_3d_material_t* material, bool opened)
 {
     static const char* const cullings[] = { "back", "front", "none" };
@@ -1867,21 +1889,11 @@ static void inspect_material(const sr_3d_material_t* material, bool opened)
     edit_value_t after = before;
     sr_3d_material_t* edited = &after.material;
 
-    edit_choice("Culling", cullings, 3, &edited->culling);
-    edit_choice("Shading", shadings, 2, &edited->shading);
-    property_row("Depth", 2);
-    edit_flag("test", &edited->compositing, SR_3D_DEPTH_TEST_OFF, true);
-    edit_flag("write", &edited->compositing, SR_3D_DEPTH_WRITE_OFF, true);
-    property_row("Colour", 2);
-    edit_flag("write", &edited->compositing, SR_3D_COLOR_WRITE_OFF, true);
-    edit_flag("add", &edited->compositing, SR_3D_BLEND_ADD, false);
+    group_title("Material");
     // Written only when it is slid, as the pack's may be between two steps.
     const int32_t percent = (int32_t)(((int64_t)edited->transparency * 100 + SR_FIXED_1 / 2) / SR_FIXED_1);
     const int32_t new_percent = edit_slider("Transp. %", 0, percent, 100);
     if (new_percent != percent) { edited->transparency = SR_INT32_TO_FIXED(new_percent) / 100; }
-    edited->layer = (int8_t)edit_slider("Layer", -63, edited->layer, 63);
-
-    separator();
     edit_color("Ambient", &edited->ambient, &material_colors[0], opened);
     // A texture takes the diffuse colour's place.
     if (edited->diffuse_map == NULL) { edit_color("Diffuse", &edited->diffuse, &material_colors[1], opened); }
@@ -1889,16 +1901,27 @@ static void inspect_material(const sr_3d_material_t* material, bool opened)
     const int32_t shininess = (edited->shininess + SR_FIXED_1 / 2) / SR_FIXED_1;
     const int32_t new_shininess = edit_slider("Shininess", 0, shininess, 128);
     if (new_shininess != shininess) { edited->shininess = SR_INT32_TO_FIXED(new_shininess); }
-
-    separator();
     inspect_texture(edited);
 
     separator();
+    group_title("Polygon");
+    edit_choice("Culling", cullings, 3, &edited->culling);
+    edit_choice("Shading", shadings, 2, &edited->shading);
+
+    separator();
+    group_title("Compositing");
+    edit_blending(edited);
+    property_row("Write", 2);
+    edit_flag("colour", &edited->compositing, SR_3D_COLOR_WRITE_OFF, true);
+    edit_flag("depth", &edited->compositing, SR_3D_DEPTH_WRITE_OFF, true);
+    property_row("Test", 2);
+    edit_flag("depth", &edited->compositing, SR_3D_DEPTH_TEST_OFF, true);
     nk_layout_row_dynamic(&nk, ROW, 1);
     nk_label(&nk, "Depth offset", NK_TEXT_LEFT);
     nk_layout_row_dynamic(&nk, ROW + 2, 4);
     edit_number("Factor", NK_TEXT_LEFT, FIELD_OFFSET_FACTOR, &edited->depth_offset_factor, 100, 100000);
     edit_number("Units", NK_TEXT_LEFT, FIELD_OFFSET_UNITS, &edited->depth_offset_units, 100, 100000);
+    edited->layer = (int8_t)edit_slider("Layer", -63, edited->layer, 63);
 
     // Without normals it can only be lit flat.
     const bool lit = (edited->compositing & SR_3D_COLOR_WRITE_OFF) == 0 && (edited->diffuse_map == NULL || edited->texture_blend != SR_3D_TEXTURE_REPLACE);
