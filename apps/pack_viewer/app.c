@@ -17,11 +17,11 @@
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
 //   A mesh lists its materials at the bottom: a click on one opens it below the list, editable, and
 //   another closes it. An edit shows on every mesh that shares the material, until another pack is
-//   loaded.
+//   loaded, but not on a node whose animation changes that material, as it draws with a copy.
 // - Animation: what animates the selected node, or the world's first animator: its clip, speed and
-//   time, and the clip's key frames, to look at. A timeline has a line for each node and each bone of
-//   a skin that it changes: thick where they move from one key frame to the next, and grey if the clip
-//   leaves them still. A click on one
+//   time, and the clip's key frames, to look at. A timeline has a line for each node, each submesh
+//   whose material and each bone of a skin that it changes: thick where they move from one key frame
+//   to the next, and grey if the clip leaves them still. A click on one
 //   shows its position, rotation or whatever else changes as a graph, with the numbers at the clip's
 //   time or at the key frame under the pointer. Drag in the timeline's seconds, or in the graph, to
 //   seek. A bone's are those that move its vertices from where they are at rest, in the mesh's space.
@@ -2154,26 +2154,32 @@ static void inspector_window(void)
 // ---------------------------------------------------------------------------------------------
 // The animation's key frames
 
-// What an animation's channels change of a node, SR_3D_NODE_CHANNEL_TRANSLATION to
-// SR_3D_NODE_CHANNEL_PICKABLE: what each is called, and how many values a key frame has for it. The
-// sizes go on to the materials' properties, which are played but aren't shown here.
-#define PROPERTIES_COUNT 7
-static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotation", "scale", "visible", "fade", "frame", "pickable" };
-static const uint8_t property_sizes[SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET + 1] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2 };
+// What an animation's channels change of a node or, from SR_3D_NODE_CHANNEL_EMISSIVE on, of a
+// submesh's material: what each is called, how many values a key frame has for it, and what they
+// are called.
+#define PROPERTIES_COUNT (SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET + 1)
+static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotation", "scale", "visible", "fade", "frame", "pickable",
+    "emissive", "diffuse", "specular", "shininess", "transparency", "tex. scale", "tex. offset" };
+static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2 };
+static const char property_letters[PROPERTIES_COUNT][4] = { "xyz", "xyz", "xyz", "", "", "", "", "rgb", "rgb", "rgb", "", "", "uv", "uv" };
 
 // Those that a key frame holds until the next, as bits: the rest are blended from one to the next.
 #define PROPERTIES_HELD (1u << SR_3D_NODE_CHANNEL_VISIBLE | 1u << SR_3D_NODE_CHANNEL_FRAME | 1u << SR_3D_NODE_CHANNEL_PICKABLE)
 
-// A line of the timeline: a node that one of the animations changes, or a bone of a skin that they
-// pose.
+// track_t::submesh of a node's own properties, and of a bone's.
+#define TRACK_NO_SUBMESH 0xff
+
+// A line of the timeline: a node or a submesh's material that one of the animations changes, or a
+// bone of a skin that they pose.
 struct track_t
 {
     const sr_3d_animation_clip_t* clips;        // its own, which the animator's index
-    const sr_3d_prefab_animation_t* animation;  // the one that changes the node, or NULL for a bone
+    const sr_3d_prefab_animation_t* animation;  // the one that changes the node or material, or NULL for a bone
     const sr_3d_mesh_t* mesh;                   // a bone's
-    sr_3d_world_node_handle_t node;             // the node, or the one with the bone's mesh
+    sr_3d_world_node_handle_t node;             // the node, or the one with the submesh's or bone's mesh
     uint8_t bone;
-    uint8_t properties;                         // a bit for each that changes
+    uint8_t submesh;                            // the material's, or TRACK_NO_SUBMESH
+    uint16_t properties;                        // a bit for each that changes
     uint16_t offsets[PROPERTIES_COUNT];         // where a node's are among a key frame's values
 };
 
@@ -2214,20 +2220,16 @@ static void find_tracks(sr_3d_world_node_handle_t node)
         for (uint32_t c = 0; c < animation->channels_count; ++c)
         {
             const sr_3d_node_channel_t* channel = &animation->channels[c];
-            if (channel->property >= PROPERTIES_COUNT)
-            {
-                offset += property_sizes[channel->property];
-                continue;
-            }
             const sr_3d_world_node_handle_t changed = shown_node(channel->node);
+            const uint8_t submesh = channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE ? channel->submesh : TRACK_NO_SUBMESH;
             int32_t t = first;
-            while (t < tracks_count && tracks[t].node != changed) { ++t; }
+            while (t < tracks_count && (tracks[t].node != changed || tracks[t].submesh != submesh)) { ++t; }
             if (t == tracks_count)
             {
-                tracks[t] = (track_t){ .clips = animation->clips, .animation = animation, .node = changed };
+                tracks[t] = (track_t){ .clips = animation->clips, .animation = animation, .node = changed, .submesh = submesh };
                 ++tracks_count;
             }
-            tracks[t].properties |= (uint8_t)(1u << channel->property);
+            tracks[t].properties |= (uint16_t)(1u << channel->property);
             tracks[t].offsets[channel->property] = (uint16_t)offset;
             offset += property_sizes[channel->property];
         }
@@ -2239,7 +2241,7 @@ static void find_tracks(sr_3d_world_node_handle_t node)
         const sr_3d_mesh_t* mesh = prefab->meshes[from->object];
         for (uint32_t b = 0; b < mesh->skin->bones_count; ++b)
         {
-            tracks[tracks_count++] = (track_t){ .clips = mesh->clips, .mesh = mesh, .node = shown_node(n), .bone = (uint8_t)b,
+            tracks[tracks_count++] = (track_t){ .clips = mesh->clips, .mesh = mesh, .node = shown_node(n), .bone = (uint8_t)b, .submesh = TRACK_NO_SUBMESH,
                 .properties = 1u << SR_3D_NODE_CHANNEL_TRANSLATION | 1u << SR_3D_NODE_CHANNEL_ROTATION | 1u << SR_3D_NODE_CHANNEL_SCALE };
         }
     }
@@ -2362,7 +2364,13 @@ static void track_text(const track_t* track, bool whole, char* text, size_t size
 {
     char node[96];
     node_text(track->node, node, sizeof(node));
-    if (track->animation != NULL) { snprintf(text, size, "%s", node); }
+    if (track->submesh != TRACK_NO_SUBMESH)
+    {
+        // The number first, as a line has room for the start of the name alone.
+        if (whole) { snprintf(text, size, "submesh %u of %s", (unsigned)track->submesh, node); }
+        else { snprintf(text, size, "%u: %s", (unsigned)track->submesh, node); }
+    }
+    else if (track->animation != NULL) { snprintf(text, size, "%s", node); }
     else if (whole) { snprintf(text, size, "bone %u of %s", (unsigned)track->bone, node); }
     else { snprintf(text, size, "bone %u", (unsigned)track->bone); }
 }
@@ -2628,13 +2636,17 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
         track_sample(track, property, &pose, before_now, shown_values);
         nk_labelf(&nk, NK_TEXT_LEFT, "%s key %u of %u", pose.blend != 0 ? "after" : "at", (unsigned)(pose.frame - clip->first_frame + 1), (unsigned)count);
     }
-    static const char* const letters[3] = { "x", "y", "z" };
     nk_layout_row_dynamic(&nk, ROW, 3);
     for (int32_t k = 0; k < values_count; ++k)
     {
         char value[24];
         decimal_text(to_thousandths(shown_values[k]), value, sizeof(value));
-        nk_labelf_colored(&nk, NK_TEXT_LEFT, colors[k], "%s %s", values_count == 1 ? property_names[property] : letters[k], value);
+        if (values_count == 1) { nk_labelf_colored(&nk, NK_TEXT_LEFT, colors[k], "%s %s", property_names[property], value); }
+        else
+        {
+            const char letter[2] = { property_letters[property][k], 0 }; // Nuklear's formats have no %c.
+            nk_labelf_colored(&nk, NK_TEXT_LEFT, colors[k], "%s %s", letter, value);
+        }
     }
 }
 
@@ -2697,7 +2709,8 @@ static void timeline(sr_3d_world_node_handle_t node, sr_3d_animator_t* animator)
     nk_label(&nk, text, NK_TEXT_LEFT);
     int32_t properties = 0;
     for (int32_t p = 0; p < PROPERTIES_COUNT; ++p) { properties += track->properties >> p & 1; }
-    nk_layout_row_dynamic(&nk, ROW, (int)(properties > 3 ? properties : 3));
+    // A material's have longer names, and take another row past the third.
+    nk_layout_row_dynamic(&nk, ROW, (int)(properties > 3 && track->submesh == TRACK_NO_SUBMESH ? properties : 3));
     for (int32_t p = 0; p < PROPERTIES_COUNT; ++p)
     {
         if ((track->properties >> p & 1) == 0) { continue; }
