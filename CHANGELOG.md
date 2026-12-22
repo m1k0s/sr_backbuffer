@@ -575,6 +575,12 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_world_draw()` draws what is opaque in a layer from front to back, rather than in the order
+  of its nodes, which is 2 to 5% faster on the ESP32 in the perf suite's worlds. Pixels can change
+  where two surfaces are at the same depth. Without a z-buffer the order is as it was. Opaque
+  materials and sprites that don't test or write depth, or write no colour, keep the order of their
+  nodes too, but are now drawn before the rest of their layer: a sky needs no layer of its own, and
+  an overlay does.
 - `make_pack.py` runs many times faster: its C is in `tools/assets/make_pack.c`, which
   `tools/build/build.c` builds with the libraries through ccache (its new `objects` command), and
   only the headers' own data compiles each time. Its arguments and output are the same.

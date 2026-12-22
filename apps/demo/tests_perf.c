@@ -1627,8 +1627,8 @@ static void perf_crates_suite(sr_backbuffer_t* backbuffer)
 // PERF_GRAPH_CLUSTER crates, each crate three nodes, scattered at random before the camera.
 //   root - camera, sun, cluster - instance - pivot (animated) - crate
 // A crate is two submeshes of three faces. Blended, one of them is glass, so that each crate is
-// drawn in two parts, and the glass ones are sorted back to front from a random order. A draw keeps
-// no order from the one before, so every frame costs what a camera cut does.
+// drawn in two parts. The opaque ones are sorted front to back and the glass ones back to front, each
+// from a random order. A draw keeps no order from the one before, so every frame costs what a camera cut does.
 #define PERF_GRAPH_CLUSTER 8
 #define PERF_GRAPH_MAX_CRATES 112
 
@@ -1836,6 +1836,11 @@ static void perf_graph_list_draws(sr_backbuffer_t* backbuffer, bool blended)
         draw->submeshes = blended ? 1u : 0u;
         draw->depth = 0;
         for (uint32_t k = 0; k < 3; ++k) { draw->depth += SR_FIXED_MUL(draw->model.t[k] - camera->t[k], camera->m[k][2]); }
+        // What is opaque goes the nearest first.
+        const perf_graph_draw_t opaque = *draw;
+        uint32_t at = i;
+        for (; at > 0 && perf_graph_draws[at - 1].depth < opaque.depth; --at) { perf_graph_draws[at] = perf_graph_draws[at - 1]; }
+        perf_graph_draws[at] = opaque;
     }
     if (!blended) { return; }
     // The glass after all that is opaque, the furthest first.
