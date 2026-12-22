@@ -67,7 +67,6 @@ namespace Editor
 			// The material it was made from, as SimpleTexture.Source.
 			public Object Source;
 			public string Name;
-			public Vector3 Ambient = new (0.0f, 0.0f, 0.0f);
 			public Vector3 Diffuse = new (1.0f, 1.0f, 1.0f);
 			public Vector3 Emissive = new (0.0f, 0.0f, 0.0f);
 			public Vector3 Specular = new (0.0f, 0.0f, 0.0f);
@@ -463,7 +462,6 @@ namespace Editor
 			{
 				if (!MaterialPool.TryGetValue(material, out var simpleMaterial))
 				{
-					var ambientSkyColor = RenderSettings.ambientSkyColor;
 					var bakeVertexColors = material.name.Contains(BakeVertexColorsTag);
 					var affineTextures = material.name.Contains(AffineTexturesTag);
 					var ignoreVertexColors = material.name.Contains(IgnoreVertexColorsTag);
@@ -473,7 +471,6 @@ namespace Editor
 					{
 						Source = material,
 						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"),
-						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b),
 						AffineTextures = affineTextures,
 						IgnoreVertexColors = ignoreVertexColors,
 						Layer = RenderQueueLayer(material)
@@ -493,7 +490,8 @@ namespace Editor
 							var c =  material.GetColor(prop);
 							simpleMaterial.Specular = new Vector3(c.r, c.g, c.b);
 						}
-						else if (prop == "_EmissionColor")
+						// Unity's shaders leave out the colour of a material without the keyword.
+						else if (prop == "_EmissionColor" && material.IsKeywordEnabled("_EMISSION"))
 						{
 							var c =  material.GetColor(prop);
 							simpleMaterial.Emissive = new Vector3(c.r, c.g, c.b);
@@ -2414,12 +2412,21 @@ namespace Editor
 			}
 
 			// A scene of an open scene: its root GameObjects, with the camera tagged MainCamera as
-			// Camera.main finds it, else the first, and the scene's linear fog. Its RenderSettings
+			// Camera.main finds it, else the first, and the scene's linear fog and ambient light,
+			// which is a node of its own, the last. A prefab has none. Its RenderSettings
 			// are the active scene's, so the scene must be active.
 			public PackScene Scene(string name, UnityEngine.SceneManagement.Scene scene)
 			{
 				var environment = new PackPrefab();
 				foreach (var root in scene.GetRootGameObjects()) { Add(environment, root.transform, 0, Placement.Identity, () => Placement.Identity, false, null); }
+				var sky = RenderSettings.ambientSkyColor;
+				if (sky.r > 0.0f || sky.g > 0.0f || sky.b > 0.0f)
+				{
+					int node = AddNode(environment, "Ambient light", 0, Placement.Identity, 0xffffffffu, null, 0);
+					environment.Nodes[node].Kind = NodeKindLight;
+					environment.Nodes[node].Object = environment.Lights.Count;
+					environment.Lights.Add(new PackLight { Color = new Vector3(sky.r, sky.g, sky.b), Scope = 0xffffffffu, Type = 0 });
+				}
 				var packScene = new PackScene { Name = name, Environment = environment };
 				var chosen = environment.CameraNodes.Find(c => c.camera.CompareTag("MainCamera"));
 				if (chosen.camera == null && environment.CameraNodes.Count > 0) { chosen = environment.CameraNodes[0]; }
@@ -3425,7 +3432,7 @@ namespace Editor
 				var m = materials[i];
 				pack.Put(records[PackTypeMaterial] + (uint)(i * 80), Bytes(w =>
 				{
-					foreach (var v in new[] { m.Ambient, m.Diffuse, m.Specular }) { w.Write(FixedOfText(v.x)); w.Write(FixedOfText(v.y)); w.Write(FixedOfText(v.z)); }
+					foreach (var v in new[] { m.Emissive, m.Diffuse, m.Specular }) { w.Write(FixedOfText(v.x)); w.Write(FixedOfText(v.y)); w.Write(FixedOfText(v.z)); }
 					w.Write(FixedOfText(m.Shininess)); w.Write(0); // Transparency: drawn opaque.
 					w.Write(0); w.Write(0);
 					w.Write(m.DiffuseMap != null ? (uint)TextureIndex(m.DiffuseMap) : PackNone);
@@ -3789,8 +3796,8 @@ namespace Editor
 		}
 
 		// A scene of the scene at path, opened beside the open ones if it isn't, and made active
-		// while it is exported, for its RenderSettings: its fog, and the ambient colour that
-		// materials take. Nothing in it is changed, and it is closed again if it was opened.
+		// while it is exported, for its RenderSettings: its fog and its ambient
+		// light. Nothing in it is changed, and it is closed again if it was opened.
 		private static PackScene ExportScene(PrefabBuilder builder, string name, string path)
 		{
 			var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
@@ -3991,12 +3998,12 @@ namespace Editor
 
 			foreach (var material in seenMaterials)
 			{
-				var a = material.Ambient;
+				var e = material.Emissive;
 				var d = material.Diffuse;
 				var s = material.Specular;
 				var textureName = material.DiffuseMap != null ?  $"&{baseName}_{material.DiffuseMap.Name}_backbuffer" : "NULL";
 				sb.Append($"static const sr_3d_material_t {baseName}_{material.Name} PROGMEM = {{\n");
-				sb.Append($"    .emissive = {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
+				sb.Append($"    .emissive = {{ SR_FLOAT_TO_FIXED({e.x}), SR_FLOAT_TO_FIXED({e.y}), SR_FLOAT_TO_FIXED({e.z}) }},\n");
 				sb.Append($"    .diffuse = {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
 				sb.Append($"    .specular = {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
 				sb.Append($"    .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");

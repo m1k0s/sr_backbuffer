@@ -633,6 +633,15 @@ to the pixels drawn is listed under Changed.
   Packs are unchanged.
 - Worlds' ambient, omni, spot and further directional lights, which were stored and ignored, light
   them, so scenes that have any look different.
+- `m3g_to_header.py` and `MeshExporter.cs` no longer multiply the scene's ambient light into
+  materials, but export it as a light, a Unity scene's sky colour included, and a material's own
+  emissive colour as `emissive`. A mesh or prefab exported alone has no ambient light: give it one in
+  `sr_3d_lighting_t::ambient` or a node. Packs and headers from before look as they did, but for a
+  scene that holds an ambient light too, which then lights twice until it is exported again.
+  `m3g_to_header.py` has no `--ambient`, and warns where a material's ambient colour, which is
+  dropped, isn't its diffuse.
+- `pack_viewer` and `make_pack.py --view` give what has no light of its own a dim ambient light as
+  well as a directional one.
 - `sr_3d_world_draw()` draws what is opaque in a layer from front to back, rather than in the order
   of its nodes, which is 2 to 5% faster on the ESP32 in the perf suite's worlds. Pixels can change
   where two surfaces are at the same depth. Without a z-buffer the order is as it was. Opaque

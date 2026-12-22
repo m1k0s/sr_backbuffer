@@ -550,6 +550,7 @@ static uint32_t view_list(const sr_assets_t* assets, sr_assets_type_t type, uint
 }
 // The light on what has none of its own, over the camera's left shoulder as view_camera() places it.
 static const sr_3d_color_t white = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+static const sr_3d_color_t view_ambient = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 };
 static const sr_3d_quaternion_t light_rotation = { (int32_t)(-0.660511 * SR_3D_QUATERNION_ONE), (int32_t)(0.525312 * SR_3D_QUATERNION_ONE), 0, (int32_t)(0.536445 * SR_3D_QUATERNION_ONE) };
 
 // A camera that a box fills the view of, turned to see its front and its right from above.
@@ -590,6 +591,7 @@ static void view_mesh(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const s
     sr_3d_camera_t camera;
     view_camera(&camera, cell, mesh.positions_center, mesh.positions_extents);
     sr_3d_lighting_t lighting = { 0 };
+    lighting.ambient = view_ambient;
     lighting.lights[0].color = white;
     sr_3d_transform_identity(&lighting.lights[0].transform);
     sr_3d_transform_rotate(&lighting.lights[0].transform, &light_rotation);
@@ -669,16 +671,21 @@ static bool view_scene(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const 
     sr_3d_world_destroy(world);
     return true;
 }
-// A prefab, with a light for when it has none: a world uses the first.
+// A prefab, with lights as a mesh has when it has none of its own but ambient ones.
 static bool view_prefab(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const sr_3d_prefab_t* prefab, sr_allocator_t allocator)
 {
-    static const sr_3d_node_light_t light = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
+    const sr_3d_node_light_t lights[2] = { { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL }, { .color = view_ambient, .type = SR_3D_NODE_LIGHT_AMBIENT } };
+    bool lit = false;
+    for (uint32_t i = 0; i < prefab->lights_count; ++i) { lit = lit || prefab->lights[i].type != SR_3D_NODE_LIGHT_AMBIENT; }
     const sr_3d_scene_t scene = { .environment = prefab };
     sr_3d_world_t* world = sr_3d_world_create(&scene, allocator);
     if (world == NULL) { return false; }
-    const sr_3d_world_node_handle_t node = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &light, world->root);
-    if (node == SR_3D_WORLD_NODE_NONE) { return false; }
-    sr_3d_world_node(world, node)->placement.rotation = light_rotation;
+    for (uint32_t i = 0; i < 2 && !lit; ++i)
+    {
+        const sr_3d_world_node_handle_t node = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &lights[i], world->root);
+        if (node == SR_3D_WORLD_NODE_NONE) { return false; }
+        sr_3d_world_node(world, node)->placement.rotation = light_rotation;
+    }
     view_world(cell, z_buffer, world);
     sr_3d_world_destroy(world);
     return true;

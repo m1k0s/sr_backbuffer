@@ -26,6 +26,8 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
 - Textures are exported top row first, as the library's images are, and texcoords' v as
   1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first. A sprite's rect
   is converted the same way (`SingleSprite`).
+- A material exports its own emissive colour. A scene's sky ambient colour is its environment's last
+  node, an ambient light; prefabs, meshes and headers hold none, so the game gives it.
 - A texture's tiling and offset become `texcoord_scale` and `texcoord_offset` (`TexCoordMove`
   turns v over). A mesh's own texcoords outside 0 to 1 are moved by whole turns and set
   `texcoords0_scale` (`FitTexCoords`). Either sets `texture_wrap` where it passes the texture's

@@ -2,7 +2,7 @@
 """Converts M3G (JSR 184) files to headers of a scene or a prefab, with its meshes and sprites, which
 tools/assets/make_pack.py packs.
 
-    tools/assets/m3g_to_header.py [--flatten | --fold] [--ambient R,G,B] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
+    tools/assets/m3g_to_header.py [--flatten | --fold] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
     tools/assets/m3g_to_header.py --out build/m3g ~/content/sphere.m3g
     tools/assets/make_pack.py SPHERE build/m3g/sphere.srpack build/m3g/sphere_assets.h build/m3g/sphere.h
 
@@ -32,7 +32,7 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
 - Sprites, as below, placed at their node's position; the prefab's sprites are <NAME>_SPRITES(X)'s.
 - Cameras: perspective and parallel, the World's active one the scene's camera. The aspect is the
   viewport's.
-- Lights: every one, its colour times its intensity. Ambient ones still light materials too (below).
+- Lights: every one, its colour times its intensity.
 - The World's Background: the scene's clear and colour, and its image cropped as M3G crops it,
   repeated or the colour outside the image, the image's alpha over the colour.
 - Fog: the scene's is the one most submeshes use; exponential fog becomes linear.
@@ -79,9 +79,9 @@ of a texel, which no sheet's frames hold.
 Kept: positions, normals, the first texture unit's coordinates (with its texture transform),
 vertex and default colours, triangle strips, materials, culling, shading, perspective correction,
 depth test, depth write, colour write, depth offset, textures (repeat or clamp; modulate or
-replace) and blending (alpha and alpha add). A Material's ambient term takes the scene's ambient lights (or --ambient) and its
-emissive colour, which a texture or vertex colours then multiply, as sr_3d lights them. A
-MorphingMesh is its base with its targets blended in at their initial weights.
+replace) and blending (alpha and alpha add). A Material's emissive colour is multiplied by a
+texture or vertex colours, as sr_3d lights them. Its ambient colour is dropped: ambient lights
+multiply its diffuse colour, as sr_3d has no other. A MorphingMesh is its base with its targets blended in at their initial weights.
 
 Blending: a texture is an opaque, keyed or alpha pixmap by its alpha (texture_kind() has the
 table). Graded alpha on an appearance that blends makes an alpha pixmap, its colour premultiplied
@@ -115,12 +115,11 @@ non-uniform scales in skins' animation (uniform), animation of anything but node
 visibility and in a scene alpha factors (flattened, these keep their values as stored; morph
 weights, materials, cameras' and lights' properties, textures, sprites' crops), a sprite's size
 as its node's scale is animated, sprites that write no colour, node alignment, and in a scene
-fogs but one. Flattened, sprites' places, fog, cameras, lights other than ambient and
-backgrounds are dropped too, and a node scaled to nothing however it is animated is skipped.
+fogs but one. Flattened, sprites' places, fog, cameras, lights and backgrounds are dropped too, and a node scaled to nothing however it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
 across each mesh); in a scene, the world is scaled whole: translations, cameras' planes and
-heights, fog and attenuation too. --ambient sets the ambient light in place of the file's ambient lights.
+heights, fog and attenuation too.
 
 Python's standard library only. External references are followed: M3G files (their first root
 object) and 8-bit PNGs.
@@ -1066,14 +1065,10 @@ def merge_animations(groups):
     return sorted(merged, key=lambda group: group[1][0][0])
 
 
-def ambient_light(objects):
-    """The sum of the file's ambient lights, each channel 0 to 1: what lit materials' ambient takes."""
-    total = [0.0, 0.0, 0.0]
-    for o in objects[1:]:
-        if o is not None and o["kind"] == LIGHT and o["mode"] == LIGHT_AMBIENT and o.get("rendering", 1):
-            for c in range(3):
-                total[c] += o["color"][c] / 255.0 * o["intensity"]
-    return [min(max(c, 0.0), 1.0) for c in total]
+def ambient_lit(objects):
+    """Whether the file has an ambient light that shines."""
+    return any(o is not None and o["kind"] == LIGHT and o["mode"] == LIGHT_AMBIENT and o.get("rendering", 1)
+               and o["intensity"] != 0 and any(o["color"]) for o in objects[1:])
 
 
 # --- Scenes -----------------------------------------------------------------------------------
@@ -1501,13 +1496,13 @@ def alpha_pixmap_text(name, w, h, texels):
 
 
 class Converter:
-    def __init__(self, path, ambient, warn):
+    def __init__(self, path, warn):
         self.path = path
         self.name = identifier(os.path.splitext(os.path.basename(path))[0])
         self.warn = warn
         self.objects = read_m3g(path, warn)
         LOCAL_TRANSFORMS.clear()
-        self.ambient = ambient if ambient is not None else ambient_light(self.objects)
+        self.ambient_lit = ambient_lit(self.objects)
         self.textures = {}   # (id(image), threshold, tint, blends) -> (C name, width, height, kind)
         self.texture_text = []
         self.materials = {}  # key -> C name
@@ -1674,15 +1669,14 @@ class Converter:
             elif function != FUNC_MODULATE:
                 self.warn("the decal, blend and add texture functions drawn as modulate")
 
-        # Lighting: colour = (ambient + N.L * diffuse * light) * mesh colour (* texel), where M3G's
-        # is emissive + ambient * ambient light + N.L * diffuse * light, and its vertex colours take
-        # the place of ambient and diffuse only with colour tracking.
+        # Lighting: colour = (emissive + (ambient light + N.L * light) * diffuse) * mesh colour (*
+        # texel), where M3G's is emissive + ambient * ambient light + N.L * diffuse * light, and its
+        # vertex colours take the place of ambient and diffuse only with colour tracking.
         tint = (255, 255, 255)
-        a = self.ambient
         if material is None:
             # Unlit: the vertex colour, times the texel. sr_3d lights a textured material, so the
             # texel replaces the colour instead: exact for white, or a default colour baked in.
-            ambient, diffuse, specular, shininess = (1.0, 1.0, 1.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0
+            emissive, diffuse, specular, shininess = (1.0, 1.0, 1.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0
             mode = "vertex"
             if texture is not None and blend == "SR_3D_TEXTURE_MODULATE":
                 blend = "SR_3D_TEXTURE_REPLACE"
@@ -1691,21 +1685,21 @@ class Converter:
                 elif vertex_colored != (255, 255, 255):
                     tint = vertex_colored
         else:
-            m_ambient = [c / 255.0 for c in material["ambient"]]
             m_diffuse = [c / 255.0 for c in material["diffuse"][:3]]
-            emissive = [c / 255.0 for c in material["emissive"]]
+            emissive = tuple(c / 255.0 for c in material["emissive"])
             specular = tuple(c / 255.0 for c in material["specular"])
             shininess = material["shininess"]
             if material["tracking"]:
-                ambient, diffuse, mode = tuple(a[c] + emissive[c] for c in range(3)), (1.0, 1.0, 1.0), "vertex"
+                diffuse, mode = (1.0, 1.0, 1.0), "vertex"
             elif texture is None:
-                ambient = tuple(m_ambient[c] * a[c] + emissive[c] for c in range(3))
                 diffuse, mode = tuple(m_diffuse), (255, 255, 255)
             else:
                 # A textured material's diffuse is white: the mesh colour carries M3G's diffuse.
-                ambient = tuple((m_ambient[c] * a[c] + emissive[c]) / m_diffuse[c] if m_diffuse[c] > 0 else 0.0 for c in range(3))
+                emissive = tuple(emissive[c] / m_diffuse[c] if m_diffuse[c] > 0 else 0.0 for c in range(3))
                 diffuse, mode = (1.0, 1.0, 1.0), tuple(material["diffuse"][:3])
-            ambient = tuple(min(c, 8.0) for c in ambient)
+            emissive = tuple(min(c, 8.0) for c in emissive)
+            if self.ambient_lit and not material["tracking"] and tuple(material["ambient"]) != tuple(material["diffuse"][:3]):
+                self.warn("ambient colours other than the diffuse dropped: the ambient light takes the diffuse")
 
         # The fragment's alpha before texturing, constant over the submesh: a lit material's
         # diffuse alpha, or else the vertex or default colours'. Vertex colours' alpha that varies
@@ -1735,7 +1729,7 @@ class Converter:
 
         transparency = fixed(1.0 - constant / 255.0 * alpha_factor) if blends else 0
         fields = (
-            "    .emissive = { " + ", ".join(fixed_text(fixed(c)) for c in ambient) + " },",
+            "    .emissive = { " + ", ".join(fixed_text(fixed(c)) for c in emissive) + " },",
             "    .diffuse = { " + ", ".join(fixed_text(fixed(c)) for c in diffuse) + " },",
             "    .specular = { " + ", ".join(fixed_text(fixed(c)) for c in specular) + " },",
             f"    .shininess = {fixed_text(fixed(min(max(shininess, 0.0), 128.0)))},",
@@ -2470,15 +2464,13 @@ class Converter:
         self.top[0] = self.top[5] = self.top[10] = scale
         for root in root_indices(self.objects):
             walk(self.objects, root, [], meshes, sprites, self.warn, seen)
-        dropped = {CAMERA: "cameras dropped", BACKGROUND: "backgrounds dropped"}
+        dropped = {CAMERA: "cameras dropped", LIGHT: "lights dropped", BACKGROUND: "backgrounds dropped"}
         nodes = (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH, SPRITE3D)
         for o in self.objects[1:]:
             if o is None:
                 continue
             if o["kind"] in dropped:
                 self.warn(dropped[o["kind"]])
-            elif o["kind"] == LIGHT and o["mode"] != LIGHT_AMBIENT:
-                self.warn("lights other than ambient dropped")
             for track in node_tracks(o, self.objects):
                 if track["property"] == PROPERTY_ALPHA and o["kind"] in nodes:
                     continue  # Reported by the meshes and sprites it fades.
@@ -3439,7 +3431,6 @@ extern "C" {{
 def main():
     args = sys.argv[1:]
     out = "."
-    ambient = None
     scale = 1.0
     flatten = False
     fold = False
@@ -3454,8 +3445,6 @@ def main():
             out = args.pop(0)
         elif a == "--scale":
             scale = float(args.pop(0))
-        elif a == "--ambient":
-            ambient = [float(v) for v in args.pop(0).split(",")]
         elif a == "--tolerance":
             global TOLERANCE
             TOLERANCE = float(args.pop(0))
@@ -3474,7 +3463,7 @@ def main():
             notes[message] = notes.get(message, 0) + 1
 
         try:
-            converter = Converter(path, ambient, warn)
+            converter = Converter(path, warn)
             if flatten:
                 converter.convert(scale)
             else:
