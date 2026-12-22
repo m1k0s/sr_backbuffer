@@ -39,8 +39,8 @@ extern "C" {
  *    into the nodes before the game makes its own changes. An animation can also pose a skin.
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
  *    of its cameras sees them, with lighting, fog and fading. It orders them by layer, drawing
- *    opaque objects first and blended objects from back to front. It can clear to a colour or
- *    image first, or draw over the existing contents.
+ *    opaque objects first, from front to back, and then blended objects from back to front. It can
+ *    clear to a colour or image first, or draw over the existing contents.
  *  - **Picking**: sr_3d_world_pick() finds the node at a point of the last draw.
  *
  *  It needs sr_backbuffer.h and sr_3d.h. Define SR_3D_SCENE_IMPLEMENTATION before including it in
@@ -355,6 +355,7 @@ typedef struct
     sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
     uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN. A light, which isn't drawn, keeps the next light's here.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
+    bool drawn_unsorted;                    ///< Internal: while the world is drawn, whether what is drawn of it next goes by its index if it is opaque, before what goes by its depth.
     sr_3d_world_animator_t* animator;       ///< Internal: what plays the first animation on it, or NULL.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
@@ -710,13 +711,20 @@ typedef struct
  *    Other nodes, or all nodes when no such light is selected, have only their materials' ambient
  *    colours.
  *  - **The order**: by layer, lowest first (sr_3d_material_t::layer, sr_3d_sprite_t::layer). In a
- *    layer what is opaque is drawn first, then what blends (sr_3d_material_blends()) from back to
- *    front. A mesh whose materials differ in layer, or in whether they blend, is drawn in parts,
+ *    layer what is opaque is drawn first, from front to back, as what is hidden costs less to draw
+ *    after what hides it. What blends (sr_3d_material_blends()) follows, from back to front. A mesh whose materials differ in layer, or in whether they blend, is drawn in parts,
  *    each in its own place in the order: a car's body before a tree behind it, then its windows
  *    with the tree seen through them. Everything in a node that fades blends. Distance is along
  *    the camera's view to each node's origin, using one depth for the whole node. Large blended
  *    meshes that extend past each other can therefore be drawn in the wrong order. Ties follow
  *    prefab order within an instance; the order among instances and added nodes is unspecified.
+ *  - **Opaque materials without depth**: where the z-buffer doesn't settle what shows, opaque
+ *    objects aren't sorted by distance, but ordered as ties are. Without a z-buffer, this is so for
+ *    all of them: a prefab whose nodes are listed from far to near is drawn that way. With one, it
+ *    is so for those with a material or sprite that has SR_3D_DEPTH_TEST_OFF,
+ *    SR_3D_DEPTH_WRITE_OFF or SR_3D_COLOR_WRITE_OFF, which are drawn before the rest of their
+ *    layer. A sky is therefore behind everything else in its layer. An overlay needs a higher
+ *    layer, as do instances and added nodes that must be drawn after others.
  *  - **The clear**: SR_3D_SCENE_CLEAR_COLOR starts a frame, with the background image stretched to
  *    the whole backbuffer as sr_3d_clear() does, whatever its size. SR_3D_SCENE_CLEAR_Z_BUFFER
  *    draws the world over what is drawn already, whatever its depth. SR_3D_SCENE_CLEAR_NONE draws
@@ -1845,16 +1853,20 @@ static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_bac
 
 // Gives the next part of what a node holds, by rank: the first whose rank is over after. Returns
 // its rank, or 0 if there is none, and sets submeshes to sr_3d_draw_mesh_args_t::submeshes for it:
-// 0 if it is the only part, a sprite's too.
-static uint32_t sr_3d_world_next_part(const sr_3d_world_node_t* node, uint32_t after, uint32_t* submeshes)
+// 0 if it is the only part, a sprite's too. Sets unsorted to whether the z-buffer alone doesn't
+// settle what shows of the part, so that an opaque one can't be sorted by depth.
+static uint32_t sr_3d_world_next_part(const sr_3d_world_node_t* node, uint32_t after, uint32_t* submeshes, bool* unsorted)
 {
+    const uint32_t order_shows = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF | SR_3D_COLOR_WRITE_OFF;
     *submeshes = 0;
+    *unsorted = false;
     if (node->kind == SR_3D_NODE_KIND_SPRITE)
     {
         const sr_3d_sprite_t* sprite = (const sr_3d_sprite_t*)node->object;
         assert(sprite->layer >= -63 && sprite->layer <= 63);
         const bool blends = (sprite->compositing & SR_3D_BLEND_ADD) != 0 || (sprite->sheet->image->type & sr_backbuffer_type_alpha) != 0;
         const uint32_t rank = SR_3D_WORLD_RANK(sprite->layer, blends);
+        *unsorted = (sprite->compositing & order_shows) != 0;
         return rank > after ? rank : 0;
     }
     if (node->kind != SR_3D_NODE_KIND_MESH) { return 0; }
@@ -1873,8 +1885,13 @@ static uint32_t sr_3d_world_next_part(const sr_3d_world_node_t* node, uint32_t a
             whole = whole && next == 0;
             next = rank;
             *submeshes = 0;
+            *unsorted = false;
         }
-        if (rank == next) { *submeshes |= 1u << i; }
+        if (rank == next)
+        {
+            *submeshes |= 1u << i;
+            *unsorted = *unsorted || (material->compositing & order_shows) != 0;
+        }
         else { whole = false; }
     }
     // A whole mesh's mask is 0, which sr_3d draws faster than one of every submesh.
@@ -1897,14 +1914,17 @@ static bool sr_3d_world_drawn_before(const sr_3d_world_t* world, uint32_t a, uin
     const uint32_t rank_a = sr_3d_world_drawn_rank(node_a);
     const uint32_t rank_b = sr_3d_world_drawn_rank(node_b);
     if (rank_a != rank_b) { return rank_a < rank_b; }
-    if ((rank_a & 1) != 0 && node_a->drawn_depth != node_b->drawn_depth) { return node_a->drawn_depth < node_b->drawn_depth; }
+    // What blends goes from back to front. What is opaque goes from front to back, after what is unsorted.
+    const bool blends = (rank_a & 1) != 0;
+    if (!blends && node_a->drawn_unsorted != node_b->drawn_unsorted) { return node_a->drawn_unsorted; }
+    if ((blends || !node_a->drawn_unsorted) && node_a->drawn_depth != node_b->drawn_depth) { return (node_a->drawn_depth < node_b->drawn_depth) == blends; }
     return a < b;
 }
 
 // Links the nodes to draw, once they are placed, in the order of their indices, each at its first
 // part. Returns the first's index. The lists here are of indices linked by next_drawn, and an empty
-// one is SR_3D_WORLD_NO_RUN.
-static uint32_t sr_3d_world_list_drawn(sr_3d_world_t* world, uint32_t scope)
+// one is SR_3D_WORLD_NO_RUN. All that is opaque is unsorted without a z-buffer.
+static uint32_t sr_3d_world_list_drawn(sr_3d_world_t* world, uint32_t scope, bool has_z_buffer)
 {
     const sr_3d_transform_t* camera = &world->drawn_camera.transform;
     uint16_t first = SR_3D_WORLD_NO_RUN;
@@ -1916,14 +1936,16 @@ static uint32_t sr_3d_world_list_drawn(sr_3d_world_t* world, uint32_t scope)
         if (node->drawn_alpha == 0) { continue; }
         // Most nodes are groups, so what isn't drawn is told first by what is already in the cache.
         uint32_t submeshes;
+        bool unsorted = false;
         const bool draws = node->kind == SR_3D_NODE_KIND_MESH || node->kind == SR_3D_NODE_KIND_SPRITE;
-        const uint32_t rank = draws && (node->scope & scope) != 0 ? sr_3d_world_next_part(node, 0, &submeshes) : 0;
+        const uint32_t rank = draws && (node->scope & scope) != 0 ? sr_3d_world_next_part(node, 0, &submeshes, &unsorted) : 0;
         if (rank == 0)
         {
             node->drawn_alpha = 0;
             continue;
         }
         node->drawn_rank = (uint8_t)rank;
+        node->drawn_unsorted = unsorted || !has_z_buffer;
         int64_t depth = 0;
         for (uint32_t k = 0; k < 3; ++k) { depth += ((int64_t)node->world.t[k] - camera->t[k]) * camera->m[k][2]; }
         node->drawn_depth = (sr_fixed_t)(depth >> SR_FIXED_SHIFT);
@@ -1991,16 +2013,18 @@ typedef struct
     uint32_t node;      // The node being drawn. None to begin with.
     uint32_t submeshes; // What of it is (sr_3d_draw_mesh_args_t::submeshes).
     uint32_t rank;      // The rank being drawn.
+    bool has_z_buffer;  // As sr_3d_world_list_drawn() was given.
 } sr_3d_world_order_t;
 
 // Goes on to the next part to draw. Returns its node's index, or SR_3D_WORLD_NO_RUN after the last.
 // It sets a node's drawn_alpha back to 0 once its last part is drawn.
 static uint32_t sr_3d_world_order_next(const sr_3d_world_t* world, sr_3d_world_order_t* order)
 {
+    bool unsorted = false;
     if (order->node != SR_3D_WORLD_NO_RUN)
     {
         sr_3d_world_node_t* node = sr_3d_world_at(world, order->node);
-        const uint32_t next = order->submeshes != 0 ? sr_3d_world_next_part(node, node->drawn_rank, &order->submeshes) : 0;
+        const uint32_t next = order->submeshes != 0 ? sr_3d_world_next_part(node, node->drawn_rank, &order->submeshes, &unsorted) : 0;
         if (next == 0)
         {
             node->drawn_alpha = 0;
@@ -2008,6 +2032,7 @@ static uint32_t sr_3d_world_order_next(const sr_3d_world_t* world, sr_3d_world_o
         else
         {
             node->drawn_rank = (uint8_t)next;
+            node->drawn_unsorted = unsorted || !order->has_z_buffer;
             // An opaque part of a node that fades is drawn at the blended one's rank, just before it.
             if (sr_3d_world_drawn_rank(node) == order->rank) { return order->node; }
             node->next_drawn = (uint16_t)order->later;
@@ -2025,7 +2050,7 @@ static uint32_t sr_3d_world_order_next(const sr_3d_world_t* world, sr_3d_world_o
     const sr_3d_world_node_t* node = sr_3d_world_at(world, order->node);
     order->first = node->next_drawn;
     order->rank = sr_3d_world_drawn_rank(node);
-    sr_3d_world_next_part(node, node->drawn_rank - 1u, &order->submeshes);
+    sr_3d_world_next_part(node, node->drawn_rank - 1u, &order->submeshes, &unsorted);
     return order->node;
 }
 
@@ -2078,8 +2103,8 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
         sr_3d_clear(backbuffer, args.z_buffer, 0, .z_buffer_only = true);
     }
 
-    sr_3d_world_order_t order = { SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, 0, 0 };
-    order.first = sr_3d_world_sort_drawn(world, sr_3d_world_list_drawn(world, scope));
+    sr_3d_world_order_t order = { SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, 0, 0, args.z_buffer != NULL };
+    order.first = sr_3d_world_sort_drawn(world, sr_3d_world_list_drawn(world, scope, order.has_z_buffer));
     sr_3d_sprite_instance_t sprites[SR_3D_WORLD_STAGED_SPRITES];
     uint32_t sprites_count = 0;
     while (sr_3d_world_order_next(world, &order) != SR_3D_WORLD_NO_RUN)

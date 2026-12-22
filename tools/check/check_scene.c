@@ -1037,7 +1037,7 @@ static void check_random_tree(uint32_t seed)
 
 // What the order is checked with: cubes whose submeshes, all the same strips, have these
 // materials, and sprites.
-enum { ORDER_OPAQUE, ORDER_GLASS, ORDER_GLOW, ORDER_DEPTH_ALONE, ORDER_UNDER, ORDER_GLASS_OVER, ORDER_MATERIALS };
+enum { ORDER_OPAQUE, ORDER_GLASS, ORDER_GLOW, ORDER_DEPTH_ALONE, ORDER_UNDER, ORDER_GLASS_OVER, ORDER_SKY, ORDER_MATERIALS };
 #define ORDER_AMBIENT(r_, g_, b_) .ambient = { SR_FLOAT_TO_FIXED(r_), SR_FLOAT_TO_FIXED(g_), SR_FLOAT_TO_FIXED(b_) }, .shading = SR_3D_SHADE_FLAT
 static const sr_3d_material_t order_materials[ORDER_MATERIALS] =
 {
@@ -1047,12 +1047,13 @@ static const sr_3d_material_t order_materials[ORDER_MATERIALS] =
     [ORDER_DEPTH_ALONE] = { ORDER_AMBIENT(0, 0, 0), .transparency = SR_FIXED_1 / 2, .compositing = SR_3D_COLOR_WRITE_OFF },
     [ORDER_UNDER] = { ORDER_AMBIENT(0.9f, 0.9f, 0.2f), .layer = -63 },
     [ORDER_GLASS_OVER] = { ORDER_AMBIENT(0.3f, 0.3f, 0.9f), .transparency = SR_FIXED_1 / 4, .compositing = SR_3D_DEPTH_TEST_OFF, .layer = 63 },
+    [ORDER_SKY] = { ORDER_AMBIENT(0.2f, 0.5f, 0.9f), .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF },
 };
 static const bool order_blends[ORDER_MATERIALS] = { [ORDER_GLASS] = true, [ORDER_GLOW] = true, [ORDER_GLASS_OVER] = true };
 
 // Each mesh's materials, by submesh, -1 for a submesh with none and -2 past the last. The others
 // change as the worlds do.
-#define ORDER_MESHES 6
+#define ORDER_MESHES 7
 #define ORDER_SUBMESHES 4
 static int8_t order_mesh_materials[ORDER_MESHES][ORDER_SUBMESHES] =
 {
@@ -1062,6 +1063,7 @@ static int8_t order_mesh_materials[ORDER_MESHES][ORDER_SUBMESHES] =
     { ORDER_GLASS_OVER, ORDER_GLASS, ORDER_OPAQUE, ORDER_UNDER },
     { -1, ORDER_UNDER, -2, -2 },
     { -1, -2, -2, -2 },
+    { ORDER_SKY, ORDER_OPAQUE, -2, -2 },
 };
 static sr_3d_submesh_t order_submeshes[ORDER_MESHES][ORDER_SUBMESHES];
 static sr_3d_mesh_t order_meshes[ORDER_MESHES];
@@ -1083,7 +1085,7 @@ static const sr_3d_sprite_t order_sprites[ORDER_SPRITES] =
 };
 
 // A part as it should be drawn.
-typedef struct { uint32_t node, submeshes; int32_t layer; bool blends; sr_fixed_t depth; uint32_t index; } ordered_t;
+typedef struct { uint32_t node, submeshes; int32_t layer; bool blends, unsorted; sr_fixed_t depth; uint32_t index; } ordered_t;
 static ordered_t ordered[1024];
 
 static int compare_ordered(const void* left, const void* right)
@@ -1092,7 +1094,9 @@ static int compare_ordered(const void* left, const void* right)
     const ordered_t* b = (const ordered_t*)right;
     if (a->layer != b->layer) { return a->layer < b->layer ? -1 : 1; }
     if (a->blends != b->blends) { return b->blends ? -1 : 1; }
+    if (!a->blends && a->unsorted != b->unsorted) { return a->unsorted ? -1 : 1; }
     if (a->blends && a->depth != b->depth) { return a->depth < b->depth ? -1 : 1; }
+    if (!a->blends && !a->unsorted && a->depth != b->depth) { return a->depth > b->depth ? -1 : 1; }
     if (a->node != b->node) { return (a->node & 0xffff) < (b->node & 0xffff) ? -1 : 1; }
     return a->index < b->index ? -1 : a->index > b->index;
 }
@@ -1115,7 +1119,7 @@ static uint32_t shown_alpha(const sr_3d_world_t* world, const sr_3d_world_node_t
 
 // The parts of a draw, in order, against those the world's nodes should have, sorted. Shuffled, the
 // nodes are in a random order before the library sorts them.
-static void compare_order(sr_3d_world_t* world, uint32_t scope, bool shuffled)
+static void compare_order(sr_3d_world_t* world, uint32_t scope, bool has_z_buffer, bool shuffled)
 {
     uint32_t count = 0;
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
@@ -1132,7 +1136,7 @@ static void compare_order(sr_3d_world_t* world, uint32_t scope, bool shuffled)
         {
             const int32_t layer = layers[kind / 2];
             const bool blends = kind % 2 != 0;
-            ordered_t part = { n, 0, layer, blends || alpha != 255, (sr_fixed_t)(depth >> SR_FIXED_SHIFT), index };
+            ordered_t part = { n, 0, layer, blends || alpha != 255, !has_z_buffer, (sr_fixed_t)(depth >> SR_FIXED_SHIFT), index };
             bool there = false;
             if (node->kind == SR_3D_NODE_KIND_SPRITE)
             {
@@ -1148,6 +1152,7 @@ static void compare_order(sr_3d_world_t* world, uint32_t scope, bool shuffled)
                     if (materials[i] < 0) { continue; }
                     const bool in = order_materials[materials[i]].layer == layer && order_blends[materials[i]] == blends;
                     part.submeshes |= in ? 1u << i : 0;
+                    part.unsorted = part.unsorted || (in && (materials[i] == ORDER_SKY || materials[i] == ORDER_DEPTH_ALONE));
                     whole = whole && in;
                 }
                 there = part.submeshes != 0;
@@ -1162,7 +1167,7 @@ static void compare_order(sr_3d_world_t* world, uint32_t scope, bool shuffled)
     qsort(ordered, count, sizeof(ordered[0]), &compare_ordered);
 
     sr_3d_world_place_nodes(world);
-    sr_3d_world_order_t order = { sr_3d_world_list_drawn(world, scope), SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, 0, 0 };
+    sr_3d_world_order_t order = { sr_3d_world_list_drawn(world, scope, has_z_buffer), SR_3D_WORLD_NO_RUN, SR_3D_WORLD_NO_RUN, 0, 0, has_z_buffer };
     if (shuffled && order.first != SR_3D_WORLD_NO_RUN)
     {
         static uint32_t listed[1024];
@@ -1281,12 +1286,65 @@ static void check_order(uint32_t seed)
         camera->position[2] = 9 * cosa;
 
         sr_3d_world_draw(world, pixmap, z_buffer);
-        compare_order(world, lens.scope, false);
-        compare_order(world, lens.scope, true);
+        for (uint32_t i = 0; i < 4; ++i) { compare_order(world, lens.scope, i < 2, i % 2 != 0); }
     }
     sr_3d_world_destroy(world);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(bitmap);
+    sr_backbuffer_destroy(pixmap);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
+// What shows where the z-buffer doesn't settle it, of two cubes in the middle of the view: the first
+// node's and the second's materials, and how far away they are.
+static void check_order_shown(void)
+{
+    enum { WIDTH = 48, HEIGHT = 32, FIRST = 0, SECOND, NEITHER };
+    static const sr_3d_material_t red = { ORDER_AMBIENT(1.0f, 0, 0) };
+    static const sr_3d_material_t blue = { ORDER_AMBIENT(0, 0, 1.0f) };
+    static const sr_3d_material_t sky = { ORDER_AMBIENT(0, 0, 1.0f), .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF };
+    static const sr_3d_material_t mask = { ORDER_AMBIENT(0, 0, 0), .compositing = SR_3D_COLOR_WRITE_OFF };
+    static const struct { const sr_3d_material_t* materials[2]; int32_t away[2]; sr_fixed_t scale; bool has_z_buffer; uint32_t shows; const char* what; } cases[] =
+    {
+        { { &red, &blue }, { 5, 10 }, SR_FIXED_1, true, FIRST, "the nearer of two cubes doesn't show" },
+        { { &red, &blue }, { 5, 10 }, SR_FIXED_1, false, SECOND, "two cubes without a z-buffer aren't in the order of their nodes" },
+        { { &red, &sky }, { 5, 10 }, SR_FIXED_1, true, FIRST, "a sky covers what is nearer" },
+        { { &red, &sky }, { 10, 5 }, SR_FIXED_1, true, FIRST, "a sky whose origin is nearer covers the rest" },
+        // Its front is 6 away though its middle is further than the other cube's.
+        { { &mask, &blue }, { 11, 9 }, 5 * SR_FIXED_1, true, NEITHER, "what writes depth alone doesn't hide what its front is before" },
+    };
+    static const sr_3d_node_camera_t lens = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = 1 };
+    countdown = INT32_MAX;
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, scene_allocator);
+    for (uint32_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+    {
+        sr_3d_submesh_t submeshes[2];
+        sr_3d_mesh_t meshes[2];
+        sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+        world->clear = SR_3D_SCENE_CLEAR_COLOR;
+        world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &lens, world->root);
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            submeshes[i] = cube_mesh.submeshes[0];
+            submeshes[i].material = cases[c].materials[i];
+            meshes[i] = cube_mesh;
+            meshes[i].submeshes = &submeshes[i];
+            meshes[i].submeshes_count = 1;
+            meshes[i].vertex_colors = NULL;
+            meshes[i].color[0] = meshes[i].color[1] = meshes[i].color[2] = 255;
+            sr_3d_placement_t* placement = &sr_3d_world_node(world, sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &meshes[i], world->root))->placement;
+            placement->position[2] = -cases[c].away[i] * SR_FIXED_1;
+            if (i == 0) { for (uint32_t k = 0; k < 3; ++k) { placement->scale[k] = cases[c].scale; } }
+        }
+        sr_3d_world_draw(world, pixmap, cases[c].has_z_buffer ? z_buffer : NULL);
+        uint8_t r, g, b;
+        sr_unpack_pixel(((const sr_pixel_t*)sr_backbuffer_row(pixmap, HEIGHT / 2))[WIDTH / 2], &r, &g, &b);
+        const uint32_t shows = r > 128 ? FIRST : b > 128 ? SECOND : NEITHER;
+        expect(shows == cases[c].shows, cases[c].what);
+        sr_3d_world_destroy(world);
+    }
+    sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(pixmap);
     expect(live_blocks == 0, "a destroyed world left memory allocated");
 }
@@ -1973,6 +2031,7 @@ bool check_scene(void)
     check_defaults();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_random_tree(seed); }
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_order(seed); }
+    check_order_shown();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_picking(seed); }
     check_picking_changes();
     check_animation();

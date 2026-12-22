@@ -352,18 +352,20 @@ typedef struct
 
 #define GRAPH_MAX_ITEMS 24
 
-// Draws items by layer, what blends after what doesn't and from back to front, and what is left
-// equal as it is given.
+// Draws items by layer, what doesn't blend first, from front to back, then what does, from back to
+// front, and what is left equal as it is given. What doesn't blend must test and write depth, or be
+// alone in its layer.
 static void graph_draw_items(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_t* list, const sr_3d_camera_t* camera, const sr_3d_fog_t* fog,
     const graph_item_t* items, uint32_t count, sr_run_parallel_t run)
 {
     bool drawn[GRAPH_MAX_ITEMS] = { false };
-    sr_fixed_t distances[GRAPH_MAX_ITEMS] = { 0 };  // Ahead of the camera.
+    int64_t distances[GRAPH_MAX_ITEMS] = { 0 };     // Ahead of the camera, negative for what doesn't blend.
     assert(count <= GRAPH_MAX_ITEMS);
     for (uint32_t i = 0; i < count; ++i)
     {
         const sr_fixed_t* at = items[i].mesh != NULL ? items[i].mesh->model.t : items[i].sprite->position;
-        for (uint32_t k = 0; k < 3 && items[i].blends; ++k) { distances[i] += SR_FIXED_MUL(camera->transform.t[k] - at[k], camera->transform.m[k][2]); }
+        for (uint32_t k = 0; k < 3; ++k) { distances[i] += ((int64_t)camera->transform.t[k] - at[k]) * camera->transform.m[k][2]; }
+        if (!items[i].blends) { distances[i] = -distances[i]; }
     }
     for (uint32_t n = 0; n < count; ++n)
     {

@@ -38,6 +38,8 @@ What a change can break:
 - The order to draw in is made anew each draw, from links in the nodes, so it keeps nothing between
   draws and allocates nothing. No two nodes compare equal (`sr_3d_world_drawn_before`), so where
   the sort starts from never shows.
+- What is opaque is sorted by depth only where the z-buffer settles what shows: `drawn_unsorted`
+  marks the rest, and is set anew for each of a node's parts, as they differ.
 - A node has one link but can be drawn in several parts: each must come after the last
   (`sr_3d_world_order_t`).
 - Animations on one node have a `sr_3d_world_animator_t` each, linked from the node, but only the
