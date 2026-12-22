@@ -2406,7 +2406,7 @@ static void draw_replaced(const parted_t* p, sr_backbuffer_t* backbuffer, const 
     sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->light, p->parts[0].mesh, NULL, &p->parts[0].model, .run = run,
         .material = material, .materials = materials, .fade = p->parts[0].fade, .submeshes = p->parts[0].submeshes);
     memset(used, 0x5a, sizeof(used));
-    memset(materials, 0, sizeof(materials));
+    for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i) { materials[i] = NULL; }
 }
 
 // Whether a display's screen, or a pixmap, has the pixels expected.
