@@ -885,6 +885,26 @@ static void perf_geometries(sr_backbuffer_t* backbuffer)
     perf_geometry(backbuffer, "3d clip near lit textured perspective", true, true, true, false, false, correct, true);
     perf_geometry(backbuffer, "3d clip near flat specular", true, false, true, true, true, affine, true);
     perf_geometry(backbuffer, "3d clip near unlit textured perspective", true, true, false, false, false, correct, true);
+    // Lit at each vertex by the sun and omni lights a unit in front of the grid, fading.
+    for (uint32_t lamps = 1; lamps < SR_3D_MAX_LIGHTS; lamps += 2)
+    {
+        const sr_3d_lighting_t sunlit = perf_grid_lighting;
+        for (uint32_t k = 1; k <= lamps; ++k)
+        {
+            sr_3d_light_t* lamp = &perf_grid_lighting.lights[k];
+            sr_3d_transform_identity(&lamp->transform);
+            sr_3d_transform_translate(&lamp->transform, (sr_fixed_t)k * SR_FIXED_1 - 2 * SR_FIXED_1, 0, -3 * SR_FIXED_1);
+            lamp->color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 };
+            lamp->attenuation[0] = lamp->attenuation[2] = SR_FIXED_1;
+            lamp->type = SR_3D_LIGHT_OMNI;
+        }
+        char name[64];
+        snprintf(name, sizeof(name), "3d geometry lit, %u omni", (unsigned)lamps);
+        perf_geometry(backbuffer, name, false, false, true, false, false, SR_3D_PERSPECTIVE_AFFINE, true);
+        snprintf(name, sizeof(name), "3d geometry lit, %u omni, specular", (unsigned)lamps);
+        perf_geometry(backbuffer, name, false, false, true, true, false, SR_3D_PERSPECTIVE_AFFINE, true);
+        perf_grid_lighting = sunlit;
+    }
 }
 
 // Smooth spans, as a floor in four corner colours draws them: a quad facing the camera,
@@ -1901,6 +1921,19 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
                 perf_run(backbuffer, name, &perf_op_graph_moving_by_hand, 1);
             }
         }
+
+        // Lamps among the crates, which each crate chooses its lights from.
+        static const sr_3d_node_light_t lamp = { .color = { SR_FIXED_1, SR_FIXED_1 / 2, 0 }, .attenuation = { SR_FIXED_1, 0, SR_INT32_TO_FIXED(4) }, .type = SR_3D_NODE_LIGHT_OMNI };
+        sr_3d_world_node_handle_t lamps[8];
+        uint32_t lamps_count = 0;
+        for (; lamps_count < 8; ++lamps_count)
+        {
+            lamps[lamps_count] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &lamp, perf_graph_crates[lamps_count * perf_graph_crates_count / 8]);
+            if (lamps[lamps_count] == SR_3D_WORLD_NODE_NONE) { break; }
+        }
+        snprintf(name, sizeof(name), "scene graph %u nodes %u lamps", nodes, (unsigned)lamps_count);
+        perf_run(backbuffer, name, &perf_op_graph, 1);
+        while (lamps_count > 0) { sr_3d_world_node_remove(world, lamps[--lamps_count]); }
 
         // Hidden but pickable, every node is placed and none drawn: the transform pass. Neither, none
         // is placed, which leaves what a draw costs besides.
