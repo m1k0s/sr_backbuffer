@@ -1018,8 +1018,8 @@ static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index)
     }
 }
 
-// How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_PICKABLE is the last.
-static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_PICKABLE + 1] = { 3, 4, 3, 1, 1, 1, 1 };
+// How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET is the last.
+static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET + 1] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2 };
 
 // Whether a channel is of a node of the prefab's, and its values, values_count apart from one key
 // frame to the next, are ones the node can take.
@@ -1027,6 +1027,13 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
 {
     if (channel->node == 0 || channel->node >= prefab->nodes_count) { return false; }
     const sr_3d_node_t* node = &prefab->nodes[channel->node];
+    if (channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE)
+    {
+        // Of a material that the node's mesh has.
+        if (node->kind != SR_3D_NODE_KIND_MESH) { return false; }
+        const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
+        if (channel->submesh >= mesh->submeshes_count || mesh->submeshes[channel->submesh].material == NULL) { return false; }
+    }
     switch (channel->property)
     {
     case SR_3D_NODE_CHANNEL_ROTATION:
@@ -1049,8 +1056,16 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
             if (!sr_assets_frame_fits(prefab->sprites[node->object]->sheet, (uint32_t)values[(size_t)i * values_count])) { return false; }
         }
         return true;
+    case SR_3D_NODE_CHANNEL_TEXCOORD_SCALE:
+        for (uint32_t i = 0; i < frames_count; ++i)
+        {
+            const int32_t* scale = values + (size_t)i * values_count;
+            if (scale[0] == 0 || scale[1] == 0) { return false; }
+        }
+        return true;
     default:
-        // A position can be anywhere, and any value but 0 is visible or pickable.
+        // A position can be anywhere, and any value but 0 is visible or pickable. A material's
+        // other values aren't checked where they are its own either.
         return true;
     }
 }
@@ -1073,7 +1088,7 @@ static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_asse
     uint32_t total = 0;
     for (uint32_t i = 0; i < record->channels_count; ++i)
     {
-        if (channel[i].property > SR_3D_NODE_CHANNEL_PICKABLE) { return false; }
+        if (channel[i].property > SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { return false; }
         const uint32_t first = total;
         total += sr_assets_channel_sizes[channel[i].property];
         if (total > record->values_count || !sr_assets_channel_fits(prefab, &channel[i], (const int32_t*)frames + first, record->values_count, record->frames_count)) { return false; }

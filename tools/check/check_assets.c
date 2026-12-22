@@ -61,8 +61,8 @@ static void expect(bool right, const char* what)
 #define AT(x, y, z) { { F(x), F(y), F(z) }, UPRIGHT, { SR_FIXED_1, F(2.0f), F(-0.5f) } }
 
 enum { NODE_INSTANCE, NODE_GROUP, NODE_BOX, NODE_BODY, NODE_SPRITE, NODE_CAMERA, NODE_ORTHOGRAPHIC, NODE_LIGHT, NODE_CAMERA_AGAIN, NODES_COUNT };
-enum { CHANNEL_TRANSLATION, CHANNEL_ROTATION, CHANNEL_SCALE, CHANNEL_VISIBLE, CHANNEL_FADE, CHANNEL_FRAME, CHANNEL_PICKABLE, CHANNELS_COUNT };
-enum { VALUE_ROTATION = 3, VALUE_SCALE = 7, VALUE_FADE = 11, VALUE_FRAME = 12, VALUES_COUNT = 14, FRAMES_COUNT = 3 };
+enum { CHANNEL_TRANSLATION, CHANNEL_ROTATION, CHANNEL_SCALE, CHANNEL_VISIBLE, CHANNEL_FADE, CHANNEL_FRAME, CHANNEL_PICKABLE, CHANNEL_TEXCOORD_SCALE, CHANNEL_EMISSIVE, CHANNEL_TEXCOORD_OFFSET, CHANNELS_COUNT };
+enum { VALUE_ROTATION = 3, VALUE_SCALE = 7, VALUE_FADE = 11, VALUE_FRAME = 12, VALUE_TEXCOORD_SCALE = 14, VALUES_COUNT = 21, FRAMES_COUNT = 3 };
 
 static uint8_t star_bits[8] = { 0x18, 0x18, 0xff, 0x7e, 0x3c, 0x7e, 0xe7, 0xc3 };
 static sr_pixel_t sky_pixels[4];
@@ -103,12 +103,13 @@ static const sr_3d_node_channel_t channels[CHANNELS_COUNT] =
     { NODE_GROUP, SR_3D_NODE_CHANNEL_TRANSLATION, 0 }, { NODE_GROUP, SR_3D_NODE_CHANNEL_ROTATION, 0 }, { NODE_BOX, SR_3D_NODE_CHANNEL_SCALE, 0 },
     { NODE_BOX, SR_3D_NODE_CHANNEL_VISIBLE, 0 }, { NODE_BODY, SR_3D_NODE_CHANNEL_FADE, 0 }, { NODE_SPRITE, SR_3D_NODE_CHANNEL_FRAME, 0 },
     { NODE_BOX, SR_3D_NODE_CHANNEL_PICKABLE, 0 },
+    { NODE_BOX, SR_3D_NODE_CHANNEL_TEXCOORD_SCALE, 0 }, { NODE_BODY, SR_3D_NODE_CHANNEL_EMISSIVE, 0 }, { NODE_BOX, SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET, 0 },
 };
 static const int32_t frames[FRAMES_COUNT * VALUES_COUNT] =
 {
-    0, 0, 0,            0, 0, 0, SR_3D_QUATERNION_ONE,  SR_FIXED_1, SR_FIXED_1, SR_FIXED_1, 1, 255, 0, 0,
-    F(1.0f), 0, 0,      0, SR_3D_QUATERNION_ONE, 0, 0,  F(2.0f), SR_FIXED_1, SR_FIXED_1,    0, 128, 1, 1,
-    F(2.0f), 0, 0,      -SR_3D_QUATERNION_ONE, 0, 0, 0, F(3.0f), SR_FIXED_1, SR_FIXED_1,    1, 0, 3, 0,
+    0, 0, 0,            0, 0, 0, SR_3D_QUATERNION_ONE,  SR_FIXED_1, SR_FIXED_1, SR_FIXED_1, 1, 255, 0, 0,  SR_FIXED_1, SR_FIXED_1,     0, 0, 0,            0, 0,
+    F(1.0f), 0, 0,      0, SR_3D_QUATERNION_ONE, 0, 0,  F(2.0f), SR_FIXED_1, SR_FIXED_1,    0, 128, 1, 1,  F(2.0f), F(-1.0f),          SR_FIXED_1, 0, 0,   F(-5.0f), F(0.5f),
+    F(2.0f), 0, 0,      -SR_3D_QUATERNION_ONE, 0, 0, 0, F(3.0f), SR_FIXED_1, SR_FIXED_1,    1, 0, 3, 0,    1, F(4.0f),                 0, F(0.5f), 0,      0, SR_FIXED_1,
 };
 static const sr_fixed_t times[2] = { 0, SR_FIXED_1 };
 static const sr_3d_animation_clip_t clips[2] =
@@ -463,7 +464,15 @@ static void check_damaged(void)
     REFUSED(clip[1].first_frame, uint16_t, 2);
     REFUSED(channel[CHANNEL_TRANSLATION].node, uint16_t, NODES_COUNT);
     REFUSED(channel[CHANNEL_TRANSLATION].node, uint16_t, NODE_INSTANCE);
-    REFUSED(channel[CHANNEL_PICKABLE].property, uint8_t, SR_3D_NODE_CHANNEL_PICKABLE + 1);
+    REFUSED(channel[CHANNEL_TEXCOORD_OFFSET].property, uint8_t, SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET + 1);
+    REFUSED(channel[CHANNEL_TEXCOORD_OFFSET].node, uint16_t, NODE_GROUP);
+    REFUSED(channel[CHANNEL_TEXCOORD_OFFSET].node, uint16_t, NODE_SPRITE);
+    REFUSED(channel[CHANNEL_TEXCOORD_OFFSET].submesh, uint8_t, box.submeshes_count);
+    LOADED(channel[CHANNEL_TEXCOORD_OFFSET].node, uint16_t, NODE_BODY);
+    // Of a submesh without a material, which is otherwise fine.
+    const sr_assets_file_mesh_t* box_record = (const sr_assets_file_mesh_t*)pack_at(pack_section(SR_ASSETS_TYPE_MESH)->records_offset) + mesh[MESH_BOX];
+    sr_assets_file_submesh_t* box_submesh = (sr_assets_file_submesh_t*)pack_at(box_record->submeshes_offset);
+    REFUSED(box_submesh->material, uint32_t, SR_ASSETS_NONE);
     REFUSED(channel[CHANNEL_FRAME].property, uint8_t, SR_3D_NODE_CHANNEL_TRANSLATION);
     REFUSED(channel[CHANNEL_FRAME].node, uint16_t, NODE_BOX);
     REFUSED(value[VALUE_ROTATION + 1], int32_t, 0);
@@ -472,6 +481,8 @@ static void check_damaged(void)
     REFUSED(value[VALUE_FADE], int32_t, -1);
     REFUSED(value[VALUE_FRAME], int32_t, 4);
     REFUSED(value[VALUE_FRAME], int32_t, -1);
+    REFUSED(value[VALUE_TEXCOORD_SCALE], int32_t, 0);
+    REFUSED(value[VALUE_TEXCOORD_SCALE + 1], int32_t, 0);
 
     // Scenes. The sprite's image is a bitmap, which can't be a background.
     const sr_assets_file_sheet_t* sheet = (const sr_assets_file_sheet_t*)pack_at(pack_section(SR_ASSETS_TYPE_SHEET)->records_offset);

@@ -197,6 +197,10 @@ void test_scene_over_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
 // at a time that goes from 0 to 2 seconds as sina goes from -1 to 1.
 void test_scene_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy);
 void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy);
+// A fourth world, of crates of one mesh whose nodes have materials of their own: two animated, one
+// recoloured by the game and one as the mesh has them, at a time that goes as test_scene_animation's.
+void test_scene_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy);
+void test_scene_materials_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy);
 // What test_motion shows: a ball, where it is, and the motion sensors' readings
 // (platform_motion_t's, along the backbuffer's axes).
 typedef struct

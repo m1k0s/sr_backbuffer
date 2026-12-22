@@ -70,6 +70,8 @@ frame scene_over 52bee7fa7fb8a8e1
 frame scene_over_by_hand 52bee7fa7fb8a8e1
 frame scene_animation 5ba9dcad68c656a2
 frame scene_animation_by_hand 5ba9dcad68c656a2
+frame scene_materials 5abfa64dd23e19b5
+frame scene_materials_by_hand 5abfa64dd23e19b5
 scissors shapes 327f15bd2574f714
 scissors bitmap a47563f523059448
 scissors pixmap b96e5fd6fe60880f
@@ -142,6 +144,8 @@ scissors scene_over 123d0f31e5f88dcd
 scissors scene_over_by_hand 123d0f31e5f88dcd
 scissors scene_animation 90c650225f3fc449
 scissors scene_animation_by_hand 90c650225f3fc449
+scissors scene_materials 09fd8d29ac05ef80
+scissors scene_materials_by_hand 09fd8d29ac05ef80
 banded32 shapes e100524b78300df7
 banded32 bitmap 5725e5fe74263fb2
 banded32 pixmap 2e43dc35d8f52e7d
@@ -195,6 +199,8 @@ banded32 scene_over 2bbc8cdb50caad2a
 banded32 scene_over_by_hand 2bbc8cdb50caad2a
 banded32 scene_animation 3f9e79b1e1ed6594
 banded32 scene_animation_by_hand 3f9e79b1e1ed6594
+banded32 scene_materials c1d92f6bc19c0ced
+banded32 scene_materials_by_hand c1d92f6bc19c0ced
 banded7 shapes 6a02a57609641aeb
 banded7 bitmap 379592b9715f3143
 banded7 pixmap 43f615b7c981bb40
@@ -248,6 +254,8 @@ banded7 scene_over 54f79c2440334fc6
 banded7 scene_over_by_hand 54f79c2440334fc6
 banded7 scene_animation a07478cba0a616e9
 banded7 scene_animation_by_hand a07478cba0a616e9
+banded7 scene_materials 17f67d4323268044
+banded7 scene_materials_by_hand 17f67d4323268044
 resized shapes f4d91dc1a9580fac
 resized bitmap abacff3e57259e4d
 resized pixmap abacff3e57259e4d
@@ -320,6 +328,8 @@ resized scene_over 664ef0d3cefeb86d
 resized scene_over_by_hand 664ef0d3cefeb86d
 resized scene_animation bddfb7f622c62a30
 resized scene_animation_by_hand bddfb7f622c62a30
+resized scene_materials 55773a80f44000b5
+resized scene_materials_by_hand 55773a80f44000b5
 resized_banded32 shapes 432c9449762b2bef
 resized_banded32 bitmap 62eb240f89eccf75
 resized_banded32 pixmap 62eb240f89eccf75
@@ -373,4 +383,6 @@ resized_banded32 scene_over 6b7b67f4688977ed
 resized_banded32 scene_over_by_hand 6b7b67f4688977ed
 resized_banded32 scene_animation 78ebc04e1958af44
 resized_banded32 scene_animation_by_hand 78ebc04e1958af44
+resized_banded32 scene_materials 932140c5b4e8b224
+resized_banded32 scene_materials_by_hand 932140c5b4e8b224
 nuklear demo d950736705172ceb

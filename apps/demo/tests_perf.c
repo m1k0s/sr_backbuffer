@@ -1964,8 +1964,18 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
 
         // Playing, each crate's two channels two animations that share an animator.
         if (!perf_graph_create(allocator, clusters[size], &perf_graph_split_crate_prefab)) { return; }
+        world = perf_graph_world;
         snprintf(name, sizeof(name), "scene graph advance %u split", (unsigned)perf_graph_crates_count);
         perf_run(backbuffer, name, &perf_op_graph_advance, 1);
+
+        // Each crate with its own copy of one of its materials, which draws copy in turn. Opaque.
+        uint32_t copies = 0;
+        for (; copies < perf_graph_crates_count; ++copies)
+        {
+            if (sr_3d_world_node_unshare_material(world, sr_3d_world_instance_node(world, perf_graph_crates[copies], PERF_GRAPH_CRATE), 0) == NULL) { break; }
+        }
+        snprintf(name, sizeof(name), "scene graph %u nodes %u own materials", nodes, (unsigned)copies);
+        perf_run(backbuffer, name, &perf_op_graph, 1);
         perf_graph_destroy(allocator);
     }
 }

@@ -45,6 +45,12 @@
  * - Two instances of one character, whose skins their animations pose, at different speeds, each
  *   with its sword on its arm. One blends from a walk into a kick.
  *
+ * test_scene_materials: four crates of one mesh, in the same level, at a time as
+ * test_scene_animation's. The first two are instances whose animation scrolls and scales the
+ * texture of their bodies and makes their sides glow and go from opaque to nearly clear, at two
+ * speeds. The third has its side's colour and its body's shading changed by the game. The last
+ * shares the mesh's materials, so nothing done to the others may show on it.
+ *
  * The _by_hand functions draw the same with sr_3d's own calls, each transform multiplied out from
  * the same placements and each fade, layer and kind written down, so the two must draw the same
  * pixels: with sr_3d_draw_mesh() and sr_3d_draw_sprites(), or with bands, through a triangle list
@@ -347,6 +353,7 @@ typedef struct
     const sr_3d_mesh_instance_t* mesh;      // Or NULL for a sprite.
     const sr_3d_lighting_t* lighting;       // A mesh's.
     uint32_t submeshes;                     // A mesh's, or 0 for all.
+    const sr_3d_material_t* const* materials;   // A mesh's, as sr_3d_draw_mesh_args_t::materials. Not through a list.
     const sr_3d_sprite_instance_t* sprite;
     int32_t layer;
     bool blends;
@@ -382,6 +389,7 @@ static void graph_draw_items(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_t*
         const graph_item_t* item = &items[next];
         if (item->mesh != NULL && list != NULL)
         {
+            assert(item->materials == NULL);
             sr_3d_mesh_instance_t instance = *item->mesh;
             instance.submeshes = item->submeshes;
             sr_3d_prepare_meshes(list, backbuffer, graph_z_buffer, camera, item->lighting, &instance, 1, .run = run);
@@ -389,7 +397,7 @@ static void graph_draw_items(sr_backbuffer_t* backbuffer, sr_3d_triangle_list_t*
         else if (item->mesh != NULL)
         {
             sr_3d_draw_mesh(backbuffer, graph_z_buffer, camera, item->lighting, item->mesh->mesh, &item->mesh->pose, &item->mesh->model,
-                .fog = item->mesh->fog, .fade = item->mesh->fade, .submeshes = item->submeshes);
+                .materials = item->materials, .fog = item->mesh->fog, .fade = item->mesh->fade, .submeshes = item->submeshes);
         }
         else if (list != NULL) { sr_3d_prepare_sprites(list, backbuffer, graph_z_buffer, camera, item->sprite, 1, .fog = fog); }
         else { sr_3d_draw_sprites(backbuffer, graph_z_buffer, camera, item->sprite, 1, .fog = fog); }
@@ -923,6 +931,171 @@ void test_scene_animation_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, 
     for (int32_t i = 0; i < 4; ++i) { items[count++] = (graph_item_t) { .mesh = &characters[i / 2][i % 2], .lighting = &sun }; }
     items[count++] = (graph_item_t) { .mesh = &panel, .lighting = &sun, .blends = fade != 0 };
     if (from[8] != 0) { items[count++] = (graph_item_t) { .sprite = &lamp }; }
+    sr_3d_clear(backbuffer, graph_z_buffer, sr_pack_pixel(50, 60, 90));
+    graph_draw_items(backbuffer, NULL, &camera, NULL, items, count, 0);
+}
+
+// test_scene_materials. A crate's key frames: its body's texture moving and shrinking, and its side
+// fading and glowing.
+enum { MATERIALS_BODY, MATERIALS_SIDE, MATERIALS_SUBMESHES };
+enum { MATERIALS_CRATE_GROUP, MATERIALS_CRATE, MATERIALS_CRATE_COUNT };
+enum { MATERIALS_ANIMATED, MATERIALS_FASTER, MATERIALS_GAME, MATERIALS_SHARING, MATERIALS_CRATES };
+#define MATERIALS_VALUES 11
+static const sr_3d_node_channel_t materials_channels[5] =
+{
+    { MATERIALS_CRATE, SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET, MATERIALS_BODY },
+    { MATERIALS_CRATE, SR_3D_NODE_CHANNEL_TEXCOORD_SCALE, MATERIALS_BODY },
+    { MATERIALS_CRATE, SR_3D_NODE_CHANNEL_TRANSPARENCY, MATERIALS_SIDE },
+    { MATERIALS_CRATE, SR_3D_NODE_CHANNEL_DIFFUSE, MATERIALS_SIDE },
+    { MATERIALS_CRATE, SR_3D_NODE_CHANNEL_EMISSIVE, MATERIALS_SIDE },
+};
+static const int32_t materials_frames[4][MATERIALS_VALUES] =
+{
+    { 0, 0, SR_FIXED_1, SR_FIXED_1, 0, GRAPH_F(0.7f), GRAPH_F(0.7f), GRAPH_F(0.7f), 0, 0, 0 },
+    { SR_FIXED_1 / 2, SR_FIXED_1, GRAPH_F(2.0f), SR_FIXED_1, 0, GRAPH_F(0.2f), GRAPH_F(0.7f), GRAPH_F(0.7f), GRAPH_F(0.8f), GRAPH_F(0.3f), 0 },
+    { SR_FIXED_1, GRAPH_F(2.0f), GRAPH_F(2.0f), GRAPH_F(3.0f), GRAPH_F(0.8f), GRAPH_F(0.2f), GRAPH_F(0.2f), GRAPH_F(0.7f), 0, 0, GRAPH_F(0.6f) },
+    { GRAPH_F(2.0f), GRAPH_F(3.0f), SR_FIXED_1, SR_FIXED_1, 0, GRAPH_F(0.7f), GRAPH_F(0.7f), GRAPH_F(0.7f), 0, 0, 0 },
+};
+static const sr_3d_animation_clip_t materials_clip = { .frames_per_second = GRAPH_F(1.5f), .frames_count = 4 };
+static const sr_3d_prefab_animation_t materials_animation = { .channels = materials_channels, .frames = materials_frames[0], .clips = &materials_clip,
+    .channels_count = 5, .values_count = MATERIALS_VALUES, .frames_count = 4, .clips_count = 1 };
+static sr_3d_material_t materials_shared[MATERIALS_SUBMESHES];
+static sr_3d_submesh_t materials_submeshes[MATERIALS_SUBMESHES];
+static sr_3d_mesh_t materials_mesh;
+static const sr_3d_mesh_t* const materials_meshes[1] = { &materials_mesh };
+static const sr_3d_node_t materials_nodes[MATERIALS_CRATE_COUNT] = { [MATERIALS_CRATE] = GRAPH_NODE(SR_3D_NODE_KIND_MESH, 0, 0, GRAPH_SCOPE_LIT, 0, 0, GRAPH_IDENTITY) };
+static const sr_3d_prefab_t materials_prefab = { .nodes = materials_nodes, .meshes = materials_meshes, .animations = &materials_animation,
+    .nodes_count = MATERIALS_CRATE_COUNT, .meshes_count = 1, .animations_count = 1 };
+
+// Makes the crates' mesh, the cube with three faces a submesh, and gives where the camera and each
+// crate are.
+static void materials_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy, sr_3d_placement_t* camera, sr_3d_placement_t* crates)
+{
+    sr_3d_placement_t instances[3];
+    animation_prepare(backbuffer, ox, oy, camera, instances);
+    const sr_3d_mesh_t* cube = &cube_mesh;
+    if (materials_mesh.submeshes == NULL)
+    {
+        materials_shared[MATERIALS_BODY] = *cube->submeshes[0].material;
+        materials_shared[MATERIALS_BODY].texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
+        materials_shared[MATERIALS_SIDE] = (sr_3d_material_t){ .emissive = { GRAPH_F(0.1f), GRAPH_F(0.1f), GRAPH_F(0.1f) }, .diffuse = { GRAPH_F(0.6f), GRAPH_F(0.6f), GRAPH_F(0.3f) } };
+        for (uint32_t i = 0; i < MATERIALS_SUBMESHES; ++i)
+        {
+            // A face is a strip of 4.
+            materials_submeshes[i] = cube->submeshes[0];
+            materials_submeshes[i].strips += i * 12;
+            materials_submeshes[i].strips_count = 12;
+            materials_submeshes[i].strip_lengths += i * 3;
+            materials_submeshes[i].strip_lengths_count = 3;
+            materials_submeshes[i].material = &materials_shared[i];
+        }
+        materials_mesh = *cube;
+        materials_mesh.vertex_colors = NULL;
+        for (uint32_t i = 0; i < 3; ++i) { materials_mesh.color[i] = 255; }
+        materials_mesh.submeshes_count = MATERIALS_SUBMESHES;
+        materials_mesh.submeshes = materials_submeshes;
+    }
+    static const sr_3d_placement_t identity = GRAPH_IDENTITY;
+    for (int32_t i = 0; i < MATERIALS_CRATES; ++i)
+    {
+        crates[i] = identity;
+        crates[i].position[0] = GRAPH_F(1.7f) * i - GRAPH_F(2.6f);
+        crates[i].position[1] = GRAPH_F(1.0f);
+        crates[i].position[2] = GRAPH_F(1.0f) - i * GRAPH_F(0.75f);
+        for (int32_t k = 0; k < 3; ++k) { crates[i].scale[k] = GRAPH_F(0.8f); }
+        sr_3d_quaternion_rotation(&crates[i].rotation, SR_INT32_TO_FIXED(35 + 60 * i) + sina * 90, GRAPH_F(0.3f), SR_FIXED_1, 0);
+    }
+}
+
+// What the game changes of its crate's materials.
+static void materials_change(sr_3d_material_t* body, sr_3d_material_t* side)
+{
+    body->texture_blend = SR_3D_TEXTURE_REPLACE;
+    side->diffuse = (sr_3d_color_t){ GRAPH_F(0.8f), 0, GRAPH_F(0.1f) };
+}
+
+void test_scene_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    static sr_3d_world_t* world;
+    static sr_3d_world_node_handle_t crates[MATERIALS_CRATES];
+    sr_3d_placement_t camera, placements[MATERIALS_CRATES];
+    materials_prepare(backbuffer, sina, ox, oy, &camera, placements);
+    if (world == NULL)
+    {
+        world = sr_3d_world_create(&animation_scene, backbuffer->display->allocator);
+        assert(world != NULL);
+        for (int32_t i = 0; i < MATERIALS_CRATES; ++i)
+        {
+            crates[i] = i <= MATERIALS_FASTER ? sr_3d_world_instantiate(world, &materials_prefab, world->root)
+                : sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &materials_mesh, world->root);
+            sr_3d_world_node(world, crates[i])->scope = GRAPH_SCOPE_LIT;
+        }
+        sr_3d_world_node_animator(world, crates[MATERIALS_FASTER])->speed = GRAPH_F(1.5f);
+        materials_change(sr_3d_world_node_unshare_material(world, crates[MATERIALS_GAME], MATERIALS_BODY), sr_3d_world_node_unshare_material(world, crates[MATERIALS_GAME], MATERIALS_SIDE));
+    }
+    for (int32_t i = 0; i < MATERIALS_CRATES; ++i) { sr_3d_world_node(world, crates[i])->placement = placements[i]; }
+    sr_3d_world_node(world, world->camera)->placement = camera;
+    for (int32_t i = 0; i <= MATERIALS_FASTER; ++i) { sr_3d_world_node_play(world, crates[i], 0, 0, SR_3D_PLAY_FROM_START); }
+    sr_3d_world_advance(world, sina + SR_FIXED_1);
+    sr_3d_world_draw(world, backbuffer, graph_z_buffer);
+}
+
+void test_scene_materials_by_hand(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    sr_3d_placement_t placement, placements[MATERIALS_CRATES];
+    materials_prepare(backbuffer, sina, ox, oy, &placement, placements);
+    sr_3d_material_t own[MATERIALS_CRATES][MATERIALS_SUBMESHES];
+    const sr_3d_material_t* materials[MATERIALS_CRATES][MATERIALS_SUBMESHES] = { { NULL } };
+    for (int32_t i = 0; i < MATERIALS_SHARING; ++i)
+    {
+        for (int32_t k = 0; k < MATERIALS_SUBMESHES; ++k)
+        {
+            own[i][k] = materials_shared[k];
+            materials[i][k] = &own[i][k];
+        }
+    }
+    materials_change(&own[MATERIALS_GAME][MATERIALS_BODY], &own[MATERIALS_GAME][MATERIALS_SIDE]);
+    for (int32_t i = 0; i <= MATERIALS_FASTER; ++i)
+    {
+        sr_3d_animator_t animator;
+        sr_3d_animator_init(&animator, &materials_clip, 1, 0);
+        if (i == MATERIALS_FASTER) { animator.speed = GRAPH_F(1.5f); }
+        sr_3d_animator_advance(&animator, sina + SR_FIXED_1);
+        sr_3d_pose_t pose;
+        sr_3d_animator_pose(&animator, &pose);
+        sr_fixed_t v[MATERIALS_VALUES];
+        sr_3d_linear_interpolate(v, materials_frames[pose.frame], materials_frames[pose.next_frame], pose.blend, MATERIALS_VALUES);
+        sr_3d_material_t* body = &own[i][MATERIALS_BODY];
+        sr_3d_material_t* side = &own[i][MATERIALS_SIDE];
+        for (int32_t k = 0; k < 2; ++k) { body->texcoord_offset[k] = v[k]; body->texcoord_scale[k] = v[2 + k]; }
+        side->transparency = v[4];
+        side->diffuse = (sr_3d_color_t){ v[5], v[6], v[7] };
+        side->emissive = (sr_3d_color_t){ v[8], v[9], v[10] };
+    }
+
+    sr_3d_camera_t camera;
+    static const sr_3d_placement_t identity = GRAPH_IDENTITY;
+    graph_camera_by_hand(&camera, backbuffer, &identity, &placement);
+    sr_3d_lighting_t sun = { 0 };
+    sr_3d_transform_from_placement(&sun.lights[0].transform, &animation_nodes[ANIMATION_SUN].placement);
+    sun.lights[0].color = graph_lights[GRAPH_LIGHT_SUN].color;
+
+    graph_item_t items[1 + 2 * MATERIALS_CRATES];
+    uint32_t count = 0;
+    sr_3d_mesh_instance_t floor, crates[MATERIALS_CRATES];
+    graph_mesh(&floor, &graph_box, NULL, &animation_nodes[ANIMATION_FLOOR].placement, 255);
+    floor.fog = NULL;
+    items[count++] = (graph_item_t) { .mesh = &floor, .lighting = &sun };
+    for (int32_t i = 0; i < MATERIALS_CRATES; ++i)
+    {
+        graph_mesh(&crates[i], &materials_mesh, NULL, &placements[i], 255);
+        crates[i].fog = NULL;
+        const bool parts = i <= MATERIALS_FASTER && own[i][MATERIALS_SIDE].transparency != 0;
+        items[count++] = (graph_item_t) { .mesh = &crates[i], .lighting = &sun, .materials = materials[i], .submeshes = parts ? 1u << MATERIALS_BODY : 0 };
+        if (parts) { items[count++] = (graph_item_t) { .mesh = &crates[i], .lighting = &sun, .materials = materials[i], .submeshes = 1u << MATERIALS_SIDE, .blends = true }; }
+    }
     sr_3d_clear(backbuffer, graph_z_buffer, sr_pack_pixel(50, 60, 90));
     graph_draw_items(backbuffer, NULL, &camera, NULL, items, count, 0);
 }

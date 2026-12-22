@@ -10,6 +10,13 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Nodes of a world can have materials of their own. `sr_3d_world_node_unshare_material()` gives a node
+  its own copy of one of its mesh's materials, to recolour, fade or scroll a part of that node alone,
+  and `sr_3d_world_node_material()` returns the copy if there is one. Animations can change
+  materials' properties: `SR_3D_NODE_CHANNEL_EMISSIVE`, `_DIFFUSE`, `_SPECULAR`, `_SHININESS`,
+  `_TRANSPARENCY`, `_TEXCOORD_SCALE` and `_TEXCOORD_OFFSET`, each of the submesh that
+  `sr_3d_node_channel_t::submesh` names (it was `reserved`). Instances of such a prefab have copies
+  from the start. Asset packs can hold these channels; builds from before this refuse such packs.
 - Several lights, and omni, spot and ambient ones. `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and
   `sr_3d_prepare_meshes()` take an `sr_3d_lighting_t`: an ambient light and up to
   `SR_3D_MAX_LIGHTS` (4) others, each directional, omni or spot (`sr_3d_light_t::type`), the last
