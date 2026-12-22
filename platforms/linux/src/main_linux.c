@@ -145,7 +145,7 @@ static struct
     bool vsync;
     bool follow;
     uint32_t chosen_pixel_size;         // the config's or the keys', 0 for automatic: see pixel_size
-    double desktop_scale;               // from desktop_scale, at the start
+    float desktop_scale;                // from desktop_scale, at the start
 
     // The display, and the frame it is sent into.
     sr_display_t* display_sr;
@@ -168,7 +168,7 @@ static struct
     Pixmap frame_pixmap;                // the frame on the server, its size the frame image's
     Picture frame_picture;
     Picture window_picture;
-    double frame_picture_scale;         // the transform frame_picture has (0: none set yet)
+    float frame_picture_scale;          // the transform frame_picture has (0: none set yet)
 #endif
     x_image_t scaled;                   // without RENDER: the frame as it is shown
 
@@ -547,18 +547,18 @@ static void present_scaled(const x_image_t* frame, const present_job_t* job, Dra
     uint32_t* dst = (uint32_t*)x.scaled.image->data;
     for (uint32_t dy = 0; dy < l->shown_height; ++dy)
     {
-        uint32_t sy = (uint32_t)(dy / l->scale);
+        uint32_t sy = (uint32_t)((float)dy / l->scale);
         if (sy >= job->height) { sy = job->height - 1; }
         const uint32_t* s = src + (size_t)src_stride * sy;
         uint32_t* d = dst + (size_t)dst_stride * dy;
-        if (dy > 0 && (uint32_t)((dy - 1) / l->scale) == sy)
+        if (dy > 0 && (uint32_t)((float)(dy - 1) / l->scale) == sy)
         {
             memcpy(d, d - dst_stride, l->shown_width * sizeof(uint32_t));
             continue;
         }
         for (uint32_t dx = 0; dx < l->shown_width; ++dx)
         {
-            uint32_t sx = (uint32_t)(dx / l->scale);
+            uint32_t sx = (uint32_t)((float)dx / l->scale);
             d[dx] = s[sx < job->width ? sx : job->width - 1];
         }
     }
@@ -607,14 +607,14 @@ static void present(const present_job_t* job)
                 { 0, 0, XDoubleToFixed(1.0) },
             } };
             XRenderSetPictureTransform(x.present_display, x.frame_picture, &transform);
-            XRenderSetPictureFilter(x.present_display, x.frame_picture, l->scale >= 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
+            XRenderSetPictureFilter(x.present_display, x.frame_picture, l->scale >= 1.0f ? FilterNearest : FilterBilinear, NULL, 0);
             x.frame_picture_scale = l->scale;
         }
         XRenderComposite(x.present_display, PictOpSrc, x.frame_picture, None, target_picture, 0, 0, 0, 0, target_x, target_y, l->shown_width, l->shown_height);
     }
     else
 #endif
-    if (l->scale == 1.0)
+    if (l->scale == 1.0f)
     {
         x_image_put(frame, target, target_x, target_y, job->width, job->height);
     }
@@ -1154,14 +1154,14 @@ static void handle_event(XEvent* event)
             desktop_click(&x.clicks, b->button, (uint32_t)b->time, b->x, b->y, 399, 3, 3);
         }
         int32_t bx, by;
-        desktop_layout_point(&x.layout, b->x, b->y, &bx, &by);
+        desktop_layout_point(&x.layout, (float)b->x, (float)b->y, &bx, &by);
         desktop_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, x.clicks.count } });
         break;
     }
     case MotionNotify:
     {
         int32_t mx, my;
-        desktop_layout_point(&x.layout, event->xmotion.x, event->xmotion.y, &mx, &my);
+        desktop_layout_point(&x.layout, (float)event->xmotion.x, (float)event->xmotion.y, &mx, &my);
         desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, mx, my } });
         break;
     }
@@ -1262,7 +1262,7 @@ static void wait_for_events(uint64_t until)
 
 void platform_screen(platform_screen_t* screen)
 {
-    screen->scale = (float)x.layout.scale;
+    screen->scale = x.layout.scale;
     screen->inset_left = 0;
     screen->inset_top = 0;
     screen->inset_right = 0;
@@ -1600,14 +1600,14 @@ const char* platform_clipboard_get(uint32_t* length)
 
 // The desktop's scale, as the screen pixels per logical pixel its Xft.dpi says (96 a pixel,
 // 192 at 200%); 1 if X doesn't say.
-static double desktop_scale(void)
+static float desktop_scale(void)
 {
     const char* resources = XResourceManagerString(x.display);
     if (resources == NULL)
     {
-        return 1.0;
+        return 1.0f;
     }
-    double scale = 1.0;
+    float scale = 1.0f;
     XrmInitialize();
     XrmDatabase database = XrmGetStringDatabase(resources);
     char* type = NULL;
@@ -1615,7 +1615,7 @@ static double desktop_scale(void)
     if (database != NULL && XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) && value.addr != NULL)
     {
         const double dpi = atof(value.addr);
-        if (dpi >= 96.0) { scale = dpi / 96.0; }
+        if (dpi >= 96.0) { scale = (float)(dpi / 96.0); }
     }
     if (database != NULL) { XrmDestroyDatabase(database); }
     return scale;

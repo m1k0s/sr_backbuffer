@@ -254,7 +254,7 @@ static void set_suspended(bool hidden)
 // How many screen pixels across each backbuffer pixel takes on the display the window is on.
 - (uint32_t)pixelSize
 {
-    return desktop_pixel_size(chosen_pixel_size, [self backingScale]);
+    return desktop_pixel_size(chosen_pixel_size, (float)[self backingScale]);
 }
 
 // Whether the window fills the screen (full screen, or zoomed), so that the pixel size scales
@@ -323,7 +323,7 @@ static void set_suspended(bool hidden)
 // How many screen pixels across each backbuffer pixel is shown as (see layoutImage).
 - (float)shownScale
 {
-    return (float)layout.scale;
+    return layout.scale;
 }
 
 // The pixel size to start with (create_display), before the window is sized for it.
@@ -495,7 +495,7 @@ static void set_suspended(bool hidden)
 {
     const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     const CGFloat backing = [self backingScale];
-    desktop_layout_point(&layout, point.x * backing, point.y * backing, x, y);
+    desktop_layout_point(&layout, (float)(point.x * backing), (float)(point.y * backing), x, y);
 }
 
 - (BOOL)isFlipped

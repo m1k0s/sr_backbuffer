@@ -144,7 +144,7 @@ static bool frame_reserve(uint32_t width, uint32_t height)
 // logical pixel, 192 at 200%).
 static uint32_t pixel_size_at(UINT dpi)
 {
-    return desktop_pixel_size(w.chosen_pixel_size, dpi / 96.0);
+    return desktop_pixel_size(w.chosen_pixel_size, (float)dpi / 96.0f);
 }
 
 // Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
@@ -207,7 +207,7 @@ static void paint(HDC dc, const present_job_t* job)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    if (l->scale >= 1.0)
+    if (l->scale >= 1.0f)
     {
         SetStretchBltMode(dc, COLORONCOLOR);
     }
@@ -518,7 +518,7 @@ static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
         if (w.buttons_down == 0) { ReleaseCapture(); }
     }
     int32_t bx, by;
-    desktop_layout_point(&w.layout, x, y, &bx, &by);
+    desktop_layout_point(&w.layout, (float)x, (float)y, &bx, &by);
     desktop_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, w.clicks.count } });
 }
 
@@ -643,7 +643,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     case WM_MOUSEMOVE:
     {
         int32_t x, y;
-        desktop_layout_point(&w.layout, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), &x, &y);
+        desktop_layout_point(&w.layout, (float)GET_X_LPARAM(lparam), (float)GET_Y_LPARAM(lparam), &x, &y);
         desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
         return 0;
     }
@@ -809,7 +809,7 @@ static void wait_for_refresh(void)
 
 void platform_screen(platform_screen_t* screen)
 {
-    screen->scale = (float)w.layout.scale;
+    screen->scale = w.layout.scale;
     screen->inset_left = 0;
     screen->inset_top = 0;
     screen->inset_right = 0;

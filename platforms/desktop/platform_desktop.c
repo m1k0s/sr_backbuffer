@@ -95,10 +95,10 @@ bool desktop_rotation_exchanges(sr_display_rotation_t from, sr_display_rotation_
     return ((((uint32_t)from / 90) ^ ((uint32_t)to / 90)) & 1) != 0;
 }
 
-uint32_t desktop_pixel_size(uint32_t chosen, double display_scale)
+uint32_t desktop_pixel_size(uint32_t chosen, float display_scale)
 {
     if (chosen != 0) { return chosen; }
-    return display_scale > 1.0 ? (uint32_t)(display_scale + 0.5) : 1;
+    return display_scale > 1.0f ? (uint32_t)(display_scale + 0.5f) : 1;
 }
 
 void desktop_window_size(uint32_t width, uint32_t height, uint32_t pixel_size, uint32_t screen_width, uint32_t screen_height, uint32_t* window_width, uint32_t* window_height)
@@ -134,23 +134,23 @@ void desktop_layout(desktop_layout_t* layout, uint32_t window_width, uint32_t wi
         const uint32_t h = window_height / pixel_size;
         layout->target_width = w < DESKTOP_SIZE_MIN ? DESKTOP_SIZE_MIN : w > DESKTOP_SIZE_MAX ? DESKTOP_SIZE_MAX : w;
         layout->target_height = h < DESKTOP_SIZE_MIN ? DESKTOP_SIZE_MIN : h > DESKTOP_SIZE_MAX ? DESKTOP_SIZE_MAX : h;
-        layout->scale = pixel_size;
+        layout->scale = (float)pixel_size;
     }
     else
     {
-        const double fit_width = (double)window_width / width;
-        const double fit_height = (double)window_height / height;
-        const double fit = fit_width < fit_height ? fit_width : fit_height;
+        const float fit_width = (float)window_width / (float)width;
+        const float fit_height = (float)window_height / (float)height;
+        const float fit = fit_width < fit_height ? fit_width : fit_height;
         layout->target_width = width;
         layout->target_height = height;
-        layout->scale = fit >= 1.0 ? (double)(uint32_t)fit : fit;
-        if (scale_limit != 0 && layout->scale > scale_limit)
+        layout->scale = fit >= 1.0f ? (float)(uint32_t)fit : fit;
+        if (scale_limit != 0 && layout->scale > (float)scale_limit)
         {
-            layout->scale = scale_limit;
+            layout->scale = (float)scale_limit;
         }
     }
-    layout->shown_width = (uint32_t)(layout->target_width * layout->scale + 0.5);
-    layout->shown_height = (uint32_t)(layout->target_height * layout->scale + 0.5);
+    layout->shown_width = (uint32_t)((float)layout->target_width * layout->scale + 0.5f);
+    layout->shown_height = (uint32_t)((float)layout->target_height * layout->scale + 0.5f);
     if (layout->shown_width < 1) { layout->shown_width = 1; }
     if (layout->shown_height < 1) { layout->shown_height = 1; }
     layout->shown_x = ((int32_t)window_width - (int32_t)layout->shown_width) / 2;
@@ -158,16 +158,16 @@ void desktop_layout(desktop_layout_t* layout, uint32_t window_width, uint32_t wi
 }
 
 // v rounded down, as floor does, without libm.
-static int32_t floor_whole(double v)
+static int32_t floor_whole(float v)
 {
     const int32_t i = (int32_t)v;
-    return v < (double)i ? i - 1 : i;
+    return v < (float)i ? i - 1 : i;
 }
 
-void desktop_layout_point(const desktop_layout_t* layout, double window_x, double window_y, int32_t* x, int32_t* y)
+void desktop_layout_point(const desktop_layout_t* layout, float window_x, float window_y, int32_t* x, int32_t* y)
 {
-    *x = floor_whole((window_x - layout->shown_x) / layout->scale);
-    *y = floor_whole((window_y - layout->shown_y) / layout->scale);
+    *x = floor_whole((window_x - (float)layout->shown_x) / layout->scale);
+    *y = floor_whole((window_y - (float)layout->shown_y) / layout->scale);
 }
 
 uint32_t desktop_grow(uint32_t size, uint32_t capacity)
