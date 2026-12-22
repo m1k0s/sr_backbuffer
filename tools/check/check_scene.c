@@ -21,6 +21,7 @@
 #define sr_3d_world_node_play check_scene_world_node_play
 #define sr_3d_world_node_animator check_scene_world_node_animator
 #define sr_3d_world_draw_with_args check_scene_world_draw_with_args
+#define sr_3d_world_node_sprite_instance check_scene_world_node_sprite_instance
 #define sr_3d_world_pick check_scene_world_pick
 #define sr_3d_prefab_node_find check_scene_prefab_node_find
 #define SR_3D_SCENE_IMPLEMENTATION
@@ -1684,6 +1685,100 @@ static void expect_door(const sr_3d_world_t* world, sr_3d_world_node_handle_t in
     expect(panel->fade == values[6] && sign->visible == (a[12] != 0) && sign->pickable == (a[13] != 0) && sign->frame == a[0], what);
 }
 
+// A sprite node's instance against the size it should be drawn at.
+static void expect_sprite_scale(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_fixed_t width, sr_fixed_t height, int32_t tolerance, const char* what)
+{
+    sr_3d_sprite_instance_t instance;
+    sr_3d_world_node_sprite_instance(world, node, &instance);
+    const sr_3d_world_node_t* live = sr_3d_world_node(world, node);
+    expect(instance.sprite == live->object && instance.frame == live->frame && instance.fade == 0 && instance.flags == 0, "a sprite's instance other than its node");
+    expect(memcmp(instance.position, live->world.t, sizeof(instance.position)) == 0, "a sprite's instance elsewhere than its node");
+    expect(abs(instance.scale[0] - width) <= tolerance && abs(instance.scale[1] - height) <= tolerance, what);
+}
+
+// What scales a sprite: its node and those above it, turned or not, and an animation of either.
+static void check_sprite_sizes(void)
+{
+    enum { WIDTH = 32, HEIGHT = 32, MIDDLE = WIDTH / 2 };
+    static const sr_3d_node_camera_t lens = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1 / 2, .far = 100 * SR_FIXED_1, .scope = 1 };
+    static uint8_t bits[8] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    countdown = INT32_MAX;
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator);
+    sr_backbuffer_t* bitmap = sr_bitmap_create(8, 8, bits, scene_allocator, scene_allocator);
+    const sr_sprite_sheet_t sheet = { .image = bitmap };
+    const sr_3d_sprite_t sized = { .sheet = &sheet, .size = { SR_FIXED_1, SR_FIXED_1 }, .color = SR_PIXEL_WHITE };
+    const sr_3d_sprite_t label = { .sheet = &sheet, .color = SR_PIXEL_WHITE };
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    world->clear = SR_3D_SCENE_CLEAR_COLOR;
+    world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &lens, world->root);
+    sr_3d_world_node(world, world->camera)->placement.position[2] = 9 * SR_FIXED_1;
+    const sr_3d_world_node_handle_t group = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root);
+    const sr_3d_world_node_handle_t sprite = sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &sized, group);
+    sr_3d_placement_t* above = &sr_3d_world_node(world, group)->placement;
+    sr_3d_placement_t* own = &sr_3d_world_node(world, sprite)->placement;
+
+    // 4 across, it is drawn and picked 3 pixels off the middle, and 1 across it isn't.
+    const sr_fixed_t off = SR_INT32_TO_FIXED(MIDDLE + 3);
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect_sprite_scale(world, sprite, SR_FIXED_1, SR_FIXED_1, 0, "a sprite scaled by nothing");
+    expect(((const sr_pixel_t*)sr_backbuffer_row(pixmap, MIDDLE))[MIDDLE + 3] != SR_PIXEL_WHITE && sr_3d_world_pick(world, 1, off, SR_INT32_TO_FIXED(MIDDLE), NULL) == SR_3D_WORLD_NODE_NONE, "a sprite larger than its size");
+    own->scale[0] = -2 * SR_FIXED_1;
+    above->scale[0] = above->scale[1] = 2 * SR_FIXED_1;
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect_sprite_scale(world, sprite, 4 * SR_FIXED_1, 2 * SR_FIXED_1, 0, "a sprite scaled by its node and its parent");
+    expect(((const sr_pixel_t*)sr_backbuffer_row(pixmap, MIDDLE))[MIDDLE + 3] == SR_PIXEL_WHITE && sr_3d_world_pick(world, 1, off, SR_INT32_TO_FIXED(MIDDLE), NULL) == sprite, "a scaled sprite not drawn or picked at its size");
+
+    // Turned, whichever way, it is as large.
+    for (int32_t degrees = 0; degrees < 360; degrees += 7)
+    {
+        sr_3d_quaternion_rotation(&above->rotation, SR_INT32_TO_FIXED(degrees), SR_FIXED_1, 2 * SR_FIXED_1, 3 * SR_FIXED_1);
+        above->scale[2] = 2 * SR_FIXED_1;
+        sr_3d_world_draw(world, pixmap, NULL);
+        expect_sprite_scale(world, sprite, 4 * SR_FIXED_1, 2 * SR_FIXED_1, 6, "a turned sprite of another size");
+    }
+
+    // Too small for sr_fixed_t it is still scaled, not the size it would be without a scale.
+    sr_3d_quaternion_rotation(&above->rotation, 0, SR_FIXED_1, 0, 0);
+    above->scale[0] = above->scale[1] = 1;
+    own->scale[0] = own->scale[1] = 1;
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect_sprite_scale(world, sprite, 1, 1, 0, "a sprite scaled to nothing");
+    expect(((const sr_pixel_t*)sr_backbuffer_row(pixmap, MIDDLE))[MIDDLE] != SR_PIXEL_WHITE, "a sprite scaled to nothing drawn");
+    const sr_3d_world_node_handle_t text = sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &label, group);
+    sr_3d_world_draw(world, pixmap, NULL);
+    expect_sprite_scale(world, text, 0, 0, 0, "a scale for a sprite of its frame's size");
+    expect(((const sr_pixel_t*)sr_backbuffer_row(pixmap, MIDDLE))[MIDDLE + 3] == SR_PIXEL_WHITE, "a sprite of its frame's size scaled");
+
+    // Under a door's panel, whose scale is animated.
+    sr_3d_node_t nodes[ANIMATED_NODES];
+    sr_3d_prefab_t prefab;
+    animated_prefab(&prefab, nodes);
+    const sr_3d_world_node_handle_t door = sr_3d_world_instantiate(world, &prefab, world->root);
+    // What it holds has nothing to draw.
+    sr_3d_world_node_remove(world, sr_3d_world_instance_node(world, door, ANIMATED_SIGN));
+    sr_3d_world_node(world, sr_3d_world_instance_node(world, door, ANIMATED_BODY))->scope = 0;
+    sr_3d_world_node(world, sr_3d_world_instance_node(world, door, ANIMATED_TWIN))->scope = 0;
+    const sr_3d_world_node_handle_t panel = sr_3d_world_instance_node(world, door, ANIMATED_PANEL);
+    const sr_3d_world_node_handle_t sign = sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &sized, panel);
+    sr_fixed_t least = SR_FIXED_MAX, most = 0;
+    for (uint32_t step = 0; step < 16; ++step)
+    {
+        sr_3d_world_draw(world, pixmap, NULL);
+        const sr_fixed_t* scale = sr_3d_world_node(world, panel)->placement.scale;
+        const sr_fixed_t width = abs(scale[0]);
+        expect_sprite_scale(world, sign, width, abs(scale[1]), 6, "a sprite's size other than its animation's");
+        least = width < least ? width : least;
+        most = width > most ? width : most;
+        sr_3d_world_advance(world, SR_FIXED_1 / 8);
+    }
+    expect(most - least > SR_FIXED_1 / 8, "an animated scale that doesn't change");
+
+    sr_3d_world_destroy(world);
+    sr_backbuffer_destroy(bitmap);
+    sr_backbuffer_destroy(pixmap);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
 static void check_animation(void)
 {
     sr_3d_node_t nodes[ANIMATED_NODES];
@@ -2036,6 +2131,7 @@ bool check_scene(void)
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_picking(seed); }
     check_picking_changes();
     check_animation();
+    check_sprite_sizes();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_posed_skins(seed, seed > 2); }
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_shared_animator(seed, seed > 2); }
     check_mesh_clips();

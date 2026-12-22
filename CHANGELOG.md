@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_sprite_instance_t::scale` multiplies a sprite's width and height, so that instances of one
+  sprite can differ in size and change it over time. It is 0 by default, which means 1. Sprites
+  drawn at their frame's pixel size ignore it.
+- `sr_3d_world_node_sprite_instance()` returns a sprite node as the world's last draw placed and
+  scaled it, to draw or pick it again in another way, such as for an outline.
 - Animations can change whether a node can be picked: `SR_3D_NODE_CHANNEL_PICKABLE`, held between key
   frames as visibility is. Picking ignores visibility and fades, so a node that a clip hides or
   fades out could be picked until the game cleared its `pickable`. Asset packs can hold the channel;
@@ -626,6 +631,12 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- A world's sprites take the scale of their node and its ancestors, animated or not, in
+  `sr_3d_world_draw()` and `sr_3d_world_pick()`. Only their position did before, so a sprite under a
+  scaled node changes size. Sprites drawn at their frame's pixel size don't change.
+- `m3g_to_header.py` leaves the size of a scene's scaled sprites to their nodes, so that it follows
+  an animated scale. Convert scenes with such sprites again: those converted before hold the scale
+  in the sprite too, and draw it twice. `--flatten`'s output is the same.
 - `sr_3d_world_draw()` draws what is opaque in a layer from front to back, rather than in the order
   of its nodes, which is 2 to 5% faster on the ESP32 in the perf suite's worlds. Pixels can change
   where two surfaces are at the same depth. Without a z-buffer the order is as it was. Opaque
