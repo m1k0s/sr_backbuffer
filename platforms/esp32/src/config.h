@@ -17,7 +17,8 @@
 // The battery, through a 1:2 divider.
 #define BOARD_POWER_ADC_PIN       4
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED)
-// LilyGO T-Display-S3-AMOLED without touch: BOOT, and the key beside it.
+// LilyGO T-Display-S3-AMOLED without touch: BOOT and, on V1.0, the key beside it. V2.0 has RST
+// there and no key on GPIO 21, which its pull-up keeps released: no second button.
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        21
 #define BOARD_PANEL_SAFE_INSET    16

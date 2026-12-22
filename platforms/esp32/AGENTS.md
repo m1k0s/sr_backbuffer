@@ -13,8 +13,8 @@ written for one board's wiring.
 ## Boards
 
 - `T-Display-S3-AMOLED-touch` is the timing reference. `T-Display-S3-AMOLED` (no touch)
-  builds V1 and V2 alike, and is untried on V2; `platformio_local.ini` names the V1 board
-  `-V1`, extending it.
+  builds V1 and V2 alike and works on both, but V2 has no second button (its right one is
+  RST); `platformio_local.ini` names the boards `-V1` and `-V2`, extending it.
 - `Waveshare-S3-Touch-AMOLED` works on V1 (SH8601) and V2 (CO5300, same driver at a 16-column
   offset), found at start-up; `platformio_local.ini` names each board in an env extending it
   (`-V1`, `-V2`, as `.zed/tasks.json` does). Don't pulse the TCA9554 expander's pins as
