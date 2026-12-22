@@ -917,6 +917,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `MeshExporter.cs` exports an object held on a bone, such as a sword in a hand, as a node on that
+  bone wherever the skin is in the hierarchy. When the skin came after the skeleton inside one plain
+  group, or was itself under a bone, the object was exported as a node under the animated root
+  instead. Export such packs again.
 - On macOS, `--snap` and `--record` no longer wait for the screen to refresh, so they finish while
   it is asleep or locked, or the app is hidden, rather than wait for ever.
 - `MeshExporter.cs` exports big scenes in minutes rather than hours. Stripping cost about the cube of

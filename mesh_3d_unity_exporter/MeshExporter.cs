@@ -2485,9 +2485,13 @@ namespace Editor
 				// The groups under Root folded away, whose clips' turning them off hides the nodes
 				// under them.
 				public readonly HashSet<Transform> Folded = new ();
-				// Skeleton Transforms reached while the skins' nodes are made, whose subtrees are
-				// added once they all are.
+				// Its skins, whether or not they are exported.
+				public readonly List<SkinnedMeshRenderer> SkinRenderers = new ();
+				// Skeleton Transforms reached while nodes are made, whose subtrees are added once the
+				// rest are.
 				public readonly List<Transform> Deferred = new ();
+				// What the skeleton holds, found and not yet added (AddSkeletons).
+				public readonly List<(Transform t, Objects objects)> Held = new ();
 				// The nodes whose skins its clips pose.
 				public readonly List<int> Skins = new ();
 			}
@@ -2555,6 +2559,7 @@ namespace Editor
 					var nearest = skin.transform;
 					while (nearest != root && !HasAnimator(nearest)) { nearest = nearest.parent; }
 					if (nearest != root) continue;
+					animated.SkinRenderers.Add(skin);
 					foreach (var bone in skin.bones)
 					{
 						if (bone == null || bone == root || !bone.IsChildOf(root) || HasAnimator(bone)) continue;
@@ -2568,43 +2573,63 @@ namespace Editor
 				return animated;
 			}
 
-			// Adds what is under s, a Transform of an animated subtree's skeleton: s itself as a
-			// node on its bone if it holds anything or is tagged, and else its children, those of
-			// the skeleton alike and the rest on their bones (AddOnBone).
-			private void AddSkeleton(PackPrefab prefab, AnimatedRoot animated, Transform s)
+			// Adds what the deferred parts of an animated subtree's skeleton hold, each on its bone
+			// (AddOnBone). A bone is known once a skin with it has its node, so what is under no bone,
+			// which needs none, is added first, then what holds a skin, then the rest: wherever the
+			// skins are in the hierarchy.
+			private void AddSkeletons(PackPrefab prefab, AnimatedRoot animated)
 			{
-				if (s.CompareTag("EditorOnly")) return;
-				var objects = new Objects(s, true);
-				if (objects.Any || !s.CompareTag("Untagged"))
+				var bones = new HashSet<Transform>();
+				foreach (var skin in animated.SkinRenderers) { bones.UnionWith(System.Array.FindAll(skin.bones, b => b != null && b != animated.Root)); }
+				int Order(Transform t)
 				{
-					AddOnBone(prefab, animated, s, objects);
-					return;
+					bool onBone = false;
+					for (var a = t; a != animated.Root && !onBone; a = a.parent) { onBone = bones.Contains(a); }
+					if (!onBone) return 0;
+					return animated.SkinRenderers.Exists(s => s.transform.IsChildOf(t)) ? 1 : 2;
 				}
-				for (int i = 0; i < s.childCount; ++i) { AddUnderSkeleton(prefab, animated, s.GetChild(i)); }
+
+				var held = animated.Held;
+				while (animated.Deferred.Count > 0 || held.Count > 0)
+				{
+					// Adding a node may defer more of the skeleton, under it.
+					foreach (var s in animated.Deferred) { FindHeld(prefab, animated, s); }
+					animated.Deferred.Clear();
+					if (held.Count == 0) break;
+					int next = 0;
+					for (int i = 1; i < held.Count; ++i) { if (Order(held[i].t) < Order(held[next].t)) { next = i; } }
+					var (t, objects) = held[next];
+					held.RemoveAt(next);
+					AddOnBone(prefab, animated, t, objects);
+				}
 			}
 
-			private void AddUnderSkeleton(PackPrefab prefab, AnimatedRoot animated, Transform c)
+			// Adds to animated.Held t, in its skeleton or under it, if it is to be a node, and else
+			// what is under it. A group that changes nothing is folded away, its children each on
+			// their own bone; one of the skeleton is never a node unless it holds anything or is tagged.
+			private static void FindHeld(PackPrefab prefab, AnimatedRoot animated, Transform t)
 			{
-				if (animated.Skeleton.Contains(c)) { AddSkeleton(prefab, animated, c); }
-				else if (!c.CompareTag("EditorOnly")) { AddOnBone(prefab, animated, c, new Objects(c, true)); }
+				if (t.CompareTag("EditorOnly")) return;
+				bool inSkeleton = animated.Skeleton.Contains(t);
+				var objects = new Objects(t, true);
+				if (objects.Any || !t.CompareTag("Untagged") || (!inSkeleton && !t.gameObject.activeSelf))
+				{
+					animated.Held.Add((t, objects));
+					return;
+				}
+				if (!inSkeleton) { ++prefab.Folded; }
+				for (int i = 0; i < t.childCount; ++i) { FindHeld(prefab, animated, t.GetChild(i)); }
 			}
 
 			// Adds d, under an animated subtree's skeleton, as a node under the node of the first skin
 			// with the nearest bone at or above it, on that bone (SR_3D_NODE_ON_BONE), placed in the
 			// skin's mesh's space against the mesh at rest, so that it moves with the bone as the
 			// skin is posed; or under the subtree's root node if no skin has such a bone. Then its
-			// subtree, as Add adds one. A group that changes nothing is folded away, its children each
-			// on their own bone. It is hidden if it or a GameObject above it, under the root, is
+			// subtree, as Add adds one. It is hidden if it or a GameObject above it, under the root, is
 			// inactive, as Unity hides it, and faded by their SrFades, but for those above the skin
 			// too, whose nodes fade the skin's and so d's.
 			private void AddOnBone(PackPrefab prefab, AnimatedRoot animated, Transform d, Objects objects)
 			{
-				if (!objects.Any && d.CompareTag("Untagged") && d.gameObject.activeSelf && !animated.Skeleton.Contains(d))
-				{
-					++prefab.Folded;
-					for (int i = 0; i < d.childCount; ++i) { AddUnderSkeleton(prefab, animated, d.GetChild(i)); }
-					return;
-				}
 				int parent = animated.Node, bone = -1;
 				Transform skin = null;
 				var root = animated.Root;
@@ -2640,12 +2665,7 @@ namespace Editor
 					prefab.Nodes[node].Bone = (byte)bone;
 				}
 				animated.Moved.Add((node, () => PlacementOf(fromWorld() * d.localToWorldMatrix, null), Shows, Fade, d.name));
-				for (int i = 0; i < d.childCount; ++i)
-				{
-					var c = d.GetChild(i);
-					if (animated.Skeleton.Contains(c)) { AddSkeleton(prefab, animated, c); }
-					else { Add(prefab, c, node, Placement.Identity, () => Placement.Identity, false, animated); }
-				}
+				for (int i = 0; i < d.childCount; ++i) { Add(prefab, d.GetChild(i), node, Placement.Identity, () => Placement.Identity, false, animated); }
 			}
 
 			// sr_3d_node_t::fade of what is left, from 0 to 1.
@@ -2674,7 +2694,7 @@ namespace Editor
 			// its skins (SR_3D_NODE_SKIN_POSED_BY_ANIMATION).
 			private void Finish(PackPrefab prefab, AnimatedRoot animated)
 			{
-				for (int i = 0; i < animated.Deferred.Count; ++i) { AddSkeleton(prefab, animated, animated.Deferred[i]); }
+				AddSkeletons(prefab, animated);
 				var animation = SampleAnimation(animated);
 				if (animation == null && animated.Skins.Count == 0)
 				{
