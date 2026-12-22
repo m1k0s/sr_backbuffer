@@ -15,6 +15,11 @@ to the pixels drawn is listed under Changed.
   geometry while tiling a texture differently. Both are 0 by default, which changes nothing. Asset
   packs store them; packs from before load as they did, and older builds load new packs without
   them.
+- An automatic pixel size on the desktops: `app_config_t::pixel_size` 0, the default, shows each
+  backbuffer pixel at the scale of the display the window is on, 2 screen pixels across on a
+  Retina display and 1 on one of ordinary density. On macOS, where the default was always 2, and
+  on Windows, it changes when the window moves to a display of another scale. Command-0 on macOS
+  and Ctrl-0 elsewhere return to it from Command- or Ctrl-1 to 4's fixed sizes.
 - Several animations of a prefab can be played on the same node, if they have the same number of
   clips. They share the node's animator: `sr_3d_world_node_play()` switches them all, and pausing,
   seeking or changing the speed of `sr_3d_world_node_animator()` applies to them all. Asset packs
