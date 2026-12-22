@@ -11,7 +11,8 @@
 // right of it, hidden; one far behind it, past the fog's end. The prefab: a tagged group, turned
 // 30 degrees about y, holding three sprites in a row and a light; and an animation on the group of
 // two clips, "idle", at rest, and "spin", which turns the group about y and hides the middle sprite
-// for half of its second, looping. A second animation, on the first sprite, has an "idle" too, which
+// for half of its second, looping. The last sprite is half faded at rest, and fades out and back in as
+// the group spins. A second animation, on the first sprite, has an "idle" too, which
 // the names must tell from the first's. Above the group is a square of a tiled material: a texture
 // whose top left quarter (as drawn) is red, top right green, bottom left blue and bottom right white,
 // tiled 3 across and 2 up and offset by a quarter across, so each row starts halfway through red
@@ -273,6 +274,7 @@ static class PackCheck
 		nodeNames["Spawn Point"] = Hash("Spawn Point");
 		int group = Node(prefab, "Spawn Point", 0, Placement(new Vector3(0, 0.5f, 0), About(Vector3.up, 30.0f), new Vector3(1, 1, 1)), Hash("Spawn Point"), 0, 0);
 		for (int i = -1; i <= 1; ++i) { Node(prefab, $"Disc {i}", group, Placement(new Vector3(i * 1.2f, 0, 0), Quaternion.identity, Vector3.one), 0, 2, 0); }
+		Set(((IList)Get(prefab, "Nodes"))[group + 3], "Fade", (byte)128);
 		Node(prefab, "Sun", group, Placement(Vector3.zero, About(Vector3.right, 50.0f), Vector3.one), 0, 4, 0);
 
 		// The second square's v runs down the texture, so -1 to 1 is the first's 2 tiles.
@@ -293,12 +295,13 @@ static class PackCheck
 		var channels = (IList)Get(animation, "Channels");
 		channels.Add((group, (byte)1));
 		channels.Add((group + 2, (byte)3));
+		channels.Add((group + 3, (byte)4));
 		var values = E.GetMethod("PlacementValues", Any);
 		var frames = (IList)Get(animation, "Frames");
-		void Frame(float degrees, bool shows)
+		void Frame(float degrees, bool shows, int fade)
 		{
 			var v = (int[])values.Invoke(null, new object[] { Placement(new Vector3(0, 0.5f, 0), About(Vector3.up, 30.0f + degrees), Vector3.one), null });
-			frames.Add(new[] { v[3], v[4], v[5], v[6], shows ? 1 : 0 });
+			frames.Add(new[] { v[3], v[4], v[5], v[6], shows ? 1 : 0, fade });
 		}
 		var clipType = exporter.GetNestedType("SimpleClip");
 		object Clip(string name, int first, float[] times, bool loops)
@@ -309,8 +312,8 @@ static class PackCheck
 			foreach (var time in times) { ((List<float>)Get(clip, "FrameTimes")).Add(time); }
 			return clip;
 		}
-		Frame(0.0f, true);
-		for (int i = 0; i < 4; ++i) { Frame(i * 90.0f, i != 2); }
+		Frame(0.0f, true, 128);
+		for (int i = 0; i < 4; ++i) { Frame(i * 90.0f, i != 2, i == 2 ? 255 : 128); }
 		var clips = (IList)Get(animation, "Clips");
 		clips.Add(Clip("idle", 0, new[] { 0.0f }, false));
 		clips.Add(Clip("spin", 1, new[] { 0.0f, 0.25f, 0.5f, 0.75f }, true));

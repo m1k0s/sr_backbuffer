@@ -1,7 +1,8 @@
 // File > Export > Sync Exporter From...: copies the mesh exporter (MeshExporter.cs and
 // TriangleStripper.cs) from the sr_backbuffer repository's main checkout or one of its worktrees
-// into this project's Assets/Editor/, where Unity recompiles it. It shows which checkout and
-// commit the copy came from, and whether that checkout has moved on since.
+// into this project's Assets/Editor/, and the component it exports (SrFade.cs) into
+// Assets/SrBackbuffer/, as Unity attaches none from an Editor folder. Unity recompiles them. It
+// shows which checkout and commit the copy came from, and whether that checkout has moved on since.
 //
 // It is an editor assembly of its own (ExporterSync.asmdef), so that it still opens when the
 // exporter it copied doesn't compile. It never overwrites itself: install it, and update it when
@@ -27,9 +28,15 @@ namespace Editor.ExporterSync
 		private const string SourceKey = "ExporterSync.Source";
 		private const string DescriptionKey = "ExporterSync.Description";
 
-		private static readonly string[] Files = { "MeshExporter.cs", "TriangleStripper.cs" };
+		// Each file, and the folder in Assets it is copied to. A checkout from before a component has
+		// none, and an exporter that doesn't need it: it can be synced, and the project's copy stays.
+		private static readonly (string name, string folder, bool component)[] Files =
+		{
+			("SrFade.cs", "SrBackbuffer", true),
+			("MeshExporter.cs", "Editor", false),
+			("TriangleStripper.cs", "Editor", false),
+		};
 		private const string ExporterFolder = "mesh_3d_unity_exporter";
-		private const string Destination = "Assets/Editor";
 
 		private sealed class Checkout
 		{
@@ -37,8 +44,8 @@ namespace Editor.ExporterSync
 			public string Branch;
 			public string Commit;
 			public bool Uncommitted;	// the exporter's files have changes git hasn't committed
-			public bool Present;		// both of the exporter's files are there
-			public bool Same;			// they match Assets/Editor's copies byte for byte
+			public bool Present;		// the exporter's files are there, components aside
+			public bool Same;			// what is there matches the project's copies byte for byte
 		}
 
 		private string _repository;
@@ -154,23 +161,28 @@ namespace Editor.ExporterSync
 			return $"{checkout.Branch} at {checkout.Commit}" + (checkout.Uncommitted ? ", with uncommitted changes" : "");
 		}
 
+		private static string Source(Checkout checkout, string name) => Path.Combine(checkout.Path, ExporterFolder, name);
+		private static string Target(string name, string folder) => $"Assets/{folder}/{name}";
+
 		private void Sync(Checkout checkout)
 		{
-			foreach (var file in Files)
+			var files = Array.FindAll(Files, file => File.Exists(Source(checkout, file.name)));
+			foreach (var (name, folder, _) in files)
 			{
-				var target = Path.Combine(Destination, file);
+				if (!AssetDatabase.IsValidFolder($"Assets/{folder}")) { AssetDatabase.CreateFolder("Assets", folder); }
+				var target = Target(name, folder);
 				// Deleting first, rather than copying over, never writes through a hard link
 				// into whatever file the old copy shared. The .meta file stays, so Unity sees the
 				// same asset.
 				File.Delete(target);
-				File.Copy(Path.Combine(checkout.Path, ExporterFolder, file), target);
+				File.Copy(Source(checkout, name), target);
 			}
 			EditorPrefs.SetString(SourceKey, checkout.Path);
 			EditorPrefs.SetString(DescriptionKey, Describe(checkout) + $", synced {DateTime.Now:yyyy-MM-dd HH:mm}");
 			UnityEngine.Debug.Log($"Exporter synced from {checkout.Path}: {Describe(checkout)}.");
-			foreach (var file in Files)
+			foreach (var (name, folder, _) in files)
 			{
-				AssetDatabase.ImportAsset(Path.Combine(Destination, file));
+				AssetDatabase.ImportAsset(Target(name, folder));
 			}
 			Refresh();
 		}
@@ -211,13 +223,13 @@ namespace Editor.ExporterSync
 			}
 			foreach (var c in _checkouts)
 			{
-				c.Present = Array.TrueForAll(Files, file => File.Exists(Path.Combine(c.Path, ExporterFolder, file)));
+				c.Present = Array.TrueForAll(Files, file => file.component || File.Exists(Source(c, file.name)));
 				if (!c.Present)
 				{
 					continue;
 				}
-				c.Same = Array.TrueForAll(Files, file => SameBytes(Path.Combine(c.Path, ExporterFolder, file), Path.Combine(Destination, file)));
-				var status = Git(c.Path, $"status --porcelain -- {ExporterFolder}/{Files[0]} {ExporterFolder}/{Files[1]}");
+				c.Same = Array.TrueForAll(Files, file => (file.component && !File.Exists(Source(c, file.name))) || SameBytes(Source(c, file.name), Target(file.name, file.folder)));
+				var status = Git(c.Path, "status --porcelain -- " + string.Join(" ", Array.ConvertAll(Files, file => $"{ExporterFolder}/{file.name}")));
 				c.Uncommitted = !string.IsNullOrWhiteSpace(status);
 			}
 			Repaint();
