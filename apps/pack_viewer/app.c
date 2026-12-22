@@ -15,6 +15,8 @@
 // - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world.
 // - Inspector: the node selected, what it holds, a light's colour, and its placement, editable: type
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
+//   A mesh lists its materials: a click on one opens it below the list, editable, and another closes
+//   it. An edit shows on every mesh that shares the material, until another pack is loaded.
 // - Animation: the selected node's animator, or the world's first: its clip, speed and time.
 //
 // The windows keep to the edges as the app's is resized, and are no larger than what they hold.
@@ -102,9 +104,10 @@ static struct nk_context nk;
 static struct nk_user_font nk_font;
 
 // The inspector's number fields: the node they are of, and the text of each while it is typed in.
-enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELDS_COUNT = 9 };
+enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELD_OFFSET_FACTOR = 9, FIELD_OFFSET_UNITS = 10, FIELDS_COUNT = 11 };
 #define FIELD_TEXT_MAX 16
 static sr_3d_world_node_handle_t inspected;
+static const sr_3d_material_t* inspected_material;     // the one open in it, or NULL
 static bool field_active[FIELDS_COUNT];
 static char field_text[FIELDS_COUNT][FIELD_TEXT_MAX];
 
@@ -113,11 +116,16 @@ static char field_text[FIELDS_COUNT][FIELD_TEXT_MAX];
 static sr_fixed_t angles[3];
 static sr_3d_quaternion_t angles_rotation;
 
-// The inspected light's colour as the picker has it, and the intensity multiplied into the light's:
-// its largest part, or 1 if none is over. Kept from when the node was chosen, so that a darker
-// colour picked for a bright light doesn't change its intensity.
-static struct nk_colorf light_color;
-static sr_fixed_t light_intensity;
+// A colour as its picker has it, and the intensity multiplied into it: its largest part, or 1 if none
+// is over. Kept from when what it colours was chosen, so that a darker colour picked for a bright
+// light doesn't change its intensity.
+typedef struct
+{
+    struct nk_colorf picked;
+    sr_fixed_t intensity;
+} color_edit_t;
+static color_edit_t light_color;
+static color_edit_t material_colors[3];         // ambient, diffuse and specular
 
 // The pointer: a drag of the world, by the button that started it, and how far it went since the
 // last frame and in all. A left press that hardly moves picks a node when it goes up.
@@ -426,6 +434,7 @@ static void show_none(void)
     shown = false;
     selected = SR_3D_WORLD_NODE_NONE;
     inspected = SR_3D_WORLD_NODE_NONE;
+    inspected_material = NULL;
     viewer_light = SR_3D_WORLD_NODE_NONE;
     scene_camera = false;
 }
@@ -821,9 +830,54 @@ static void separator(void)
     nk_rule_horizontal(&nk, nk.style.window.border_color, nk_false);
 }
 
-// A property's line of three numbers, x, y and z, each typed in its field or changed by dragging
-// its letter: by step thousandths a pixel, and to within limit thousandths of 0. first is the
-// index of x's field. Returns whether any changed.
+// A number and the label before it, typed in its field or changed by dragging the label: by step
+// thousandths a pixel, and to within limit thousandths of 0. f is its field. Returns whether it
+// changed.
+static bool edit_number(const char* label, nk_flags align, int32_t f, sr_fixed_t* value, int32_t step, int32_t limit)
+{
+    bool changed = false;
+    const struct nk_rect bounds = nk_widget_bounds(&nk);
+    nk_label(&nk, label, align);
+    const int32_t pixels = (int32_t)nk.input.mouse.delta.x;
+    if (pixels != 0 && nk_window_has_focus(&nk) && nk_input_has_mouse_click_down_in_rect(&nk.input, NK_BUTTON_LEFT, bounds, nk_true))
+    {
+        int64_t dragged = to_thousandths(*value) + (int64_t)pixels * step;
+        if (dragged > limit) { dragged = limit; } else if (dragged < -limit) { dragged = -limit; }
+        *value = from_thousandths((int32_t)dragged);
+        changed = true;
+    }
+
+    // The value's text, until the field is typed in: then what was typed, which sets the value at
+    // each change that leaves a number.
+    char was[FIELD_TEXT_MAX];
+    if (!field_active[f]) { decimal_text(to_thousandths(*value), field_text[f], FIELD_TEXT_MAX); }
+    memcpy(was, field_text[f], sizeof(was));
+    const nk_flags state = nk_edit_string_zero_terminated(&nk, (nk_flags)NK_EDIT_FIELD | (nk_flags)NK_EDIT_SIG_ENTER | (nk_flags)NK_EDIT_AUTO_SELECT,
+        field_text[f], FIELD_TEXT_MAX, nk_filter_float);
+    field_active[f] = (state & NK_EDIT_ACTIVE) != 0;
+    int32_t typed;
+    if (strcmp(was, field_text[f]) != 0 && decimal_parse(field_text[f], limit, &typed))
+    {
+        *value = from_thousandths(typed);
+        changed = true;
+    }
+    if (state & NK_EDIT_COMMITED)
+    {
+        nk_edit_unfocus(&nk);
+        field_active[f] = false;
+    }
+    return changed;
+}
+
+// Leaves the field being typed in, whose value is about to be another's.
+static void stop_typing(void)
+{
+    nk_edit_unfocus(&nk);
+    memset(field_active, 0, sizeof(field_active));
+}
+
+// A property's line of three numbers, x, y and z, each as edit_number has it, by its letter. first
+// is the index of x's field. Returns whether any changed.
 static bool edit_vector(const char* name, int32_t first, sr_fixed_t values[3], int32_t step, int32_t limit)
 {
     static const char* const letters[3] = { "X", "Y", "Z" };
@@ -839,75 +893,282 @@ static bool edit_vector(const char* name, int32_t first, sr_fixed_t values[3], i
     nk_label(&nk, name, NK_TEXT_LEFT);
     for (int32_t k = 0; k < 3; ++k)
     {
-        const struct nk_rect letter = nk_widget_bounds(&nk);
-        nk_label(&nk, letters[k], NK_TEXT_CENTERED);
-        const int32_t pixels = (int32_t)nk.input.mouse.delta.x;
-        if (pixels != 0 && nk_window_has_focus(&nk) && nk_input_has_mouse_click_down_in_rect(&nk.input, NK_BUTTON_LEFT, letter, nk_true))
-        {
-            int64_t dragged = to_thousandths(values[k]) + (int64_t)pixels * step;
-            if (dragged > limit) { dragged = limit; } else if (dragged < -limit) { dragged = -limit; }
-            values[k] = from_thousandths((int32_t)dragged);
-            changed = true;
-        }
-
-        // The value's text, until the field is typed in: then what was typed, which sets the value
-        // at each change that leaves a number.
-        const int32_t f = first + k;
-        char was[FIELD_TEXT_MAX];
-        if (!field_active[f]) { decimal_text(to_thousandths(values[k]), field_text[f], FIELD_TEXT_MAX); }
-        memcpy(was, field_text[f], sizeof(was));
-        const nk_flags state = nk_edit_string_zero_terminated(&nk, (nk_flags)NK_EDIT_FIELD | (nk_flags)NK_EDIT_SIG_ENTER | (nk_flags)NK_EDIT_AUTO_SELECT,
-            field_text[f], FIELD_TEXT_MAX, nk_filter_float);
-        field_active[f] = (state & NK_EDIT_ACTIVE) != 0;
-        int32_t typed;
-        if (strcmp(was, field_text[f]) != 0 && decimal_parse(field_text[f], limit, &typed))
-        {
-            values[k] = from_thousandths(typed);
-            changed = true;
-        }
-        if (state & NK_EDIT_COMMITED)
-        {
-            nk_edit_unfocus(&nk);
-            field_active[f] = false;
-        }
+        if (edit_number(letters[k], NK_TEXT_CENTERED, first + k, &values[k], step, limit)) { changed = true; }
     }
     return changed;
 }
 
-// A light's colour: a swatch that opens a picker. other is whether the light was just chosen.
-static void edit_light_color(sr_3d_node_light_t* light, bool other)
+// A property's line of a slider, with its value after it. Returns the value.
+static int32_t edit_slider(const char* name, int32_t min, int32_t value, int32_t max)
 {
-    sr_3d_color_t* color = &light->color;
+    int slid = (int)value;
+    nk_layout_row_template_begin(&nk, ROW);
+    nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
+    nk_layout_row_template_push_dynamic(&nk);
+    nk_layout_row_template_push_static(&nk, 28);
+    nk_layout_row_template_end(&nk);
+    nk_label(&nk, name, NK_TEXT_LEFT);
+    nk_slider_int(&nk, (int)min, &slid, (int)max, 1);
+    nk_labelf(&nk, NK_TEXT_RIGHT, "%d", slid);
+    return (int32_t)slid;
+}
+
+// A property's line of a list to choose from: value is the choice's index.
+static void edit_choice(const char* name, const char* const* choices, uint32_t count, uint8_t* value)
+{
+    property_row(name, 1);
+    nk_style_push_vec2(&nk, &nk.style.combo.content_padding, nk_vec2(4, 1));     // for the row's height
+    const bool open = nk_combo_begin_label(&nk, *value < count ? choices[*value] : "unknown", list_size());
+    nk_style_pop_vec2(&nk);
+    if (!open) { return; }
+    nk_layout_row_dynamic(&nk, ROW, 1);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (nk_combo_item_label(&nk, choices[i], NK_TEXT_LEFT)) { *value = (uint8_t)i; }
+    }
+    nk_combo_end(&nk);
+}
+
+// A checkbox for a flag, ticked while the flag is set, or with inverted while it isn't.
+static void edit_flag(const char* label, uint8_t* flags, uint8_t flag, bool inverted)
+{
+    nk_bool ticked = ((*flags & flag) != 0) != inverted;
+    nk_checkbox_label(&nk, label, &ticked);
+    *flags = (uint8_t)((ticked != 0) != inverted ? *flags | flag : *flags & ~flag);
+}
+
+// A property's line of a colour: a swatch that opens a picker. other is whether what it colours was
+// just chosen.
+static void edit_color(const char* name, sr_3d_color_t* color, color_edit_t* edit, bool other)
+{
     if (other)
     {
-        light_intensity = SR_FIXED_1;
-        if (color->r > light_intensity) { light_intensity = color->r; }
-        if (color->g > light_intensity) { light_intensity = color->g; }
-        if (color->b > light_intensity) { light_intensity = color->b; }
-        light_color = nk_color_cf(nk_rgb((int)((int64_t)color->r * 255 / light_intensity), (int)((int64_t)color->g * 255 / light_intensity),
-            (int)((int64_t)color->b * 255 / light_intensity)));
+        sr_fixed_t intensity = SR_FIXED_1;
+        if (color->r > intensity) { intensity = color->r; }
+        if (color->g > intensity) { intensity = color->g; }
+        if (color->b > intensity) { intensity = color->b; }
+        edit->intensity = intensity;
+        edit->picked = nk_color_cf(nk_rgb((int)((int64_t)color->r * 255 / intensity), (int)((int64_t)color->g * 255 / intensity),
+            (int)((int64_t)color->b * 255 / intensity)));
     }
-    property_row("Colour", 1);
-    const struct nk_color was = nk_rgb_cf(light_color);
+    property_row(name, 1);
+    const struct nk_color was = nk_rgb_cf(edit->picked);
     nk_style_push_vec2(&nk, &nk.style.combo.content_padding, nk_vec2(4, 1));     // a taller swatch
     const bool open = nk_combo_begin_color(&nk, was, nk_vec2(220, 190));
     nk_style_pop_vec2(&nk);
     if (open)
     {
         nk_layout_row_dynamic(&nk, 150, 1);
-        light_color = nk_color_picker(&nk, light_color, NK_RGB);
-        const struct nk_color picked = nk_rgb_cf(light_color);
+        edit->picked = nk_color_picker(&nk, edit->picked, NK_RGB);
+        const struct nk_color picked = nk_rgb_cf(edit->picked);
         nk_layout_row_dynamic(&nk, ROW, 1);
         nk_labelf(&nk, NK_TEXT_LEFT, "%u, %u, %u", (unsigned)picked.r, (unsigned)picked.g, (unsigned)picked.b);
         if (picked.r != was.r || picked.g != was.g || picked.b != was.b)
         {
-            color->r = (sr_fixed_t)((int64_t)light_intensity * picked.r / 255);
-            color->g = (sr_fixed_t)((int64_t)light_intensity * picked.g / 255);
-            color->b = (sr_fixed_t)((int64_t)light_intensity * picked.b / 255);
+            color->r = (sr_fixed_t)((int64_t)edit->intensity * picked.r / 255);
+            color->g = (sr_fixed_t)((int64_t)edit->intensity * picked.g / 255);
+            color->b = (sr_fixed_t)((int64_t)edit->intensity * picked.b / 255);
         }
         nk_combo_end(&nk);
     }
-    if (light_intensity != SR_FIXED_1) { property_fixed("Intensity", light_intensity); }
+    if (edit->intensity != SR_FIXED_1) { property_fixed("Intensity", edit->intensity); }
+}
+
+// Whether every one of some meshes that a material is on has normals.
+static bool meshes_have_normals(const sr_3d_mesh_t* const* meshes, uint32_t count, const sr_3d_material_t* material)
+{
+    for (uint32_t m = 0; m < count; ++m)
+    {
+        if (meshes[m]->normals != NULL) { continue; }
+        for (uint32_t i = 0; i < meshes[m]->submeshes_count; ++i)
+        {
+            if (meshes[m]->submeshes[i].material == material) { return false; }
+        }
+    }
+    return true;
+}
+
+// Whether every mesh the viewer can show with a material has normals, which smooth lighting needs.
+static bool material_has_normals(const sr_3d_material_t* material)
+{
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_MESH); ++i)
+    {
+        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_assets_at(assets, SR_ASSETS_TYPE_MESH, i, NULL);
+        if (!meshes_have_normals(&mesh, 1, material)) { return false; }
+    }
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_PREFAB); ++i)
+    {
+        const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_at(assets, SR_ASSETS_TYPE_PREFAB, i, NULL);
+        if (!meshes_have_normals(prefab->meshes, prefab->meshes_count, material)) { return false; }
+    }
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_SCENE); ++i)
+    {
+        const sr_3d_prefab_t* prefab = ((const sr_3d_scene_t*)sr_assets_at(assets, SR_ASSETS_TYPE_SCENE, i, NULL))->environment;
+        if (prefab != NULL && !meshes_have_normals(prefab->meshes, prefab->meshes_count, material)) { return false; }
+    }
+    return true;
+}
+
+static bool power_of_two(uint32_t value)
+{
+    return (value & (value - 1)) == 0;
+}
+
+// A material's texture: what it is, a picture of it, and how it is drawn.
+static void inspect_texture(sr_3d_material_t* material)
+{
+    static const char* const blends[] = { "modulate", "replace" };
+    static const char* const perspectives[] = { "correct", "affine" };
+    const sr_backbuffer_t* map = material->diffuse_map;
+    if (map == NULL)
+    {
+        property_text("Texture", "none");
+        return;
+    }
+    const uint32_t id = asset_id(SR_ASSETS_TYPE_TEXTURE, map);
+    char name[96];
+    if (id != 0) { id_text(id, name, sizeof(name)); } else { snprintf(name, sizeof(name), "unnamed"); }
+    property_text("Texture", name);
+    property_row("Size", 1);
+    nk_labelf(&nk, NK_TEXT_LEFT, "%u x %u%s", (unsigned)map->width, (unsigned)map->height,
+        (map->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : (map->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
+
+    // Its longer side PICTURE pixels.
+    enum { PICTURE = 96 };
+    const int32_t longer = map->width > map->height ? map->width : map->height;
+    nk_layout_row_template_begin(&nk, (float)clamp(map->height * PICTURE / longer, 1, PICTURE));
+    nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
+    nk_layout_row_template_push_static(&nk, (float)clamp(map->width * PICTURE / longer, 1, PICTURE));
+    nk_layout_row_template_end(&nk);
+    nk_label(&nk, "", NK_TEXT_LEFT);
+    nk_image(&nk, nk_image_ptr((void*)map));
+
+    edit_choice("Blend", blends, 2, &material->texture_blend);
+    edit_choice("Persp.", perspectives, 2, &material->perspective);
+    property_row("Repeat", 2);
+    // Only a size that is a power of two repeats.
+    if (power_of_two(map->width)) { edit_flag("U", &material->texture_wrap, SR_3D_TEXTURE_REPEAT_U, false); }
+    else { nk_label(&nk, "U: clamped", NK_TEXT_LEFT); }
+    if (power_of_two(map->height)) { edit_flag("V", &material->texture_wrap, SR_3D_TEXTURE_REPEAT_V, false); }
+    else { nk_label(&nk, "V: clamped", NK_TEXT_LEFT); }
+}
+
+// The material open in the inspector, a property a line. opened is whether it was just opened.
+static void inspect_material(const sr_3d_material_t* material, bool opened)
+{
+    static const char* const cullings[] = { "back", "front", "none" };
+    static const char* const shadings[] = { "smooth", "flat" };
+    sr_3d_material_t edited = *material;
+
+    edit_choice("Culling", cullings, 3, &edited.culling);
+    edit_choice("Shading", shadings, 2, &edited.shading);
+    property_row("Depth", 2);
+    edit_flag("test", &edited.compositing, SR_3D_DEPTH_TEST_OFF, true);
+    edit_flag("write", &edited.compositing, SR_3D_DEPTH_WRITE_OFF, true);
+    property_row("Colour", 2);
+    edit_flag("write", &edited.compositing, SR_3D_COLOR_WRITE_OFF, true);
+    edit_flag("add", &edited.compositing, SR_3D_BLEND_ADD, false);
+    // Written only when it is slid, as the pack's may be between two steps.
+    const int32_t percent = (int32_t)(((int64_t)edited.transparency * 100 + SR_FIXED_1 / 2) / SR_FIXED_1);
+    const int32_t new_percent = edit_slider("Transp. %", 0, percent, 100);
+    if (new_percent != percent) { edited.transparency = SR_INT32_TO_FIXED(new_percent) / 100; }
+    edited.layer = (int8_t)edit_slider("Layer", -63, edited.layer, 63);
+
+    separator();
+    edit_color("Ambient", &edited.ambient, &material_colors[0], opened);
+    // A texture takes the diffuse colour's place.
+    if (edited.diffuse_map == NULL) { edit_color("Diffuse", &edited.diffuse, &material_colors[1], opened); }
+    edit_color("Specular", &edited.specular, &material_colors[2], opened);
+    const int32_t shininess = (edited.shininess + SR_FIXED_1 / 2) / SR_FIXED_1;
+    const int32_t new_shininess = edit_slider("Shininess", 0, shininess, 128);
+    if (new_shininess != shininess) { edited.shininess = SR_INT32_TO_FIXED(new_shininess); }
+
+    separator();
+    inspect_texture(&edited);
+
+    separator();
+    nk_layout_row_dynamic(&nk, ROW, 1);
+    nk_label(&nk, "Depth offset", NK_TEXT_LEFT);
+    nk_layout_row_dynamic(&nk, ROW + 2, 4);
+    edit_number("Factor", NK_TEXT_LEFT, FIELD_OFFSET_FACTOR, &edited.depth_offset_factor, 100, 100000);
+    edit_number("Units", NK_TEXT_LEFT, FIELD_OFFSET_UNITS, &edited.depth_offset_units, 100, 100000);
+
+    // Without normals it can only be lit flat.
+    const bool lit = (edited.compositing & SR_3D_COLOR_WRITE_OFF) == 0 && (edited.diffuse_map == NULL || edited.texture_blend != SR_3D_TEXTURE_REPLACE);
+    if (lit && edited.shading == SR_3D_SHADE_SMOOTH && !material_has_normals(material)) { edited.shading = SR_3D_SHADE_FLAT; }
+
+    // A loaded pack's materials are structs of its own block, not the file's bytes, so they can be
+    // written, and nothing drawn with them is still to be drawn here.
+    *(sr_3d_material_t*)material = edited;
+}
+
+// A colour as a pixel's, each part at most 255.
+static struct nk_color swatch_color(const sr_3d_color_t* color)
+{
+    return nk_rgb((int)clamp((int32_t)((int64_t)color->r * 255 / SR_FIXED_1), 0, 255), (int)clamp((int32_t)((int64_t)color->g * 255 / SR_FIXED_1), 0, 255),
+        (int)clamp((int32_t)((int64_t)color->b * 255 / SR_FIXED_1), 0, 255));
+}
+
+// A mesh's materials, each a line whatever number of submeshes have it, with a swatch of its texture
+// or its diffuse colour. A click opens one below them, or closes it.
+static void inspect_materials(const sr_3d_mesh_t* mesh)
+{
+    bool opened = false;
+    uint32_t listed = 0;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        const sr_3d_material_t* material = mesh->submeshes[i].material;
+        bool before = false;
+        for (uint32_t j = 0; j < i; ++j) { before = before || mesh->submeshes[j].material == material; }
+        if (before) { continue; }
+        uint32_t uses = 0;
+        for (uint32_t j = i; j < mesh->submeshes_count; ++j) { uses += mesh->submeshes[j].material == material ? 1u : 0u; }
+
+        // Its name, else its place in the list and its texture's name.
+        char text[160];
+        const uint32_t id = material != NULL ? asset_id(SR_ASSETS_TYPE_MATERIAL, material) : 0;
+        const uint32_t map = material != NULL && material->diffuse_map != NULL ? asset_id(SR_ASSETS_TYPE_TEXTURE, material->diffuse_map) : 0;
+        const char* map_name = map != 0 ? sr_assets_name(assets, map) : NULL;
+        if (material == NULL) { snprintf(text, sizeof(text), "no material, not drawn"); }
+        else if (id != 0) { id_text(id, text, sizeof(text)); }
+        else if (map_name != NULL) { snprintf(text, sizeof(text), "material %u, %s", (unsigned)listed, map_name); }
+        else { snprintf(text, sizeof(text), "material %u", (unsigned)listed); }
+        ++listed;
+        if (uses > 1)
+        {
+            const size_t length = strlen(text);
+            snprintf(text + length, sizeof(text) - length, " (x%u)", (unsigned)uses);
+        }
+
+        nk_layout_row_template_begin(&nk, ROW);
+        nk_layout_row_template_push_static(&nk, ROW);
+        nk_layout_row_template_push_dynamic(&nk);
+        nk_layout_row_template_end(&nk);
+        if (material == NULL)
+        {
+            nk_label(&nk, "", NK_TEXT_LEFT);
+            nk_label(&nk, text, NK_TEXT_LEFT);
+            continue;
+        }
+        if (material->diffuse_map != NULL) { nk_image(&nk, nk_image_ptr((void*)material->diffuse_map)); }
+        else
+        {
+            struct nk_rect swatch;
+            if (nk_widget(&swatch, &nk) != NK_WIDGET_INVALID) { nk_fill_rect(nk_window_get_canvas(&nk), swatch, 0, swatch_color(&material->diffuse)); }
+        }
+        nk_bool chosen = material == inspected_material;
+        if (nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen))
+        {
+            stop_typing();
+            inspected_material = chosen ? material : NULL;
+            opened = true;
+        }
+    }
+    if (inspected_material != NULL)
+    {
+        separator();
+        inspect_material(inspected_material, opened);
+    }
 }
 
 // What a node holds, a property a line. other is whether it was just chosen.
@@ -927,12 +1188,13 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         property_text("Kind", "mesh");
         property_text("Mesh", name);
         property_count("Vertices", mesh->vertices_count);
-        property_count("Submeshes", mesh->submeshes_count);
         if (mesh->skin != NULL)
         {
             property_count("Bones", mesh->skin->bones_count);
             property_count("Clips", mesh->clips_count);
         }
+        property_count("Submeshes", mesh->submeshes_count);
+        inspect_materials(mesh);
         break;
     }
     case SR_3D_NODE_KIND_SPRITE:
@@ -953,7 +1215,7 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         static const char* const types[] = { "ambient light", "directional light", "omni light", "spot light" };
         const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
         property_text("Kind", held->type < 4 ? types[held->type] : "unknown light");
-        edit_light_color(held == &viewer_light_object ? &viewer_light_object : &shown_lights[held - shown_lights], other);
+        edit_color("Colour", held == &viewer_light_object ? &viewer_light_object.color : &shown_lights[held - shown_lights].color, &light_color, other);
         break;
     }
     default:
@@ -971,9 +1233,9 @@ static void inspector_window(void)
         if (other)
         {
             // What was being typed was the last node's.
-            nk_edit_unfocus(&nk);
-            memset(field_active, 0, sizeof(field_active));
+            stop_typing();
             inspected = selected;
+            inspected_material = NULL;
         }
         if (node == NULL)
         {
@@ -1030,16 +1292,7 @@ static void inspector_window(void)
             nk_checkbox_label(&nk, "", &pickable);
             node->visible = visible;
             node->pickable = pickable;
-            int fade = node->fade;
-            nk_layout_row_template_begin(&nk, ROW);
-            nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
-            nk_layout_row_template_push_dynamic(&nk);
-            nk_layout_row_template_push_static(&nk, 28);
-            nk_layout_row_template_end(&nk);
-            nk_label(&nk, "Fade", NK_TEXT_LEFT);
-            nk_slider_int(&nk, 0, &fade, 255, 1);
-            nk_labelf(&nk, NK_TEXT_RIGHT, "%d", fade);
-            node->fade = (uint8_t)fade;
+            node->fade = (uint8_t)edit_slider("Fade", 0, node->fade, 255);
         }
     }
     window_end(WINDOW_INSPECTOR, open);

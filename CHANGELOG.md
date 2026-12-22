@@ -36,6 +36,8 @@ to the pixels drawn is listed under Changed.
   scenes, prefabs and meshes with their animations, a hierarchy of the world's nodes and an
   inspector for editing a node, in Nuklear windows over an orbit camera. Packs written with names
   show them; other packs show ids.
+  The inspector lists a mesh's materials, and one chosen opens below the list to be edited: its
+  culling, shading, compositing, layer, colours, texture settings and depth offset.
 - `MeshExporter.cs`: a material tagged `(Ignore Vertex Colors)` draws white rather than in its
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour
