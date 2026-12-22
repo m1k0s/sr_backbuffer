@@ -73,7 +73,8 @@ bool desktop_folder_make(const char* path);
 bool desktop_filesystem(const char* path, platform_filesystem_t* filesystem);
 
 // Fills in a config with a desktop's defaults: whole-frame, unrotated, APP_RESIZE_FIXED,
-// vsync, desktop_allocator, and the title (the app's name), size and pixel size given.
+// vsync, desktop_allocator, and the title (the app's name), size and pixel size (0 for
+// automatic: desktop_pixel_size) given.
 void desktop_config_init(app_config_t* config, const char* title, uint16_t width, uint16_t height, uint32_t pixel_size);
 
 // The backbuffer's size for a config: its size, exchanged by a rotation of 90 or 270, and
@@ -84,8 +85,14 @@ void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* 
 // (platform_set_rotation): by 90 or 270 degrees.
 bool desktop_rotation_exchanges(sr_display_rotation_t from, sr_display_rotation_t to);
 
-// The largest pixel size the keys choose (Command-1 to 4 on macOS, Ctrl-1 to 4 elsewhere).
+// The largest pixel size the keys choose (Command-1 to 4 on macOS, Ctrl-1 to 4 elsewhere; 0
+// chooses the automatic one).
 #define DESKTOP_PIXEL_SIZE_MAX 4
+
+// The screen pixels across each backbuffer pixel takes, for the pixel size the config or the
+// keys chose: that, or if it is 0 (automatic), the scale of the display the window is on (screen
+// pixels per logical pixel), rounded to a whole number and at least 1.
+uint32_t desktop_pixel_size(uint32_t chosen, double display_scale);
 
 // The size to open a window at (its content, in screen pixels) for a backbuffer of this size,
 // on a screen (the room for the content) of this size: at the pixel size, or the largest

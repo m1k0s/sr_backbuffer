@@ -15,9 +15,9 @@
 // is: a CGImage was copied when the layer was given it, which took 2.6 ms of a frame on an M3
 // Pro (1280x720), against 0.45 ms to convert it from 565 on one thread.
 //
-// The pixel size (the config's, then the View menu's Command-1 to 4) is how many screen
-// pixels across each backbuffer pixel takes. The config's resize picks what resizing the window
-// does:
+// The pixel size (the config's, then the View menu's Command-0 to 4) is how many screen
+// pixels across each backbuffer pixel takes: 0, automatic, is the scale of the display the window
+// is on, and changes with it. The config's resize picks what resizing the window does:
 // - APP_RESIZE_FIXED: the backbuffer keeps its size, and the layer shows it at the largest
 //   whole number of screen pixels per pixel that fits the window (or smoothly down, if even 1
 //   doesn't), centred, so its pixels are square and evenly sized; the pixel size sizes the
@@ -67,7 +67,7 @@ static char app_name[256];              // desktop_app_name
     uint32_t surface;                   // the one on screen, or being sent into
     bool frame_started;                 // part of the frame has been sent into it
     CALayer* image;                     // shows the surfaces, laid out by layoutImage
-    uint32_t pixel_size;                // screen pixels per backbuffer pixel the window was sized for
+    uint32_t chosen_pixel_size;         // the config's or the View menu's, 0 for automatic: see pixelSize
     NSEventModifierFlags modifiers;     // the last flagsChanged's
 }
 @property (nonatomic, strong) CADisplayLink* display_link;
@@ -232,7 +232,7 @@ static void set_suspended(bool hidden)
     height = h;
     [self createSurfacesWidth:w height:h];
 
-    pixel_size = MACOS_DEFAULT_PIXEL_SIZE;   // create_display sets the config's
+    chosen_pixel_size = MACOS_DEFAULT_PIXEL_SIZE;    // create_display sets the config's
 
     self.wantsLayer = YES;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
@@ -251,6 +251,12 @@ static void set_suspended(bool hidden)
     return self.window != nil ? self.window.backingScaleFactor : [NSScreen mainScreen].backingScaleFactor;
 }
 
+// How many screen pixels across each backbuffer pixel takes on the display the window is on.
+- (uint32_t)pixelSize
+{
+    return desktop_pixel_size(chosen_pixel_size, [self backingScale]);
+}
+
 // Whether the window fills the screen (full screen, or zoomed), so that the pixel size scales
 // the image within it rather than resizing it (see choosePixelSize).
 - (bool)fillsScreen
@@ -265,6 +271,7 @@ static void set_suspended(bool hidden)
 {
     const CGFloat backing = [self backingScale];
     const NSSize size = self.bounds.size;
+    const uint32_t pixel_size = [self pixelSize];
     desktop_layout(&layout, (uint32_t)(size.width * backing + 0.5), (uint32_t)(size.height * backing + 0.5), width, height, pixel_size, follow, [self fillsScreen] ? pixel_size : 0);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -278,6 +285,9 @@ static void set_suspended(bool hidden)
     [self layoutImage];
 }
 
+// Also when the window moves to a display of another scale, which changes the automatic pixel
+// size: the window keeps its size in points, so with APP_RESIZE_FOLLOW the backbuffer keeps its
+// size too.
 - (void)viewDidChangeBackingProperties
 {
     [super viewDidChangeBackingProperties];
@@ -288,6 +298,7 @@ static void set_suspended(bool hidden)
 - (NSSize)contentSize
 {
     const CGFloat backing = [self backingScale];
+    const uint32_t pixel_size = [self pixelSize];
     return NSMakeSize(width * pixel_size / backing, height * pixel_size / backing);
 }
 
@@ -301,7 +312,7 @@ static void set_suspended(bool hidden)
     const NSSize frame = [window frameRectForContentRect:NSZeroRect].size;
     const NSSize visible = screen.visibleFrame.size;
     uint32_t content_width, content_height;
-    desktop_window_size(width, height, pixel_size, (uint32_t)((visible.width - frame.width) * backing), (uint32_t)((visible.height - frame.height) * backing), &content_width, &content_height);
+    desktop_window_size(width, height, [self pixelSize], (uint32_t)((visible.width - frame.width) * backing), (uint32_t)((visible.height - frame.height) * backing), &content_width, &content_height);
     NSRect content = [window contentRectForFrameRect:window.frame];
     const NSSize size = NSMakeSize(content_width / backing, content_height / backing);
     content.origin.y += content.size.height - size.height;
@@ -318,7 +329,7 @@ static void set_suspended(bool hidden)
 // The pixel size to start with (create_display), before the window is sized for it.
 - (void)setPixelSize:(uint32_t)size
 {
-    pixel_size = size;
+    chosen_pixel_size = size;
     [self layoutImage];
 }
 
@@ -327,7 +338,7 @@ static void set_suspended(bool hidden)
 // shows the image at the pixel size (or less, if that doesn't fit), centred.
 - (void)choosePixelSize:(NSMenuItem*)item
 {
-    pixel_size = (uint32_t)item.tag;
+    chosen_pixel_size = (uint32_t)item.tag;
     if (follow || [self fillsScreen])
     {
         [self layoutImage];
@@ -342,7 +353,7 @@ static void set_suspended(bool hidden)
 {
     if (item.action == @selector(choosePixelSize:))
     {
-        item.state = (uint32_t)item.tag == pixel_size ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = (uint32_t)item.tag == chosen_pixel_size ? NSControlStateValueOn : NSControlStateValueOff;
     }
     return YES;
 }
@@ -903,9 +914,10 @@ static void create_menu(const char* name)
     NSMenuItem* view_item = [[NSMenuItem alloc] init];
     [bar addItem:view_item];
     NSMenu* view_menu = [[NSMenu alloc] initWithTitle:@"View"];
-    for (int32_t size = 1; size <= DESKTOP_PIXEL_SIZE_MAX; ++size)
+    for (int32_t size = 0; size <= DESKTOP_PIXEL_SIZE_MAX; ++size)
     {
-        NSMenuItem* item = [view_menu addItemWithTitle:[NSString stringWithFormat:@"Pixel Size %d\u00d7", (int)size] action:@selector(choosePixelSize:) keyEquivalent:[NSString stringWithFormat:@"%d", (int)size]];
+        NSString* title = size == 0 ? @"Automatic Pixel Size" : [NSString stringWithFormat:@"Pixel Size %d\u00d7", (int)size];
+        NSMenuItem* item = [view_menu addItemWithTitle:title action:@selector(choosePixelSize:) keyEquivalent:[NSString stringWithFormat:@"%d", (int)size]];
         item.tag = size;
     }
     view_item.submenu = view_menu;
@@ -944,7 +956,6 @@ int main(int argc, const char* argv[])
         app_config_t config;
         desktop_config_init(&config, app_name, MACOS_DEFAULT_WIDTH, MACOS_DEFAULT_HEIGHT, MACOS_DEFAULT_PIXEL_SIZE);
         app_configure(&config);
-        assert(config.pixel_size >= 1);
         desktop_snapshot_size(&config, argc, argv);
         vsync = config.vsync;
         follow = config.resize == APP_RESIZE_FOLLOW;

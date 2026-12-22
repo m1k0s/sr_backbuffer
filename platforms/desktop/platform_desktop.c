@@ -95,6 +95,12 @@ bool desktop_rotation_exchanges(sr_display_rotation_t from, sr_display_rotation_
     return ((((uint32_t)from / 90) ^ ((uint32_t)to / 90)) & 1) != 0;
 }
 
+uint32_t desktop_pixel_size(uint32_t chosen, double display_scale)
+{
+    if (chosen != 0) { return chosen; }
+    return display_scale > 1.0 ? (uint32_t)(display_scale + 0.5) : 1;
+}
+
 void desktop_window_size(uint32_t width, uint32_t height, uint32_t pixel_size, uint32_t screen_width, uint32_t screen_height, uint32_t* window_width, uint32_t* window_height)
 {
     uint32_t size = pixel_size;

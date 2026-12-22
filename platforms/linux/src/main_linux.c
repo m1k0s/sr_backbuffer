@@ -31,7 +31,8 @@
 //   centred on the window's black background.
 // - APP_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
 //   (sr_display_resize, between frames), shown at the pixel size.
-// The pixel size is the config's, then Ctrl-1 to 4's (set_pixel_size), as macOS's View menu.
+// The pixel size is the config's, then Ctrl-0 to 4's (set_pixel_size), as macOS's View menu: 0,
+// automatic, is the desktop's scale, which X gives once for all its monitors.
 // With the RENDER extension (LINUX_XRENDER) the image is put into a pixmap on the server, and
 // composited into the window through a scaling transform, so the server scales it; without it,
 // the CPU scales it into a second image the size it is shown at. On the Debian machine a present
@@ -143,7 +144,8 @@ static struct
     char name[256];
     bool vsync;
     bool follow;
-    uint32_t pixel_size;
+    uint32_t chosen_pixel_size;         // the config's or the keys', 0 for automatic: see pixel_size
+    double desktop_scale;               // from desktop_scale, at the start
 
     // The display, and the frame it is sent into.
     sr_display_t* display_sr;
@@ -340,12 +342,18 @@ static void render_frame_destroy(void)
 }
 #endif
 
+// How many screen pixels across each backbuffer pixel takes.
+static uint32_t pixel_size(void)
+{
+    return desktop_pixel_size(x.chosen_pixel_size, x.desktop_scale);
+}
+
 // Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
 // backbuffer should have): with APP_RESIZE_FIXED, at no more than the pixel size while the
 // window fills the screen.
 static void layout(void)
 {
-    desktop_layout(&x.layout, x.window_width, x.window_height, x.width, x.height, x.pixel_size, x.follow, x.fills_screen ? x.pixel_size : 0);
+    desktop_layout(&x.layout, x.window_width, x.window_height, x.width, x.height, pixel_size(), x.follow, x.fills_screen ? pixel_size() : 0);
     // The bars around the frame: a resized window can keep what was in it (XWayland does).
     x.clear = true;
 }
@@ -815,7 +823,7 @@ static sr_display_t* create_display(const app_config_t* config)
     x.height = height;
 
     // The window at the pixel size, or at the largest that fits on the screen.
-    desktop_window_size(width, height, x.pixel_size, (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &x.window_width, &x.window_height);
+    desktop_window_size(width, height, pixel_size(), (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &x.window_width, &x.window_height);
 
     XSetWindowAttributes attributes;
     attributes.background_pixel = BlackPixel(x.display, x.screen);
@@ -1034,18 +1042,19 @@ static void fit_window(void)
     {
         return;
     }
-    desktop_window_size(x.width, x.height, x.pixel_size, (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &x.window_width, &x.window_height);
+    desktop_window_size(x.width, x.height, pixel_size(), (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &x.window_width, &x.window_height);
     XResizeWindow(x.display, x.window, x.window_width, x.window_height);
     layout();
 }
 
-// Ctrl-1 to 4 (the number row's, wherever the layout puts the digits): the pixel size. With
-// APP_RESIZE_FIXED this sizes the window for it, unless the window fills the screen: that it
-// keeps, and shows the frame at the pixel size (or less, if that doesn't fit), centred. With
-// APP_RESIZE_FOLLOW it changes the backbuffer's size, not the window's.
+// Ctrl-0 to 4 (the number row's, wherever the layout puts the digits): the pixel size, 0 for
+// automatic (the desktop's scale). With APP_RESIZE_FIXED this sizes the window for it, unless
+// the window fills the screen: that it keeps, and shows the frame at the pixel size (or less, if
+// that doesn't fit), centred. With APP_RESIZE_FOLLOW it changes the backbuffer's size, not the
+// window's.
 static void set_pixel_size(uint32_t size)
 {
-    x.pixel_size = size;
+    x.chosen_pixel_size = size;
     layout();
     if (!x.follow)
     {
@@ -1053,14 +1062,16 @@ static void set_pixel_size(uint32_t size)
     }
 }
 
-// The pixel size a key chooses (see set_pixel_size), or 0 if it isn't one of those keys.
-static uint32_t key_pixel_size(const XKeyEvent* event)
+// The pixel size a key chooses (see set_pixel_size), or -1 if it isn't one of those keys.
+static int32_t key_pixel_size(const XKeyEvent* event)
 {
-    if ((event->state & (ControlMask | Mod1Mask)) != ControlMask || event->keycode < 10 || event->keycode >= 10 + DESKTOP_PIXEL_SIZE_MAX)
+    // The row's keycodes are 1 to 9, then 0.
+    const int32_t size = event->keycode == 19 ? 0 : (int32_t)event->keycode - 9;
+    if ((event->state & (ControlMask | Mod1Mask)) != ControlMask || event->keycode < 10 || size > DESKTOP_PIXEL_SIZE_MAX)
     {
-        return 0;
+        return -1;
     }
-    return event->keycode - 9;
+    return size;
 }
 
 #if LINUX_XINPUT
@@ -1102,10 +1113,10 @@ static void handle_event(XEvent* event)
         const bool repeat = down && x.keys_down[code];
         x.keys_down[code] = down;
         // The pixel size's keys are the platform's, as they are the View menu's on macOS.
-        const uint32_t pixel_size = key_pixel_size(&event->xkey);
-        if (pixel_size != 0)
+        const int32_t size = key_pixel_size(&event->xkey);
+        if (size >= 0)
         {
-            if (down && !repeat) { set_pixel_size(pixel_size); }
+            if (down && !repeat) { set_pixel_size((uint32_t)size); }
             break;
         }
         const int32_t key = key_app_key(&event->xkey);
@@ -1588,15 +1599,15 @@ const char* platform_clipboard_get(uint32_t* length)
 // Entry point
 
 // The desktop's scale, as the screen pixels per logical pixel its Xft.dpi says (96 a pixel,
-// 192 at 200%), rounded to a whole number; 1 if X doesn't say.
-static uint32_t desktop_scale(void)
+// 192 at 200%); 1 if X doesn't say.
+static double desktop_scale(void)
 {
     const char* resources = XResourceManagerString(x.display);
     if (resources == NULL)
     {
-        return 1;
+        return 1.0;
     }
-    uint32_t scale = 1;
+    double scale = 1.0;
     XrmInitialize();
     XrmDatabase database = XrmGetStringDatabase(resources);
     char* type = NULL;
@@ -1604,7 +1615,7 @@ static uint32_t desktop_scale(void)
     if (database != NULL && XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) && value.addr != NULL)
     {
         const double dpi = atof(value.addr);
-        if (dpi >= 96.0) { scale = (uint32_t)(dpi / 96.0 + 0.5); }
+        if (dpi >= 96.0) { scale = dpi / 96.0; }
     }
     if (database != NULL) { XrmDestroyDatabase(database); }
     return scale;
@@ -1707,13 +1718,13 @@ int main(int argc, char* argv[])
     XkbSetDetectableAutoRepeat(x.display, True, &detectable);
 
     app_config_t config;
-    desktop_config_init(&config, x.name, LINUX_DEFAULT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_PIXEL_SIZE != 0 ? LINUX_DEFAULT_PIXEL_SIZE : desktop_scale());
+    desktop_config_init(&config, x.name, LINUX_DEFAULT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_PIXEL_SIZE);
     app_configure(&config);
-    if (config.pixel_size < 1) { config.pixel_size = 1; }
     desktop_snapshot_size(&config, argc, (const char* const*)argv);
     x.vsync = config.vsync;
     x.follow = config.resize == APP_RESIZE_FOLLOW;
-    x.pixel_size = config.pixel_size;
+    x.chosen_pixel_size = config.pixel_size;
+    x.desktop_scale = desktop_scale();
 
     sr_display_t* display = create_display(&config);
     if (display == NULL)
@@ -1723,7 +1734,7 @@ int main(int argc, char* argv[])
     }
     {
         char line[224];
-        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s, presenter thread %s, vsync %s, desktop scale %u, pixel size %u\n", x.shm ? "yes" : "no",
+        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s, presenter thread %s, vsync %s, desktop scale %.2f, pixel size %u%s\n", x.shm ? "yes" : "no",
 #if LINUX_XRENDER
                  x.render ? "yes" : "no (not on the server)"
 #else
@@ -1735,7 +1746,7 @@ int main(int argc, char* argv[])
 #else
                  !x.vsync ? "off" : "timer (built without Present)",
 #endif
-                 (unsigned)desktop_scale(), (unsigned)x.pixel_size);
+                 x.desktop_scale, (unsigned)pixel_size(), x.chosen_pixel_size == 0 ? " (automatic)" : "");
         platform_log(line);
     }
     desktop_snapshot(display, argc, (const char* const*)argv);
