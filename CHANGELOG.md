@@ -62,6 +62,9 @@ to the pixels drawn is listed under Changed.
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour
   indices wrap.
+- `MeshExporter.cs` warns when a textured material's triangles have vertex colours that aren't
+  white, which tint its texture where Unity's own shaders ignore them, and suggests
+  `(Ignore Vertex Colors)`. What is exported doesn't change.
 - Drawing some of a mesh's submeshes in sr_3d: `sr_3d_draw_mesh_args_t::submeshes`, a bit each,
   0 for all, with the same field in `sr_3d_mesh_instance_t` for lists, so that a mesh's blended
   submeshes can be drawn after everything opaque. Code that fills in an `sr_3d_mesh_instance_t`
