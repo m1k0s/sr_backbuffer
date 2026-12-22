@@ -15,9 +15,13 @@
 // - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world.
 // - Inspector: the node selected, what it holds, a light's colour, and its placement, editable: type
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
-//   A mesh lists its materials: a click on one opens it below the list, editable, and another closes
-//   it. An edit shows on every mesh that shares the material, until another pack is loaded.
+//   A mesh lists its materials at the bottom: a click on one opens it below the list, editable, and
+//   another closes it. An edit shows on every mesh that shares the material, until another pack is
+//   loaded.
 // - Animation: the selected node's animator, or the world's first: its clip, speed and time.
+//
+// Cmd+Z (Ctrl+Z off the Mac) undoes the inspector's last edit, a whole drag or what was typed in a
+// field at once, and shows what it was of; with shift, or Ctrl+Y, it is done again.
 //
 // The windows keep to the edges as the app's is resized, and are no larger than what they hold.
 //
@@ -126,6 +130,39 @@ typedef struct
 } color_edit_t;
 static color_edit_t light_color;
 static color_edit_t material_colors[3];         // ambient, diffuse and specular
+
+// The inspector's edits, oldest first, to undo and redo: those before undo_done are done, and the
+// rest undone. The oldest makes way once there are UNDO_MAX.
+typedef enum { EDIT_NODE, EDIT_LIGHT, EDIT_MATERIAL } edit_kind_t;
+typedef union
+{
+    struct
+    {
+        sr_3d_placement_t placement;
+        uint8_t fade;
+        bool visible;
+        bool pickable;
+    } node;
+    sr_3d_color_t light;
+    sr_3d_material_t material;
+} edit_value_t;
+typedef struct
+{
+    edit_kind_t kind;
+    sr_3d_world_node_handle_t node;     // the node selected, or SR_3D_WORLD_NODE_NONE once its world is gone
+    void* object;                       // the light's colour or the material, or NULL for the node itself
+    edit_value_t before;
+    edit_value_t after;
+} edit_t;
+#define UNDO_MAX 128
+static edit_t edits[UNDO_MAX];
+static int32_t edits_count;
+static int32_t undo_done;
+static int32_t undo_steps;              // asked for since the last frame: back if negative, on if positive
+static bool edit_open;                  // the last edit goes on: a button is held or its field typed in
+static int32_t edit_field;              // the field it is typed in, or -1
+static bool control_down;
+static bool shift_down;
 
 // The pointer: a drag of the world, by the button that started it, and how far it went since the
 // last frame and in all. A left press that hardly moves picks a node when it goes up.
@@ -425,8 +462,27 @@ static void apply_drag(const sr_backbuffer_t* backbuffer)
 // ---------------------------------------------------------------------------------------------
 // Packs and worlds
 
+// Forgets the edits of the world about to go. Its materials' stay, as the materials do.
+static void forget_world_edits(void)
+{
+    int32_t kept = 0;
+    int32_t kept_done = 0;
+    for (int32_t i = 0; i < edits_count; ++i)
+    {
+        if (edits[i].kind != EDIT_MATERIAL) { continue; }
+        edits[kept] = edits[i];
+        edits[kept].node = SR_3D_WORLD_NODE_NONE;
+        ++kept;
+        if (i < undo_done) { ++kept_done; }
+    }
+    edits_count = kept;
+    undo_done = kept_done;
+    edit_open = false;
+}
+
 static void show_none(void)
 {
+    forget_world_edits();
     sr_3d_world_destroy(world);
     world = NULL;
     if (shown_lights != NULL) { display->allocator.free(display->allocator.data, shown_lights); }
@@ -535,6 +591,8 @@ static void show(sr_assets_type_t type, uint32_t id)
 static void unload_pack(void)
 {
     show_none();
+    edits_count = 0;                    // the materials' go with the pack
+    undo_done = 0;
     sr_assets_unload(assets);
     assets = NULL;
     if (pack_file_open) { platform_file_close(&pack_file); }
@@ -876,6 +934,92 @@ static void stop_typing(void)
     memset(field_active, 0, sizeof(field_active));
 }
 
+// The field being typed in, or -1.
+static int32_t typing_field(void)
+{
+    for (int32_t f = 0; f < FIELDS_COUNT; ++f)
+    {
+        if (field_active[f]) { return f; }
+    }
+    return -1;
+}
+
+static size_t edit_size(edit_kind_t kind)
+{
+    const edit_value_t* value = NULL;
+    return kind == EDIT_NODE ? sizeof(value->node) : kind == EDIT_LIGHT ? sizeof(value->light) : sizeof(value->material);
+}
+
+// What a node's edits change, its padding 0 so that two compare by their bytes.
+static void node_value(const sr_3d_world_node_t* node, edit_value_t* value)
+{
+    memset(value, 0, sizeof(*value));
+    value->node.placement = node->placement;
+    value->node.fade = node->fade;
+    value->node.visible = node->visible;
+    value->node.pickable = node->pickable;
+}
+
+// Notes an edit of the selected node or what it holds, if the two values differ: as more of the last
+// one while that goes on, otherwise as a new one, in place of those undone. The values are taken
+// either side of the widgets, so what an animation changes is never an edit.
+static void note_edit(edit_kind_t kind, void* object, const edit_value_t* before, const edit_value_t* after)
+{
+    const size_t size = edit_size(kind);
+    if (memcmp(before, after, size) == 0) { return; }
+    const int32_t field = typing_field();
+    edit_t* last = undo_done > 0 ? &edits[undo_done - 1] : NULL;
+    if (!edit_open || last == NULL || last->kind != kind || last->node != selected || last->object != object || edit_field != field)
+    {
+        if (undo_done == UNDO_MAX)
+        {
+            memmove(edits, edits + 1, (UNDO_MAX - 1) * sizeof(*edits));
+            --undo_done;
+        }
+        last = &edits[undo_done++];
+        last->kind = kind;
+        last->node = selected;
+        last->object = object;
+        memcpy(&last->before, before, size);
+    }
+    memcpy(&last->after, after, size);
+    edits_count = undo_done;
+    edit_open = true;
+    edit_field = field;
+}
+
+// Undoes or redoes the steps asked for, selecting the node of the last. Returns its material, to
+// open, or NULL if it wasn't of one in this world.
+static const sr_3d_material_t* undo_or_redo(void)
+{
+    const sr_3d_material_t* material = NULL;
+    if (undo_steps != 0) { edit_open = false; }
+    for (; undo_steps != 0; undo_steps += undo_steps < 0 ? 1 : -1)
+    {
+        const bool undo = undo_steps < 0;
+        if (undo ? undo_done == 0 : undo_done == edits_count) { continue; }
+        const edit_t* edit = &edits[undo ? undo_done - 1 : undo_done];
+        undo_done += undo ? -1 : 1;
+        const edit_value_t* value = undo ? &edit->before : &edit->after;
+        if (edit->kind == EDIT_NODE)
+        {
+            sr_3d_world_node_t* node = sr_3d_world_node(world, edit->node);
+            node->placement = value->node.placement;
+            node->fade = value->node.fade;
+            node->visible = value->node.visible;
+            node->pickable = value->node.pickable;
+        }
+        else { memcpy(edit->object, value, edit_size(edit->kind)); }
+        material = NULL;
+        if (edit->node != SR_3D_WORLD_NODE_NONE)
+        {
+            selected = edit->node;
+            if (edit->kind == EDIT_MATERIAL) { material = (const sr_3d_material_t*)edit->object; }
+        }
+    }
+    return material;
+}
+
 // A property's line of three numbers, x, y and z, each as edit_number has it, by its letter. first
 // is the index of x's field. Returns whether any changed.
 static bool edit_vector(const char* name, int32_t first, sr_fixed_t values[3], int32_t step, int32_t limit)
@@ -1058,48 +1202,52 @@ static void inspect_material(const sr_3d_material_t* material, bool opened)
 {
     static const char* const cullings[] = { "back", "front", "none" };
     static const char* const shadings[] = { "smooth", "flat" };
-    sr_3d_material_t edited = *material;
+    edit_value_t before;
+    memcpy(&before.material, material, sizeof(before.material));
+    edit_value_t after = before;
+    sr_3d_material_t* edited = &after.material;
 
-    edit_choice("Culling", cullings, 3, &edited.culling);
-    edit_choice("Shading", shadings, 2, &edited.shading);
+    edit_choice("Culling", cullings, 3, &edited->culling);
+    edit_choice("Shading", shadings, 2, &edited->shading);
     property_row("Depth", 2);
-    edit_flag("test", &edited.compositing, SR_3D_DEPTH_TEST_OFF, true);
-    edit_flag("write", &edited.compositing, SR_3D_DEPTH_WRITE_OFF, true);
+    edit_flag("test", &edited->compositing, SR_3D_DEPTH_TEST_OFF, true);
+    edit_flag("write", &edited->compositing, SR_3D_DEPTH_WRITE_OFF, true);
     property_row("Colour", 2);
-    edit_flag("write", &edited.compositing, SR_3D_COLOR_WRITE_OFF, true);
-    edit_flag("add", &edited.compositing, SR_3D_BLEND_ADD, false);
+    edit_flag("write", &edited->compositing, SR_3D_COLOR_WRITE_OFF, true);
+    edit_flag("add", &edited->compositing, SR_3D_BLEND_ADD, false);
     // Written only when it is slid, as the pack's may be between two steps.
-    const int32_t percent = (int32_t)(((int64_t)edited.transparency * 100 + SR_FIXED_1 / 2) / SR_FIXED_1);
+    const int32_t percent = (int32_t)(((int64_t)edited->transparency * 100 + SR_FIXED_1 / 2) / SR_FIXED_1);
     const int32_t new_percent = edit_slider("Transp. %", 0, percent, 100);
-    if (new_percent != percent) { edited.transparency = SR_INT32_TO_FIXED(new_percent) / 100; }
-    edited.layer = (int8_t)edit_slider("Layer", -63, edited.layer, 63);
+    if (new_percent != percent) { edited->transparency = SR_INT32_TO_FIXED(new_percent) / 100; }
+    edited->layer = (int8_t)edit_slider("Layer", -63, edited->layer, 63);
 
     separator();
-    edit_color("Ambient", &edited.ambient, &material_colors[0], opened);
+    edit_color("Ambient", &edited->ambient, &material_colors[0], opened);
     // A texture takes the diffuse colour's place.
-    if (edited.diffuse_map == NULL) { edit_color("Diffuse", &edited.diffuse, &material_colors[1], opened); }
-    edit_color("Specular", &edited.specular, &material_colors[2], opened);
-    const int32_t shininess = (edited.shininess + SR_FIXED_1 / 2) / SR_FIXED_1;
+    if (edited->diffuse_map == NULL) { edit_color("Diffuse", &edited->diffuse, &material_colors[1], opened); }
+    edit_color("Specular", &edited->specular, &material_colors[2], opened);
+    const int32_t shininess = (edited->shininess + SR_FIXED_1 / 2) / SR_FIXED_1;
     const int32_t new_shininess = edit_slider("Shininess", 0, shininess, 128);
-    if (new_shininess != shininess) { edited.shininess = SR_INT32_TO_FIXED(new_shininess); }
+    if (new_shininess != shininess) { edited->shininess = SR_INT32_TO_FIXED(new_shininess); }
 
     separator();
-    inspect_texture(&edited);
+    inspect_texture(edited);
 
     separator();
     nk_layout_row_dynamic(&nk, ROW, 1);
     nk_label(&nk, "Depth offset", NK_TEXT_LEFT);
     nk_layout_row_dynamic(&nk, ROW + 2, 4);
-    edit_number("Factor", NK_TEXT_LEFT, FIELD_OFFSET_FACTOR, &edited.depth_offset_factor, 100, 100000);
-    edit_number("Units", NK_TEXT_LEFT, FIELD_OFFSET_UNITS, &edited.depth_offset_units, 100, 100000);
+    edit_number("Factor", NK_TEXT_LEFT, FIELD_OFFSET_FACTOR, &edited->depth_offset_factor, 100, 100000);
+    edit_number("Units", NK_TEXT_LEFT, FIELD_OFFSET_UNITS, &edited->depth_offset_units, 100, 100000);
 
     // Without normals it can only be lit flat.
-    const bool lit = (edited.compositing & SR_3D_COLOR_WRITE_OFF) == 0 && (edited.diffuse_map == NULL || edited.texture_blend != SR_3D_TEXTURE_REPLACE);
-    if (lit && edited.shading == SR_3D_SHADE_SMOOTH && !material_has_normals(material)) { edited.shading = SR_3D_SHADE_FLAT; }
+    const bool lit = (edited->compositing & SR_3D_COLOR_WRITE_OFF) == 0 && (edited->diffuse_map == NULL || edited->texture_blend != SR_3D_TEXTURE_REPLACE);
+    if (lit && edited->shading == SR_3D_SHADE_SMOOTH && !material_has_normals(material)) { edited->shading = SR_3D_SHADE_FLAT; }
 
     // A loaded pack's materials are structs of its own block, not the file's bytes, so they can be
     // written, and nothing drawn with them is still to be drawn here.
-    *(sr_3d_material_t*)material = edited;
+    memcpy((void*)material, edited, sizeof(*edited));
+    note_edit(EDIT_MATERIAL, (void*)material, &before, &after);
 }
 
 // A colour as a pixel's, each part at most 255.
@@ -1110,10 +1258,11 @@ static struct nk_color swatch_color(const sr_3d_color_t* color)
 }
 
 // A mesh's materials, each a line whatever number of submeshes have it, with a swatch of its texture
-// or its diffuse colour. A click opens one below them, or closes it.
-static void inspect_materials(const sr_3d_mesh_t* mesh)
+// or its diffuse colour. A click opens one below them, or closes it. opened is whether one was just
+// opened, or changed other than by its widgets.
+static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
 {
-    bool opened = false;
+    property_count("Submeshes", mesh->submeshes_count);
     uint32_t listed = 0;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
@@ -1193,8 +1342,6 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
             property_count("Bones", mesh->skin->bones_count);
             property_count("Clips", mesh->clips_count);
         }
-        property_count("Submeshes", mesh->submeshes_count);
-        inspect_materials(mesh);
         break;
     }
     case SR_3D_NODE_KIND_SPRITE:
@@ -1215,7 +1362,12 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         static const char* const types[] = { "ambient light", "directional light", "omni light", "spot light" };
         const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
         property_text("Kind", held->type < 4 ? types[held->type] : "unknown light");
-        edit_color("Colour", held == &viewer_light_object ? &viewer_light_object.color : &shown_lights[held - shown_lights].color, &light_color, other);
+        sr_3d_color_t* color = held == &viewer_light_object ? &viewer_light_object.color : &shown_lights[held - shown_lights].color;
+        edit_value_t before, after;
+        before.light = *color;
+        edit_color("Colour", color, &light_color, other);
+        after.light = *color;
+        note_edit(EDIT_LIGHT, color, &before, &after);
         break;
     }
     default:
@@ -1228,15 +1380,15 @@ static void inspector_window(void)
     const bool open = window_begin(WINDOW_INSPECTOR);
     if (open)
     {
+        // What was being typed was the last node's, or has been undone.
+        const bool undone = undo_steps != 0;
+        const sr_3d_material_t* undone_material = undo_or_redo();
+        const bool other = inspected != selected || undone;
+        if (other) { stop_typing(); }
+        if (inspected != selected) { inspected_material = NULL; }
+        inspected = selected;
+        if (undone_material != NULL) { inspected_material = undone_material; }
         sr_3d_world_node_t* node = world != NULL ? sr_3d_world_node(world, selected) : NULL;
-        const bool other = inspected != selected;
-        if (other)
-        {
-            // What was being typed was the last node's.
-            stop_typing();
-            inspected = selected;
-            inspected_material = NULL;
-        }
         if (node == NULL)
         {
             nk_layout_row_dynamic(&nk, ROW * 3, 1);
@@ -1255,6 +1407,8 @@ static void inspector_window(void)
             inspect_object(node, other);
 
             separator();
+            edit_value_t before, after;
+            node_value(node, &before);
             // A drag moves it further the larger what is framed.
             const int32_t move = to_thousandths(radius) / 256;
             edit_vector("Position", FIELD_POSITION, node->placement.position, move > 0 ? move : 1, 500000);
@@ -1293,8 +1447,17 @@ static void inspector_window(void)
             node->visible = visible;
             node->pickable = pickable;
             node->fade = (uint8_t)edit_slider("Fade", 0, node->fade, 255);
+            node_value(node, &after);
+            note_edit(EDIT_NODE, NULL, &before, &after);
+
+            if (node->kind == SR_3D_NODE_KIND_MESH)
+            {
+                separator();
+                inspect_materials((const sr_3d_mesh_t*)node->object, other);
+            }
         }
     }
+    if (!nk_input_is_mouse_down(&nk.input, NK_BUTTON_LEFT) && typing_field() < 0) { edit_open = false; }
     window_end(WINDOW_INSPECTOR, open);
 }
 
@@ -1457,9 +1620,15 @@ static void pointer_up(int32_t x, int32_t y)
 
 static void key(app_key_t key, bool down)
 {
+    if (down && control_down && key == APP_KEY_Z) { undo_steps += shift_down ? 1 : -1; }
+    if (down && control_down && key == (app_key_t)(APP_KEY_A + ('Y' - 'A'))) { ++undo_steps; }
     switch (key)
     {
-    case APP_KEY_SHIFT: nk_input_key(&nk, NK_KEY_SHIFT, down); break;
+    case APP_KEY_SHIFT:
+        shift_down = down;
+        nk_input_key(&nk, NK_KEY_SHIFT, down);
+        break;
+    case APP_KEY_CONTROL: control_down = down; break;
     case APP_KEY_ENTER: nk_input_key(&nk, NK_KEY_ENTER, down); break;
     case APP_KEY_TAB: nk_input_key(&nk, NK_KEY_TAB, down); break;
     case APP_KEY_BACKSPACE: nk_input_key(&nk, NK_KEY_BACKSPACE, down); break;

@@ -38,6 +38,7 @@ to the pixels drawn is listed under Changed.
   show them; other packs show ids.
   The inspector lists a mesh's materials, and one chosen opens below the list to be edited: its
   culling, shading, compositing, layer, colours, texture settings and depth offset.
+  Cmd+Z, or Ctrl+Z off the Mac, undoes the inspector's edits, and with shift redoes them.
 - `MeshExporter.cs`: a material tagged `(Ignore Vertex Colors)` draws white rather than in its
   model's vertex colours, which Unity's importer can't drop. A mesh with more than 256 colours
   no longer exports, rather than exporting a pack that doesn't load or a header whose colour
