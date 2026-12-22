@@ -50,7 +50,6 @@ static const uint8_t cube_triangle_colors[] = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5,
 // Lit from the colours: zeros elsewhere are the defaults (back faces culled, smooth shading,
 // depth tested and written).
 static const sr_3d_material_t cube_material = {
-    .emissive = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 },
     .diffuse = { SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5 },
 };
 static const sr_3d_submesh_t cube_submesh = {
@@ -126,6 +125,7 @@ void app_init(sr_display_t* app_display)
     // A white light from above, to the right and in front. It shines down its -z as a camera
     // looks, so it is aimed as one would be: placed there, looking at the cube. Only its
     // direction matters, not how far away it is.
+    lighting.ambient = (sr_3d_color_t){ SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 };
     lighting.lights[0].color.r = SR_FIXED_1;
     lighting.lights[0].color.g = SR_FIXED_1;
     lighting.lights[0].color.b = SR_FIXED_1;

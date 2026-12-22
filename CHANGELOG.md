@@ -10,6 +10,14 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Several lights, and omni, spot and ambient ones. `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and
+  `sr_3d_prepare_meshes()` take an `sr_3d_lighting_t`: an ambient light and up to
+  `SR_3D_MAX_LIGHTS` (4) others, each directional, omni or spot (`sr_3d_light_t::type`), the last
+  two fading with distance as M3G's do. `sr_3d_mesh_instance_t::lighting` gives an instance lights of its own.
+  One directional light costs what it did.
+- `sr_3d_world_draw()` lights each mesh with its world's ambient lights, added up, its directional
+  lights and the omni and spot lights that reach it, the strongest there if they are too many.
+  `sr_3d_world_lighting()` gives the same lights for what is drawn outside the world.
 - `sr_3d_draw_mesh()` can draw single submeshes with other materials: `.materials` takes an array of
   a pointer per submesh, NULL for the submesh's own. The array and the materials are copied, so a
   material can change as soon as the call returns, which lets instances of one mesh each scroll,
@@ -617,6 +625,14 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The light argument of `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and `sr_3d_prepare_meshes()` is
+  an `sr_3d_lighting_t`: pass one that is zeroed but for `lights[0]`, which holds what the light
+  did. `sr_3d_mesh_instance_t` has a new field, `lighting`: zero instances before filling them.
+- `sr_3d_material_t::ambient` is called `emissive`, which it always was: no light multiplied it.
+  `sr_3d_lighting_t::ambient` is the ambient light, which the material's diffuse colour multiplies.
+  Packs are unchanged.
+- Worlds' ambient, omni, spot and further directional lights, which were stored and ignored, light
+  them, so scenes that have any look different.
 - `sr_3d_world_draw()` draws what is opaque in a layer from front to back, rather than in the order
   of its nodes, which is 2 to 5% faster on the ESP32 in the perf suite's worlds. Pixels can change
   where two surfaces are at the same depth. Without a z-buffer the order is as it was. Opaque
@@ -897,6 +913,7 @@ to the pixels drawn is listed under Changed.
 
 ### Removed
 
+- `sr_3d_world_t::drawn_light`: `sr_3d_world_lighting()` gives the lights in its place.
 - `sr_draw_aa_line()`: `sr_draw_line()` with `SR_DRAW_ANTIALIAS` draws the same pixels.
 - Key frames of a mesh's positions and normals (`sr_3d_mesh_t::frames_count`): an animated mesh
   has a skin, and its positions and normals are the mesh at rest. `test_3d_animation` goes with

@@ -13,7 +13,7 @@ Its Doxygen describes the pipeline. What a change can break:
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
   prepared into again until the last band (asserted). `sr_3d_clear`, `sr_3d_draw_mesh` and
   `sr_3d_draw_sprites` into a display's backbuffer queue (`sr_3d_draw_mesh_queue`, in groups of
-  meshes and of sprites kept in call order, each with its camera and light, through
+  meshes and of sprites kept in call order, each with its camera and lights, through
   `sr_backbuffer_defer`); `sr_display_wait`
   prepares the groups into a list of their own, every segment in scratch of its
   own, and the backbuffer's next draw call, present, a z-buffer clear or a triangle list draws the
@@ -29,8 +29,9 @@ Its Doxygen describes the pipeline. What a change can break:
   sprite images' serials and versions, as an address may have been a destroyed one's). Anything
   new a batch reads by pointer as it draws goes into those hashes (`sr_3d_draw_mesh_add`,
   `sr_3d_draw_sprites_add`), or a changed band is skipped.
-  Groups with another camera or light are a batch of their own, so that one that moves leaves
-  the bands only the others reach skipped.
+  Groups with another camera, ambient light or directional light are a batch of their own, so
+  that one that moves leaves the bands only the others reach skipped. Omni and spot lights differ
+  from mesh to mesh, so meshes that differ in them alone share a batch.
 - A mesh drawn with `.materials` is a copy (`sr_3d_draw_mesh_copy_t`) in blocks that never move and
   empty once nothing is queued or pending. What outlives that (a mesh recorded as it is) records
   the source mesh, never the copy; a hash takes a copy's contents, not its address.
@@ -62,7 +63,7 @@ Its Doxygen describes the pipeline. What a change can break:
   prepare). GCC's loop choices swing with small changes anywhere in a scanline function
   (`tools/check/codegen.py --build`, which `tools/precommit.sh` runs, names the loop that moved):
   time a hot-loop change on the device.
-- The triangle loop is inlined into `sr_3d_emit`, whose frame holds two `sr_3d_lighting_t` and
+- The triangle loop is inlined into `sr_3d_emit`, whose frame holds two `sr_3d_submesh_lighting_t` and
   whose loop reads `sr_3d_geometry_t`. Growing either, or the code around the loop, changed
   the loop's registers and cost meshes that ran none of the new code 1-3% on the ESP32. Add
   fields at a struct's end or out of line, and compare `sr_3d_prepare_mesh_emit`'s `entry`

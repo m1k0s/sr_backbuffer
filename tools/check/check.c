@@ -165,6 +165,7 @@ static void draw_lines(const frame_t* f) { test_lines(f->bb, f->s, f->c, f->ox, 
 static void draw_3d(const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_shading(const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_materials(const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_lights(const frame_t* f) { test_3d_lights(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_depth_offset(const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_orthographic(const frame_t* f) { test_3d_orthographic(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_orthographic_picking(const frame_t* f) { test_3d_orthographic_picking(f->bb, f->s, f->c, f->ox, f->oy); }
@@ -236,6 +237,7 @@ static const scene_t scene_list[] =
     { "3d_shading", draw_3d_shading, false, NULL },
     { "3d_materials", draw_3d_materials, false, NULL },
     { "3d_depth_offset", draw_3d_depth_offset, false, NULL },
+    { "3d_lights", draw_3d_lights, false, NULL },
     { "3d_orthographic", draw_3d_orthographic, false, NULL },
     { "image_scaling", draw_image_scaling, false, NULL },
     { "image_bilinear", draw_image_bilinear, false, NULL },

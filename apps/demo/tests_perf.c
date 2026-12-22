@@ -1781,10 +1781,13 @@ static void perf_op_graph_by_hand(sr_backbuffer_t* backbuffer, uint16_t i)
     SR_UNUSED(i);
     const sr_3d_world_t* world = perf_graph_world;
     sr_3d_clear(backbuffer, perf_z_buffer, SR_PIXEL_BLACK);
+    static const sr_fixed_t origin[3];
+    sr_3d_lighting_t lighting;
+    sr_3d_world_lighting(world, origin, 0, SR_3D_NODE_SCOPE_ALL, &lighting);
     for (uint32_t k = 0; k < perf_graph_draws_count; ++k)
     {
         const perf_graph_draw_t* draw = &perf_graph_draws[k];
-        sr_3d_draw_mesh(backbuffer, perf_z_buffer, &world->drawn_camera, &world->drawn_lighting, &perf_graph_crate, NULL, &draw->model, .submeshes = draw->submeshes);
+        sr_3d_draw_mesh(backbuffer, perf_z_buffer, &world->drawn_camera, &lighting, &perf_graph_crate, NULL, &draw->model, .submeshes = draw->submeshes);
     }
 }
 

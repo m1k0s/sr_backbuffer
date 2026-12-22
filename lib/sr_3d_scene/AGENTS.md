@@ -31,6 +31,9 @@ What a change can break:
   reads them, so time a change to them (`-DPERF_ONLY=graph`).
 - Lights are a list in index order, threaded through `next_drawn`, which only what is drawn uses
   otherwise.
+- Each mesh's lights are chosen from scratch, keeping nothing between draws, so what ranks a light
+  must change smoothly as it or the mesh moves, and a light must reach black where it is swapped
+  out: anything that steps (a cone's edge, a clamp that makes lights tie) shows as a flicker.
 - Picking goes by `pickable` alone, never `visible` or `fade`: a hidden simple mesh can stand in for
   a detailed one. So a draw places hidden nodes too.
 - `sr_3d_world_pick()` reads the last draw's camera and transforms, which a node it skipped doesn't
