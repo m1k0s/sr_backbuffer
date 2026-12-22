@@ -34,8 +34,9 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   (`check_make_pack.py` fails until then). pack_viewer's `anim_test.srpack` is `ExportTest.cs`'s.
   A pack holding an OFL font ships the OFL beside it.
   `--view PACK PNG [IDS]` draws a pack to look at; `--dump PACK [IDS]` lists its prefabs' nodes,
-  lights and scopes and its assets as text, to ask whether something is in an export. Their
-  programs build with the desktop warnings as errors, which checks generated headers.
+  lights and scopes and its assets as text, to ask whether something is in an export. Headers
+  build with the desktop warnings as errors, which checks generated ones. The C is `make_pack.c`;
+  `make_pack.py` generates only the tables of the headers' assets that it links with.
 - `tools/assets/m3g_to_header.py` turns M3G files into headers of a scene or a prefab, several
   meshes (`<NAME>_MESHES`) and sprites (`<NAME>_SPRITES`) that share their textures, materials and
   sheets, which make_pack.py packs: the writer shares one only between assets pointing at the

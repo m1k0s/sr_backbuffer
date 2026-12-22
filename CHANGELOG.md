@@ -575,6 +575,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `make_pack.py` runs many times faster: its C is in `tools/assets/make_pack.c`, which
+  `tools/build/build.c` builds with the libraries through ccache (its new `objects` command), and
+  only the headers' own data compiles each time. Its arguments and output are the same.
 - Drawing a scene graph's world costs less on the ESP32: a draw keeps the transforms of nodes that
   haven't moved, finds its light from a list and places nodes with fewer products, the same to the
   bit. A node takes 44 bytes more. `sr_3d_transform_multiply()` is about twice as fast there.
