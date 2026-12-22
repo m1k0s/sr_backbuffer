@@ -25,7 +25,7 @@ with a branch, the board's env and extra build flags. The output is in the job's
 artifact (`board-<env>`), on the run's page.
 
 The boards on debian: `T-Display-S3-AMOLED-touch`, the one every timing in the notes was made
-on, `T-Display-S3`, `T-Display-S3-AMOLED-V1` and `Waveshare-S3-Touch-AMOLED-V2b` (a second
+on, `T-Display-S3`, `T-Display-S3-AMOLED-V1` and `Waveshare-S3-Touch-AMOLED-V2-b` (a second
 Waveshare V2, whose env extends `Waveshare-S3-Touch-AMOLED` in `platformio_local.ini` alone).
 Any other env is refused before anything is flashed. Compare two runs of the same suite on the
 same board, as before: a board repeats to a fraction of a percent (the AMOLED V1's Nuklear
