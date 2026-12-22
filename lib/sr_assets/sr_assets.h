@@ -375,7 +375,12 @@ typedef struct
     uint8_t perspective;            // sr_3d_material_t::perspective.
     int8_t layer;                   // sr_3d_material_t::layer. 0 in older packs, where it was reserved.
     uint8_t reserved;               // 0.
+    int32_t texcoord_scale[2];      // sr_3d_material_t::texcoord_scale. Older packs' records end before it (SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS).
+    int32_t texcoord_offset[2];     // sr_3d_material_t::texcoord_offset. Drawing takes any scale and offset: the texels it reads are clamped to the texture or repeated.
 } sr_assets_file_material_t;
+
+// The size of a material's record in packs from before it scaled and offset texture coordinates.
+#define SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS 64
 
 // A submesh: sr_3d_submesh_t, in an array its mesh points to.
 typedef struct
@@ -506,7 +511,7 @@ typedef char sr_assets_check_section_[sizeof(sr_assets_file_section_t) == 20 ? 1
 typedef char sr_assets_check_texture_[sizeof(sr_assets_file_texture_t) == 16 ? 1 : -1];
 typedef char sr_assets_check_sheet_[sizeof(sr_assets_file_sheet_t) == 20 ? 1 : -1];
 typedef char sr_assets_check_sprite_[sizeof(sr_assets_file_sprite_t) == 20 && offsetof(sr_assets_file_sprite_t, layer) == SR_ASSETS_SPRITE_SIZE_NO_LAYER ? 1 : -1];
-typedef char sr_assets_check_material_[sizeof(sr_assets_file_material_t) == 64 ? 1 : -1];
+typedef char sr_assets_check_material_[sizeof(sr_assets_file_material_t) == 80 && offsetof(sr_assets_file_material_t, texcoord_scale) == SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS ? 1 : -1];
 typedef char sr_assets_check_submesh_[sizeof(sr_assets_file_submesh_t) == 20 ? 1 : -1];
 typedef char sr_assets_check_mesh_[sizeof(sr_assets_file_mesh_t) == 88 ? 1 : -1];
 typedef char sr_assets_check_clip_[sizeof(sr_assets_file_clip_t) == 16 ? 1 : -1];
@@ -574,7 +579,7 @@ static const uint32_t sr_assets_object_sizes[SR_ASSETS_TYPES] =
 static const uint32_t sr_assets_smallest_record_sizes[SR_ASSETS_TYPES] =
 {
     sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), SR_ASSETS_SPRITE_SIZE_NO_LAYER,
-    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t),
+    SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS, sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t),
     sizeof(sr_assets_file_prefab_t), sizeof(sr_assets_file_scene_t)
 };
 
@@ -1249,7 +1254,8 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
     {
         const sr_assets_file_material_t* record = (const sr_assets_file_material_t*)sr_assets_record(materials, i);
         if ((record->texture != SR_ASSETS_NONE && record->texture >= textures->count) || !sr_assets_layer_fits(record->layer)) { return false; }
-        *((sr_3d_material_t*)materials->objects + i) = (sr_3d_material_t){
+        sr_3d_material_t* material = (sr_3d_material_t*)materials->objects + i;
+        *material = (sr_3d_material_t){
             .ambient = { record->ambient[0], record->ambient[1], record->ambient[2] },
             .diffuse = { record->diffuse[0], record->diffuse[1], record->diffuse[2] },
             .specular = { record->specular[0], record->specular[1], record->specular[2] },
@@ -1258,6 +1264,14 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
             .compositing = record->compositing, .texture_blend = record->texture_blend, .texture_wrap = record->texture_wrap,
             .shading = record->shading, .culling = record->culling, .perspective = record->perspective, .layer = record->layer,
             .depth_offset_factor = record->depth_offset_factor, .depth_offset_units = record->depth_offset_units };
+        if (materials->record_size > SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS)
+        {
+            for (uint32_t k = 0; k < 2; ++k)
+            {
+                material->texcoord_scale[k] = record->texcoord_scale[k];
+                material->texcoord_offset[k] = record->texcoord_offset[k];
+            }
+        }
     }
 
     sr_assets_section_t* clips = &sections[SR_ASSETS_TYPE_CLIP];
@@ -1929,7 +1943,8 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
                     { m->ambient.r, m->ambient.g, m->ambient.b }, { m->diffuse.r, m->diffuse.g, m->diffuse.b },
                     { m->specular.r, m->specular.g, m->specular.b }, m->shininess, m->transparency, m->depth_offset_factor, m->depth_offset_units,
                     sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, m->diffuse_map),
-                    m->compositing, m->texture_blend, m->texture_wrap, m->shading, m->culling, m->perspective, m->layer, 0 };
+                    m->compositing, m->texture_blend, m->texture_wrap, m->shading, m->culling, m->perspective, m->layer, 0,
+                    { m->texcoord_scale[0], m->texcoord_scale[1] }, { m->texcoord_offset[0], m->texcoord_offset[1] } };
                 break;
             }
             case SR_ASSETS_TYPE_MESH:

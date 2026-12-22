@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Materials can scale and offset their texture: `sr_3d_material_t::texcoord_scale` and
+  `texcoord_offset`, for u and v. Changing the offset scrolls the texture, and meshes can share
+  geometry while tiling a texture differently. Both are 0 by default, which changes nothing. Asset
+  packs store them; packs from before load as they did, and older builds load new packs without
+  them.
 - An automatic pixel size on the desktops: `app_config_t::pixel_size` 0, the default, shows each
   backbuffer pixel at the scale of the display the window is on, 2 screen pixels across on a
   Retina display and 1 on one of ordinary density. On macOS, where the default was always 2, and
@@ -268,7 +273,8 @@ to the pixels drawn is listed under Changed.
   a pixmap's chroma key or a bitmap's clear bits goes on to what is behind. Its hit's `t` is the
   sprite's depth, so one `sr_3d_hit_t` picks meshes and sprites alike, and `sr_3d_hit_t::texel`
   gives the frame's texel drawn there. `sr_3d_hit_texcoords` gives a mesh's texture coordinates
-  at a hit. The test app's sprites scene selects a sprite at a press.
+  at a hit, in the material that the mesh was drawn with. The test app's sprites scene selects a
+  sprite at a press.
 - Fonts in asset packs, in `sr_assets.h`: `SR_ASSETS_TYPE_FONT` gives an `sr_font_t`, its
   glyphs read in place and a pixmap or bitmap font's image a texture of the pack, and
   `sr_assets_write` writes fonts. `sr_glyph_t`'s layout is now part of the pack format.
