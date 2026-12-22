@@ -23,6 +23,8 @@
 // Cmd+Z (Ctrl+Z off the Mac) undoes the inspector's last edit, a whole drag or what was typed in a
 // field at once, and shows what it was of; with shift, or Ctrl+Y, it is done again.
 //
+// What is selected, with what is under it, is outlined in orange over whatever is in front of it.
+//
 // The windows keep to the edges as the app's is resized, and are no larger than what they hold.
 //
 // The camera orbits what is shown, framed on its meshes' bounds: drag with the right button to turn
@@ -102,6 +104,16 @@ static nk_bool play_once;
 
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
+
+// The outline of what is selected: a z-buffer that it alone is drawn into, and from it a byte a pixel
+// of OUTLINE_ flags, with OUTLINE_WIDTH more pixels on every side so that their neighbours are there.
+#define OUTLINE_WIDTH 2
+#define OUTLINE_COVERED 0x1             // it covers the pixel
+#define OUTLINE_NEAR 0x2                // it covers one of the row's within 1
+#define OUTLINE_REACHED 0x4             // it covers one of the row's within 2
+#define OUTLINE_COLOR sr_pack_pixel(255, 102, 0)
+static sr_3d_z_buffer_t* outline_z_buffer;
+static uint8_t* outline;
 static uint32_t last_ms;
 static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static struct nk_context nk;
@@ -458,6 +470,109 @@ static void apply_drag(const sr_backbuffer_t* backbuffer)
     }
     drag_dx = 0;
     drag_dy = 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The outline
+
+// Draws the depth of a mesh node's mesh into the outline's z-buffer. Each submesh has its material's
+// culling and what its texture cuts out, but writes depth even if the material doesn't.
+static void outline_mesh(const sr_3d_world_node_t* node)
+{
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        if (mesh->submeshes[i].material == NULL) { continue; }
+        sr_3d_material_t material = *mesh->submeshes[i].material;
+        material.compositing = SR_3D_COLOR_WRITE_OFF;
+        sr_3d_draw_mesh(NULL, outline_z_buffer, &world->drawn_camera, NULL, mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
+            .run = display->run, .material = &material, .submeshes = 1u << i);
+    }
+}
+
+// Draws the depth of the selected node and those under it that show, as the last draw of the world
+// placed them. Returns false if there is nothing to outline.
+static bool outline_selected(void)
+{
+    if (world == NULL || sr_3d_world_node(world, selected) == NULL) { return false; }
+    for (sr_3d_world_node_handle_t n = selected; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node(world, n)->parent)
+    {
+        if (!sr_3d_world_node(world, n)->visible) { return false; }
+    }
+    sr_3d_z_buffer_clear(outline_z_buffer);
+    bool drawn = false;
+    bool visible = true;
+    for (sr_3d_world_node_handle_t n = selected; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, selected, n, !visible))
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
+        visible = node->visible;
+        if (!visible) { continue; }
+        if (node->kind == SR_3D_NODE_KIND_MESH) { outline_mesh(node); }
+        else if (node->kind == SR_3D_NODE_KIND_SPRITE)
+        {
+            sr_3d_sprite_t sprite = *(const sr_3d_sprite_t*)node->object;
+            sprite.compositing = 0;
+            sr_3d_sprite_instance_t instance = { .sprite = &sprite, .frame = node->frame };
+            memcpy(instance.position, node->world.t, sizeof(instance.position));
+            sr_3d_draw_sprites(NULL, outline_z_buffer, &world->drawn_camera, &instance, 1);
+        }
+        else { continue; }
+        drawn = true;
+    }
+    return drawn;
+}
+
+// Outlines what is selected: colours the pixels that it doesn't cover within OUTLINE_WIDTH of one
+// that it does, a disc about each. So the line is as wide whatever its shape and distance, which a
+// larger copy of the mesh behind it wouldn't give one that isn't convex and round its origin.
+static void draw_outline(sr_backbuffer_t* backbuffer)
+{
+    if (!outline_selected()) { return; }
+    const int32_t width = backbuffer->width;
+    const int32_t height = backbuffer->height;
+    const int32_t stride = width + 2 * OUTLINE_WIDTH;
+    memset(outline, 0, (size_t)stride * (size_t)(height + 2 * OUTLINE_WIDTH));
+    int32_t first_row = height;
+    int32_t last_row = -1;
+    for (int32_t y = 0; y < height; ++y)
+    {
+        // A row's depths are only there in the segments marked as cleared, and 0 is the farthest.
+        const uint32_t cleared = outline_z_buffer->cleared[y];
+        if (cleared == 0) { continue; }
+        if (first_row > y) { first_row = y; }
+        last_row = y;
+        const sr_3d_depth_t* depth = outline_z_buffer->depth + (size_t)y * (size_t)width;
+        uint8_t* flags = outline + (y + OUTLINE_WIDTH) * stride + OUTLINE_WIDTH;
+        for (int32_t x = 0; x < width; ++x)
+        {
+            if ((cleared >> (x >> outline_z_buffer->segment_shift) & 1u) == 0 || depth[x] == 0) { continue; }
+            flags[x - 2] |= OUTLINE_REACHED;
+            flags[x - 1] |= OUTLINE_REACHED | OUTLINE_NEAR;
+            flags[x] |= OUTLINE_REACHED | OUTLINE_NEAR | OUTLINE_COVERED;
+            flags[x + 1] |= OUTLINE_REACHED | OUTLINE_NEAR;
+            flags[x + 2] |= OUTLINE_REACHED;
+        }
+    }
+
+    const sr_pixel_t color = OUTLINE_COLOR;
+    const int32_t end_row = last_row + OUTLINE_WIDTH < height ? last_row + OUTLINE_WIDTH + 1 : height;
+    for (int32_t y = first_row > OUTLINE_WIDTH ? first_row - OUTLINE_WIDTH : 0; y < end_row; ++y)
+    {
+        const uint8_t* flags = outline + (y + OUTLINE_WIDTH) * stride + OUTLINE_WIDTH;
+        int32_t start = -1;                 // of the run of the outline's pixels that x is in, or -1
+        for (int32_t x = 0; x <= width; ++x)
+        {
+            const bool on = x < width && (flags[x] & OUTLINE_COVERED) == 0 &&
+                (((flags[x] | flags[x - stride] | flags[x + stride]) & OUTLINE_REACHED) != 0 ||
+                ((flags[x - 2 * stride] | flags[x + 2 * stride]) & OUTLINE_NEAR) != 0);
+            if (on && start < 0) { start = x; }
+            else if (!on && start >= 0)
+            {
+                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)start, (int16_t)y, (int16_t)(x - start), 1, color);
+                start = -1;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1650,11 +1765,24 @@ static void key(app_key_t key, bool down)
 // ---------------------------------------------------------------------------------------------
 // The app
 
-static void resize(const sr_backbuffer_t* backbuffer)
+static void free_buffers(void)
 {
     sr_3d_z_buffer_destroy(z_buffer);
-    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
-    assert(z_buffer != NULL);
+    sr_3d_z_buffer_destroy(outline_z_buffer);
+    if (outline != NULL) { display->allocator.free(display->allocator.data, outline); }
+    z_buffer = NULL;
+    outline_z_buffer = NULL;
+    outline = NULL;
+}
+
+static void resize(const sr_backbuffer_t* backbuffer)
+{
+    free_buffers();
+    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
+    outline_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
+    outline = (uint8_t*)display->allocator.allocate(display->allocator.data,
+        (size_t)(backbuffer->width + 2 * OUTLINE_WIDTH) * (size_t)(backbuffer->height + 2 * OUTLINE_WIDTH));
+    assert(z_buffer != NULL && outline_z_buffer != NULL && outline != NULL);
 }
 
 void app_configure(app_config_t* config)
@@ -1718,6 +1846,7 @@ void app_frame(void)
         sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
     }
     sr_display_wait(display);
+    draw_outline(backbuffer);
     nk_backbuffer_render(&nk, backbuffer);
     sr_display_present(display);
     input_begin();
@@ -1727,8 +1856,7 @@ void app_cleanup(void)
 {
     unload_pack();
     nk_free(&nk);
-    sr_3d_z_buffer_destroy(z_buffer);
-    z_buffer = NULL;
+    free_buffers();
 }
 
 void app_event(const app_event_t* event)
