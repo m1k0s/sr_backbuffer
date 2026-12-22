@@ -15,13 +15,27 @@
 // - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world.
 // - Inspector: the node selected, what it holds, a light's colour, and its placement, editable: type
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
+//   A mesh lists its materials at the bottom: a click on one opens it below the list, editable, and
+//   another closes it. An edit shows on every mesh that shares the material, until another pack is
+//   loaded.
 // - Animation: the selected node's animator, or the world's first: its clip, speed and time.
+//
+// Cmd+Z (Ctrl+Z off the Mac) undoes the inspector's last edit, a whole drag or what was typed in a
+// field at once, and shows what it was of; with shift, or Ctrl+Y, it is done again.
+//
+// What is selected, with what is under it, is outlined in orange over whatever is in front of it, and
+// arrows at its origin show its own axes: x red, y green and z blue. Drag an arrow's tip to move it
+// along that axis, or a square between two arrows to move it along both, as its position's fields do.
+//
+// The gizmo beside the inspector shows the world's axes as the camera sees them. A click on a cone
+// turns the camera to look from there, and one on the cube or the words under it changes between
+// perspective and isometric. Either ticks Orbit.
 //
 // The windows keep to the edges as the app's is resized, and are no larger than what they hold.
 //
-// The camera orbits what is shown, framed on its meshes' bounds: drag with the left button to
-// turn it, with the right to move it, and scroll or pinch to move nearer. A scene with a camera
-// is seen through it until Orbit is ticked.
+// The camera orbits what is shown, framed on its meshes' bounds: drag with the right button to turn
+// it, with the middle one to move it, and scroll or pinch to move nearer. A finger's drag turns it
+// and its tap selects. A scene with a camera is seen through it until Orbit is ticked.
 //
 // Nothing is allocated each frame: a world is made when an asset is chosen and destroyed with the
 // next choice, and a pack is loaded when chosen and unloaded with the next.
@@ -84,27 +98,47 @@ static sr_fixed_t pitch;
 static sr_fixed_t distance;
 static sr_fixed_t radius;
 static sr_fixed_t target[3];
-#define PITCH_MAX SR_INT32_TO_FIXED(89)
+static bool isometric;              // without perspective
+#define PITCH_MAX SR_INT32_TO_FIXED(90)
 #define FOVY SR_INT32_TO_FIXED(50)
 
 // Where the camera starts: in front, a little to the side, as models face -z, and a little above.
 #define YAW_START SR_INT32_TO_FIXED(-150)
 #define PITCH_START SR_INT32_TO_FIXED(20)
 
+// A turn of the orbit camera to one of the gizmo's views: how far it has to go, in degrees, and in
+// how many milliseconds. 0 for none.
+static sr_fixed_t turn_yaw;
+static sr_fixed_t turn_pitch;
+static int32_t turn_ms;
+#define TURN_MS 250
+
 // The animation panel's choices, kept between plays.
 static nk_bool play_once;
 
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
+
+// The outline of what is selected: a z-buffer that it alone is drawn into, then the gizmos, and from it a byte a pixel
+// of OUTLINE_ flags, with OUTLINE_WIDTH more pixels on every side so that their neighbours are there.
+#define OUTLINE_WIDTH 2
+#define OUTLINE_COVERED 0x1             // it covers the pixel
+#define OUTLINE_NEAR 0x2                // it covers one of the row's within 1
+#define OUTLINE_REACHED 0x4             // it covers one of the row's within 2
+#define OUTLINE_COLOR sr_pack_pixel(255, 102, 0)
+static sr_3d_z_buffer_t* outline_z_buffer;
+static uint8_t* outline;
 static uint32_t last_ms;
 static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static struct nk_context nk;
 static struct nk_user_font nk_font;
 
 // The inspector's number fields: the node they are of, and the text of each while it is typed in.
-enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELDS_COUNT = 9 };
+enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELD_OFFSET_FACTOR = 9, FIELD_OFFSET_UNITS = 10, FIELDS_COUNT = 11 };
 #define FIELD_TEXT_MAX 16
+#define POSITION_LIMIT 500000           // how far from 0 a position goes, in thousandths
 static sr_3d_world_node_handle_t inspected;
+static const sr_3d_material_t* inspected_material;     // the one open in it, or NULL
 static bool field_active[FIELDS_COUNT];
 static char field_text[FIELDS_COUNT][FIELD_TEXT_MAX];
 
@@ -113,15 +147,54 @@ static char field_text[FIELDS_COUNT][FIELD_TEXT_MAX];
 static sr_fixed_t angles[3];
 static sr_3d_quaternion_t angles_rotation;
 
-// The inspected light's colour as the picker has it, and the intensity multiplied into the light's:
-// its largest part, or 1 if none is over. Kept from when the node was chosen, so that a darker
-// colour picked for a bright light doesn't change its intensity.
-static struct nk_colorf light_color;
-static sr_fixed_t light_intensity;
+// A colour as its picker has it, and the intensity multiplied into it: its largest part, or 1 if none
+// is over. Kept from when what it colours was chosen, so that a darker colour picked for a bright
+// light doesn't change its intensity.
+typedef struct
+{
+    struct nk_colorf picked;
+    sr_fixed_t intensity;
+} color_edit_t;
+static color_edit_t light_color;
+static color_edit_t material_colors[3];         // ambient, diffuse and specular
+
+// The inspector's edits, oldest first, to undo and redo: those before undo_done are done, and the
+// rest undone. The oldest makes way once there are UNDO_MAX.
+typedef enum { EDIT_NODE, EDIT_LIGHT, EDIT_MATERIAL } edit_kind_t;
+typedef union
+{
+    struct
+    {
+        sr_3d_placement_t placement;
+        uint8_t fade;
+        bool visible;
+        bool pickable;
+    } node;
+    sr_3d_color_t light;
+    sr_3d_material_t material;
+} edit_value_t;
+typedef struct
+{
+    edit_kind_t kind;
+    sr_3d_world_node_handle_t node;     // the node selected, or SR_3D_WORLD_NODE_NONE once its world is gone
+    void* object;                       // the light's colour or the material, or NULL for the node itself
+    edit_value_t before;
+    edit_value_t after;
+} edit_t;
+#define UNDO_MAX 128
+static edit_t edits[UNDO_MAX];
+static int32_t edits_count;
+static int32_t undo_done;
+static int32_t undo_steps;              // asked for since the last frame: back if negative, on if positive
+static bool edit_open;                  // the last edit goes on: a button is held or its field typed in
+static int32_t edit_field;              // the field it is typed in, or -1
+static bool control_down;
+static bool shift_down;
 
 // The pointer: a drag of the world, by the button that started it, and how far it went since the
-// last frame and in all. A left press that hardly moves picks a node when it goes up.
-enum { DRAG_NONE, DRAG_ORBIT, DRAG_PAN };
+// last frame and in all. The left button picks a node as it goes down, and a finger that hardly
+// moves, which might be about to drag, as it goes up.
+enum { DRAG_NONE, DRAG_ORBIT, DRAG_PAN, DRAG_MOVE };       // the left button's moves the node, once it has a handle
 static int32_t drag;
 static int32_t drag_x, drag_y;
 static int32_t drag_dx, drag_dy;
@@ -131,9 +204,20 @@ static bool pick_pending;
 static int32_t pick_x, pick_y;
 #define PICK_TRAVEL_MAX 4
 
+// The windows' widths on the left and on the right, and the gaps round them, in pixels.
+#define LEFT_WIDTH 200
+#define RIGHT_WIDTH 300
+#define WINDOW_GAP 8
+
 // The height of a row and the width of the inspector's names, in pixels.
-#define ROW 18.0f
+#define ROW_HEIGHT 18
+#define ROW ((float)ROW_HEIGHT)
 #define PROPERTY_NAME_WIDTH 72
+
+static int32_t clamp(int32_t value, int32_t min, int32_t max)
+{
+    return value < min ? min : value > max ? max : value;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Names
@@ -351,6 +435,7 @@ static void frame_world(void)
         if (radius < SR_FIXED_1 / 16) { radius = SR_FIXED_1 / 16; }
     }
     distance = radius * 3;
+    turn_ms = 0;
     yaw = YAW_START;
     pitch = PITCH_START;
 }
@@ -363,25 +448,44 @@ static void zoom(sr_fixed_t scale)
     if (distance > radius * 64) { distance = radius * 64; }
 }
 
+// The height that the orbit camera sees at its target: 2 tan 25 degrees of its distance.
+static sr_fixed_t seen_height(void)
+{
+    return (sr_fixed_t)((int64_t)distance * 933 / 1000);
+}
+
 // The orbit camera on a sphere round its target, looking at it, for the backbuffer's size.
 static void place_camera(const sr_backbuffer_t* backbuffer)
 {
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
-    sr_fixed_t near = distance / 64;
-    if (near < SR_FIXED_1 / 64) { near = SR_FIXED_1 / 64; }
-    sr_3d_perspective_init(&camera.projection, FOVY, SR_FIXED_DIV(camera.half_width, camera.half_height), near, distance + radius * 4);
+    const sr_fixed_t aspect = SR_FIXED_DIV(camera.half_width, camera.half_height);
+    sr_fixed_t back = distance;
+    if (isometric)
+    {
+        // As high as perspective sees at the target, from far enough back to have it all in front.
+        const sr_fixed_t high = seen_height();
+        back += radius * 2;
+        sr_3d_orthographic_init(&camera.projection, SR_FIXED_MUL(high, aspect), high, 0, back + radius * 4);
+    }
+    else
+    {
+        sr_fixed_t near = distance / 64;
+        if (near < SR_FIXED_1 / 64) { near = SR_FIXED_1 / 64; }
+        sr_3d_perspective_init(&camera.projection, FOVY, aspect, near, distance + radius * 4);
+    }
 
     sr_fixed_t sin_yaw, cos_yaw, sin_pitch, cos_pitch;
     sr_maths_trig(yaw < 0 ? yaw + SR_FIXED_360 : yaw, &sin_yaw, &cos_yaw);
     sr_maths_trig(pitch < 0 ? pitch + SR_FIXED_360 : pitch, &sin_pitch, &cos_pitch);
-    const sr_fixed_t level = SR_FIXED_MUL(distance, cos_pitch);
+    const sr_fixed_t level = SR_FIXED_MUL(back, cos_pitch);
     const sr_fixed_t eye[3] = {
         target[0] + SR_FIXED_MUL(level, sin_yaw),
-        target[1] + SR_FIXED_MUL(distance, sin_pitch),
+        target[1] + SR_FIXED_MUL(back, sin_pitch),
         target[2] + SR_FIXED_MUL(level, cos_yaw),
     };
-    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    // Its own up, which it has looking straight down too.
+    const sr_fixed_t up[3] = { -SR_FIXED_MUL(sin_pitch, sin_yaw), cos_pitch, -SR_FIXED_MUL(sin_pitch, cos_yaw) };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 }
 
@@ -391,15 +495,14 @@ static void apply_drag(const sr_backbuffer_t* backbuffer)
 {
     if (drag == DRAG_ORBIT)
     {
+        turn_ms = 0;
         yaw = (yaw - (sr_fixed_t)((int64_t)SR_INT32_TO_FIXED(drag_dx) * 360 / backbuffer->width)) % SR_FIXED_360;
         pitch += (sr_fixed_t)((int64_t)SR_INT32_TO_FIXED(drag_dy) * 360 / backbuffer->width);
         if (pitch > PITCH_MAX) { pitch = PITCH_MAX; } else if (pitch < -PITCH_MAX) { pitch = -PITCH_MAX; }
     }
     else if (drag == DRAG_PAN)
     {
-        // A pixel at the target's distance: the height it sees, 2 tan 25 degrees of it, over the
-        // backbuffer's.
-        const sr_fixed_t pixel = (sr_fixed_t)((int64_t)distance * 933 / 1000 / backbuffer->height);
+        const sr_fixed_t pixel = seen_height() / backbuffer->height;    // at the target's distance
         sr_fixed_t sin_yaw, cos_yaw, sin_pitch, cos_pitch;
         sr_maths_trig(yaw < 0 ? yaw + SR_FIXED_360 : yaw, &sin_yaw, &cos_yaw);
         sr_maths_trig(pitch < 0 ? pitch + SR_FIXED_360 : pitch, &sin_pitch, &cos_pitch);
@@ -414,11 +517,595 @@ static void apply_drag(const sr_backbuffer_t* backbuffer)
     drag_dy = 0;
 }
 
+// Goes on with a turn to one of the gizmo's views.
+static void apply_turn(int32_t ms)
+{
+    if (turn_ms == 0) { return; }
+    const int32_t step = ms < turn_ms ? ms : turn_ms;
+    const sr_fixed_t step_yaw = (sr_fixed_t)((int64_t)turn_yaw * step / turn_ms);
+    const sr_fixed_t step_pitch = (sr_fixed_t)((int64_t)turn_pitch * step / turn_ms);
+    yaw = (yaw + step_yaw) % SR_FIXED_360;
+    pitch += step_pitch;
+    turn_yaw -= step_yaw;
+    turn_pitch -= step_pitch;
+    turn_ms -= step;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The outline
+
+// Draws the depth of a mesh node's mesh into the outline's z-buffer. Each submesh has its material's
+// culling and what its texture cuts out, but writes depth even if the material doesn't.
+static void outline_mesh(const sr_3d_world_node_t* node)
+{
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        if (mesh->submeshes[i].material == NULL) { continue; }
+        sr_3d_material_t material = *mesh->submeshes[i].material;
+        material.compositing = SR_3D_COLOR_WRITE_OFF;
+        sr_3d_draw_mesh(NULL, outline_z_buffer, &world->drawn_camera, NULL, mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
+            .run = display->run, .material = &material, .submeshes = 1u << i);
+    }
+}
+
+// Draws the depth of the selected node and those under it that show, as the last draw of the world
+// placed them. Returns false if there is nothing to outline.
+static bool outline_selected(void)
+{
+    if (world == NULL || sr_3d_world_node(world, selected) == NULL) { return false; }
+    for (sr_3d_world_node_handle_t n = selected; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node(world, n)->parent)
+    {
+        if (!sr_3d_world_node(world, n)->visible) { return false; }
+    }
+    sr_3d_z_buffer_clear(outline_z_buffer);
+    bool drawn = false;
+    bool visible = true;
+    for (sr_3d_world_node_handle_t n = selected; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, selected, n, !visible))
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
+        visible = node->visible;
+        if (!visible) { continue; }
+        if (node->kind == SR_3D_NODE_KIND_MESH) { outline_mesh(node); }
+        else if (node->kind == SR_3D_NODE_KIND_SPRITE)
+        {
+            sr_3d_sprite_t sprite = *(const sr_3d_sprite_t*)node->object;
+            sprite.compositing = 0;
+            sr_3d_sprite_instance_t instance = { .sprite = &sprite, .frame = node->frame };
+            memcpy(instance.position, node->world.t, sizeof(instance.position));
+            sr_3d_draw_sprites(NULL, outline_z_buffer, &world->drawn_camera, &instance, 1);
+        }
+        else { continue; }
+        drawn = true;
+    }
+    return drawn;
+}
+
+// Outlines what is selected: colours the pixels that it doesn't cover within OUTLINE_WIDTH of one
+// that it does, a disc about each. So the line is as wide whatever its shape and distance, which a
+// larger copy of the mesh behind it wouldn't give one that isn't convex and round its origin.
+static void draw_outline(sr_backbuffer_t* backbuffer)
+{
+    if (!outline_selected()) { return; }
+    const int32_t width = backbuffer->width;
+    const int32_t height = backbuffer->height;
+    const int32_t stride = width + 2 * OUTLINE_WIDTH;
+    memset(outline, 0, (size_t)stride * (size_t)(height + 2 * OUTLINE_WIDTH));
+    int32_t first_row = height;
+    int32_t last_row = -1;
+    for (int32_t y = 0; y < height; ++y)
+    {
+        // A row's depths are only there in the segments marked as cleared, and 0 is the farthest.
+        const uint32_t cleared = outline_z_buffer->cleared[y];
+        if (cleared == 0) { continue; }
+        if (first_row > y) { first_row = y; }
+        last_row = y;
+        const sr_3d_depth_t* depth = outline_z_buffer->depth + (size_t)y * (size_t)width;
+        uint8_t* flags = outline + (y + OUTLINE_WIDTH) * stride + OUTLINE_WIDTH;
+        for (int32_t x = 0; x < width; ++x)
+        {
+            if ((cleared >> (x >> outline_z_buffer->segment_shift) & 1u) == 0 || depth[x] == 0) { continue; }
+            flags[x - 2] |= OUTLINE_REACHED;
+            flags[x - 1] |= OUTLINE_REACHED | OUTLINE_NEAR;
+            flags[x] |= OUTLINE_REACHED | OUTLINE_NEAR | OUTLINE_COVERED;
+            flags[x + 1] |= OUTLINE_REACHED | OUTLINE_NEAR;
+            flags[x + 2] |= OUTLINE_REACHED;
+        }
+    }
+
+    const sr_pixel_t color = OUTLINE_COLOR;
+    const int32_t end_row = last_row + OUTLINE_WIDTH < height ? last_row + OUTLINE_WIDTH + 1 : height;
+    for (int32_t y = first_row > OUTLINE_WIDTH ? first_row - OUTLINE_WIDTH : 0; y < end_row; ++y)
+    {
+        const uint8_t* flags = outline + (y + OUTLINE_WIDTH) * stride + OUTLINE_WIDTH;
+        int32_t start = -1;                 // of the run of the outline's pixels that x is in, or -1
+        for (int32_t x = 0; x <= width; ++x)
+        {
+            const bool on = x < width && (flags[x] & OUTLINE_COVERED) == 0 &&
+                (((flags[x] | flags[x - stride] | flags[x + stride]) & OUTLINE_REACHED) != 0 ||
+                ((flags[x - 2 * stride] | flags[x + 2 * stride]) & OUTLINE_NEAR) != 0);
+            if (on && start < 0) { start = x; }
+            else if (!on && start >= 0)
+            {
+                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)start, (int16_t)y, (int16_t)(x - start), 1, color);
+                start = -1;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The gizmos
+
+// A mesh round its z axis: rings of LATHE_SIDES corners or fewer, each ring joined to the next.
+#define LATHE_SIDES 12
+#define LATHE_RINGS 5
+typedef struct
+{
+    int16_t z;
+    int16_t radius;
+} lathe_ring_t;                         // of 1, as a mesh's positions are
+typedef struct
+{
+    int16_t positions[LATHE_RINGS * LATHE_SIDES * 3];
+    uint16_t strips[(LATHE_RINGS - 1) * (LATHE_SIDES + 1) * 2];
+    uint16_t strip_lengths[LATHE_RINGS - 1];
+    sr_3d_submesh_t submesh;
+    sr_3d_mesh_t mesh;
+} lathe_t;
+static lathe_t gizmo_arrow;             // from its origin to z = 1
+static lathe_t gizmo_cone;              // its tip towards its origin
+static lathe_t gizmo_cube;
+static lathe_t gizmo_plane;             // a square from its origin along x and y, PLANE_LENGTH of 1
+
+#define LATHE_UNITS(v) ((int16_t)((v) * 32767.0f))
+static const lathe_ring_t arrow_rings[] = { { 0, 0 }, { 0, LATHE_UNITS(0.018f) }, { LATHE_UNITS(0.75f), LATHE_UNITS(0.018f) },
+    { LATHE_UNITS(0.75f), LATHE_UNITS(0.08f) }, { LATHE_UNITS(1.0f), 0 } };
+static const lathe_ring_t cone_rings[] = { { LATHE_UNITS(0.26f), 0 }, { LATHE_UNITS(0.9f), LATHE_UNITS(0.27f) }, { LATHE_UNITS(0.9f), 0 } };
+static const lathe_ring_t cube_rings[] = { { LATHE_UNITS(-0.2f), 0 }, { LATHE_UNITS(-0.2f), LATHE_UNITS(0.283f) },
+    { LATHE_UNITS(0.2f), LATHE_UNITS(0.283f) }, { LATHE_UNITS(0.2f), 0 } };
+
+// The gizmos' materials: the axes', the other way along each, the cube's, what the pointer is over, and
+// the planes across each axis.
+enum { GIZMO_MATERIAL_BACK = 3, GIZMO_MATERIAL_CUBE = 4, GIZMO_MATERIAL_HOVERED = 5, GIZMO_MATERIAL_PLANE = 6, GIZMO_MATERIALS_COUNT = 9 };
+#define GIZMO_MATERIAL(r, g, b, ...) { .ambient = { SR_FLOAT_TO_FIXED(0.5f * (r)), SR_FLOAT_TO_FIXED(0.5f * (g)), SR_FLOAT_TO_FIXED(0.5f * (b)) }, \
+    .diffuse = { SR_FLOAT_TO_FIXED(0.6f * (r)), SR_FLOAT_TO_FIXED(0.6f * (g)), SR_FLOAT_TO_FIXED(0.6f * (b)) }, \
+    .shading = SR_3D_SHADE_FLAT, .culling = SR_3D_CULL_NONE, __VA_ARGS__ }
+#define GIZMO_PLANE_MATERIAL(r, g, b) GIZMO_MATERIAL(r, g, b, .transparency = SR_FLOAT_TO_FIXED(0.45f), .compositing = SR_3D_DEPTH_WRITE_OFF)
+static const sr_3d_material_t gizmo_materials[GIZMO_MATERIALS_COUNT] = {
+    GIZMO_MATERIAL(0.95f, 0.25f, 0.15f, .layer = 0), GIZMO_MATERIAL(0.45f, 0.9f, 0.1f, .layer = 0), GIZMO_MATERIAL(0.2f, 0.45f, 1.0f, .layer = 0),
+    GIZMO_MATERIAL(0.7f, 0.7f, 0.7f, .layer = 0), GIZMO_MATERIAL(0.9f, 0.9f, 0.9f, .layer = 0), GIZMO_MATERIAL(1.0f, 0.85f, 0.2f, .layer = 0),
+    GIZMO_PLANE_MATERIAL(0.95f, 0.25f, 0.15f), GIZMO_PLANE_MATERIAL(0.45f, 0.9f, 0.1f), GIZMO_PLANE_MATERIAL(0.2f, 0.45f, 1.0f),
+};
+
+// The camera's gizmo: a cone for each end of the axes, x, y, z then -x, -y, -z, and the cube.
+enum { GIZMO_NONE = -1, GIZMO_CUBE = 6 };
+#define GIZMO_RADIUS 40                 // from its middle to the cones' ends, in pixels
+#define GIZMO_MARGIN 58                 // room for it and the axes' letters
+#define ARROW_LENGTH 64                 // the origin's arrows', in pixels
+#define PLANE_LENGTH 20                 // its squares' sides, in pixels
+
+// The origin's handles: the arrows along x, y and z, then the squares across each. And the one that is
+// dragged, or GIZMO_NONE.
+#define HANDLE_PLANE 3
+#define HANDLES_COUNT 6
+static int32_t move_handle = -1;
+#define GIZMO_UNIT 32                   // the pixels in a unit of what the gizmos are drawn in
+
+static void lathe_init(lathe_t* lathe, const lathe_ring_t* rings, int32_t rings_count, int32_t sides)
+{
+    assert(rings_count <= LATHE_RINGS && sides <= LATHE_SIDES);
+    for (int32_t i = 0; i < sides; ++i)
+    {
+        sr_fixed_t sina, cosa;
+        sr_maths_trig(SR_INT32_TO_FIXED(360 * i + 180) / sides, &sina, &cosa);
+        for (int32_t r = 0; r < rings_count; ++r)
+        {
+            int16_t* position = &lathe->positions[(r * sides + i) * 3];
+            position[0] = (int16_t)(rings[r].radius * cosa / SR_FIXED_1);
+            position[1] = (int16_t)(rings[r].radius * sina / SR_FIXED_1);
+            position[2] = rings[r].z;
+        }
+    }
+    uint16_t* strip = lathe->strips;
+    for (int32_t r = 0; r < rings_count - 1; ++r)
+    {
+        for (int32_t i = 0; i <= sides; ++i)
+        {
+            *strip++ = (uint16_t)(r * sides + i % sides);
+            *strip++ = (uint16_t)((r + 1) * sides + i % sides);
+        }
+        lathe->strip_lengths[r] = (uint16_t)((sides + 1) * 2);
+    }
+    lathe->submesh = (sr_3d_submesh_t){ .strips = lathe->strips, .strips_count = (uint16_t)(strip - lathe->strips),
+        .strip_lengths = lathe->strip_lengths, .strip_lengths_count = (uint16_t)(rings_count - 1), .material = &gizmo_materials[GIZMO_MATERIAL_CUBE] };
+    lathe->mesh = (sr_3d_mesh_t){ .positions = lathe->positions, .vertices_count = (uint16_t)(rings_count * sides),
+        .submeshes = &lathe->submesh, .submeshes_count = 1, .color = { 255, 255, 255 } };
+    sr_3d_mesh_compute_extents(&lathe->mesh);
+}
+
+static void init_gizmos(void)
+{
+    lathe_init(&gizmo_arrow, arrow_rings, 5, LATHE_SIDES);
+    lathe_init(&gizmo_cone, cone_rings, 3, LATHE_SIDES);
+    lathe_init(&gizmo_cube, cube_rings, 4, 4);
+
+    // The square is a lathe's mesh with one strip, its corners put in place.
+    static const lathe_ring_t ends[] = { { 0, 0 }, { 0, 0 } };
+    lathe_init(&gizmo_plane, ends, 2, 2);
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        gizmo_plane.positions[i * 3] = (int16_t)(i & 1 ? 32767 * PLANE_LENGTH / ARROW_LENGTH : 0);
+        gizmo_plane.positions[i * 3 + 1] = (int16_t)(i & 2 ? 32767 * PLANE_LENGTH / ARROW_LENGTH : 0);
+        gizmo_plane.strips[i] = (uint16_t)i;
+    }
+    gizmo_plane.strip_lengths[0] = 4;
+    gizmo_plane.submesh.strips_count = 4;
+    sr_3d_mesh_compute_extents(&gizmo_plane.mesh);
+}
+
+// Draws one of the gizmos' meshes with its origin at a pixel, its z axis along an axis of three in
+// view space, or against it, and a size in pixels. The camera has no perspective and sees GIZMO_UNIT
+// pixels a unit, so the size is the same wherever it is.
+static void draw_gizmo_mesh(sr_backbuffer_t* backbuffer, const lathe_t* lathe, int32_t material, int32_t x, int32_t y, int32_t size,
+    sr_fixed_t axes[3][3], int32_t axis, bool against)
+{
+    sr_3d_camera_t view;
+    sr_3d_transform_identity(&view.transform);
+    view.transform.t[2] = SR_INT32_TO_FIXED(8);
+    view.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
+    view.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
+    sr_3d_orthographic_init(&view.projection, SR_INT32_TO_FIXED(backbuffer->width) / GIZMO_UNIT, SR_INT32_TO_FIXED(backbuffer->height) / GIZMO_UNIT,
+        0, SR_INT32_TO_FIXED(16));
+
+    // From above, to the right of the viewer.
+    sr_3d_light_t light;
+    sr_3d_transform_identity(&light.transform);
+    light.transform.m[0][2] = SR_FLOAT_TO_FIXED(0.3f);
+    light.transform.m[1][2] = SR_FLOAT_TO_FIXED(0.5f);
+    light.transform.m[2][2] = SR_FLOAT_TO_FIXED(0.81f);
+    light.color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+
+    sr_3d_transform_t model;
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        for (int32_t column = 0; column < 3; ++column)
+        {
+            const sr_fixed_t part = axes[(axis + column + 1) % 3][row] * size / GIZMO_UNIT;
+            model.m[row][column] = against ? -part : part;
+        }
+    }
+    model.t[0] = SR_INT32_TO_FIXED(2 * x - backbuffer->width) / (2 * GIZMO_UNIT);
+    model.t[1] = SR_INT32_TO_FIXED(backbuffer->height - 2 * y) / (2 * GIZMO_UNIT);
+    model.t[2] = 0;
+    sr_3d_draw_mesh(backbuffer, outline_z_buffer, &view, &light, &lathe->mesh, NULL, &model, .material = &gizmo_materials[material]);
+}
+
+// An axis of the world in the view space of the camera last drawn through.
+static void axis_in_view(const sr_fixed_t axis[3], sr_fixed_t in_view[3])
+{
+    const sr_3d_transform_t* view = &world->drawn_camera.transform;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        in_view[k] = SR_FIXED_MUL(view->m[0][k], axis[0]) + SR_FIXED_MUL(view->m[1][k], axis[1]) + SR_FIXED_MUL(view->m[2][k], axis[2]);
+    }
+}
+
+static sr_fixed_t dot(const sr_fixed_t a[3], const sr_fixed_t b[3])
+{
+    return (sr_fixed_t)(((int64_t)a[0] * b[0] + (int64_t)a[1] * b[1] + (int64_t)a[2] * b[2]) / SR_FIXED_1);
+}
+
+// Makes a vector's length 1, or returns false if it is 0. Its largest part is made 1 first, as it may
+// be too small or too large to square.
+static bool normalize(sr_fixed_t v[3])
+{
+    sr_fixed_t largest = 0;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        const sr_fixed_t part = v[k] < 0 ? -v[k] : v[k];
+        if (part > largest) { largest = part; }
+    }
+    if (largest == 0) { return false; }
+    for (int32_t k = 0; k < 3; ++k) { v[k] = SR_FIXED_DIV(v[k], largest); }
+    const sr_fixed_t scale = sr_maths_reciprocal_sqrt(dot(v, v));
+    for (int32_t k = 0; k < 3; ++k) { v[k] = SR_FIXED_MUL(v[k], scale); }
+    return true;
+}
+
+// Where the selected node's origin is on the screen, and its own axes in view space, a row each, as
+// they look from there: with perspective one that isn't in the middle is seen at a slant, which is put
+// into them. Returns false if there is none, or it is behind the camera or far off the edges.
+static bool origin_place(int32_t* screen_x, int32_t* screen_y, sr_fixed_t axes[3][3])
+{
+    if (world == NULL || sr_3d_world_node(world, selected) == NULL) { return false; }
+    sr_3d_transform_t transform;
+    sr_3d_world_node_transform(world, selected, &transform);
+    const sr_3d_camera_t* view = &world->drawn_camera;
+    sr_fixed_t from_eye[3];
+    for (int32_t k = 0; k < 3; ++k) { from_eye[k] = transform.t[k] - view->transform.t[k]; }
+    sr_fixed_t origin[3];
+    axis_in_view(from_eye, origin);
+    const bool perspective = view->projection.type == SR_3D_PROJECTION_PERSPECTIVE;
+    int64_t x, y;                       // in halves of the viewport, from its middle
+    if (perspective)
+    {
+        if (-origin[2] < view->projection.near) { return false; }
+        x = (int64_t)view->projection.x_scale * origin[0] / -origin[2];
+        y = (int64_t)view->projection.y_scale * origin[1] / -origin[2];
+    }
+    else
+    {
+        x = (int64_t)origin[0] * SR_FIXED_1 / view->projection.x_scale;
+        y = (int64_t)origin[1] * SR_FIXED_1 / view->projection.y_scale;
+    }
+    if (x < -2 * SR_FIXED_1 || x > 2 * SR_FIXED_1 || y < -2 * SR_FIXED_1 || y > 2 * SR_FIXED_1) { return false; }
+    const int32_t width = display->backbuffer->width;
+    const int32_t height = display->backbuffer->height;
+    *screen_x = width / 2 + (int32_t)(x * width / 2 / SR_FIXED_1);
+    *screen_y = height / 2 - (int32_t)(y * height / 2 / SR_FIXED_1);
+
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        sr_fixed_t direction[3] = { transform.m[0][axis], transform.m[1][axis], transform.m[2][axis] };
+        if (!normalize(direction)) { return false; }
+        axis_in_view(direction, axes[axis]);
+        for (int32_t k = 0; perspective && k < 2; ++k)
+        {
+            axes[axis][k] += (sr_fixed_t)((int64_t)origin[k] * axes[axis][2] / -origin[2]);
+        }
+    }
+    return true;
+}
+
+// Turns the axes that point away from the viewer round, for the squares to be on the near side.
+static void axes_towards_viewer(sr_fixed_t axes[3][3])
+{
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        if (axes[axis][2] >= 0) { continue; }
+        for (int32_t k = 0; k < 3; ++k) { axes[axis][k] = -axes[axis][k]; }
+    }
+}
+
+// Whether the square across an axis is seen so nearly from its edge that it is left out.
+static bool plane_edge_on(sr_fixed_t axes[3][3], int32_t axis)
+{
+    // Twice its area on the screen, of 1, whichever way it goes round.
+    const sr_fixed_t* u = axes[(axis + 1) % 3];
+    const sr_fixed_t* v = axes[(axis + 2) % 3];
+    const sr_fixed_t area = SR_FIXED_MUL(u[0], v[1]) - SR_FIXED_MUL(u[1], v[0]);
+    return area < SR_FLOAT_TO_FIXED(0.15f) && area > -SR_FLOAT_TO_FIXED(0.15f);
+}
+
+// Whether an axis points so nearly at or from the viewer that its cones would be over the gizmo's cube,
+// where they are neither drawn nor hit, or its arrow can't be dragged.
+static bool gizmo_end_on(const sr_fixed_t axis[3])
+{
+    return SR_FIXED_MUL(axis[0], axis[0]) + SR_FIXED_MUL(axis[1], axis[1]) < SR_FLOAT_TO_FIXED(0.09f);
+}
+
+// The selected node's handle at a point of the last frame, or GIZMO_NONE: an arrow's tip, else a square.
+static int32_t origin_hit(int32_t x, int32_t y)
+{
+    int32_t origin_x, origin_y;
+    sr_fixed_t axes[3][3];
+    if (!origin_place(&origin_x, &origin_y, axes)) { return GIZMO_NONE; }
+    const int32_t dx = x - origin_x;
+    const int32_t dy = origin_y - y;    // up, as the axes' y
+    int32_t hit = GIZMO_NONE;
+    int32_t nearest = 9 * 9 + 1;
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        if (gizmo_end_on(axes[axis])) { continue; }
+        const int32_t off_x = dx - axes[axis][0] * (ARROW_LENGTH * 7 / 8) / SR_FIXED_1;
+        const int32_t off_y = dy - axes[axis][1] * (ARROW_LENGTH * 7 / 8) / SR_FIXED_1;
+        if (off_x * off_x + off_y * off_y < nearest)
+        {
+            hit = axis;
+            nearest = off_x * off_x + off_y * off_y;
+        }
+    }
+    if (hit != GIZMO_NONE) { return hit; }
+
+    axes_towards_viewer(axes);
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        if (plane_edge_on(axes, axis)) { continue; }
+        // How far along each side, of SR_FIXED_1 for a side ARROW_LENGTH long: within the square's?
+        const sr_fixed_t* u = axes[(axis + 1) % 3];
+        const sr_fixed_t* v = axes[(axis + 2) % 3];
+        const int64_t area = ((int64_t)u[0] * v[1] - (int64_t)u[1] * v[0]) / SR_FIXED_1;
+        const int64_t along_u = ((int64_t)dx * v[1] - (int64_t)dy * v[0]) * SR_FIXED_1 / area;
+        const int64_t along_v = ((int64_t)dy * u[0] - (int64_t)dx * u[1]) * SR_FIXED_1 / area;
+        const int64_t side = SR_INT32_TO_FIXED(PLANE_LENGTH);
+        if (along_u >= 0 && along_u <= side && along_v >= 0 && along_v <= side) { return HANDLE_PLANE + axis; }
+    }
+    return GIZMO_NONE;
+}
+
+// Draws the selected node's handles at its origin: arrows along its own axes, and squares between them.
+static void draw_origin_gizmo(sr_backbuffer_t* backbuffer)
+{
+    int32_t x, y;
+    sr_fixed_t axes[3][3];
+    if (!origin_place(&x, &y, axes)) { return; }
+    int32_t lit = drag == DRAG_MOVE ? move_handle : GIZMO_NONE;
+    if (drag == DRAG_NONE && !nk_window_is_any_hovered(&nk)) { lit = origin_hit((int32_t)nk.input.mouse.pos.x, (int32_t)nk.input.mouse.pos.y); }
+
+    // The squares first, as what is behind them shows through.
+    sr_fixed_t near_axes[3][3];
+    memcpy(near_axes, axes, sizeof(near_axes));
+    axes_towards_viewer(near_axes);
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        const int32_t handle = HANDLE_PLANE + axis;
+        if (plane_edge_on(near_axes, axis) && handle != lit) { continue; }
+        draw_gizmo_mesh(backbuffer, &gizmo_plane, handle == lit ? GIZMO_MATERIAL_HOVERED : GIZMO_MATERIAL_PLANE + axis, x, y, ARROW_LENGTH, near_axes, axis, false);
+    }
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        draw_gizmo_mesh(backbuffer, &gizmo_arrow, axis == lit ? GIZMO_MATERIAL_HOVERED : axis, x, y, ARROW_LENGTH, axes, axis, false);
+    }
+}
+
+// Where the camera's gizmo is: beside the inspector's place. Returns false if there is no room
+// between the windows, or nothing to look at.
+static bool gizmo_place(int32_t* x, int32_t* y)
+{
+    *x = display->backbuffer->width - RIGHT_WIDTH - 2 * WINDOW_GAP - GIZMO_MARGIN;
+    *y = WINDOW_GAP + GIZMO_MARGIN;
+    return world != NULL && *x - GIZMO_MARGIN > LEFT_WIDTH + 2 * WINDOW_GAP;
+}
+
+// The world's axes in view space, a row each: those of the camera last drawn through.
+static void gizmo_axes(sr_fixed_t axes[3][3])
+{
+    memcpy(axes, world->drawn_camera.transform.m, sizeof(world->drawn_camera.transform.m));
+}
+
+// The part of the camera's gizmo at a point of the last frame, or GIZMO_NONE: the cube or the words
+// under it, or else the nearest cone.
+static int32_t gizmo_hit(int32_t x, int32_t y)
+{
+    int32_t middle_x, middle_y;
+    if (!gizmo_place(&middle_x, &middle_y)) { return GIZMO_NONE; }
+    const int32_t dx = x - middle_x;
+    const int32_t dy = y - middle_y;
+    if (dx * dx + dy * dy <= 10 * 10) { return GIZMO_CUBE; }
+    if (dy > GIZMO_MARGIN && dy <= GIZMO_MARGIN + ROW_HEIGHT && dx >= -GIZMO_RADIUS && dx <= GIZMO_RADIUS) { return GIZMO_CUBE; }
+    sr_fixed_t axes[3][3];
+    gizmo_axes(axes);
+    int32_t hit = GIZMO_NONE;
+    sr_fixed_t nearest = 0;
+    for (int32_t part = 0; part < 6; ++part)
+    {
+        const sr_fixed_t* axis = axes[part % 3];
+        if (gizmo_end_on(axis)) { continue; }
+        // The cone's end on the screen, and how far along to it, in 64ths, is nearest to the point.
+        const int32_t end_x = (part < 3 ? axis[0] : -axis[0]) * GIZMO_RADIUS / SR_FIXED_1;
+        const int32_t end_y = (part < 3 ? -axis[1] : axis[1]) * GIZMO_RADIUS / SR_FIXED_1;
+        const int32_t along = clamp((dx * end_x + dy * end_y) * 64 / (end_x * end_x + end_y * end_y), 20, 60);
+        const int32_t off_x = dx - end_x * along / 64;
+        const int32_t off_y = dy - end_y * along / 64;
+        const sr_fixed_t towards = part < 3 ? axis[2] : -axis[2];
+        if (off_x * off_x + off_y * off_y <= 10 * 10 && (hit == GIZMO_NONE || towards > nearest))
+        {
+            hit = part;
+            nearest = towards;
+        }
+    }
+    return hit;
+}
+
+// Does what a click on a part of the camera's gizmo does.
+static void gizmo_click(int32_t part)
+{
+    orbit = nk_true;
+    if (part == GIZMO_CUBE)
+    {
+        isometric = !isometric;
+        return;
+    }
+    // Looking straight down or up, the nearest quarter turn.
+    const sr_fixed_t quarter = SR_INT32_TO_FIXED(90);
+    const sr_fixed_t nearest = (yaw + (yaw < 0 ? -quarter / 2 : quarter / 2)) / quarter * quarter;
+    const sr_fixed_t yaws[6] = { quarter, nearest, 0, -quarter, nearest, 2 * quarter };
+    turn_yaw = (yaws[part] - yaw) % SR_FIXED_360;
+    if (turn_yaw > SR_FIXED_360 / 2) { turn_yaw -= SR_FIXED_360; } else if (turn_yaw < -SR_FIXED_360 / 2) { turn_yaw += SR_FIXED_360; }
+    turn_pitch = (part == 1 ? quarter : part == 4 ? -quarter : 0) - pitch;
+    turn_ms = TURN_MS;
+}
+
+// What the camera looks from, if it is one of the gizmo's views: the front is -z, which models face.
+static const char* view_name(void)
+{
+    static const char* const sides[4] = { "back", "right", "front", "left" };
+    const sr_fixed_t quarter = SR_INT32_TO_FIXED(90);
+    if (scene_camera && !orbit) { return "camera"; }
+    if (pitch == quarter) { return "top"; }
+    if (pitch == -quarter) { return "bottom"; }
+    if (pitch != 0 || yaw % quarter != 0) { return ""; }
+    return sides[(yaw / quarter + 4) % 4];
+}
+
+// Text about a point, with a shadow so that it shows on any background.
+static void gizmo_text(sr_backbuffer_t* backbuffer, const char* text, int32_t middle_x, int32_t middle_y)
+{
+    const uint32_t length = (uint32_t)strlen(text);
+    const int32_t width = (int32_t)nk_font.width(nk_font.userdata, nk_font.height, text, (int)length);
+    const int32_t top = middle_y - font->y_advance / 2;
+    for (int32_t shadow = 1; shadow >= 0; --shadow)
+    {
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, length, text, (int16_t)(middle_x - width / 2 + shadow), (int16_t)(top + font->baseline + shadow),
+            0, 0, font, shadow != 0 ? sr_pack_pixel(20, 20, 20) : sr_pack_pixel(240, 240, 240));
+    }
+}
+
+static void draw_camera_gizmo(sr_backbuffer_t* backbuffer)
+{
+    int32_t x, y;
+    if (!gizmo_place(&x, &y)) { return; }
+    sr_fixed_t axes[3][3];
+    gizmo_axes(axes);
+    const int32_t hovered = drag != DRAG_NONE || nk_window_is_any_hovered(&nk) ? GIZMO_NONE :
+        gizmo_hit((int32_t)nk.input.mouse.pos.x, (int32_t)nk.input.mouse.pos.y);
+    draw_gizmo_mesh(backbuffer, &gizmo_cube, hovered == GIZMO_CUBE ? GIZMO_MATERIAL_HOVERED : GIZMO_MATERIAL_CUBE, x, y, GIZMO_RADIUS, axes, 2, false);
+    for (int32_t part = 0; part < 6; ++part)
+    {
+        if (gizmo_end_on(axes[part % 3])) { continue; }
+        const int32_t material = part == hovered ? GIZMO_MATERIAL_HOVERED : part < 3 ? part : GIZMO_MATERIAL_BACK;
+        draw_gizmo_mesh(backbuffer, &gizmo_cone, material, x, y, GIZMO_RADIUS, axes, part % 3, part >= 3);
+    }
+    static const char* const letters[3] = { "x", "y", "z" };
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        if (gizmo_end_on(axes[axis])) { continue; }
+        const int32_t along_x = axes[axis][0] * (GIZMO_RADIUS + 10) / SR_FIXED_1;
+        const int32_t along_y = axes[axis][1] * (GIZMO_RADIUS + 10) / SR_FIXED_1;
+        gizmo_text(backbuffer, letters[axis], x + along_x, y - along_y);
+    }
+    char text[32];
+    const char* name = view_name();
+    const bool perspective = world->drawn_camera.projection.type == SR_3D_PROJECTION_PERSPECTIVE;
+    snprintf(text, sizeof(text), "%s%s%s", name, name[0] != 0 ? ", " : "", perspective ? "persp" : "iso");
+    gizmo_text(backbuffer, text, x, y + GIZMO_MARGIN + ROW_HEIGHT / 2);
+}
+
+// Draws both gizmos over the world, each with depths of its own.
+static void draw_gizmos(sr_backbuffer_t* backbuffer)
+{
+    if (world == NULL) { return; }
+    sr_3d_z_buffer_clear(outline_z_buffer);
+    draw_origin_gizmo(backbuffer);
+    sr_3d_clear(backbuffer, outline_z_buffer, 0, .z_buffer_only = true);
+    draw_camera_gizmo(backbuffer);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Packs and worlds
 
+// Forgets the edits of the world about to go. Its materials' stay, as the materials do.
+static void forget_world_edits(void)
+{
+    int32_t kept = 0;
+    int32_t kept_done = 0;
+    for (int32_t i = 0; i < edits_count; ++i)
+    {
+        if (edits[i].kind != EDIT_MATERIAL) { continue; }
+        edits[kept] = edits[i];
+        edits[kept].node = SR_3D_WORLD_NODE_NONE;
+        ++kept;
+        if (i < undo_done) { ++kept_done; }
+    }
+    edits_count = kept;
+    undo_done = kept_done;
+    edit_open = false;
+}
+
 static void show_none(void)
 {
+    forget_world_edits();
     sr_3d_world_destroy(world);
     world = NULL;
     if (shown_lights != NULL) { display->allocator.free(display->allocator.data, shown_lights); }
@@ -426,6 +1113,7 @@ static void show_none(void)
     shown = false;
     selected = SR_3D_WORLD_NODE_NONE;
     inspected = SR_3D_WORLD_NODE_NONE;
+    inspected_material = NULL;
     viewer_light = SR_3D_WORLD_NODE_NONE;
     scene_camera = false;
 }
@@ -526,6 +1214,8 @@ static void show(sr_assets_type_t type, uint32_t id)
 static void unload_pack(void)
 {
     show_none();
+    edits_count = 0;                    // the materials' go with the pack
+    undo_done = 0;
     sr_assets_unload(assets);
     assets = NULL;
     if (pack_file_open) { platform_file_close(&pack_file); }
@@ -603,16 +1293,8 @@ static const char* const window_titles[WINDOWS_COUNT] = { "Pack", "Hierarchy", "
 // Where each window goes, and the height that would show all it holds, from the last frame.
 static struct nk_rect window_places[WINDOWS_COUNT];
 static int32_t window_needs[WINDOWS_COUNT];
-#define LEFT_WIDTH 200
-#define RIGHT_WIDTH 300
-#define WINDOW_GAP 8
 
 #define WINDOW_FLAGS (NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_SCALABLE | NK_WINDOW_MINIMIZABLE | NK_WINDOW_TITLE)
-
-static int32_t clamp(int32_t value, int32_t min, int32_t max)
-{
-    return value < min ? min : value > max ? max : value;
-}
 
 // The heights of two windows that share a column: what each needs, or if both don't fit, half of it
 // and whatever the other leaves.
@@ -821,9 +1503,140 @@ static void separator(void)
     nk_rule_horizontal(&nk, nk.style.window.border_color, nk_false);
 }
 
-// A property's line of three numbers, x, y and z, each typed in its field or changed by dragging
-// its letter: by step thousandths a pixel, and to within limit thousandths of 0. first is the
-// index of x's field. Returns whether any changed.
+// A number and the label before it, typed in its field or changed by dragging the label: by step
+// thousandths a pixel, and to within limit thousandths of 0. f is its field. Returns whether it
+// changed.
+static bool edit_number(const char* label, nk_flags align, int32_t f, sr_fixed_t* value, int32_t step, int32_t limit)
+{
+    bool changed = false;
+    const struct nk_rect bounds = nk_widget_bounds(&nk);
+    nk_label(&nk, label, align);
+    const int32_t pixels = (int32_t)nk.input.mouse.delta.x;
+    if (pixels != 0 && nk_window_has_focus(&nk) && nk_input_has_mouse_click_down_in_rect(&nk.input, NK_BUTTON_LEFT, bounds, nk_true))
+    {
+        int64_t dragged = to_thousandths(*value) + (int64_t)pixels * step;
+        if (dragged > limit) { dragged = limit; } else if (dragged < -limit) { dragged = -limit; }
+        *value = from_thousandths((int32_t)dragged);
+        changed = true;
+    }
+
+    // The value's text, until the field is typed in: then what was typed, which sets the value at
+    // each change that leaves a number.
+    char was[FIELD_TEXT_MAX];
+    if (!field_active[f]) { decimal_text(to_thousandths(*value), field_text[f], FIELD_TEXT_MAX); }
+    memcpy(was, field_text[f], sizeof(was));
+    const nk_flags state = nk_edit_string_zero_terminated(&nk, (nk_flags)NK_EDIT_FIELD | (nk_flags)NK_EDIT_SIG_ENTER | (nk_flags)NK_EDIT_AUTO_SELECT,
+        field_text[f], FIELD_TEXT_MAX, nk_filter_float);
+    field_active[f] = (state & NK_EDIT_ACTIVE) != 0;
+    int32_t typed;
+    if (strcmp(was, field_text[f]) != 0 && decimal_parse(field_text[f], limit, &typed))
+    {
+        *value = from_thousandths(typed);
+        changed = true;
+    }
+    if (state & NK_EDIT_COMMITED)
+    {
+        nk_edit_unfocus(&nk);
+        field_active[f] = false;
+    }
+    return changed;
+}
+
+// Leaves the field being typed in, whose value is about to be another's.
+static void stop_typing(void)
+{
+    nk_edit_unfocus(&nk);
+    memset(field_active, 0, sizeof(field_active));
+}
+
+// The field being typed in, or -1.
+static int32_t typing_field(void)
+{
+    for (int32_t f = 0; f < FIELDS_COUNT; ++f)
+    {
+        if (field_active[f]) { return f; }
+    }
+    return -1;
+}
+
+static size_t edit_size(edit_kind_t kind)
+{
+    const edit_value_t* value = NULL;
+    return kind == EDIT_NODE ? sizeof(value->node) : kind == EDIT_LIGHT ? sizeof(value->light) : sizeof(value->material);
+}
+
+// What a node's edits change, its padding 0 so that two compare by their bytes.
+static void node_value(const sr_3d_world_node_t* node, edit_value_t* value)
+{
+    memset(value, 0, sizeof(*value));
+    value->node.placement = node->placement;
+    value->node.fade = node->fade;
+    value->node.visible = node->visible;
+    value->node.pickable = node->pickable;
+}
+
+// Notes an edit of the selected node or what it holds, if the two values differ: as more of the last
+// one while that goes on, otherwise as a new one, in place of those undone. The values are taken
+// either side of the widgets, so what an animation changes is never an edit.
+static void note_edit(edit_kind_t kind, void* object, const edit_value_t* before, const edit_value_t* after)
+{
+    const size_t size = edit_size(kind);
+    if (memcmp(before, after, size) == 0) { return; }
+    const int32_t field = typing_field();
+    edit_t* last = undo_done > 0 ? &edits[undo_done - 1] : NULL;
+    if (!edit_open || last == NULL || last->kind != kind || last->node != selected || last->object != object || edit_field != field)
+    {
+        if (undo_done == UNDO_MAX)
+        {
+            memmove(edits, edits + 1, (UNDO_MAX - 1) * sizeof(*edits));
+            --undo_done;
+        }
+        last = &edits[undo_done++];
+        last->kind = kind;
+        last->node = selected;
+        last->object = object;
+        memcpy(&last->before, before, size);
+    }
+    memcpy(&last->after, after, size);
+    edits_count = undo_done;
+    edit_open = true;
+    edit_field = field;
+}
+
+// Undoes or redoes the steps asked for, selecting the node of the last. Returns its material, to
+// open, or NULL if it wasn't of one in this world.
+static const sr_3d_material_t* undo_or_redo(void)
+{
+    const sr_3d_material_t* material = NULL;
+    if (undo_steps != 0) { edit_open = false; }
+    for (; undo_steps != 0; undo_steps += undo_steps < 0 ? 1 : -1)
+    {
+        const bool undo = undo_steps < 0;
+        if (undo ? undo_done == 0 : undo_done == edits_count) { continue; }
+        const edit_t* edit = &edits[undo ? undo_done - 1 : undo_done];
+        undo_done += undo ? -1 : 1;
+        const edit_value_t* value = undo ? &edit->before : &edit->after;
+        if (edit->kind == EDIT_NODE)
+        {
+            sr_3d_world_node_t* node = sr_3d_world_node(world, edit->node);
+            node->placement = value->node.placement;
+            node->fade = value->node.fade;
+            node->visible = value->node.visible;
+            node->pickable = value->node.pickable;
+        }
+        else { memcpy(edit->object, value, edit_size(edit->kind)); }
+        material = NULL;
+        if (edit->node != SR_3D_WORLD_NODE_NONE)
+        {
+            selected = edit->node;
+            if (edit->kind == EDIT_MATERIAL) { material = (const sr_3d_material_t*)edit->object; }
+        }
+    }
+    return material;
+}
+
+// A property's line of three numbers, x, y and z, each as edit_number has it, by its letter. first
+// is the index of x's field. Returns whether any changed.
 static bool edit_vector(const char* name, int32_t first, sr_fixed_t values[3], int32_t step, int32_t limit)
 {
     static const char* const letters[3] = { "X", "Y", "Z" };
@@ -839,75 +1652,287 @@ static bool edit_vector(const char* name, int32_t first, sr_fixed_t values[3], i
     nk_label(&nk, name, NK_TEXT_LEFT);
     for (int32_t k = 0; k < 3; ++k)
     {
-        const struct nk_rect letter = nk_widget_bounds(&nk);
-        nk_label(&nk, letters[k], NK_TEXT_CENTERED);
-        const int32_t pixels = (int32_t)nk.input.mouse.delta.x;
-        if (pixels != 0 && nk_window_has_focus(&nk) && nk_input_has_mouse_click_down_in_rect(&nk.input, NK_BUTTON_LEFT, letter, nk_true))
-        {
-            int64_t dragged = to_thousandths(values[k]) + (int64_t)pixels * step;
-            if (dragged > limit) { dragged = limit; } else if (dragged < -limit) { dragged = -limit; }
-            values[k] = from_thousandths((int32_t)dragged);
-            changed = true;
-        }
-
-        // The value's text, until the field is typed in: then what was typed, which sets the value
-        // at each change that leaves a number.
-        const int32_t f = first + k;
-        char was[FIELD_TEXT_MAX];
-        if (!field_active[f]) { decimal_text(to_thousandths(values[k]), field_text[f], FIELD_TEXT_MAX); }
-        memcpy(was, field_text[f], sizeof(was));
-        const nk_flags state = nk_edit_string_zero_terminated(&nk, (nk_flags)NK_EDIT_FIELD | (nk_flags)NK_EDIT_SIG_ENTER | (nk_flags)NK_EDIT_AUTO_SELECT,
-            field_text[f], FIELD_TEXT_MAX, nk_filter_float);
-        field_active[f] = (state & NK_EDIT_ACTIVE) != 0;
-        int32_t typed;
-        if (strcmp(was, field_text[f]) != 0 && decimal_parse(field_text[f], limit, &typed))
-        {
-            values[k] = from_thousandths(typed);
-            changed = true;
-        }
-        if (state & NK_EDIT_COMMITED)
-        {
-            nk_edit_unfocus(&nk);
-            field_active[f] = false;
-        }
+        if (edit_number(letters[k], NK_TEXT_CENTERED, first + k, &values[k], step, limit)) { changed = true; }
     }
     return changed;
 }
 
-// A light's colour: a swatch that opens a picker. other is whether the light was just chosen.
-static void edit_light_color(sr_3d_node_light_t* light, bool other)
+// A property's line of a slider, with its value after it. Returns the value.
+static int32_t edit_slider(const char* name, int32_t min, int32_t value, int32_t max)
 {
-    sr_3d_color_t* color = &light->color;
+    int slid = (int)value;
+    nk_layout_row_template_begin(&nk, ROW);
+    nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
+    nk_layout_row_template_push_dynamic(&nk);
+    nk_layout_row_template_push_static(&nk, 28);
+    nk_layout_row_template_end(&nk);
+    nk_label(&nk, name, NK_TEXT_LEFT);
+    nk_slider_int(&nk, (int)min, &slid, (int)max, 1);
+    nk_labelf(&nk, NK_TEXT_RIGHT, "%d", slid);
+    return (int32_t)slid;
+}
+
+// A property's line of a list to choose from: value is the choice's index.
+static void edit_choice(const char* name, const char* const* choices, uint32_t count, uint8_t* value)
+{
+    property_row(name, 1);
+    nk_style_push_vec2(&nk, &nk.style.combo.content_padding, nk_vec2(4, 1));     // for the row's height
+    const bool open = nk_combo_begin_label(&nk, *value < count ? choices[*value] : "unknown", list_size());
+    nk_style_pop_vec2(&nk);
+    if (!open) { return; }
+    nk_layout_row_dynamic(&nk, ROW, 1);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (nk_combo_item_label(&nk, choices[i], NK_TEXT_LEFT)) { *value = (uint8_t)i; }
+    }
+    nk_combo_end(&nk);
+}
+
+// A checkbox for a flag, ticked while the flag is set, or with inverted while it isn't.
+static void edit_flag(const char* label, uint8_t* flags, uint8_t flag, bool inverted)
+{
+    nk_bool ticked = ((*flags & flag) != 0) != inverted;
+    nk_checkbox_label(&nk, label, &ticked);
+    *flags = (uint8_t)((ticked != 0) != inverted ? *flags | flag : *flags & ~flag);
+}
+
+// A property's line of a colour: a swatch that opens a picker. other is whether what it colours was
+// just chosen.
+static void edit_color(const char* name, sr_3d_color_t* color, color_edit_t* edit, bool other)
+{
     if (other)
     {
-        light_intensity = SR_FIXED_1;
-        if (color->r > light_intensity) { light_intensity = color->r; }
-        if (color->g > light_intensity) { light_intensity = color->g; }
-        if (color->b > light_intensity) { light_intensity = color->b; }
-        light_color = nk_color_cf(nk_rgb((int)((int64_t)color->r * 255 / light_intensity), (int)((int64_t)color->g * 255 / light_intensity),
-            (int)((int64_t)color->b * 255 / light_intensity)));
+        sr_fixed_t intensity = SR_FIXED_1;
+        if (color->r > intensity) { intensity = color->r; }
+        if (color->g > intensity) { intensity = color->g; }
+        if (color->b > intensity) { intensity = color->b; }
+        edit->intensity = intensity;
+        edit->picked = nk_color_cf(nk_rgb((int)((int64_t)color->r * 255 / intensity), (int)((int64_t)color->g * 255 / intensity),
+            (int)((int64_t)color->b * 255 / intensity)));
     }
-    property_row("Colour", 1);
-    const struct nk_color was = nk_rgb_cf(light_color);
+    property_row(name, 1);
+    const struct nk_color was = nk_rgb_cf(edit->picked);
     nk_style_push_vec2(&nk, &nk.style.combo.content_padding, nk_vec2(4, 1));     // a taller swatch
     const bool open = nk_combo_begin_color(&nk, was, nk_vec2(220, 190));
     nk_style_pop_vec2(&nk);
     if (open)
     {
         nk_layout_row_dynamic(&nk, 150, 1);
-        light_color = nk_color_picker(&nk, light_color, NK_RGB);
-        const struct nk_color picked = nk_rgb_cf(light_color);
+        edit->picked = nk_color_picker(&nk, edit->picked, NK_RGB);
+        const struct nk_color picked = nk_rgb_cf(edit->picked);
         nk_layout_row_dynamic(&nk, ROW, 1);
         nk_labelf(&nk, NK_TEXT_LEFT, "%u, %u, %u", (unsigned)picked.r, (unsigned)picked.g, (unsigned)picked.b);
         if (picked.r != was.r || picked.g != was.g || picked.b != was.b)
         {
-            color->r = (sr_fixed_t)((int64_t)light_intensity * picked.r / 255);
-            color->g = (sr_fixed_t)((int64_t)light_intensity * picked.g / 255);
-            color->b = (sr_fixed_t)((int64_t)light_intensity * picked.b / 255);
+            color->r = (sr_fixed_t)((int64_t)edit->intensity * picked.r / 255);
+            color->g = (sr_fixed_t)((int64_t)edit->intensity * picked.g / 255);
+            color->b = (sr_fixed_t)((int64_t)edit->intensity * picked.b / 255);
         }
         nk_combo_end(&nk);
     }
-    if (light_intensity != SR_FIXED_1) { property_fixed("Intensity", light_intensity); }
+    if (edit->intensity != SR_FIXED_1) { property_fixed("Intensity", edit->intensity); }
+}
+
+// Whether every one of some meshes that a material is on has normals.
+static bool meshes_have_normals(const sr_3d_mesh_t* const* meshes, uint32_t count, const sr_3d_material_t* material)
+{
+    for (uint32_t m = 0; m < count; ++m)
+    {
+        if (meshes[m]->normals != NULL) { continue; }
+        for (uint32_t i = 0; i < meshes[m]->submeshes_count; ++i)
+        {
+            if (meshes[m]->submeshes[i].material == material) { return false; }
+        }
+    }
+    return true;
+}
+
+// Whether every mesh the viewer can show with a material has normals, which smooth lighting needs.
+static bool material_has_normals(const sr_3d_material_t* material)
+{
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_MESH); ++i)
+    {
+        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_assets_at(assets, SR_ASSETS_TYPE_MESH, i, NULL);
+        if (!meshes_have_normals(&mesh, 1, material)) { return false; }
+    }
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_PREFAB); ++i)
+    {
+        const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_at(assets, SR_ASSETS_TYPE_PREFAB, i, NULL);
+        if (!meshes_have_normals(prefab->meshes, prefab->meshes_count, material)) { return false; }
+    }
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_SCENE); ++i)
+    {
+        const sr_3d_prefab_t* prefab = ((const sr_3d_scene_t*)sr_assets_at(assets, SR_ASSETS_TYPE_SCENE, i, NULL))->environment;
+        if (prefab != NULL && !meshes_have_normals(prefab->meshes, prefab->meshes_count, material)) { return false; }
+    }
+    return true;
+}
+
+static bool power_of_two(uint32_t value)
+{
+    return (value & (value - 1)) == 0;
+}
+
+// A material's texture: what it is, a picture of it, and how it is drawn.
+static void inspect_texture(sr_3d_material_t* material)
+{
+    static const char* const blends[] = { "modulate", "replace" };
+    static const char* const perspectives[] = { "correct", "affine" };
+    const sr_backbuffer_t* map = material->diffuse_map;
+    if (map == NULL)
+    {
+        property_text("Texture", "none");
+        return;
+    }
+    const uint32_t id = asset_id(SR_ASSETS_TYPE_TEXTURE, map);
+    char name[96];
+    if (id != 0) { id_text(id, name, sizeof(name)); } else { snprintf(name, sizeof(name), "unnamed"); }
+    property_text("Texture", name);
+    property_row("Size", 1);
+    nk_labelf(&nk, NK_TEXT_LEFT, "%u x %u%s", (unsigned)map->width, (unsigned)map->height,
+        (map->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : (map->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
+
+    // Its longer side PICTURE pixels.
+    enum { PICTURE = 96 };
+    const int32_t longer = map->width > map->height ? map->width : map->height;
+    nk_layout_row_template_begin(&nk, (float)clamp(map->height * PICTURE / longer, 1, PICTURE));
+    nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
+    nk_layout_row_template_push_static(&nk, (float)clamp(map->width * PICTURE / longer, 1, PICTURE));
+    nk_layout_row_template_end(&nk);
+    nk_label(&nk, "", NK_TEXT_LEFT);
+    nk_image(&nk, nk_image_ptr((void*)map));
+
+    edit_choice("Blend", blends, 2, &material->texture_blend);
+    edit_choice("Persp.", perspectives, 2, &material->perspective);
+    property_row("Repeat", 2);
+    // Only a size that is a power of two repeats.
+    if (power_of_two(map->width)) { edit_flag("U", &material->texture_wrap, SR_3D_TEXTURE_REPEAT_U, false); }
+    else { nk_label(&nk, "U: clamped", NK_TEXT_LEFT); }
+    if (power_of_two(map->height)) { edit_flag("V", &material->texture_wrap, SR_3D_TEXTURE_REPEAT_V, false); }
+    else { nk_label(&nk, "V: clamped", NK_TEXT_LEFT); }
+}
+
+// The material open in the inspector, a property a line. opened is whether it was just opened.
+static void inspect_material(const sr_3d_material_t* material, bool opened)
+{
+    static const char* const cullings[] = { "back", "front", "none" };
+    static const char* const shadings[] = { "smooth", "flat" };
+    edit_value_t before;
+    memcpy(&before.material, material, sizeof(before.material));
+    edit_value_t after = before;
+    sr_3d_material_t* edited = &after.material;
+
+    edit_choice("Culling", cullings, 3, &edited->culling);
+    edit_choice("Shading", shadings, 2, &edited->shading);
+    property_row("Depth", 2);
+    edit_flag("test", &edited->compositing, SR_3D_DEPTH_TEST_OFF, true);
+    edit_flag("write", &edited->compositing, SR_3D_DEPTH_WRITE_OFF, true);
+    property_row("Colour", 2);
+    edit_flag("write", &edited->compositing, SR_3D_COLOR_WRITE_OFF, true);
+    edit_flag("add", &edited->compositing, SR_3D_BLEND_ADD, false);
+    // Written only when it is slid, as the pack's may be between two steps.
+    const int32_t percent = (int32_t)(((int64_t)edited->transparency * 100 + SR_FIXED_1 / 2) / SR_FIXED_1);
+    const int32_t new_percent = edit_slider("Transp. %", 0, percent, 100);
+    if (new_percent != percent) { edited->transparency = SR_INT32_TO_FIXED(new_percent) / 100; }
+    edited->layer = (int8_t)edit_slider("Layer", -63, edited->layer, 63);
+
+    separator();
+    edit_color("Ambient", &edited->ambient, &material_colors[0], opened);
+    // A texture takes the diffuse colour's place.
+    if (edited->diffuse_map == NULL) { edit_color("Diffuse", &edited->diffuse, &material_colors[1], opened); }
+    edit_color("Specular", &edited->specular, &material_colors[2], opened);
+    const int32_t shininess = (edited->shininess + SR_FIXED_1 / 2) / SR_FIXED_1;
+    const int32_t new_shininess = edit_slider("Shininess", 0, shininess, 128);
+    if (new_shininess != shininess) { edited->shininess = SR_INT32_TO_FIXED(new_shininess); }
+
+    separator();
+    inspect_texture(edited);
+
+    separator();
+    nk_layout_row_dynamic(&nk, ROW, 1);
+    nk_label(&nk, "Depth offset", NK_TEXT_LEFT);
+    nk_layout_row_dynamic(&nk, ROW + 2, 4);
+    edit_number("Factor", NK_TEXT_LEFT, FIELD_OFFSET_FACTOR, &edited->depth_offset_factor, 100, 100000);
+    edit_number("Units", NK_TEXT_LEFT, FIELD_OFFSET_UNITS, &edited->depth_offset_units, 100, 100000);
+
+    // Without normals it can only be lit flat.
+    const bool lit = (edited->compositing & SR_3D_COLOR_WRITE_OFF) == 0 && (edited->diffuse_map == NULL || edited->texture_blend != SR_3D_TEXTURE_REPLACE);
+    if (lit && edited->shading == SR_3D_SHADE_SMOOTH && !material_has_normals(material)) { edited->shading = SR_3D_SHADE_FLAT; }
+
+    // A loaded pack's materials are structs of its own block, not the file's bytes, so they can be
+    // written, and nothing drawn with them is still to be drawn here.
+    memcpy((void*)material, edited, sizeof(*edited));
+    note_edit(EDIT_MATERIAL, (void*)material, &before, &after);
+}
+
+// A colour as a pixel's, each part at most 255.
+static struct nk_color swatch_color(const sr_3d_color_t* color)
+{
+    return nk_rgb((int)clamp((int32_t)((int64_t)color->r * 255 / SR_FIXED_1), 0, 255), (int)clamp((int32_t)((int64_t)color->g * 255 / SR_FIXED_1), 0, 255),
+        (int)clamp((int32_t)((int64_t)color->b * 255 / SR_FIXED_1), 0, 255));
+}
+
+// A mesh's materials, each a line whatever number of submeshes have it, with a swatch of its texture
+// or its diffuse colour. A click opens one below them, or closes it. opened is whether one was just
+// opened, or changed other than by its widgets.
+static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
+{
+    property_count("Submeshes", mesh->submeshes_count);
+    uint32_t listed = 0;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        const sr_3d_material_t* material = mesh->submeshes[i].material;
+        bool before = false;
+        for (uint32_t j = 0; j < i; ++j) { before = before || mesh->submeshes[j].material == material; }
+        if (before) { continue; }
+        uint32_t uses = 0;
+        for (uint32_t j = i; j < mesh->submeshes_count; ++j) { uses += mesh->submeshes[j].material == material ? 1u : 0u; }
+
+        // Its name, else its place in the list and its texture's name.
+        char text[160];
+        const uint32_t id = material != NULL ? asset_id(SR_ASSETS_TYPE_MATERIAL, material) : 0;
+        const uint32_t map = material != NULL && material->diffuse_map != NULL ? asset_id(SR_ASSETS_TYPE_TEXTURE, material->diffuse_map) : 0;
+        const char* map_name = map != 0 ? sr_assets_name(assets, map) : NULL;
+        if (material == NULL) { snprintf(text, sizeof(text), "no material, not drawn"); }
+        else if (id != 0) { id_text(id, text, sizeof(text)); }
+        else if (map_name != NULL) { snprintf(text, sizeof(text), "material %u, %s", (unsigned)listed, map_name); }
+        else { snprintf(text, sizeof(text), "material %u", (unsigned)listed); }
+        ++listed;
+        if (uses > 1)
+        {
+            const size_t length = strlen(text);
+            snprintf(text + length, sizeof(text) - length, " (x%u)", (unsigned)uses);
+        }
+
+        nk_layout_row_template_begin(&nk, ROW);
+        nk_layout_row_template_push_static(&nk, ROW);
+        nk_layout_row_template_push_dynamic(&nk);
+        nk_layout_row_template_end(&nk);
+        if (material == NULL)
+        {
+            nk_label(&nk, "", NK_TEXT_LEFT);
+            nk_label(&nk, text, NK_TEXT_LEFT);
+            continue;
+        }
+        if (material->diffuse_map != NULL) { nk_image(&nk, nk_image_ptr((void*)material->diffuse_map)); }
+        else
+        {
+            struct nk_rect swatch;
+            if (nk_widget(&swatch, &nk) != NK_WIDGET_INVALID) { nk_fill_rect(nk_window_get_canvas(&nk), swatch, 0, swatch_color(&material->diffuse)); }
+        }
+        nk_bool chosen = material == inspected_material;
+        if (nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen))
+        {
+            stop_typing();
+            inspected_material = chosen ? material : NULL;
+            opened = true;
+        }
+    }
+    if (inspected_material != NULL)
+    {
+        separator();
+        inspect_material(inspected_material, opened);
+    }
 }
 
 // What a node holds, a property a line. other is whether it was just chosen.
@@ -927,7 +1952,6 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         property_text("Kind", "mesh");
         property_text("Mesh", name);
         property_count("Vertices", mesh->vertices_count);
-        property_count("Submeshes", mesh->submeshes_count);
         if (mesh->skin != NULL)
         {
             property_count("Bones", mesh->skin->bones_count);
@@ -953,7 +1977,12 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         static const char* const types[] = { "ambient light", "directional light", "omni light", "spot light" };
         const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
         property_text("Kind", held->type < 4 ? types[held->type] : "unknown light");
-        edit_light_color(held == &viewer_light_object ? &viewer_light_object : &shown_lights[held - shown_lights], other);
+        sr_3d_color_t* color = held == &viewer_light_object ? &viewer_light_object.color : &shown_lights[held - shown_lights].color;
+        edit_value_t before, after;
+        before.light = *color;
+        edit_color("Colour", color, &light_color, other);
+        after.light = *color;
+        note_edit(EDIT_LIGHT, color, &before, &after);
         break;
     }
     default:
@@ -966,15 +1995,15 @@ static void inspector_window(void)
     const bool open = window_begin(WINDOW_INSPECTOR);
     if (open)
     {
+        // What was being typed was the last node's, or has been undone.
+        const bool undone = undo_steps != 0;
+        const sr_3d_material_t* undone_material = undo_or_redo();
+        const bool other = inspected != selected || undone;
+        if (other) { stop_typing(); }
+        if (inspected != selected) { inspected_material = NULL; }
+        inspected = selected;
+        if (undone_material != NULL) { inspected_material = undone_material; }
         sr_3d_world_node_t* node = world != NULL ? sr_3d_world_node(world, selected) : NULL;
-        const bool other = inspected != selected;
-        if (other)
-        {
-            // What was being typed was the last node's.
-            nk_edit_unfocus(&nk);
-            memset(field_active, 0, sizeof(field_active));
-            inspected = selected;
-        }
         if (node == NULL)
         {
             nk_layout_row_dynamic(&nk, ROW * 3, 1);
@@ -993,9 +2022,11 @@ static void inspector_window(void)
             inspect_object(node, other);
 
             separator();
+            edit_value_t before, after;
+            node_value(node, &before);
             // A drag moves it further the larger what is framed.
             const int32_t move = to_thousandths(radius) / 256;
-            edit_vector("Position", FIELD_POSITION, node->placement.position, move > 0 ? move : 1, 500000);
+            edit_vector("Position", FIELD_POSITION, node->placement.position, move > 0 ? move : 1, POSITION_LIMIT);
             sr_3d_quaternion_t* rotation = &node->placement.rotation;
             if (other || memcmp(rotation, &angles_rotation, sizeof(angles_rotation)) != 0)
             {
@@ -1030,18 +2061,18 @@ static void inspector_window(void)
             nk_checkbox_label(&nk, "", &pickable);
             node->visible = visible;
             node->pickable = pickable;
-            int fade = node->fade;
-            nk_layout_row_template_begin(&nk, ROW);
-            nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
-            nk_layout_row_template_push_dynamic(&nk);
-            nk_layout_row_template_push_static(&nk, 28);
-            nk_layout_row_template_end(&nk);
-            nk_label(&nk, "Fade", NK_TEXT_LEFT);
-            nk_slider_int(&nk, 0, &fade, 255, 1);
-            nk_labelf(&nk, NK_TEXT_RIGHT, "%d", fade);
-            node->fade = (uint8_t)fade;
+            node->fade = (uint8_t)edit_slider("Fade", 0, node->fade, 255);
+            node_value(node, &after);
+            note_edit(EDIT_NODE, NULL, &before, &after);
+
+            if (node->kind == SR_3D_NODE_KIND_MESH)
+            {
+                separator();
+                inspect_materials((const sr_3d_mesh_t*)node->object, other);
+            }
         }
     }
+    if (!nk_input_is_mouse_down(&nk.input, NK_BUTTON_LEFT) && typing_field() < 0) { edit_open = false; }
     window_end(WINDOW_INSPECTOR, open);
 }
 
@@ -1126,6 +2157,159 @@ static void animation_window(void)
 }
 
 // ---------------------------------------------------------------------------------------------
+// Moving the selected node by its handles
+
+// The drag, as it was when it started, in world space: a plane through the node's origin, where the
+// pointer met it, and the one or two of the node's axes that it goes along.
+static struct
+{
+    sr_3d_world_node_handle_t node;
+    sr_fixed_t origin[3];
+    sr_fixed_t normal[3];
+    sr_fixed_t from[3];
+    int32_t axes_count;
+    sr_fixed_t axes[2][3];              // each of length 1
+    sr_fixed_t lengths[2];              // what they were made 1 from
+    sr_fixed_t local[2][3];             // the same axes in the node's parent's space, their lengths kept
+    sr_fixed_t position[3];             // the node's
+} move;
+
+// Where the line of sight through a pixel meets the drag's plane. Returns false if it doesn't in front
+// of the camera and nearer than the far plane, or meets it too nearly along it.
+static bool move_meet(int32_t x, int32_t y, sr_fixed_t point[3])
+{
+    const sr_3d_camera_t* view = &world->drawn_camera;
+    const sr_backbuffer_t* backbuffer = display->backbuffer;
+    // The line in view space: from start (a sr_fixed_t), along direction, which has 20 fraction bits
+    // for a pixel at a distance to be told from the next.
+    const int64_t one = (int64_t)1 << 20;
+    const int64_t across = (2 * x - backbuffer->width) * one / backbuffer->width;
+    const int64_t up = (backbuffer->height - 2 * y) * one / backbuffer->height;
+    int64_t start[3] = { 0, 0, 0 };
+    int64_t direction[3] = { 0, 0, -one };
+    if (view->projection.type == SR_3D_PROJECTION_PERSPECTIVE)
+    {
+        direction[0] = across * SR_FIXED_1 / view->projection.x_scale;
+        direction[1] = up * SR_FIXED_1 / view->projection.y_scale;
+    }
+    else
+    {
+        start[0] = across * view->projection.x_scale / one;
+        start[1] = up * view->projection.y_scale / one;
+    }
+    int64_t world_start[3];
+    int64_t world_direction[3];
+    int64_t height = 0;                 // the plane's from the start, along its normal
+    int64_t slope = 0;                  // the line's against the normal
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        const sr_fixed_t* row = view->transform.m[k];
+        world_start[k] = view->transform.t[k] + (row[0] * start[0] + row[1] * start[1] + row[2] * start[2]) / SR_FIXED_1;
+        world_direction[k] = (row[0] * direction[0] + row[1] * direction[1] + row[2] * direction[2]) / SR_FIXED_1;
+        height += (move.origin[k] - world_start[k]) * move.normal[k] / SR_FIXED_1;
+        slope += world_direction[k] * move.normal[k] / SR_FIXED_1;
+    }
+    if (slope < one / 64 && slope > -one / 64) { return false; }
+    const int64_t distance_to = height * one / slope;
+    if (distance_to <= 0 || distance_to > view->projection.far) { return false; }
+    for (int32_t k = 0; k < 3; ++k) { point[k] = (sr_fixed_t)(world_start[k] + world_direction[k] * distance_to / one); }
+    return true;
+}
+
+// Starts a drag of the selected node by one of its handles, from a pixel.
+static void move_begin(int32_t handle, int32_t x, int32_t y)
+{
+    const sr_3d_world_node_t* node = sr_3d_world_node(world, selected);
+    sr_3d_transform_t transform, local;
+    sr_3d_world_node_transform(world, selected, &transform);
+    sr_3d_transform_from_placement(&local, &node->placement);
+    move_handle = GIZMO_NONE;
+    move.node = selected;
+    memcpy(move.origin, transform.t, sizeof(move.origin));
+    memcpy(move.position, node->placement.position, sizeof(move.position));
+    const bool plane = handle >= HANDLE_PLANE;
+    move.axes_count = plane ? 2 : 1;
+    for (int32_t i = 0; i < move.axes_count; ++i)
+    {
+        const int32_t axis = plane ? (handle - HANDLE_PLANE + 1 + i) % 3 : handle;
+        sr_fixed_t whole[3];
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            whole[k] = transform.m[k][axis];
+            move.local[i][k] = local.m[k][axis];
+        }
+        memcpy(move.axes[i], whole, sizeof(whole));
+        if (!normalize(move.axes[i])) { return; }
+        move.lengths[i] = dot(whole, move.axes[i]);
+        if (move.lengths[i] <= 0) { return; }
+    }
+    if (plane)
+    {
+        const sr_fixed_t* a = move.axes[0];
+        const sr_fixed_t* b = move.axes[1];
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            move.normal[k] = SR_FIXED_MUL(a[(k + 1) % 3], b[(k + 2) % 3]) - SR_FIXED_MUL(a[(k + 2) % 3], b[(k + 1) % 3]);
+        }
+    }
+    else
+    {
+        // The plane that holds the axis and faces the viewer most: the line of sight, less what of it
+        // goes along the axis.
+        const sr_3d_camera_t* view = &world->drawn_camera;
+        const bool perspective = view->projection.type == SR_3D_PROJECTION_PERSPECTIVE;
+        for (int32_t k = 0; k < 3; ++k) { move.normal[k] = perspective ? move.origin[k] - view->transform.t[k] : view->transform.m[k][2]; }
+        if (!normalize(move.normal)) { return; }
+        const sr_fixed_t along = dot(move.normal, move.axes[0]);
+        for (int32_t k = 0; k < 3; ++k) { move.normal[k] -= SR_FIXED_MUL(along, move.axes[0][k]); }
+    }
+    if (normalize(move.normal) && move_meet(x, y, move.from)) { move_handle = handle; }
+}
+
+// Goes on with the drag of the selected node: moves it from where it was when the drag started by as
+// far along the handle's axes as the pointer has gone, an edit as typing its position is.
+static void apply_move(void)
+{
+    if (drag != DRAG_MOVE || move_handle == GIZMO_NONE) { return; }
+    sr_3d_world_node_t* node = world != NULL && selected == move.node ? sr_3d_world_node(world, selected) : NULL;
+    if (node == NULL)
+    {
+        move_handle = GIZMO_NONE;
+        return;
+    }
+    sr_fixed_t gone[3];
+    if (!move_meet(drag_x, drag_y, gone)) { return; }
+    for (int32_t k = 0; k < 3; ++k) { gone[k] -= move.from[k]; }
+
+    int64_t along[2] = { dot(gone, move.axes[0]), 0 };
+    if (move.axes_count == 2)
+    {
+        // The axes needn't be at right angles, under a parent with a scale of its own.
+        const int64_t first = along[0];
+        const int64_t second = dot(gone, move.axes[1]);
+        const int64_t between = dot(move.axes[0], move.axes[1]);
+        const int64_t rest = SR_FIXED_1 - between * between / SR_FIXED_1;
+        if (rest <= 0) { return; }
+        along[0] = (first - second * between / SR_FIXED_1) * SR_FIXED_1 / rest;
+        along[1] = (second - first * between / SR_FIXED_1) * SR_FIXED_1 / rest;
+    }
+    edit_value_t before, after;
+    node_value(node, &before);
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        int64_t position = move.position[k];
+        for (int32_t i = 0; i < move.axes_count; ++i) { position += along[i] * move.local[i][k] / move.lengths[i]; }
+        // Within what its field takes, unless it was already past that.
+        int64_t limit = from_thousandths(POSITION_LIMIT);
+        const int64_t was = move.position[k] < 0 ? -(int64_t)move.position[k] : move.position[k];
+        if (was > limit) { limit = was; }
+        node->placement.position[k] = (sr_fixed_t)(position > limit ? limit : position < -limit ? -limit : position);
+    }
+    node_value(node, &after);
+    note_edit(EDIT_NODE, NULL, &before, &after);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Input
 
 // Nuklear takes a click when it sees a button down at the end of a frame's input, so a button
@@ -1170,7 +2354,15 @@ static void input_begin(void)
     }
 }
 
-// A press: Nuklear's if it is over one of its windows, otherwise the start of a drag.
+// Picks what is under a point of the world, before the next frame is drawn.
+static void pick(int32_t x, int32_t y)
+{
+    pick_pending = true;
+    pick_x = x;
+    pick_y = y;
+}
+
+// A press that starts a drag, unless it is Nuklear's: over one of its windows.
 static void pointer_down(int32_t x, int32_t y, int32_t kind)
 {
     if (nk_window_is_any_hovered(&nk)) { return; }
@@ -1190,23 +2382,24 @@ static void pointer_move(int32_t x, int32_t y)
     drag_y = y;
 }
 
-// A release: a left press that hardly moved picks what is under it.
-static void pointer_up(int32_t x, int32_t y)
+// A finger's release: one that hardly moved picks what is under it.
+static void touch_up(int32_t x, int32_t y)
 {
-    if (drag == DRAG_ORBIT && drag_travel <= PICK_TRAVEL_MAX)
-    {
-        pick_pending = true;
-        pick_x = x;
-        pick_y = y;
-    }
+    if (drag == DRAG_ORBIT && drag_travel <= PICK_TRAVEL_MAX) { pick(x, y); }
     drag = DRAG_NONE;
 }
 
 static void key(app_key_t key, bool down)
 {
+    if (down && control_down && key == APP_KEY_Z) { undo_steps += shift_down ? 1 : -1; }
+    if (down && control_down && key == (app_key_t)(APP_KEY_A + ('Y' - 'A'))) { ++undo_steps; }
     switch (key)
     {
-    case APP_KEY_SHIFT: nk_input_key(&nk, NK_KEY_SHIFT, down); break;
+    case APP_KEY_SHIFT:
+        shift_down = down;
+        nk_input_key(&nk, NK_KEY_SHIFT, down);
+        break;
+    case APP_KEY_CONTROL: control_down = down; break;
     case APP_KEY_ENTER: nk_input_key(&nk, NK_KEY_ENTER, down); break;
     case APP_KEY_TAB: nk_input_key(&nk, NK_KEY_TAB, down); break;
     case APP_KEY_BACKSPACE: nk_input_key(&nk, NK_KEY_BACKSPACE, down); break;
@@ -1224,11 +2417,24 @@ static void key(app_key_t key, bool down)
 // ---------------------------------------------------------------------------------------------
 // The app
 
-static void resize(const sr_backbuffer_t* backbuffer)
+static void free_buffers(void)
 {
     sr_3d_z_buffer_destroy(z_buffer);
-    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
-    assert(z_buffer != NULL);
+    sr_3d_z_buffer_destroy(outline_z_buffer);
+    if (outline != NULL) { display->allocator.free(display->allocator.data, outline); }
+    z_buffer = NULL;
+    outline_z_buffer = NULL;
+    outline = NULL;
+}
+
+static void resize(const sr_backbuffer_t* backbuffer)
+{
+    free_buffers();
+    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
+    outline_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
+    outline = (uint8_t*)display->allocator.allocate(display->allocator.data,
+        (size_t)(backbuffer->width + 2 * OUTLINE_WIDTH) * (size_t)(backbuffer->height + 2 * OUTLINE_WIDTH));
+    assert(z_buffer != NULL && outline_z_buffer != NULL && outline != NULL);
 }
 
 void app_configure(app_config_t* config)
@@ -1244,6 +2450,7 @@ void app_init(sr_display_t* app_display)
     nk_backbuffer_font(&nk_font, font);
     nk_init_default(&nk, &nk_font);
     resize(display->backbuffer);
+    init_gizmos();
     for (int32_t i = 0; i < WINDOWS_COUNT; ++i) { window_needs[i] = 200; }     // until they are drawn
     find_packs();
     if (packs_count > 0) { load_pack(0); }
@@ -1263,13 +2470,23 @@ void app_frame(void)
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     // A click picks from the last frame drawn, which is what was clicked.
-    if (pick_pending && world != NULL)
+    const int32_t gizmo_part = pick_pending ? gizmo_hit(pick_x, pick_y) : GIZMO_NONE;
+    const int32_t handle = pick_pending ? origin_hit(pick_x, pick_y) : GIZMO_NONE;
+    if (gizmo_part != GIZMO_NONE) { gizmo_click(gizmo_part); }
+    else if (handle != GIZMO_NONE)
+    {
+        // A tap that has already ended moves nothing, but doesn't select what is behind the handle.
+        if (drag == DRAG_MOVE) { move_begin(handle, pick_x, pick_y); }
+    }
+    else if (pick_pending && world != NULL)
     {
         const sr_3d_world_node_handle_t picked = sr_3d_world_pick(world, SR_3D_NODE_SCOPE_ALL, SR_INT32_TO_FIXED(pick_x), SR_INT32_TO_FIXED(pick_y), NULL);
         if (picked != SR_3D_WORLD_NODE_NONE) { selected = picked; }
     }
     pick_pending = false;
     apply_drag(backbuffer);
+    apply_turn((int32_t)ms);
+    apply_move();
 
     // The windows, which may change what is shown, before it is drawn.
     layout_windows(backbuffer->width, backbuffer->height);
@@ -1292,6 +2509,8 @@ void app_frame(void)
         sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
     }
     sr_display_wait(display);
+    draw_outline(backbuffer);
+    draw_gizmos(backbuffer);
     nk_backbuffer_render(&nk, backbuffer);
     sr_display_present(display);
     input_begin();
@@ -1301,8 +2520,7 @@ void app_cleanup(void)
 {
     unload_pack();
     nk_free(&nk);
-    sr_3d_z_buffer_destroy(z_buffer);
-    z_buffer = NULL;
+    free_buffers();
 }
 
 void app_event(const app_event_t* event)
@@ -1333,9 +2551,21 @@ void app_event(const app_event_t* event)
             input_button(NK_BUTTON_DOUBLE, b->x, b->y, down);
         }
         input_button(button, b->x, b->y, down);
-        if (button == NK_BUTTON_MIDDLE) { break; }
-        if (down) { pointer_down(b->x, b->y, button == NK_BUTTON_LEFT ? DRAG_ORBIT : DRAG_PAN); }
-        else { pointer_up(b->x, b->y); }
+        if (button == NK_BUTTON_LEFT)
+        {
+            if (down && !nk_window_is_any_hovered(&nk)) { pick(b->x, b->y); }
+            // Until the pick finds a handle under it, the drag moves nothing.
+            if (down && drag == DRAG_NONE)
+            {
+                move_handle = GIZMO_NONE;
+                pointer_down(b->x, b->y, DRAG_MOVE);
+            }
+            else if (!down && drag == DRAG_MOVE) { drag = DRAG_NONE; }
+            break;
+        }
+        const int32_t kind = button == NK_BUTTON_RIGHT ? DRAG_ORBIT : DRAG_PAN;
+        if (down) { pointer_down(b->x, b->y, kind); }
+        else if (drag == kind) { drag = DRAG_NONE; }
         break;
     }
     case APP_EVENT_TOUCH_DOWN:
@@ -1354,7 +2584,7 @@ void app_event(const app_event_t* event)
         else
         {
             input_button(NK_BUTTON_LEFT, event->touch.x, event->touch.y, false);
-            if (event->type == APP_EVENT_TOUCH_UP) { pointer_up(event->touch.x, event->touch.y); } else { drag = DRAG_NONE; }
+            if (event->type == APP_EVENT_TOUCH_UP) { touch_up(event->touch.x, event->touch.y); } else { drag = DRAG_NONE; }
         }
         break;
     case APP_EVENT_SCROLL:
