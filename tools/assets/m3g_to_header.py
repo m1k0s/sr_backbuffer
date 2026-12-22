@@ -43,7 +43,7 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
   Controllers that share no node, or no property of one, play together as one clip.
   <NAME>_PREFAB_CLIP_NAMES (or _SCENE_) names the clips, after their controllers' userIDs or else
   clip<k>, for make_pack.py's clip indices. A node's animated translation, orientation, scale,
-  visibility and alpha factor become channels (sr_3d_node_channel_t) of what changes, the node
+  visibility, alpha factor and picking become channels (sr_3d_node_channel_t) of what changes, the node
   placed as at its first clip's start: a mesh moved whole has no skin and keeps its positions'
   precision. Each node keeps the key frames that a blend of their neighbours doesn't reproduce
   within --tolerance of its subtree's size, and a group's nodes are merged into one animation while
@@ -158,7 +158,8 @@ IMAGE_BORDER, IMAGE_REPEAT = 32, 33
 INTERPOLATE_LINEAR, INTERPOLATE_SLERP, INTERPOLATE_SPLINE, INTERPOLATE_SQUAD, INTERPOLATE_STEP = 176, 177, 178, 179, 180
 REPEAT_LOOP = 193
 PROPERTY_ALPHA = 256
-PROPERTY_MORPH_WEIGHTS, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY = 266, 268, 270, 275, 276
+PROPERTY_MORPH_WEIGHTS, PROPERTY_ORIENTATION, PROPERTY_PICKABILITY = 266, 268, 269
+PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY = 270, 275, 276
 PROPERTY_NAMES = {256: "alpha", 257: "ambient colour", 258: "colour", 259: "crop", 260: "density",
                   261: "diffuse colour", 262: "emissive colour", 263: "far distance", 264: "field of view",
                   265: "intensity", 266: "morph weights", 267: "near distance", 271: "shininess",
@@ -861,12 +862,13 @@ def chain_tracks(chain):
 
 
 # What a node's channels animate: the properties of its own that sr_3d_node_channel_t holds.
-CHANNEL_PROPERTIES = (PROPERTY_TRANSLATION, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_VISIBILITY, PROPERTY_ALPHA)
+CHANNEL_PROPERTIES = (PROPERTY_TRANSLATION, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_VISIBILITY, PROPERTY_ALPHA, PROPERTY_PICKABILITY)
 
 
 def node_components(o, objects, time):
-    """A node's translation, orientation (a unit quaternion), scale, visibility and alpha factor (0
-    to 1) at a world time, as M3G's animate() leaves them; those no track drives as stored."""
+    """A node's translation, orientation (a unit quaternion), scale, visibility, alpha factor (0 to
+    1) and picking at a world time, as M3G's animate() leaves them; those no track drives as
+    stored."""
     values = animated(o, objects, time, None)
     t = tuple(values.get(PROPERTY_TRANSLATION, o["translation"]))[:3]
     if PROPERTY_ORIENTATION in values:
@@ -881,7 +883,8 @@ def node_components(o, objects, time):
     s = (s[0], s[0], s[0]) if len(s) == 1 else s[:3]
     visible = values[PROPERTY_VISIBILITY][0] >= 0.5 if PROPERTY_VISIBILITY in values else bool(o.get("rendering", 1))
     alpha = min(max(values[PROPERTY_ALPHA][0], 0.0), 1.0) if PROPERTY_ALPHA in values else o.get("alpha_factor", 255) / 255.0
-    return t, q, s, visible, alpha
+    pickable = values[PROPERTY_PICKABILITY][0] >= 0.5 if PROPERTY_PICKABILITY in values else bool(o.get("picking", 1))
+    return t, q, s, visible, alpha, pickable
 
 
 def trs_matrix(t, q, s):
@@ -2609,7 +2612,7 @@ class Converter:
                 sample_clip(muted)
                 samples += [self.folded_components(folded, *node_components(o, objects, time)) for time in times]
             sample_clip(())
-            t, q, s, _, _ = samples[0]
+            t, q, s, _, _, _ = samples[0]
             r = quaternion_matrix(q)
             parts = [(t, [r[i * 4 + c] for i in range(3) for c in range(3)], s)]
             if o["matrix"] is not None and o["matrix"] != identity():
@@ -2639,13 +2642,13 @@ class Converter:
         flags = []
         if not visible:
             flags.append("SR_3D_NODE_HIDDEN")
-        if not o["picking"]:
+        if not (samples[0][5] if samples is not None else o["picking"]):
             flags.append("SR_3D_NODE_UNPICKABLE")
         scope = o["scope"]
         if scope == 0:
             # M3G's scope 0 meets no camera, light or pick; sr_3d_node_t's 0 is all of them.
             flags = ["SR_3D_NODE_HIDDEN", "SR_3D_NODE_UNPICKABLE"]
-            tracked.discard(PROPERTY_VISIBILITY)
+            tracked -= {PROPERTY_VISIBILITY, PROPERTY_PICKABILITY}
         scope = 0 if scope in (0, 0xffffffff) else scope
         alpha_factor = int(round(samples[0][4] * 255.0)) if samples is not None else o["alpha_factor"]
         channels = self.node_channels(samples, tracked) if samples is not None else []
@@ -2717,22 +2720,22 @@ class Converter:
         if kind == SKINNED_MESH:
             self.add_node(o["skeleton"], objects, parent, chain)
 
-    def folded_components(self, folded, t, q, s, visible, alpha):
+    def folded_components(self, folded, t, q, s, visible, alpha, pickable):
         """A node's components with the transform of groups folded away above it, folded, taken in.
         Their scale is uniform (foldable()), so the product is a placement still."""
         if folded is None:
-            return t, q, s, visible, alpha
+            return t, q, s, visible, alpha, pickable
         (ft, fr, fs), = placements(folded)[:1]
         if max(fs) - min(fs) <= 1e-6 * max(abs(c) for c in fs):
             fq = matrix_quaternion(fr)
             t = tuple(sum(fr[r * 3 + c] * fs[c] * t[c] for c in range(3)) + ft[r] for r in range(3))
-            return t, quaternion_multiply(fq, q), tuple(fs[0] * c for c in s), visible, alpha
+            return t, quaternion_multiply(fq, q), tuple(fs[0] * c for c in s), visible, alpha, pickable
         # Mirrored along some axes alone: taken apart again.
         parts = placements(multiply(folded, trs_matrix(t, q, s)))
         if len(parts) > 1:
             self.warn("animated nodes under folded groups that shear them taken without the shear")
         t, r, s = parts[0]
-        return tuple(t), matrix_quaternion(r), tuple(s), visible, alpha
+        return tuple(t), matrix_quaternion(r), tuple(s), visible, alpha, pickable
 
     def node_channels(self, samples, tracked):
         """A node's channels: (property, its values at each time of the timeline) for each of what is
@@ -2740,7 +2743,7 @@ class Converter:
         channels = []
         if tracked & {PROPERTY_TRANSLATION}:
             values = []
-            for t, _, _, _, _ in samples:
+            for t, _, _, _, _, _ in samples:
                 v = []
                 for c in t:
                     c *= self.scale
@@ -2753,7 +2756,7 @@ class Converter:
         if tracked & {PROPERTY_ORIENTATION}:
             # Each the same way round as the one before, so that a blend takes the short way.
             values, before = [], None
-            for _, q, _, _, _ in samples:
+            for _, q, _, _, _, _ in samples:
                 if before is not None and sum(a * b for a, b in zip(q, before)) < 0.0:
                     q = tuple(-c for c in q)
                 before = q
@@ -2761,15 +2764,17 @@ class Converter:
             channels.append(("SR_3D_NODE_CHANNEL_ROTATION", values))
         if tracked & {PROPERTY_SCALE}:
             values = []
-            for _, _, s, _, _ in samples:
+            for _, _, s, _, _, _ in samples:
                 # Never 0, which no placement takes: the smallest step there is, nearly nothing.
                 v = [fixed(c) or (1 if c >= 0 else -1) for c in s]
                 values.append(tuple(min(max(c, -(2 ** 31 - 1)), 2 ** 31 - 1) for c in v))
             channels.append(("SR_3D_NODE_CHANNEL_SCALE", values))
         if tracked & {PROPERTY_VISIBILITY}:
-            channels.append(("SR_3D_NODE_CHANNEL_VISIBLE", [(1 if visible else 0,) for _, _, _, visible, _ in samples]))
+            channels.append(("SR_3D_NODE_CHANNEL_VISIBLE", [(1 if visible else 0,) for _, _, _, visible, _, _ in samples]))
         if tracked & {PROPERTY_ALPHA}:
-            channels.append(("SR_3D_NODE_CHANNEL_FADE", [(255 - int(round(alpha * 255.0)),) for _, _, _, _, alpha in samples]))
+            channels.append(("SR_3D_NODE_CHANNEL_FADE", [(255 - int(round(alpha * 255.0)),) for _, _, _, _, alpha, _ in samples]))
+        if tracked & {PROPERTY_PICKABILITY}:
+            channels.append(("SR_3D_NODE_CHANNEL_PICKABLE", [(1 if pickable else 0,) for _, _, _, _, _, pickable in samples]))
         return [(p, values) for p, values in channels if any(v != values[0] for v in values)]
 
     def unique_name(self, name):
@@ -3155,13 +3160,13 @@ class Converter:
                 node, _, samples, channels = entry
                 times = [t for _, _, clip_times, _ in self.clip_groups[group] for t in clip_times]
                 properties = {p for p, _ in channels}
-                held = [values for p, values in channels if p == "SR_3D_NODE_CHANNEL_VISIBLE"]
+                held = [values for p, values in channels if p in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE")]
                 faded = [values for p, values in channels if p == "SR_3D_NODE_CHANNEL_FADE"]
                 moved = None
                 if properties & {"SR_3D_NODE_CHANNEL_TRANSLATION", "SR_3D_NODE_CHANNEL_ROTATION", "SR_3D_NODE_CHANNEL_SCALE"}:
                     box = boxes[node] or ([-scene_size / 2.0] * 3, [scene_size / 2.0] * 3)
                     corners = [[(box[0], box[1])[(k >> a) & 1][a] for a in range(3)] for k in range(8)]
-                    parts = [(tuple(c * self.scale for c in t), q, s) for t, q, s, _, _ in samples]
+                    parts = [(tuple(c * self.scale for c in t), q, s) for t, q, s, _, _, _ in samples]
                     posed = [[apply_matrix(trs_matrix(*part), p) for p in corners] for part in parts]
                     size = max(max(max(p[a] for p in points) - min(p[a] for p in points) for a in range(3)) for points in posed)
                     moved = (corners, parts, posed, (TOLERANCE * size) ** 2)
