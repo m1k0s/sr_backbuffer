@@ -31,6 +31,9 @@ Its Doxygen describes the pipeline. What a change can break:
   `sr_3d_draw_sprites_add`), or a changed band is skipped.
   Groups with another camera or light are a batch of their own, so that one that moves leaves
   the bands only the others reach skipped.
+- A mesh drawn with `.materials` is a copy (`sr_3d_draw_mesh_copy_t`) in blocks that never move and
+  empty once nothing is queued or pending. What outlives that (a mesh recorded as it is) records
+  the source mesh, never the copy; a hash takes a copy's contents, not its address.
 - `sr_3d_z_buffer_restart` resets a whole z-buffer's masks and source, so only while nothing
   drawn with it is still to be drawn: not from a band, nor between a recording's passes. Every
   clear goes through `sr_3d_clear_depth`, which records one instead while the frame holds

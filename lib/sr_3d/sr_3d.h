@@ -41,8 +41,9 @@ extern "C" {
  *    offset for decals. They can also write depth without colour, for a depth pre-pass or
  *    occluder. Materials can be translucent (sr_3d_material_t::transparency), additive
  *    (SR_3D_BLEND_ADD) or blended by the alpha of a diffuse alpha pixmap. A draw call can fade a
- *    mesh (sr_3d_draw_mesh_args_t::fade), override the material for every submesh, or draw only
- *    selected submeshes (sr_3d_draw_mesh_args_t::submeshes). This lets you draw blended submeshes
+ *    mesh (sr_3d_draw_mesh_args_t::fade), override the material for every submesh or for single
+ *    ones (sr_3d_draw_mesh_args_t::materials), or draw only selected submeshes
+ *    (sr_3d_draw_mesh_args_t::submeshes). This lets you draw blended submeshes
  *    (sr_3d_material_blends()) after opaque ones.
  *  - **Placement:** affine transforms (sr_3d_transform_t) put meshes, the camera and the light in
  *    the world. The camera (sr_3d_camera_t) has a perspective or an orthographic projection
@@ -1529,6 +1530,7 @@ typedef struct
     const sr_3d_transform_t* model;     ///< The mesh's model transform, from model space to world space: sr_3d_draw_mesh()'s last positional argument.
     sr_run_parallel_t run;              ///< The threads to prepare and draw the mesh on: 0 for its display's (sr_display_t::run), or sr_run_serial for the calling thread alone.
     const sr_3d_material_t* material;   ///< The material to draw every submesh with in place of its own, such as a SR_3D_COLOR_WRITE_OFF one for a depth pre-pass, or NULL for their own. Submeshes without a material are still skipped.
+    const sr_3d_material_t* const* materials;   ///< Materials to draw single submeshes with in place of their own: an array of sr_3d_mesh_t::submeshes_count pointers, each NULL for the submesh's own. Or NULL, the default, for every submesh's own. The array and the materials are copied, so both can change once the call returns. The materials' textures are not copied. Ignored if material is given. Submeshes without a material are still skipped.
     const sr_3d_fog_t* fog;             ///< The fog to draw it in (sr_3d_fog_t), or NULL for none. Like the material, it must stay as it is until the mesh is drawn: into a display's backbuffer, until the frame is presented.
     sr_fixed_t fade;                    ///< How far the mesh is faded out, every material's colour and opacity scaled together by 1 - fade: 0, the default, for not at all, to SR_FIXED_1 for invisible, which draws nothing, depth included. A faded mesh blends over what is behind it (see sr_3d_material_t).
     uint32_t submeshes;                 ///< Which submeshes to draw, a bit each: bit i for submesh i. 0, the default, draws them all. Bits past the mesh's last submesh draw nothing.
@@ -1550,6 +1552,12 @@ typedef struct
  *    vertex normals.
  *  - sr_3d_draw_mesh_args_t::material draws every submesh with one material in place of its
  *    own, such as a SR_3D_COLOR_WRITE_OFF one for a depth pre-pass.
+ *  - sr_3d_draw_mesh_args_t::materials draws single submeshes with other materials, such as one
+ *    whose texture scrolls. A replacement that blends (sr_3d_material_blends()) is still drawn in
+ *    call order, so draw it after what is behind it. The mesh needs the normals and texture
+ *    coordinates that the replacement uses. The call copies the materials that it draws with,
+ *    into memory that is allocated as the scratch memory is, grows to the most that one frame
+ *    needs and is never freed.
  *  - sr_3d_draw_mesh_args_t::submeshes draws some of the submeshes, such as a car's body before
  *    what is behind its windows, then the windows. Each call still transforms every vertex in
  *    the mesh.
@@ -1567,7 +1575,8 @@ typedef struct
  *    therefore call this function before sr_display_wait(); preparation overlaps sending the
  *    previous frame, and no pixels are written until drawing begins. Drawing 2D between meshes is
  *    more expensive than drawing it after them. The pixels are the same as when each mesh is drawn
- *    immediately. Keep the meshes, z-buffer, materials and textures unchanged until presentation.
+ *    immediately. Keep the meshes, z-buffer, materials and textures unchanged until presentation,
+ *    except for the materials given in sr_3d_draw_mesh_args_t::materials, which are copied.
  *  - On a banded display, triangle drawing is recorded and happens when the frame is presented;
  *    each band draws only the triangles that intersect its rows.
  *  - On a display backbuffer, or when threads are used, triangle data is stored in separately
@@ -1602,6 +1611,11 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
  *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
  *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model, .run = &sr_run_serial);
  *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model, .submeshes = 1u << 2);
+ *
+ *  sr_3d_material_t water = *river->submeshes[RIVER_WATER].material;
+ *  water.texcoord_offset[1] = scroll;
+ *  const sr_3d_material_t* materials[RIVER_SUBMESHES] = { [RIVER_WATER] = &water };
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, river, NULL, &model, .materials = materials);
  *  @endcode
  */
 #define sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, mesh, pose, ...) \
@@ -6701,6 +6715,7 @@ typedef struct
     uint32_t pointees[2];               // sr_3d_draw_mesh_list's: a hash of what its batches reach by pointer as they draw, materials and their textures' pixels, sprites' images' pixels (sr_3d_hash_image), which sr_3d_triangle_list_hash adds to its triangles'.
     sr_3d_z_buffer_t* clears;           // sr_3d_draw_mesh_list's: the z-buffer whose rows each band clears to far before drawing it (sr_3d_clear_args_t::z_buffer_only), or NULL.
     sr_3d_z_buffer_t* z_buffer;         // What it was prepared with, or NULL.
+    bool copies;                        // sr_3d_draw_mesh_list's: whether it may draw with materials copied by the draw (sr_3d_draw_mesh_copy_t), which are hashed by what they hold, as their addresses change from frame to frame.
 } sr_3d_triangle_list_segment_t;
 
 // Adds bytes, a whole number of words, to a hash of two 32-bit lanes, as sr_backbuffer.h hashes a
@@ -6755,6 +6770,18 @@ static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material
     };
     sr_3d_hash_words(hash, flags, sizeof(flags));
     sr_3d_hash_image(hash, material->diffuse_map);
+}
+
+// Adds all that a material says of how a mesh is prepared and drawn to a hash: what drawing reads
+// (sr_3d_hash_material), and what goes into the triangles.
+static void sr_3d_hash_whole_material(uint32_t* hash, const sr_3d_material_t* material)
+{
+    sr_3d_hash_material(hash, material);
+    const sr_fixed_t prepared[7] = {
+        material->transparency, material->depth_offset_factor, material->depth_offset_units,
+        material->texcoord_scale[0], material->texcoord_scale[1], material->texcoord_offset[0], material->texcoord_offset[1],
+    };
+    sr_3d_hash_words(hash, prepared, sizeof(prepared));
 }
 
 struct sr_3d_triangle_list_t
@@ -6977,6 +7004,7 @@ static sr_3d_triangle_list_segment_t* sr_3d_triangle_list_add_segments(sr_3d_tri
         first[i].entries_refused = 0;
         first[i].clears = NULL;
         first[i].z_buffer = z_buffer;
+        first[i].copies = false;
     }
     list->segment_count = needed;
     return first;
@@ -10070,7 +10098,8 @@ typedef struct
     sr_3d_camera_t camera;
     sr_3d_light_t light;
     const sr_3d_mesh_t* mesh;
-    const sr_3d_material_t* material;   // The material every submesh is drawn with, or NULL for their own.
+    bool replaced;                      // Whether every submesh is drawn with material, or with its own.
+    sr_3d_material_t material;          // Copied, as it may be one the draw call copies (sr_3d_draw_mesh_args_t::materials).
     const sr_3d_fog_t* fog;
     sr_fixed_t fade;
     uint32_t submeshes;
@@ -10083,7 +10112,7 @@ typedef struct
 static void sr_3d_draw_mesh_recorded(sr_backbuffer_t* backbuffer, const void* data)
 {
     const sr_3d_draw_mesh_recorded_t* recorded = (const sr_3d_draw_mesh_recorded_t*)data;
-    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->pose, &recorded->model, recorded->material, recorded->fog, recorded->fade, recorded->submeshes);
+    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->pose, &recorded->model, recorded->replaced ? &recorded->material : NULL, recorded->fog, recorded->fade, recorded->submeshes);
 }
 
 static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run);
@@ -10122,6 +10151,127 @@ static void sr_3d_draw_mesh_pending_check(void)
     {
         sr_3d_draw_mesh_release();
     }
+}
+
+// A mesh drawn with other materials for some of its submeshes (sr_3d_draw_mesh_args_t::materials):
+// a copy of it whose submeshes, copied after it, point to them, so that everything that prepares
+// and draws a mesh takes it as any other. If it is drawn after the call returns, the materials are
+// copied after the submeshes.
+typedef struct
+{
+    sr_3d_mesh_t mesh;                  // First, so that its address is the copy's.
+    const sr_3d_mesh_t* source;         // The mesh it was copied from.
+} sr_3d_draw_mesh_copy_t;
+
+// What the copies are allocated in: blocks that never move, as what is queued and prepared points
+// into them, each at least twice the size of the one before. Like the scratch, they are shared by
+// every call, allocated through its sr_3d_allocator and kept. They empty together, once nothing
+// queued or prepared is still to be drawn.
+typedef struct sr_3d_draw_mesh_copies_t
+{
+    struct sr_3d_draw_mesh_copies_t* next;
+    size_t size;                        // In bytes, this header included.
+    size_t used;
+} sr_3d_draw_mesh_copies_t;
+
+static sr_3d_draw_mesh_copies_t* sr_3d_draw_mesh_copies;
+
+#define SR_3D_DRAW_MESH_COPIES_START SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_draw_mesh_copies_t))
+
+// Room for a copy of bytes, a multiple of 8, or NULL if the blocks can't grow.
+static uint8_t* sr_3d_draw_mesh_copies_room(size_t bytes, sr_allocator_t allocator)
+{
+    if (sr_3d_draw_mesh_queue.count == 0)
+    {
+        sr_3d_draw_mesh_pending_check();
+        if (sr_3d_draw_mesh_pending == 0)
+        {
+            for (sr_3d_draw_mesh_copies_t* block = sr_3d_draw_mesh_copies; block != NULL; block = block->next) { block->used = SR_3D_DRAW_MESH_COPIES_START; }
+        }
+    }
+    size_t size = 1024;
+    sr_3d_draw_mesh_copies_t** end = &sr_3d_draw_mesh_copies;
+    for (; *end != NULL; end = &(*end)->next)
+    {
+        sr_3d_draw_mesh_copies_t* block = *end;
+        if (block->size - block->used >= bytes)
+        {
+            uint8_t* room = (uint8_t*)block + block->used;
+            block->used += bytes;
+            return room;
+        }
+        size = block->size * 2;
+    }
+    if (allocator.allocate == NULL) { return NULL; }
+    if (size < SR_3D_DRAW_MESH_COPIES_START + bytes) { size = SR_3D_DRAW_MESH_COPIES_START + bytes; }
+    sr_3d_draw_mesh_copies_t* block = (sr_3d_draw_mesh_copies_t*)allocator.allocate(allocator.data, size);
+    if (block == NULL) { return NULL; }
+    block->next = NULL;
+    block->size = size;
+    block->used = SR_3D_DRAW_MESH_COPIES_START + bytes;
+    *end = block;
+    return (uint8_t*)block + SR_3D_DRAW_MESH_COPIES_START;
+}
+
+// The block that holds a mesh, or NULL if it isn't a copy.
+static sr_3d_draw_mesh_copies_t* sr_3d_draw_mesh_copies_of(const sr_3d_mesh_t* mesh)
+{
+    for (sr_3d_draw_mesh_copies_t* block = sr_3d_draw_mesh_copies; block != NULL; block = block->next)
+    {
+        const uintptr_t start = (uintptr_t)block;
+        if ((uintptr_t)mesh >= start && (uintptr_t)mesh < start + block->used) { return block; }
+    }
+    return NULL;
+}
+
+// The copy that a mesh is, or NULL if it isn't one.
+static const sr_3d_draw_mesh_copy_t* sr_3d_draw_mesh_copy_of(const sr_3d_mesh_t* mesh)
+{
+    return sr_3d_draw_mesh_copies_of(mesh) != NULL ? (const sr_3d_draw_mesh_copy_t*)mesh : NULL;
+}
+
+// The material a copy's submesh has in place of its mesh's, or NULL if it has its mesh's.
+static const sr_3d_material_t* sr_3d_draw_mesh_copy_material(const sr_3d_draw_mesh_copy_t* copy, uint32_t submesh)
+{
+    const sr_3d_material_t* material = copy->mesh.submeshes[submesh].material;
+    return material != copy->source->submeshes[submesh].material ? material : NULL;
+}
+
+// Whether a mesh's submesh at index is drawn with one of materials
+// (sr_3d_draw_mesh_args_t::materials) in place of its own.
+static bool sr_3d_draw_mesh_replaces(const sr_3d_mesh_t* mesh, const sr_3d_material_t* const* materials, uint32_t submeshes, uint32_t index)
+{
+    return materials[index] != NULL && mesh->submeshes[index].material != NULL && sr_3d_submesh_drawn(submeshes, index);
+}
+
+// Copies a mesh with count of its submeshes' materials replaced (sr_3d_draw_mesh_replaces), and
+// with keep the materials too. NULL if there is no room.
+static const sr_3d_draw_mesh_copy_t* sr_3d_draw_mesh_copy(const sr_3d_mesh_t* mesh, const sr_3d_material_t* const* materials, uint32_t submeshes, uint32_t count, bool keep, sr_allocator_t allocator)
+{
+    // At most SR_3D_MESH_MAX_SUBMESHES of each, so the sizes fit.
+    const size_t submeshes_offset = SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_draw_mesh_copy_t));
+    const size_t materials_offset = submeshes_offset + SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_submesh_t) * mesh->submeshes_count);
+    const size_t bytes = materials_offset + (keep ? SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_material_t) * count) : 0);
+    uint8_t* room = sr_3d_draw_mesh_copies_room(bytes, allocator);
+    if (room == NULL) { return NULL; }
+    sr_3d_draw_mesh_copy_t* copy = (sr_3d_draw_mesh_copy_t*)room;
+    sr_3d_submesh_t* copied_submeshes = (sr_3d_submesh_t*)(room + submeshes_offset);
+    sr_3d_material_t* copied_materials = (sr_3d_material_t*)(room + materials_offset);
+    memcpy(&copy->mesh, mesh, sizeof(*mesh));
+    memcpy(copied_submeshes, mesh->submeshes, sizeof(sr_3d_submesh_t) * mesh->submeshes_count);
+    copy->mesh.submeshes = copied_submeshes;
+    copy->source = mesh;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        if (!sr_3d_draw_mesh_replaces(mesh, materials, submeshes, i)) { continue; }
+        copied_submeshes[i].material = materials[i];
+        if (keep)
+        {
+            memcpy(copied_materials, materials[i], sizeof(*copied_materials));
+            copied_submeshes[i].material = copied_materials++;
+        }
+    }
+    return copy;
 }
 
 // What sr_3d_draw_mesh_deferred does for what is recorded into a display's backbuffer: lets go of
@@ -10195,6 +10345,34 @@ static bool sr_3d_draw_mesh_inputs_still(const sr_display_t* display, const uint
     return k < frame->last_count && frame->last_inputs[k][0] == inputs[0] && frame->last_inputs[k][1] == inputs[1];
 }
 
+// Adds a segment's triangles to a hash as sr_3d_triangle_list_hash does, but with what each
+// batch's material holds in place of its address. Every batch is a mesh's. Field by field, as the
+// context's padding is whatever the stack held where it was copied from.
+static void sr_3d_triangle_list_hash_copies(const sr_3d_triangle_list_segment_t* segment, uint32_t* hash)
+{
+    for (size_t offset = 0; offset < segment->size; )
+    {
+        const sr_3d_triangle_list_batch_t* batch = (const sr_3d_triangle_list_batch_t*)(segment->data + offset);
+        // The blend is zeros in the batch of a submesh that doesn't blend.
+        const sr_3d_blend_context_t* context = &batch->context.blended;
+        const uint32_t words[3] = {
+            (uint32_t)context->keep | ((uint32_t)context->depth_mode << 16) | ((uint32_t)context->add << 24),
+            batch->triangles,
+            (uint32_t)batch->checked | ((uint32_t)batch->vertex_size << 16),
+        };
+        sr_3d_hash_words(hash, &context->mesh.z_buffer, sizeof(context->mesh.z_buffer));
+        sr_3d_hash_material(hash, context->mesh.material);
+        sr_3d_hash_words(hash, context->mesh.specular, sizeof(context->mesh.specular));
+        sr_3d_hash_words(hash, words, sizeof(words));
+        sr_3d_hash_words(hash, &batch->interpolate_scanline, sizeof(batch->interpolate_scanline));
+        sr_3d_hash_words(hash, &batch->flat_scanline, sizeof(batch->flat_scanline));
+        const size_t triangles = offset + SR_3D_TRIANGLE_LIST_ALIGN(sizeof(*batch));
+        const size_t bytes = SR_3D_TRIANGLE_LIST_TRIANGLE_BYTES(batch->vertex_size) * batch->triangles;
+        sr_3d_hash_words(hash, segment->data + triangles, bytes);
+        offset = SR_3D_TRIANGLE_LIST_ALIGN(triangles + bytes);
+    }
+}
+
 // A hash of the triangles in segments first_segment to before end_segment of a list: their
 // batches, context and vertices, byte for byte. Two frames that hash the same draw the same
 // pixels, but for what a batch reaches through a pointer (a material and its texture), which
@@ -10206,7 +10384,8 @@ static void sr_3d_triangle_list_hash(const sr_3d_triangle_list_t* list, uint32_t
     for (uint32_t s = first_segment; s < end_segment; ++s)
     {
         const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
-        sr_3d_hash_words(hash, segment->data, segment->size);
+        if (segment->copies) { sr_3d_triangle_list_hash_copies(segment, hash); }
+        else { sr_3d_hash_words(hash, segment->data, segment->size); }
         sr_3d_hash_words(hash, segment->pointees, sizeof(segment->pointees));
         hash[0] ^= (uint32_t)segment->size;
     }
@@ -10272,13 +10451,34 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
     // of its own.
     *first_segment = list->segment_count;
     sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, instances, count, run);
-    // What they were prepared from: every instance is whole words.
+    // What they were prepared from: every instance is whole words. One with materials of its own
+    // is its mesh and what they hold, wherever they were copied to.
+    bool copies = false;
     uint32_t inputs[2] = { 0x811c9dc5u, 1 };
     sr_3d_hash_words(inputs, &z_buffer, sizeof(z_buffer));
     sr_3d_hash_words(inputs, &run, sizeof(run));
     sr_3d_hash_words(inputs, camera, sizeof(*camera));
     sr_3d_hash_words(inputs, light, sizeof(*light));
-    sr_3d_hash_words(inputs, instances, sizeof(*instances) * count);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const sr_3d_draw_mesh_copy_t* copy = sr_3d_draw_mesh_copy_of(instances[i].mesh);
+        if (copy == NULL)
+        {
+            sr_3d_hash_words(inputs, &instances[i], sizeof(instances[i]));
+            continue;
+        }
+        copies = true;
+        sr_3d_mesh_instance_t instance = instances[i];
+        instance.mesh = copy->source;
+        sr_3d_hash_words(inputs, &instance, sizeof(instance));
+        for (uint32_t m = 0; m < copy->mesh.submeshes_count; ++m)
+        {
+            const sr_3d_material_t* material = sr_3d_draw_mesh_copy_material(copy, m);
+            if (material == NULL) { continue; }
+            sr_3d_hash_words(inputs, &m, sizeof(m));
+            sr_3d_hash_whole_material(inputs, material);
+        }
+    }
     // And what drawing them reads by pointer.
     uint32_t pointees[2] = { 0x811c9dc5u, 1 };
     for (uint32_t i = 0; i < count; ++i)
@@ -10295,6 +10495,7 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
     {
         list->segments[s].inputs[0] = inputs[0];
         list->segments[s].inputs[1] = inputs[1];
+        list->segments[s].copies = copies;
         list->segments[s].pointees[0] = pointees[0];
         list->segments[s].pointees[1] = pointees[1];
     }
@@ -10442,18 +10643,31 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
     return true;
 }
 
+static void sr_3d_draw_mesh_parts_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes);
+
 // Draws a mesh as it is, without sr_3d_draw_mesh_list: at once, or into a backbuffer that
 // records, recorded and transformed again in each band its bounding box reaches.
 static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     if (sr_backbuffer_is_recording(backbuffer))
     {
+        // A copy may be gone by the time the recording is drawn, so it is recorded as its mesh.
+        const sr_3d_draw_mesh_copy_t* copy = sr_3d_draw_mesh_copy_of(mesh);
+        if (copy != NULL)
+        {
+            const sr_3d_material_t* materials[SR_3D_MESH_MAX_SUBMESHES];
+            for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { materials[i] = sr_3d_draw_mesh_copy_material(copy, i); }
+            sr_3d_draw_mesh_parts_as_is(backbuffer, z_buffer, camera, light, copy->source, pose, model, materials, fog, fade, submeshes);
+            return;
+        }
         sr_3d_draw_mesh_recorded_t recorded;
         recorded.z_buffer = z_buffer;
         memcpy(&recorded.camera, camera, sizeof(*camera));
         recorded.light = *light;
         recorded.mesh = mesh;
-        recorded.material = material;
+        recorded.replaced = material != NULL;
+        memset(&recorded.material, 0, sizeof(recorded.material));
+        if (material != NULL) { recorded.material = *material; }
         recorded.fog = fog;
         recorded.fade = fade;
         recorded.submeshes = submeshes;
@@ -10471,6 +10685,27 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
         return;
     }
     sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes);
+}
+
+// Draws a mesh with materials for some of its submeshes (sr_3d_draw_mesh_args_t::materials) as it
+// is, without copying it: in order, each of those submeshes in a draw of its own, and those
+// between them together.
+static void sr_3d_draw_mesh_parts_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
+{
+    uint32_t own = 0;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        if (mesh->submeshes[i].material == NULL || !sr_3d_submesh_drawn(submeshes, i)) { continue; }
+        if (materials[i] == NULL)
+        {
+            own |= 1u << i;
+            continue;
+        }
+        if (own != 0) { sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, NULL, fog, fade, own); }
+        own = 0;
+        sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, materials[i], fog, fade, 1u << i);
+    }
+    if (own != 0) { sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, NULL, fog, fade, own); }
 }
 
 // Swaps the backbuffer's scissor with the one the queue's meshes were drawn with: a second call
@@ -10886,6 +11121,63 @@ void sr_3d_clear_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buff
     }
 }
 
+// Draws a mesh, its arguments checked: deferred, prepared or as it is. run is the threads', or NULL.
+static void sr_3d_draw_mesh_run(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
+{
+    // Into a display's backbuffer, prepared with the meshes drawn after it, all at once.
+    if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes, run)) { return; }
+    // Prepared once for every band, for several threads or for a depth offset (which only
+    // prepared triangles take), unless the list has no room. The debug overlays are drawn by
+    // sr_3d_draw_mesh_to, so their builds draw the mesh as it is, without an offset.
+    if (SR_3D_DRAW_MESH_LISTS && (sr_backbuffer_is_recording(backbuffer) || run != NULL || sr_3d_offsets_depth(z_buffer, mesh, material)))
+    {
+        if (sr_scissor_is_empty(backbuffer)) { return; }
+        sr_3d_mesh_instance_t instance;
+        instance.mesh = mesh;
+        instance.model = *model;
+        instance.material = material;
+        instance.fog = fog;
+        instance.fade = fade;
+        instance.submeshes = submeshes;
+        // A NULL pose is the first frame, as a zeroed one is.
+        memset(&instance.pose, 0, sizeof(instance.pose));
+        if (pose != NULL) { instance.pose = *pose; }
+        if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, &instance, 1, run)) { return; }
+    }
+    sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes);
+}
+
+// sr_3d_draw_mesh_run with materials for some of the submeshes (sr_3d_draw_mesh_args_t::materials).
+// Out of line, so that other meshes don't pay for it.
+static SR_NOINLINE void sr_3d_draw_mesh_replaced(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* const* materials, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
+{
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { count += sr_3d_draw_mesh_replaces(mesh, materials, submeshes, i) ? 1u : 0u; }
+    if (count == 0)
+    {
+        sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, light, mesh, pose, model, NULL, fog, fade, submeshes, run);
+        return;
+    }
+    if (sr_scissor_is_empty(backbuffer)) { return; }
+    // Into a display's backbuffer, it may be drawn after the call returns.
+    const bool keep = backbuffer->display != NULL;
+    const sr_3d_draw_mesh_copy_t* copy = sr_3d_draw_mesh_copy(mesh, materials, submeshes, count, keep, sr_3d_allocator(backbuffer, z_buffer));
+    if (copy == NULL)
+    {
+        // After what is queued, as nothing queued can point to the caller's materials.
+        if (sr_3d_draw_mesh_queue.backbuffer == backbuffer) { sr_3d_draw_mesh_queued(false); }
+        sr_3d_draw_mesh_parts_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, materials, fog, fade, submeshes);
+        return;
+    }
+    sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, light, &copy->mesh, pose, model, NULL, fog, fade, submeshes, run);
+    if (!keep)
+    {
+        // Drawn, and the last in its block.
+        sr_3d_draw_mesh_copies_t* block = sr_3d_draw_mesh_copies_of(&copy->mesh);
+        block->used = (size_t)((const uint8_t*)copy - (const uint8_t*)block);
+    }
+}
+
 // How a mesh is drawn. It goes to view space by the camera's view, the inverse of its transform (a
 // transpose), times the model transform: the modelview, worked out on each call. That is a few dozen
 // multiplies, next to nine for each position and normal, so there is nothing to gain from caching
@@ -10912,37 +11204,18 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
     if (args.fade >= SR_FIXED_1) { return; }
     // Its threads draw into copies of the backbuffer, which leave its version as it was.
     ++backbuffer->version;
-    const sr_3d_transform_t* model = args.model;
-    const sr_3d_material_t* material = args.material;
-    const sr_3d_fog_t* fog = args.fog;
     const sr_fixed_t fade = args.fade < 0 ? 0 : args.fade;
-    const uint32_t submeshes = args.submeshes;
     sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
 #if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
     // The profiler's counts aren't safe to update from several threads.
     run = NULL;
 #endif
-    // Into a display's backbuffer, prepared with the meshes drawn after it, all at once.
-    if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes, run)) { return; }
-    // Prepared once for every band, for several threads or for a depth offset (which only
-    // prepared triangles take), unless the list has no room. The debug overlays are drawn by
-    // sr_3d_draw_mesh_to, so their builds draw the mesh as it is, without an offset.
-    if (SR_3D_DRAW_MESH_LISTS && (sr_backbuffer_is_recording(backbuffer) || run != NULL || sr_3d_offsets_depth(z_buffer, mesh, material)))
+    if (args.materials != NULL && args.material == NULL)
     {
-        if (sr_scissor_is_empty(backbuffer)) { return; }
-        sr_3d_mesh_instance_t instance;
-        instance.mesh = mesh;
-        instance.model = *model;
-        instance.material = material;
-        instance.fog = fog;
-        instance.fade = fade;
-        instance.submeshes = submeshes;
-        // A NULL pose is the first frame, as a zeroed one is.
-        memset(&instance.pose, 0, sizeof(instance.pose));
-        if (pose != NULL) { instance.pose = *pose; }
-        if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, &instance, 1, run)) { return; }
+        sr_3d_draw_mesh_replaced(backbuffer, z_buffer, camera, light, mesh, pose, args.model, args.materials, args.fog, fade, args.submeshes, run);
+        return;
     }
-    sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, submeshes);
+    sr_3d_draw_mesh_run(backbuffer, z_buffer, camera, light, mesh, pose, args.model, args.material, args.fog, fade, args.submeshes, run);
 }
 
 // Sprites are drawn as sr_3d_draw_mesh draws meshes: deferred into a display's backbuffer, and
