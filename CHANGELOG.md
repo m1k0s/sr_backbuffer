@@ -143,7 +143,8 @@ to the pixels drawn is listed under Changed.
   visibility, fade or sprite frame with its values at the clip's time or at a key frame. It shows the
   animation that changes the selected node, even when that is played on another.
   Cmd+Z, or Ctrl+Z off the Mac, undoes the inspector's edits, and with shift redoes them.
-  The left button selects, the right turns the camera, the middle moves it and the wheel zooms.
+  The left button selects, the right turns the camera, the middle, or shift with the right, moves it
+  and the wheel zooms.
   What is selected is outlined, with handles to drag it along its axes or two at a time. A gizmo
   shows the world's axes: a click on one turns the camera to look along it, and on its cube changes
   between perspective and isometric.
