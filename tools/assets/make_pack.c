@@ -1034,8 +1034,10 @@ static void dump_prefab(const sr_3d_prefab_t* prefab)
         for (uint32_t c = 0; c < animation->channels_count; ++c)
         {
             const sr_3d_node_channel_t* channel = &animation->channels[c];
-            printf("%s[%u] %s", c == 0 ? "; " : ", ", (unsigned)channel->node, channel->property <= SR_3D_NODE_CHANNEL_CAMERA_PLANES ? properties[channel->property] : "?");
-            if (channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE && channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { printf(" of submesh %u", (unsigned)channel->submesh); }
+            const uint32_t property = channel->property & ~(uint32_t)SR_3D_NODE_CHANNEL_STEPPED;
+            printf("%s[%u] %s", c == 0 ? "; " : ", ", (unsigned)channel->node, property <= SR_3D_NODE_CHANNEL_CAMERA_PLANES ? properties[property] : "?");
+            if (property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { printf(" of submesh %u", (unsigned)channel->submesh); }
+            if (property != channel->property) { printf(" stepped"); }
         }
         printf("%s\n", animation->channels_count == 0 ? ", its skins'" : "");
     }

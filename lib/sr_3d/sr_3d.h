@@ -1320,9 +1320,9 @@ void sr_3d_skin_bone_transform(const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pos
 /**
  *  sr_3d_animator_play(): start the clip at the corresponding point in the previous clip's cycle.
  *  This suits clips with similar motion, such as walking and running, so the feet carry on from
- *  where they were.
+ *  where they were. It sets only where the clip starts: from there it plays at its own pace.
  */
-#define SR_3D_PLAY_IN_STEP 1
+#define SR_3D_PLAY_SYNCED 1
 
 /**
  *  sr_3d_animator_play(): play the clip once and hold its final pose, even if it loops. This is
@@ -1359,8 +1359,8 @@ void sr_3d_skin_bone_transform(const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pos
  *  sr_3d_animator_t hero;
  *  sr_3d_animator_init(&hero, mesh->clips, mesh->clips_count, HERO_CLIP_IDLE);
  *
- *  // When the game changes clip, the walk continues in step and the jump starts at its beginning.
- *  sr_3d_animator_play(&hero, HERO_CLIP_WALK, SR_FLOAT_TO_FIXED(0.2f), SR_3D_PLAY_IN_STEP);
+ *  // When the game changes clip, the walk starts synced and the jump at its beginning.
+ *  sr_3d_animator_play(&hero, HERO_CLIP_WALK, SR_FLOAT_TO_FIXED(0.2f), SR_3D_PLAY_SYNCED);
  *  sr_3d_animator_play(&hero, HERO_CLIP_JUMP, SR_FLOAT_TO_FIXED(0.1f), SR_3D_PLAY_ONCE);
  *
  *  // Each frame, advance by the elapsed time, handle events, then get the pose to draw.
@@ -1393,7 +1393,7 @@ typedef struct
     uint16_t clip;                          ///< The clip playing, an index into clips.
     uint16_t blend_frame;                   ///< The key frame the blend holds, from before the clip changed.
     uint16_t step_fraction;                 ///< The library's remainder for accumulating steps smaller than sr_fixed_t's 1/4096-second resolution.
-    uint8_t flags;                         ///< How the clip was played: SR_3D_PLAY_FROM_START, SR_3D_PLAY_IN_STEP and SR_3D_PLAY_ONCE.
+    uint8_t flags;                         ///< How the clip was played: SR_3D_PLAY_FROM_START, SR_3D_PLAY_SYNCED and SR_3D_PLAY_ONCE.
     uint8_t events;                         ///< What the last sr_3d_animator_advance() returned, or 0 after play or seek.
     bool paused;                            ///< Whether playback is paused. Set by the caller.
 } sr_3d_animator_t;
@@ -1414,7 +1414,7 @@ void sr_3d_animator_init(sr_3d_animator_t* animator, const sr_3d_animation_clip_
  *  @param animator         the animator.
  *  @param clip             the clip, an index into the animator's clips.
  *  @param blend_seconds    how long the blend takes, 0 or more: 0 changes at once.
- *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_IN_STEP, with SR_3D_PLAY_ONCE or
+ *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_SYNCED, with SR_3D_PLAY_ONCE or
  *                          not.
  */
 void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
@@ -5261,7 +5261,7 @@ void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t b
     assert(animator != NULL && animator->clips != NULL);
     assert(clip < animator->clips_count);
     assert(blend_seconds >= 0);
-    assert((flags & ~(uint32_t)(SR_3D_PLAY_IN_STEP | SR_3D_PLAY_ONCE)) == 0);
+    assert((flags & ~(uint32_t)(SR_3D_PLAY_SYNCED | SR_3D_PLAY_ONCE)) == 0);
     const sr_3d_animation_clip_t* from = &animator->clips[animator->clip];
     const sr_3d_animation_clip_t* to = &animator->clips[clip];
 
@@ -5270,10 +5270,10 @@ void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t b
     sr_3d_animator_pose(animator, &pose);
     const uint32_t held = sr_3d_pose_nearest(&pose);
 
-    // In step: the clip's key frame at the same fraction of its cycle as the frame the old clip
+    // Synced: the clip's key frame at the same fraction of its cycle as the frame the old clip
     // is nearest at its time (during a blend, the frame the blend is going to).
     uint32_t key = 0;
-    if ((flags & SR_3D_PLAY_IN_STEP) != 0)
+    if ((flags & SR_3D_PLAY_SYNCED) != 0)
     {
         sr_3d_animation_pose(from, animator->time, &pose);
         key = (sr_3d_pose_nearest(&pose) - from->first_frame) * to->frames_count / from->frames_count;
@@ -5282,7 +5282,7 @@ void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t b
     animator->clip = (uint16_t)clip;
     animator->flags = (uint8_t)flags;
     // From the start in the direction of play: backwards, the clip's end.
-    animator->time = (flags & SR_3D_PLAY_IN_STEP) == 0 && animator->speed < 0 ? sr_3d_animation_duration(to) : sr_3d_animation_key_time(to, key);
+    animator->time = (flags & SR_3D_PLAY_SYNCED) == 0 && animator->speed < 0 ? sr_3d_animation_duration(to) : sr_3d_animation_key_time(to, key);
     sr_3d_animator_wrap(animator);
     animator->previous_time = animator->time;
     animator->events = 0;

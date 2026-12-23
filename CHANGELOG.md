@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Animations' channels can hold each key frame's values until the next, rather than blend them:
+  `SR_3D_NODE_CHANNEL_STEPPED`, combined with any property of `sr_3d_node_channel_t`. A texture that
+  flips through pictures then needs one key frame for each, and doesn't slide while one clip blends
+  into another. Asset packs can hold such channels; builds from before this refuse such packs.
+  `m3g_to_header.py` makes stepped channels of what only jumps, and `pack_viewer` and
+  `make_pack.py --dump` show them.
 - `sr_assets_load()` can say why it refuses a pack: `sr_assets_load(data, size, allocator, .error =
   &error)` fills an `sr_assets_error_t` with the kind of failure (another format version or
   `SR_FIXED_SHIFT`, a truncated pack, no memory, an invalid asset), the check that failed, its value,
@@ -680,6 +686,8 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `SR_3D_PLAY_IN_STEP` is renamed `SR_3D_PLAY_SYNCED`, and works as before: replace the name where you
+  use it.
 - The light argument of `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and `sr_3d_prepare_meshes()` is
   an `sr_3d_lighting_t`: pass one that is zeroed but for `lights[0]`, which holds what the light
   did. `sr_3d_mesh_instance_t` has a new field, `lighting`: zero instances before filling them.

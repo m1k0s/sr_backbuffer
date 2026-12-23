@@ -2462,6 +2462,71 @@ static void check_materials(void)
     expect(live_blocks == 0, "a destroyed world left memory allocated");
 }
 
+// Stepped channels: a node's own properties and its material's, beside a blended one, in clips of
+// key frames 0 to 1 and of 2 alone.
+#define STEPPED_VALUES 15
+static const sr_3d_node_channel_t stepped_channels[7] =
+{
+    { 1, SR_3D_NODE_CHANNEL_TRANSLATION | SR_3D_NODE_CHANNEL_STEPPED, 0 },
+    { 1, SR_3D_NODE_CHANNEL_ROTATION | SR_3D_NODE_CHANNEL_STEPPED, 0 },
+    { 1, SR_3D_NODE_CHANNEL_SCALE | SR_3D_NODE_CHANNEL_STEPPED, 0 },
+    { 1, SR_3D_NODE_CHANNEL_FADE | SR_3D_NODE_CHANNEL_STEPPED, 0 },
+    { 1, SR_3D_NODE_CHANNEL_VISIBLE | SR_3D_NODE_CHANNEL_STEPPED, 0 },
+    { 1, SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET | SR_3D_NODE_CHANNEL_STEPPED, 0 },
+    { 1, SR_3D_NODE_CHANNEL_SHININESS, 0 },
+};
+static const int32_t stepped_frames[3 * STEPPED_VALUES] =
+{
+    0, ONE, 0,      0, 0, 0, SR_3D_QUATERNION_ONE,  ONE, ONE, ONE,          10,     1,  0, 0,           0,
+    8 * ONE, 0, 0,  0, SR_3D_QUATERNION_ONE, 0, 0,  2 * ONE, ONE, -ONE,     200,    0,  ONE / 4, 0,     8 * ONE,
+    0, 0, 4 * ONE,  SR_3D_QUATERNION_ONE, 0, 0, 0,  ONE, 3 * ONE, ONE,      90,     1,  0, ONE / 2,     4 * ONE,
+};
+
+// The node as a key frame has it, but for its shininess, which is blended.
+static void expect_stepped(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t frame, sr_fixed_t shininess, const char* what)
+{
+    const int32_t* v = stepped_frames + frame * STEPPED_VALUES;
+    const sr_3d_world_node_t* live = sr_3d_world_node(world, node);
+    const sr_3d_material_t* material = sr_3d_world_node_material(world, node, 0);
+    expect(memcmp(live->placement.position, v, 3 * sizeof(*v)) == 0, what);
+    expect(live->placement.rotation.x == v[3] && live->placement.rotation.y == v[4] && live->placement.rotation.z == v[5] && live->placement.rotation.w == v[6], what);
+    expect(memcmp(live->placement.scale, v + 7, 3 * sizeof(*v)) == 0, what);
+    expect(live->fade == v[10] && live->visible == (v[11] != 0), what);
+    expect(material != NULL && memcmp(material->texcoord_offset, v + 12, 2 * sizeof(*v)) == 0 && material->shininess == shininess, what);
+}
+
+static void check_stepped(void)
+{
+    static const sr_3d_animation_clip_t stepped_clips[2] = { { .frames_per_second = ONE, .frames_count = 2 }, { .frames_per_second = ONE, .first_frame = 2, .frames_count = 1 } };
+    static const sr_3d_prefab_animation_t animation = { .channels = stepped_channels, .frames = stepped_frames, .clips = stepped_clips,
+        .channels_count = 7, .values_count = STEPPED_VALUES, .frames_count = 3, .clips_count = 2, .node = 1 };
+    sr_3d_submesh_t submesh = cube_mesh.submeshes[0];
+    submesh.material = &material_shared[MATERIAL_PLAIN];
+    sr_3d_mesh_t cube = cube_mesh;
+    cube.submeshes = &submesh;
+    cube.submeshes_count = 1;
+    const sr_3d_mesh_t* const meshes[1] = { &cube };
+    const sr_3d_node_t nodes[2] = { [1] = CHECK_NODE('a', 0, 0, SR_3D_NODE_KIND_MESH, 0, 0) };
+    const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .animations = &animation, .nodes_count = 2, .meshes_count = 1, .animations_count = 1 };
+
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t node = sr_3d_world_instance_node(world, sr_3d_world_instantiate(world, &prefab, world->root), 1);
+    expect_stepped(world, node, 0, 0, "a new instance's stepped channels");
+    sr_3d_world_advance(world, ONE * 3 / 4);
+    expect_stepped(world, node, 0, 6 * ONE, "stepped channels held until the next key frame");
+    sr_3d_world_advance(world, ONE / 4);
+    expect_stepped(world, node, 1, 8 * ONE, "stepped channels at the next key frame");
+    // Into another clip: held at the nearest key frame until the blend ends.
+    sr_3d_world_node_play(world, node, 1, ONE, SR_3D_PLAY_FROM_START);
+    sr_3d_world_advance(world, ONE / 2);
+    expect_stepped(world, node, 1, 6 * ONE, "stepped channels while one clip blends into another");
+    sr_3d_world_advance(world, ONE / 2);
+    expect_stepped(world, node, 2, 4 * ONE, "stepped channels after a blend");
+    sr_3d_world_destroy(world);
+    expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
 // Nodes' own lights and cameras: a prefab with a box, a sun and an orthographic camera that a clip
 // changes, and a perspective one whose planes alone it does. The second light shares the sun's.
 enum { HELD_GROUP, HELD_BOX, HELD_SUN, HELD_SHARING, HELD_FLAT, HELD_DEEP, HELD_NODES };
@@ -2648,6 +2713,7 @@ bool check_scene(void)
     check_mesh_clips();
     check_animator_failures();
     check_materials();
+    check_stepped();
     check_held();
     return !failed;
 }

@@ -243,6 +243,14 @@ typedef struct
 #define SR_3D_NODE_CHANNEL_CAMERA_PLANES 16
 
 /**
+ *  sr_3d_node_channel_t::property: a flag to combine with any of the properties above. The channel
+ *  then holds each key frame's values until the next key frame, rather than blending them, which is
+ *  glTF's and M3G's step interpolation. It changes nothing for the properties that are always held:
+ *  SR_3D_NODE_CHANNEL_VISIBLE, SR_3D_NODE_CHANNEL_FRAME and SR_3D_NODE_CHANNEL_PICKABLE.
+ */
+#define SR_3D_NODE_CHANNEL_STEPPED 0x80
+
+/**
  *  What one channel of an animation changes: a property of a node, of one of its mesh's materials
  *  (SR_3D_NODE_CHANNEL_EMISSIVE to SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET), or of the light or the
  *  camera that it holds (SR_3D_NODE_CHANNEL_LIGHT_COLOR to SR_3D_NODE_CHANNEL_CAMERA_PLANES). An
@@ -251,14 +259,20 @@ typedef struct
  *  sr_3d_world_node_unshare_light(), sr_3d_world_node_unshare_camera()).
  *
  *  Values are blended from one key frame to the next, so a texture that scrolls round for ever
- *  needs a last key frame at a whole turn just before the clip loops, and one that jumps needs two
- *  key frames close together. A material whose transparency rises above 0 is drawn with what
- *  blends, but still writes depth unless it has SR_3D_DEPTH_WRITE_OFF, as no channel changes that.
+ *  needs a last key frame at a whole turn just before the clip loops. A channel whose values jump,
+ *  such as a texture's offset that flips through pictures, takes SR_3D_NODE_CHANNEL_STEPPED and one
+ *  key frame for each value. One that both blends and jumps needs two key frames close together for
+ *  each jump.
+ *  @code
+ *  { SIGN, SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET | SR_3D_NODE_CHANNEL_STEPPED, 0 }
+ *  @endcode
+ *  A material whose transparency rises above 0 is drawn with what blends, but still writes depth
+ *  unless it has SR_3D_DEPTH_WRITE_OFF, as no channel changes that.
  */
 typedef struct
 {
     uint16_t node;      ///< The node, by its index in the prefab, not 0: the instance's group is the game's to place.
-    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_CAMERA_PLANES.
+    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_CAMERA_PLANES, with SR_3D_NODE_CHANNEL_STEPPED or not.
     uint8_t submesh;    ///< The submesh whose material changes, by its index in the node's mesh. It must have a material. 0 for a property of the node itself, a light or a camera.
 } sr_3d_node_channel_t;
 
@@ -689,8 +703,10 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
  *    or not the animator is paused or has finished. A node's other properties are the caller's
  *    alone.
  *  - **Between key frames** positions, rotations, scales, fades and the properties of materials,
- *    lights and cameras are blended. Visibility, whether a node can be picked and sprites' frames are held until the next
- *    key frame. While one clip blends into another they keep what they had until the blend ends.
+ *    lights and cameras are blended, unless their channel has SR_3D_NODE_CHANNEL_STEPPED. Such
+ *    channels, visibility, whether a node can be picked and sprites' frames are held until the next
+ *    key frame. While one clip blends into another, they hold the values of the key frame that was
+ *    nearest when the blend began, which can be the one about to come, until the blend ends.
  *  - **A skin that the animation poses** (sr_3d_node_t::animation) takes its mesh's clip of the
  *    same index at the animator's time, and blends from clip to clip as its animator does.
  *  - **Nodes that were removed** are left out. Reparented ones are still animated, in their new
@@ -712,7 +728,7 @@ void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds);
  *                          or the instance.
  *  @param clip             the clip, an index into the animation's, or the mesh's if it has none.
  *  @param blend_seconds    how long the blend into it takes, 0 or more: 0 changes at once.
- *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_IN_STEP, with SR_3D_PLAY_ONCE or
+ *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_SYNCED, with SR_3D_PLAY_ONCE or
  *                          not.
  */
 void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
@@ -1425,18 +1441,25 @@ static sr_3d_world_animator_t* sr_3d_world_animator_at(const sr_3d_world_t* worl
     return (sr_3d_world_animator_t*)world->animators.chunks[index / SR_3D_WORLD_CHUNK_ANIMATORS] + index % SR_3D_WORLD_CHUNK_ANIMATORS;
 }
 
+// What a channel changes, without SR_3D_NODE_CHANNEL_STEPPED.
+static inline uint32_t sr_3d_node_channel_property(const sr_3d_node_channel_t* channel)
+{
+    return channel->property & ~(uint32_t)SR_3D_NODE_CHANNEL_STEPPED;
+}
+
 // Whether a channel's property is of what a node holds, a material, a light or a camera, which the
 // node then needs a copy of, not of the node itself.
 static bool sr_3d_node_channel_needs_copy(const sr_3d_node_channel_t* channel)
 {
-    return channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE;
+    return sr_3d_node_channel_property(channel) >= SR_3D_NODE_CHANNEL_EMISSIVE;
 }
 
 // A node's own copy of what a channel changes, or NULL if it has none.
 static void* sr_3d_world_find_copy(const sr_3d_world_t* world, const sr_3d_world_node_t* node, const sr_3d_node_channel_t* channel)
 {
-    if (channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { return sr_3d_world_find_material(world, node, channel->submesh); }
-    assert(node->kind == (channel->property == SR_3D_NODE_CHANNEL_LIGHT_COLOR ? SR_3D_NODE_KIND_LIGHT : SR_3D_NODE_KIND_CAMERA));
+    const uint32_t property = sr_3d_node_channel_property(channel);
+    if (property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { return sr_3d_world_find_material(world, node, channel->submesh); }
+    assert(node->kind == (property == SR_3D_NODE_CHANNEL_LIGHT_COLOR ? SR_3D_NODE_KIND_LIGHT : SR_3D_NODE_KIND_CAMERA));
     return node->first_copy != SR_3D_WORLD_NO_RUN ? (void*)&sr_3d_world_copy_at(world, node->first_copy)->held : NULL;
 }
 
@@ -1475,6 +1498,30 @@ static uint32_t sr_3d_world_write_copy(void* copy, uint32_t property, const int3
         values[1] = values[0] + SR_FIXED_1 / 64;
     }
     return count;
+}
+
+// Writes a stepped channel's values, a key frame's as they are, into its node, or nothing if that is
+// NULL. Returns how many values the channel has.
+static SR_NOINLINE uint32_t sr_3d_world_write_stepped(const sr_3d_world_t* world, sr_3d_world_node_t* node, const sr_3d_node_channel_t* channel, const int32_t* values)
+{
+    const uint32_t property = sr_3d_node_channel_property(channel);
+    if (property >= SR_3D_NODE_CHANNEL_EMISSIVE)
+    {
+        return sr_3d_world_write_copy(node != NULL ? sr_3d_world_find_copy(world, node, channel) : NULL, property, values, values, 0);
+    }
+    static const uint8_t counts[SR_3D_NODE_CHANNEL_EMISSIVE] = { 3, 4, 3, 1, 1, 1, 1 };
+    if (node == NULL) { return counts[property]; }
+    switch (property)
+    {
+    case SR_3D_NODE_CHANNEL_TRANSLATION: memcpy(node->placement.position, values, sizeof(node->placement.position)); break;
+    case SR_3D_NODE_CHANNEL_ROTATION: node->placement.rotation = (sr_3d_quaternion_t) { values[0], values[1], values[2], values[3] }; break;
+    case SR_3D_NODE_CHANNEL_SCALE: memcpy(node->placement.scale, values, sizeof(node->placement.scale)); break;
+    case SR_3D_NODE_CHANNEL_VISIBLE: node->visible = values[0] != 0; break;
+    case SR_3D_NODE_CHANNEL_FADE: node->fade = (uint8_t)values[0]; break;
+    case SR_3D_NODE_CHANNEL_FRAME: node->frame = (uint16_t)values[0]; break;
+    default: node->pickable = values[0] != 0; break;
+    }
+    return counts[property];
 }
 
 // Writes an animation's values in a pose into an instance's nodes, given by its group's index.
@@ -1534,7 +1581,10 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
             if (node != NULL) { node->pickable = from[0] != 0; }
             break;
         default:
-            count = sr_3d_world_write_copy(node != NULL ? sr_3d_world_find_copy(world, node, channel) : NULL, channel->property, from, to, pose->blend);
+            // Stepped channels are told apart here alone, and written by a function of their own: a
+            // test or another variable for every channel makes sr_3d_world_advance() 2% slower.
+            count = channel->property >= SR_3D_NODE_CHANNEL_STEPPED ? sr_3d_world_write_stepped(world, node, channel, from)
+                : sr_3d_world_write_copy(node != NULL ? sr_3d_world_find_copy(world, node, channel) : NULL, channel->property, from, to, pose->blend);
             break;
         }
         from += count;

@@ -1143,14 +1143,15 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
 {
     if (channel->node == 0 || channel->node >= prefab->nodes_count) { return sr_assets_refuse(error, "a channel of a node that the prefab doesn't have", (int32_t)index); }
     const sr_3d_node_t* node = &prefab->nodes[channel->node];
-    if (channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE && channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET)
+    const uint32_t property = channel->property & ~(uint32_t)SR_3D_NODE_CHANNEL_STEPPED;
+    if (property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET)
     {
         // Of a material that the node's mesh has.
         if (node->kind != SR_3D_NODE_KIND_MESH) { return sr_assets_refuse(error, "a material's channel of a node that isn't a mesh", (int32_t)index); }
         const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
         if (channel->submesh >= mesh->submeshes_count || mesh->submeshes[channel->submesh].material == NULL) { return sr_assets_refuse(error, "a material's channel of a submesh that has none", (int32_t)index); }
     }
-    switch (channel->property)
+    switch (property)
     {
     case SR_3D_NODE_CHANNEL_ROTATION:
         for (uint32_t i = 0; i < frames_count; ++i)
@@ -1189,7 +1190,7 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
             // What fits doesn't depend on the other channel, so each is checked with the camera's own.
             const int32_t* value = values + (size_t)i * values_count;
             sr_3d_node_camera_t camera = prefab->cameras[node->object];
-            if (channel->property == SR_3D_NODE_CHANNEL_CAMERA_FOVY) { camera.fovy = value[0]; }
+            if (property == SR_3D_NODE_CHANNEL_CAMERA_FOVY) { camera.fovy = value[0]; }
             else
             {
                 camera.near = value[0];
@@ -1224,9 +1225,10 @@ static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_asse
     uint32_t total = 0;
     for (uint32_t i = 0; i < record->channels_count; ++i)
     {
-        if (channel[i].property > SR_3D_NODE_CHANNEL_CAMERA_PLANES) { return sr_assets_refuse(error, "a channel of an unknown property", (int32_t)i); }
+        const uint32_t property = channel[i].property & ~(uint32_t)SR_3D_NODE_CHANNEL_STEPPED;
+        if (property > SR_3D_NODE_CHANNEL_CAMERA_PLANES) { return sr_assets_refuse(error, "a channel of an unknown property", (int32_t)i); }
         const uint32_t first = total;
-        total += sr_assets_channel_sizes[channel[i].property];
+        total += sr_assets_channel_sizes[property];
         if (total > record->values_count) { return sr_assets_refuse(error, "a channel with values past its key frames'", (int32_t)i); }
         if (!sr_assets_channel_fits(prefab, &channel[i], i, (const int32_t*)frames + first, record->values_count, record->frames_count, error)) { return false; }
     }

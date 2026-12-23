@@ -62,9 +62,11 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
   texcoord_offset and texcoord_scale. The rest of the texture's transform is baked into the
   texture coordinates. They play in their controllers' clips where those are a character's
   actions, or last as long; otherwise in clips of their own, as a texture may scroll round many
-  times while the nodes that its controller drives move once. A value that jumps, as at the end of
-  a scroll or in a flipbook, has two key frames half a millisecond apart. A texture that turns
-  keeps its transform as stored, and a textured Material its diffuse colour, which is its mesh's.
+  times while the nodes that its controller drives move once. A texture that turns keeps its
+  transform as stored, and a textured Material its diffuse colour, which is its mesh's.
+- A channel, a node's or a surface's, whose values only jump, as a flipbook's, is stepped
+  (SR_3D_NODE_CHANNEL_STEPPED), with a key frame at each jump. One that blends too, as a scroll that
+  jumps back at its end, has two key frames half a millisecond apart there.
 
 --flatten flattens the scene instead, as for a caller without scenes: every Mesh the file's root
 objects reach, rendering enabled or animated, becomes an sr_3d mesh in the root's space, its nodes'
@@ -1066,6 +1068,12 @@ def timeline(tracks, warn, guests=()):
             seen.add(k)
             out.append(k * 1000.0 / FIXED_ONE)
     return out, loops
+
+
+def stepped(times, values):
+    """Whether a channel's values change at jumps alone, held between them: from the sample just
+    before each (timeline()) to the one at it, under a millisecond apart."""
+    return all(a == b or after - before < 1.0 for before, after, a, b in zip(times, times[1:], values, values[1:]))
 
 
 def keep_frames(count, reproduces):
@@ -3431,7 +3439,8 @@ class Converter:
         A node's frames are checked at its subtree's box as stored, in its own space, or for an
         empty one, as a camera's or a light's, a box the scene's size: a blend comes within
         --tolerance of that box's size, posed, of every corner. A fade comes within 2 of 255, and a
-        visibility is held. A surface's, a camera's and a light's channels each have a tolerance of
+        visibility is held, as are a channel's values that only jump, in each of the group's clips:
+        it is stepped (SR_3D_NODE_CHANNEL_STEPPED) and needs a key frame at each jump alone. A surface's, a camera's and a light's channels each have a tolerance of
         their own, for all of its values or for each.
 
         A surface's group whose nodes and their ancestors each play another's clips is played on a
@@ -3469,8 +3478,18 @@ class Converter:
                 node, _, samples, channels = entry
                 times = [t for _, _, clip_times, _ in self.clip_groups[group] for t in clip_times]
                 properties = {c["property"] for c in channels}
-                held = [c["values"] for c in channels if c["property"] in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE")]
-                blended = [(c["values"], c.get("tolerance", 2.0)) for c in channels if "tolerance" in c or c["property"] == "SR_3D_NODE_CHANNEL_FADE"]
+                always_held = ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE")
+                for c in channels:
+                    # One that changes from clip to clip alone, as a pose does, isn't: it is blended
+                    # as one clip blends into another.
+                    at, runs = 0, []
+                    for _, _, clip_times, _ in self.clip_groups[group]:
+                        runs.append((clip_times, c["values"][at:at + len(clip_times)]))
+                        at += len(clip_times)
+                    c["stepped"] = (c["property"] not in always_held and all(stepped(*run) for run in runs)
+                                    and any(v != values[0] for _, values in runs for v in values))
+                held = [c["values"] for c in channels if c["stepped"] or c["property"] in always_held]
+                blended = [(c["values"], c.get("tolerance", 2.0)) for c in channels if not c["stepped"] and ("tolerance" in c or c["property"] == "SR_3D_NODE_CHANNEL_FADE")]
                 blended = [(values, t if isinstance(t, tuple) else (t,) * len(values[0])) for values, t in blended]
                 moved = None
                 if properties & {"SR_3D_NODE_CHANNEL_TRANSLATION", "SR_3D_NODE_CHANNEL_ROTATION", "SR_3D_NODE_CHANNEL_SCALE"}:
@@ -3479,7 +3498,9 @@ class Converter:
                     parts = [(tuple(c * self.scale for c in t), q, s) for t, q, s, _, _, _ in samples]
                     posed = [[apply_matrix(trs_matrix(*part), p) for p in corners] for part in parts]
                     size = max(max(max(p[a] for p in points) - min(p[a] for p in points) for a in range(3)) for points in posed)
-                    moved = (corners, parts, posed, (TOLERANCE * size) ** 2)
+                    steps = {c["property"] for c in channels if c["stepped"]}
+                    blends = [f"SR_3D_NODE_CHANNEL_{name}" not in steps for name in ("TRANSLATION", "ROTATION", "SCALE")]
+                    moved = (corners, parts, posed, (TOLERANCE * size) ** 2, blends)
 
                 def reproduces(a, b, k):
                     f = (times[k] - times[a]) / (times[b] - times[a])
@@ -3488,9 +3509,10 @@ class Converter:
                     if any(abs(x + (y - x) * f - z) > t for values, tolerances in blended for x, y, z, t in zip(values[a], values[b], values[k], tolerances)):
                         return False
                     if moved is not None:
-                        corners, parts, posed, tolerance_squared = moved
+                        corners, parts, posed, tolerance_squared, blends = moved
+                        ft, fq, fs = (f if blend else 0.0 for blend in blends)
                         (ta, qa, sa), (tb, qb, sb) = parts[a], parts[b]
-                        m = trs_matrix([x + (y - x) * f for x, y in zip(ta, tb)], nlerp(qa, qb, f), [x + (y - x) * f for x, y in zip(sa, sb)])
+                        m = trs_matrix([x + (y - x) * ft for x, y in zip(ta, tb)], nlerp(qa, qb, fq), [x + (y - x) * fs for x, y in zip(sa, sb)])
                         for p, target in zip(corners, posed[k]):
                             q = apply_matrix(m, p)
                             if sum((q[c] - target[c]) ** 2 for c in range(3)) > tolerance_squared:
@@ -3544,7 +3566,7 @@ class Converter:
                     if play is None:
                         play = self.add_player(entries[0][0])
                 for kept, members in merged:
-                    channels = [(node, c["property"], c.get("submesh", 0)) for node, _, node_channels in members for c in node_channels]
+                    channels = [(node, c["property"] + (" | SR_3D_NODE_CHANNEL_STEPPED" if c["stepped"] else ""), c.get("submesh", 0)) for node, _, node_channels in members for c in node_channels]
                     frames, clip_list, at = [], [], 0
                     for _, _, clip_times, clip_loops in clips:
                         mine = [k - at for k in kept if at <= k < at + len(clip_times)]

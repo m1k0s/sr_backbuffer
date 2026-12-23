@@ -510,8 +510,9 @@ def played(animation, clip, ms):
     a, b = frames[k], frames[after % len(frames)]
     out, at = {}, 0
     for node, p, submesh in channels:
+        p, _, flag = p.partition(" | ")
         n = channel_size(p)
-        va, vb = a[at:at + n], b[at:at + n]
+        va, vb = a[at:at + n], (a if flag == "SR_3D_NODE_CHANNEL_STEPPED" else b)[at:at + n]
         if p[len("SR_3D_NODE_CHANNEL_"):] in ("EMISSIVE", "DIFFUSE", "SPECULAR", "SHININESS", "TRANSPARENCY", "TEXCOORD_SCALE", "TEXCOORD_OFFSET"):
             out[node, p, submesh] = [x + (y - x) * f for x, y in zip(va, vb)]
         elif p in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE"):
@@ -677,6 +678,44 @@ def check_held():
           f"a camera zooming, its near plane off 0 and its far one with it: {at(3, 'CAMERA_FOVY', 250.0)} {at(3, 'CAMERA_PLANES', 0.0)}")
     check(near(at(4, "CAMERA_FOVY", 500.0), (1 / 64,)), f"an orthographic camera's height, 1/64 at least: {at(4, 'CAMERA_FOVY', 500.0)}")
     check("SR_FLOAT_TO_FIXED(0.5)" in c.lights[2], f"a track that doesn't change: its value the light's: {c.lights[2]}")
+
+
+def check_stepped():
+    # A node that jumps as it turns: its translation held, its rotation blended through the jumps.
+    # One whose translation blends, then jumps back as it loops, isn't stepped.
+    c = scene_converter()
+    o = [None]
+    places = [(0, (0.0, 0.0, 0.0)), (400, (2.0, 0.0, 0.0)), (700, (0.0, 5.0, 0.0))]
+    hopper = node(tracks=[add_track(o, m3g.PROPERTY_TRANSLATION, places, interpolation=m3g.INTERPOLATE_STEP)])
+    hopper["tracks"].append(add_track(o, m3g.PROPERTY_ORIENTATION, [(0, (0.0, 0.0, 0.0, 1.0)), (1000, (0.0, 1.0, 0.0, 0.0))], controller=o[hopper["tracks"][0]]["controller"],
+                                      interpolation=m3g.INTERPOLATE_SLERP))
+    slider = node(tracks=[add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (1000, (2.0, 0.0, 0.0))])])
+    c.objects = o + [hopper, slider]
+    m3g.LOCAL_TRANSFORMS.clear()
+    c.file_clips()
+    for i in (len(o), len(o) + 1):
+        c.add_node(i, c.objects, 0, [])
+    animations = c.node_animations()
+    channels = {(n, p[len("SR_3D_NODE_CHANNEL_"):]) for a in animations for n, p, _ in a[1]}
+    check(channels == {(1, "TRANSLATION | SR_3D_NODE_CHANNEL_STEPPED"), (1, "ROTATION"), (2, "TRANSLATION")}, f"what only jumps stepped, and nothing else: {sorted(channels)}")
+    worst = worst_errors(c, animations, ((1, hopper, None), (2, slider, None)))
+    check(worst[1, "SR_3D_NODE_CHANNEL_TRANSLATION"] == 0 and worst[1, "SR_3D_NODE_CHANNEL_ROTATION"] < 1e-4, f"a node that jumps as it turns: {worst}")
+    # Two actions that each hold a node still, in places of their own: blended from one to the other.
+    # Its scale jumps in the first alone, which is enough.
+    c = scene_converter()
+    o = [None]
+    sitting = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (500, (0.0, 0.0, 0.0))])
+    standing = add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 2.0, 0.0)), (500, (0.0, 2.0, 0.0))])
+    poser = node(tracks=[sitting, standing,
+                         add_track(o, m3g.PROPERTY_SCALE, [(0, (1.0, 1.0, 1.0)), (500, (2.0, 2.0, 2.0))], interpolation=m3g.INTERPOLATE_STEP, controller=o[sitting]["controller"]),
+                         add_track(o, m3g.PROPERTY_SCALE, [(0, (1.0, 1.0, 1.0))], controller=o[standing]["controller"])])
+    c.objects = o + [poser]
+    m3g.LOCAL_TRANSFORMS.clear()
+    c.file_clips()
+    c.add_node(len(o), c.objects, 0, [])
+    animations = c.node_animations()
+    channels = {p[len("SR_3D_NODE_CHANNEL_"):] for a in animations for _, p, _ in a[1]}
+    check(len(animations[0][3]) == 2 and channels == {"TRANSLATION", "SCALE | SR_3D_NODE_CHANNEL_STEPPED"}, f"a pose that changes from clip to clip alone isn't stepped: {channels}")
 
 
 def check_clips():
@@ -881,7 +920,8 @@ def check_surfaces():
         for t, (x, _, _) in steps:
             got = played(pages, 0, t / speed + 0.5)[1, "SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET", 0][0]
             check(got == x * 4096, f"a flipbook over {lasts} ms, just after {t / speed}: {got}")
-        check(len(pages[2]) == 8, f"a flipbook: two key frames a picture: {len(pages[2])}")
+        stepped = [{p.endswith(" | SR_3D_NODE_CHANNEL_STEPPED") for _, p, _ in a[1]} for a in (pages, scroll)]
+        check(len(pages[2]) == 4 and stepped == [{True}, {False}], f"a flipbook: stepped, a key frame a picture, unlike a scroll: {len(pages[2])} {stepped}")
 
     # One that turns keeps its transform as stored.
     c = scene_converter()
@@ -971,6 +1011,7 @@ if __name__ == "__main__":
     check_scene_materials()
     check_channels()
     check_held()
+    check_stepped()
     check_clips()
     check_timeline()
     check_surfaces()
