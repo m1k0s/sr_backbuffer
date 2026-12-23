@@ -228,10 +228,20 @@ static const sr_3d_prefab_t* prefab_find(uint32_t id)
 
 static void assets_init(void)
 {
-    if (!platform_file_open(PLATFORM_FILES_RESOURCES, "raid.srpack", display->allocator, &assets_file) ||
-        (assets = sr_assets_load(assets_file.data, assets_file.size, display->allocator)) == NULL)
+    if (!platform_file_open(PLATFORM_FILES_RESOURCES, "raid.srpack", display->allocator, &assets_file))
     {
-        platform_log("scene_raid: resources/raid.srpack is missing or doesn't load\n");
+        platform_log("scene_raid: resources/raid.srpack is missing\n");
+        assert(false);
+    }
+    sr_assets_error_t error;
+    assets = sr_assets_load(assets_file.data, assets_file.size, display->allocator, .error = &error);
+    if (assets == NULL)
+    {
+        char why[160];
+        sr_assets_error_text(&error, why, sizeof(why));
+        platform_log("scene_raid: resources/raid.srpack doesn't load: ");
+        platform_log(why);
+        platform_log("\n");
         assert(false);
     }
     gate_prefab = prefab_find(RAID_PREFAB_GATE);

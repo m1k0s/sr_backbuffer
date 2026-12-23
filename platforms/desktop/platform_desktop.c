@@ -7,6 +7,8 @@
 #include <string.h>
 #include "platform.h"
 #include "platform_desktop.h"
+// A script names keys as the report does.
+#define REPORT_INPUT_KEYS REPORT_SNAPSHOT
 #include "report_input.h"
 
 void platform_log(const char* text)
@@ -551,6 +553,504 @@ static void idle_end(void)
     snapshot.path = NULL;
     platform_quit();
 }
+
+// Scripts (desktop_snapshot's --script): the file is read and compiled into actions before the
+// first frame, so that a mistake in it stops the app before anything runs, and
+// desktop_frame_end then carries them out. The last frame sent is kept as snapshot.scanlines,
+// ready for a snap.
+typedef enum
+{
+    SCRIPT_FRAMES,                      // let count frames run
+    SCRIPT_EVENT,                       // give the app the event
+    SCRIPT_SNAP,                        // write the last frame sent to path
+    SCRIPT_QUIT
+} script_action_type_t;
+
+typedef struct
+{
+    script_action_type_t type;
+    uint32_t line;                      // the script's line it comes from, from 1
+    uint32_t count;
+    const char* path;                   // in script.text
+    app_event_t event;
+} script_action_t;
+
+static struct
+{
+    bool running;                       // from before app_init on: the window's own input is ignored
+    bool sending;                       // desktop_event is being given the script's own event
+    sr_display_t* display;
+    sr_display_send_t send;             // the display's own
+    char* text;                         // the file, its lines ended with nuls
+    script_action_t* actions;
+    uint32_t count;
+    uint32_t capacity;
+    uint32_t next;                      // the action to carry out next
+    uint32_t waiting;                   // frames still to run before it
+    uint32_t frames;                    // app_frame calls so far
+    desktop_clicks_t clicks;
+} script;
+
+// Two presses of a button this close, in milliseconds of the app's clock and pixels, count as a
+// double click.
+#define SCRIPT_CLICK_MS 399
+#define SCRIPT_CLICK_NEAR 3
+
+// The largest number a script can hold, either side of 0.
+#define SCRIPT_NUMBER_MAX 1000000
+
+// What a line can start with, other than a key's name.
+typedef enum
+{
+    SCRIPT_COMMAND_FRAMES,
+    SCRIPT_COMMAND_WAIT,
+    SCRIPT_COMMAND_SNAP,
+    SCRIPT_COMMAND_QUIT,
+    SCRIPT_COMMAND_TOUCH,
+    SCRIPT_COMMAND_DRAG,
+    SCRIPT_COMMAND_MOVE,
+    SCRIPT_COMMAND_CLICK,
+    SCRIPT_COMMAND_PRESS,
+    SCRIPT_COMMAND_RELEASE,
+    SCRIPT_COMMAND_SCROLL,
+    SCRIPT_COMMAND_KEY                  // KEY MS: the first word is the key's name
+} script_command_t;
+
+static const struct
+{
+    const char* name;
+    uint32_t numbers;                   // how many follow it
+    bool button;                        // a mouse button's name can follow them
+    const char* usage;
+} script_commands[] = {
+    { "frames", 1, false, "frames N" },
+    { "wait", 1, false, "wait MS" },
+    { "snap", 0, false, "snap FILE" },
+    { "quit", 0, false, "quit" },
+    { "touch", 3, false, "touch X Y MS" },
+    { "drag", 5, true, "drag X0 Y0 X1 Y1 MS [left|middle|right]" },
+    { "move", 2, false, "move X Y" },
+    { "click", 2, true, "click X Y [left|middle|right]" },
+    { "press", 2, true, "press X Y [left|middle|right]" },
+    { "release", 2, true, "release X Y [left|middle|right]" },
+    { "scroll", 2, false, "scroll DX DY" },
+    { "KEY", 1, false, "KEY MS" },
+};
+
+static void script_add(const script_action_t* action)
+{
+    if (script.count == script.capacity)
+    {
+        const uint32_t capacity = script.capacity == 0 ? 64 : script.capacity * 2;
+        script_action_t* actions = (script_action_t*)realloc(script.actions, capacity * sizeof(script_action_t));
+        if (actions == NULL)
+        {
+            platform_log("script: no memory for its commands\n");
+            abort();
+        }
+        script.actions = actions;
+        script.capacity = capacity;
+    }
+    script.actions[script.count++] = *action;
+}
+
+static void script_add_frames(uint32_t line, uint32_t count)
+{
+    script_add(&(script_action_t){ .type = SCRIPT_FRAMES, .line = line, .count = count });
+}
+
+static void script_add_event(uint32_t line, const app_event_t* event)
+{
+    script_add(&(script_action_t){ .type = SCRIPT_EVENT, .line = line, .event = *event });
+}
+
+static void script_add_move(uint32_t line, int32_t x, int32_t y)
+{
+    script_add_event(line, &(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
+}
+
+// A button going down or up. script_event counts its clicks, by the clock when it is sent.
+static void script_add_button(uint32_t line, app_event_type_t type, int32_t x, int32_t y, app_mouse_button_t button)
+{
+    script_add_event(line, &(app_event_t){ .mouse_button = { type, x, y, button, 1 } });
+}
+
+static void script_add_touch(uint32_t line, app_event_type_t type, int32_t x, int32_t y)
+{
+    script_add_event(line, &(app_event_t){ .touch = { type, 0, x, y } });
+}
+
+// The frames that last at least ms milliseconds.
+static uint32_t script_ms_frames(int32_t ms)
+{
+    return ((uint32_t)ms * RECORD_FPS + 999) / 1000;
+}
+
+// A whole number, or with hundredths, one with up to two digits after a point, times 100: false
+// if text isn't one, or is past SCRIPT_NUMBER_MAX.
+static bool script_number(const char* text, bool hundredths, int32_t* value)
+{
+    const bool negative = *text == '-';
+    const char* c = negative ? text + 1 : text;
+    int32_t n = 0;
+    uint32_t digits = 0;
+    for (; *c >= '0' && *c <= '9'; ++c, ++digits)
+    {
+        n = n * 10 + (*c - '0');
+        if (n > SCRIPT_NUMBER_MAX) { return false; }
+    }
+    if (hundredths)
+    {
+        n *= 100;
+        if (*c == '.')
+        {
+            ++c;
+            for (int32_t place = 10; place > 0 && *c >= '0' && *c <= '9'; place /= 10, ++c, ++digits)
+            {
+                n += (*c - '0') * place;
+            }
+        }
+    }
+    *value = negative ? -n : n;
+    return digits > 0 && *c == '\0';
+}
+
+static bool script_key(const char* name, app_key_t* key)
+{
+    for (int32_t i = 0; i < APP_KEY_COUNT; ++i)
+    {
+        char key_name[16];
+        report_input_key((app_key_t)i, key_name, sizeof(key_name));
+        if (strcmp(name, key_name) == 0)
+        {
+            *key = (app_key_t)i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool script_button(const char* name, app_mouse_button_t* button)
+{
+    static const char* const names[] = { "left", "middle", "right" };
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        if (strcmp(name, names[i]) == 0)
+        {
+            *button = (app_mouse_button_t)i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool script_space(char c)
+{
+    return c == ' ' || c == '\t';
+}
+
+// Logs what is wrong with a line, starting with its number.
+static void script_error(uint32_t line, const char* what, const char* detail)
+{
+    char text[DESKTOP_PATH_SIZE + 128];
+    snprintf(text, sizeof(text), "script: line %u: %s%s\n", (unsigned)line, what, detail);
+    platform_log(text);
+}
+
+// Adds a line's actions, cutting it into words: false, having said why, if it isn't a command.
+static bool script_compile_line(char* text, uint32_t line)
+{
+    char* end = text + strlen(text);
+    while (end > text && (script_space(end[-1]) || end[-1] == '\r')) { --end; }
+    *end = '\0';
+    while (script_space(*text)) { ++text; }
+    if (*text == '\0' || *text == '#')
+    {
+        return true;
+    }
+
+    const char* name = text;
+    while (*text != '\0' && !script_space(*text)) { ++text; }
+    if (*text != '\0') { *text++ = '\0'; }
+    while (script_space(*text)) { ++text; }
+
+    uint32_t command = 0;
+    app_key_t key = APP_KEY_SHIFT;
+    while (command < SCRIPT_COMMAND_KEY && strcmp(name, script_commands[command].name) != 0) { ++command; }
+    if (command == SCRIPT_COMMAND_KEY && !script_key(name, &key))
+    {
+        script_error(line, "no command or key is called ", name);
+        for (uint32_t i = 0; i <= SCRIPT_COMMAND_KEY; ++i)
+        {
+            platform_log(i == 0 ? "script: the commands are " : ", ");
+            platform_log(script_commands[i].usage);
+        }
+        platform_log("\n");
+        return false;
+    }
+    if (command == SCRIPT_COMMAND_SNAP)
+    {
+        // The rest of the line, spaces and all.
+        if (*text == '\0')
+        {
+            script_error(line, "expected ", script_commands[command].usage);
+            return false;
+        }
+        script_add(&(script_action_t){ .type = SCRIPT_SNAP, .line = line, .path = text });
+        return true;
+    }
+
+    int32_t n[5] = { 0, 0, 0, 0, 0 };
+    uint32_t numbers = 0;
+    app_mouse_button_t button = APP_MOUSE_LEFT;
+    bool button_given = false;
+    bool valid = true;
+    while (valid && *text != '\0')
+    {
+        const char* word = text;
+        while (*text != '\0' && !script_space(*text)) { ++text; }
+        if (*text != '\0') { *text++ = '\0'; }
+        while (script_space(*text)) { ++text; }
+        if (numbers < script_commands[command].numbers)
+        {
+            valid = script_number(word, command == SCRIPT_COMMAND_SCROLL, &n[numbers++]);
+        }
+        else
+        {
+            valid = script_commands[command].button && !button_given && script_button(word, &button);
+            button_given = true;
+        }
+    }
+    // A count or a time is the last number of the commands that have one.
+    const bool counted = command == SCRIPT_COMMAND_FRAMES || command == SCRIPT_COMMAND_WAIT || command == SCRIPT_COMMAND_TOUCH ||
+        command == SCRIPT_COMMAND_DRAG || command == SCRIPT_COMMAND_KEY;
+    if (!valid || numbers != script_commands[command].numbers || (counted && n[numbers - 1] < 0))
+    {
+        script_error(line, "expected ", script_commands[command].usage);
+        return false;
+    }
+
+    // How long a key, a finger or a button is held: a frame at least, for the app to see it.
+    const uint32_t frames = counted ? script_ms_frames(n[numbers - 1]) : 0;
+    const uint32_t held = frames > 0 ? frames : 1;
+    switch ((script_command_t)command)
+    {
+    case SCRIPT_COMMAND_FRAMES: script_add_frames(line, (uint32_t)n[0]); break;
+    case SCRIPT_COMMAND_WAIT: script_add_frames(line, frames); break;
+    case SCRIPT_COMMAND_QUIT: script_add(&(script_action_t){ .type = SCRIPT_QUIT, .line = line }); break;
+    case SCRIPT_COMMAND_TOUCH:
+        script_add_touch(line, APP_EVENT_TOUCH_DOWN, n[0], n[1]);
+        script_add_frames(line, held);
+        script_add_touch(line, APP_EVENT_TOUCH_UP, n[0], n[1]);
+        break;
+    case SCRIPT_COMMAND_DRAG:
+        if (button_given)
+        {
+            script_add_move(line, n[0], n[1]);
+            script_add_frames(line, 1);
+            script_add_button(line, APP_EVENT_MOUSE_DOWN, n[0], n[1], button);
+        }
+        else
+        {
+            script_add_touch(line, APP_EVENT_TOUCH_DOWN, n[0], n[1]);
+        }
+        for (uint32_t i = 1; i <= held; ++i)
+        {
+            const int32_t x = n[0] + (int32_t)((int64_t)(n[2] - n[0]) * i / held);
+            const int32_t y = n[1] + (int32_t)((int64_t)(n[3] - n[1]) * i / held);
+            script_add_frames(line, 1);
+            if (button_given) { script_add_move(line, x, y); } else { script_add_touch(line, APP_EVENT_TOUCH_MOVE, x, y); }
+        }
+        // A frame at the end before letting go.
+        script_add_frames(line, 1);
+        if (button_given) { script_add_button(line, APP_EVENT_MOUSE_UP, n[2], n[3], button); } else { script_add_touch(line, APP_EVENT_TOUCH_UP, n[2], n[3]); }
+        break;
+    case SCRIPT_COMMAND_MOVE: script_add_move(line, n[0], n[1]); break;
+    case SCRIPT_COMMAND_CLICK:
+        // A frame with the pointer there first, as a hand's click has.
+        script_add_move(line, n[0], n[1]);
+        script_add_frames(line, 1);
+        script_add_button(line, APP_EVENT_MOUSE_DOWN, n[0], n[1], button);
+        script_add_frames(line, 1);
+        script_add_button(line, APP_EVENT_MOUSE_UP, n[0], n[1], button);
+        break;
+    case SCRIPT_COMMAND_PRESS:
+    case SCRIPT_COMMAND_RELEASE:
+        script_add_move(line, n[0], n[1]);
+        script_add_button(line, command == SCRIPT_COMMAND_PRESS ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, n[0], n[1], button);
+        break;
+    case SCRIPT_COMMAND_SCROLL:
+        script_add_event(line, &(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)n[0] / 100.0f, (float)n[1] / 100.0f } });
+        break;
+    case SCRIPT_COMMAND_KEY:
+        script_add_event(line, &(app_event_t){ .key = { APP_EVENT_KEY_DOWN, key, false } });
+        script_add_frames(line, held);
+        script_add_event(line, &(app_event_t){ .key = { APP_EVENT_KEY_UP, key, false } });
+        break;
+    case SCRIPT_COMMAND_SNAP: break;    // above
+    }
+    return true;
+}
+
+// Reads the whole of a script, "-" for stdin, into script.text: false, having said why, if it
+// can't.
+static bool script_read(const char* path)
+{
+    const bool from_stdin = strcmp(path, "-") == 0;
+    FILE* file = from_stdin ? stdin : fopen(path, "rb");
+    size_t size = 0;
+    size_t capacity = 4096;
+    char* text = file != NULL ? (char*)malloc(capacity) : NULL;
+    while (text != NULL)
+    {
+        const size_t count = fread(text + size, 1, capacity - 1 - size, file);
+        size += count;
+        if (count == 0)
+        {
+            text[size] = '\0';
+            break;
+        }
+        if (size == capacity - 1)
+        {
+            capacity *= 2;
+            char* grown = (char*)realloc(text, capacity);
+            if (grown == NULL) { free(text); }
+            text = grown;
+        }
+    }
+    const bool failed = file == NULL || text == NULL || ferror(file) != 0;
+    if (file != NULL && !from_stdin) { fclose(file); }
+    if (failed)
+    {
+        free(text);
+        platform_log("script: couldn't read the file\n");
+        return false;
+    }
+    script.text = text;
+    return true;
+}
+
+// Reads and compiles a script: false if it has a mistake, after a line about each.
+static bool script_load(const char* path)
+{
+    if (!script_read(path))
+    {
+        return false;
+    }
+    bool valid = true;
+    uint32_t line = 1;
+    for (char* text = script.text; text != NULL; ++line)
+    {
+        char* next = strchr(text, '\n');
+        if (next != NULL) { *next++ = '\0'; }
+        valid = script_compile_line(text, line) && valid;
+        text = next;
+    }
+    return valid;
+}
+
+// Keeps what is sent in snapshot.scanlines. A banded display may leave out bands that haven't
+// changed, whose rows then stay as they were.
+static void script_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    script.send(display, pixels, pitch, x, y, w, h);
+    const uint32_t width = (uint32_t)display->backbuffer->width;
+    const uint32_t height = (uint32_t)display->backbuffer->height;
+    if (snapshot.scanlines == NULL || width != snapshot.width || height != snapshot.height)
+    {
+        free(snapshot.scanlines);
+        snapshot.scanlines = (uint8_t*)calloc(height, 1 + (size_t)width * 3);
+        snapshot.width = width;
+        snapshot.height = height;
+        if (snapshot.scanlines == NULL)
+        {
+            return;
+        }
+    }
+    assert((uint32_t)x + w <= width && (uint32_t)y + h <= height);
+    for (uint32_t row = 0; row < h; ++row)
+    {
+        const sr_pixel_t* in = (const sr_pixel_t*)((const uint8_t*)pixels + (int32_t)row * pitch);
+        rgb_row(snapshot.scanlines + ((size_t)y + row) * (1 + (size_t)width * 3) + 1 + (size_t)x * 3, in, w);
+    }
+}
+
+// Gives the app an action's event: false, having said why, if it is a touch off the screen.
+static bool script_event(const script_action_t* action)
+{
+    app_event_t event = action->event;
+    if (event.type == APP_EVENT_TOUCH_DOWN || event.type == APP_EVENT_TOUCH_MOVE)
+    {
+        const sr_backbuffer_t* backbuffer = script.display->backbuffer;
+        if (event.touch.x < 0 || event.touch.y < 0 || event.touch.x >= (int32_t)backbuffer->width || event.touch.y >= (int32_t)backbuffer->height)
+        {
+            char size[48];
+            snprintf(size, sizeof(size), "%ux%u", (unsigned)backbuffer->width, (unsigned)backbuffer->height);
+            script_error(action->line, "a touch outside the backbuffer, which is ", size);
+            return false;
+        }
+    }
+    else if (event.type == APP_EVENT_MOUSE_DOWN)
+    {
+        event.mouse_button.clicks = desktop_click(&script.clicks, (uint32_t)event.mouse_button.button, platform_millis(), event.mouse_button.x, event.mouse_button.y, SCRIPT_CLICK_MS, SCRIPT_CLICK_NEAR, SCRIPT_CLICK_NEAR);
+    }
+    else if (event.type == APP_EVENT_MOUSE_UP)
+    {
+        event.mouse_button.clicks = script.clicks.count > 0 ? script.clicks.count : 1;
+    }
+    script.sending = true;
+    desktop_event(&event);
+    script.sending = false;
+    return true;
+}
+
+// Writes the last frame sent: false, having said why, if it can't.
+static bool script_snap(const script_action_t* action)
+{
+    if (snapshot.scanlines == NULL)
+    {
+        script_error(action->line, "no frame to write: the app has sent none", "");
+        return false;
+    }
+    snapshot.path = action->path;
+    const bool written = snapshot_write_png();
+    snapshot.path = NULL;
+    if (!written)
+    {
+        script_error(action->line, "couldn't write ", action->path);
+        return false;
+    }
+    char line[DESKTOP_PATH_SIZE + 128];
+    snprintf(line, sizeof(line), "script: wrote frame %u, %ux%u, to %s\n", (unsigned)script.frames, (unsigned)snapshot.width, (unsigned)snapshot.height, action->path);
+    platform_log(line);
+    return true;
+}
+
+// After every app_frame: moves the clock on, and once the frames that the script waits for have
+// run, carries out its actions up to the next wait. Quits at its end or at a mistake.
+static void script_frame_end(void)
+{
+    ++script.frames;
+    desktop_clock_fix((uint64_t)script.frames * 1000000u / RECORD_FPS);
+    if (script.waiting > 0) { --script.waiting; }
+    bool going = true;
+    while (going && script.waiting == 0 && script.next < script.count)
+    {
+        const script_action_t* action = &script.actions[script.next++];
+        switch (action->type)
+        {
+        case SCRIPT_FRAMES: script.waiting = action->count; break;
+        case SCRIPT_EVENT: going = script_event(action); break;
+        case SCRIPT_SNAP: going = script_snap(action); break;
+        case SCRIPT_QUIT: going = false; break;
+        }
+    }
+    if (!going || script.waiting == 0)
+    {
+        script.next = script.count;
+        platform_quit();
+    }
+}
 #endif
 
 // A count from the command line: digits only, up to a million; anything else is fallback.
@@ -637,6 +1137,7 @@ bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     uint32_t frame = 1;
     const char* record_path = NULL;
     uint32_t record_seconds = 10;
+    const char* script_path = NULL;
     for (int32_t i = 1; i < (int32_t)argc; ++i)
     {
         const bool has_value = i + 1 < (int32_t)argc;
@@ -656,6 +1157,10 @@ bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         {
             record_seconds = option_count(argv[++i], 10);
         }
+        else if (strcmp(argv[i], "--script") == 0)
+        {
+            script_path = has_value ? argv[++i] : "";
+        }
     }
     uint32_t width = 0;
     uint32_t height = 0;
@@ -667,16 +1172,36 @@ bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         platform_quit();
         return false;
     }
-    if (path == NULL && record_path == NULL)
+    if (path == NULL && record_path == NULL && script_path == NULL)
     {
         return false;
     }
 #if REPORT_SNAPSHOT
-    if (path != NULL && record_path != NULL)
+    if ((path != NULL) + (record_path != NULL) + (script_path != NULL) > 1)
     {
-        platform_log("snapshot: --snap and --record can't be used together\n");
+        platform_log("snapshot: only one of --snap, --record and --script can be used at a time\n");
         platform_quit();
         return false;
+    }
+    if (script_path != NULL)
+    {
+        if (script_path[0] == '\0')
+        {
+            platform_log("script: --script needs a file name, or - for stdin\n");
+            platform_quit();
+            return false;
+        }
+        if (!script_load(script_path))
+        {
+            platform_quit();
+            return false;
+        }
+        script.running = true;
+        script.display = display;
+        script.send = display->send;
+        display->send = &script_send;
+        desktop_clock_fix(0);
+        return true;
     }
     if (record_path != NULL)
     {
@@ -712,7 +1237,8 @@ bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     SR_UNUSED(display);
     SR_UNUSED(frame);
     SR_UNUSED(record_seconds);
-    platform_log(path != NULL ? "snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n" : "record: --record needs a build with -DREPORT_SNAPSHOT=1\n");
+    platform_log(path != NULL ? "snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n" :
+                 record_path != NULL ? "record: --record needs a build with -DREPORT_SNAPSHOT=1\n" : "script: --script needs a build with -DREPORT_SNAPSHOT=1\n");
     platform_quit();
     return false;
 #endif
@@ -788,6 +1314,10 @@ void desktop_frame_end(void)
             idle_end();
         }
     }
+    if (script.running)
+    {
+        script_frame_end();
+    }
 #endif
 #if REPORT_FPS || REPORT_MEMORY || REPORT_STACK
     const uint64_t now_us = desktop_clock_us();
@@ -811,6 +1341,14 @@ void desktop_frame_end(void)
 
 void desktop_event(const app_event_t* event)
 {
+#if REPORT_SNAPSHOT
+    // The pointer resting over the window, say, or another window taking the focus would make a
+    // script's frames differ from run to run.
+    if (script.running && !script.sending && (event->type <= APP_EVENT_TOUCH_CANCEL || event->type == APP_EVENT_FOCUSED || event->type == APP_EVENT_UNFOCUSED))
+    {
+        return;
+    }
+#endif
 #if REPORT_INPUT
     report_input(event);
 #endif

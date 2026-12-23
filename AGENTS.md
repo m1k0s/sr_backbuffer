@@ -55,7 +55,7 @@ same shared code behind a thin platform layer:
   `tools/land_wiki.py` publishes them. Notes: `tools/docs/AGENTS.md`.
 - `tools/build/`: `build.c`, the program every desktop's `build.sh` (`build.bat`) runs. Notes:
   `tools/build/AGENTS.md`.
-- `tools/board.py`: builds, flashes and reads a board.
+- `tools/board.py`: builds, flashes and reads a board (`pad_function.py` is its assembler shim).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `.claude/skills/`: procedures loaded when used: `/start`, `/sync`, `/land`, `/perf`, `/retro`.
@@ -103,8 +103,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   the golden files' diff with it (`tools/check/README.md`). The hashes are the same on clang,
   gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out
   in floats. Run the app too when a change affects rendering, and see it with
-  `--snap FILE.png`, or motion with `--record FILE` (each platform's notes), never a screen
-  capture. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it
+  `--snap FILE.png`, motion with `--record FILE`, or what clicks, drags and keys do with
+  `--script FILE` (each platform's notes; the commands are in `platform_desktop.h`), never a screen
+  capture or a temporary hook in the app. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it
   (`-c H W --cropOffset 1 1` for the top left: `0 0` crops the centre). The Mac has no `timeout`.
 - The Mac's Pythons (Apple's `python3` and MacPorts') have PyYAML: read YAML such as
   `build.yml` with `python3` and `import yaml`, not Ruby. The repo's tools stay on the standard

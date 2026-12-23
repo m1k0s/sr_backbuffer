@@ -68,7 +68,7 @@ static int32_t pack_index = -1;
 static platform_file_t pack_file;
 static bool pack_file_open;
 static sr_assets_t* assets;
-static char pack_error[128];
+static char pack_error[256];
 
 // What is shown, and its world.
 static bool shown;
@@ -1272,10 +1272,13 @@ static void load_pack(int32_t index)
         return;
     }
     pack_file_open = true;
-    assets = sr_assets_load(pack_file.data, pack_file.size, display->allocator);
+    sr_assets_error_t error;
+    assets = sr_assets_load(pack_file.data, pack_file.size, display->allocator, .error = &error);
     if (assets == NULL)
     {
-        snprintf(pack_error, sizeof(pack_error), "%s isn't a pack this build can load", packs[index]);
+        char text[160];
+        sr_assets_error_text(&error, text, sizeof(text));
+        snprintf(pack_error, sizeof(pack_error), "%s doesn't load: %s", packs[index], text);
         platform_file_close(&pack_file);
         pack_file_open = false;
         return;

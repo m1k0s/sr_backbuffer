@@ -5,7 +5,8 @@
 // A pack's records are internal to the library, so this file builds an implementation of its own to
 // reach them. Its public functions take other names here, as the driver links the demo's
 // implementation too: one added to the library is renamed below.
-#define sr_assets_load check_assets_load
+#define sr_assets_load_with_args check_assets_load_with_args
+#define sr_assets_error_text check_assets_error_text
 #define sr_assets_unload check_assets_unload
 #define sr_assets_get check_assets_get
 #define sr_assets_count check_assets_count
@@ -233,17 +234,29 @@ static void check_loaded(const sr_assets_t* assets)
     sr_3d_world_destroy(world);
 }
 
-// Loads the pack with a field of it changed, then changes it back: it must load, or not.
+// The type of asset that expect_load()'s packs are refused for.
+static sr_assets_type_t refused_type;
+
+// Loads the pack with a field of it changed, then changes it back: it must load, or not, and say so.
 static void expect_load(bool loads, void* field, const void* value, size_t size, const char* what)
 {
     uint8_t before[8];
     assert(size <= sizeof(before));
     memcpy(before, field, size);
     memcpy(field, value, size);
-    sr_assets_t* assets = sr_assets_load(pack, pack_size, assets_allocator);
+    sr_assets_error_t error;
+    sr_assets_t* assets = sr_assets_load(pack, pack_size, assets_allocator, .error = &error);
+    char text[160];
+    sr_assets_error_text(&error, text, sizeof(text));
     if ((assets != NULL) != loads)
     {
-        fprintf(stderr, "sr_assets.h: a pack with %s %s\n", what, loads ? "doesn't load" : "loads");
+        fprintf(stderr, "sr_assets.h: a pack with %s %s: %s\n", what, loads ? "doesn't load" : "loads", text);
+        failed = true;
+    }
+    else if (loads ? error.kind != SR_ASSETS_ERROR_NONE || error.reason != NULL :
+        error.kind != SR_ASSETS_ERROR_INVALID || error.type != refused_type || error.reason == NULL)
+    {
+        fprintf(stderr, "sr_assets.h: a pack with %s has the wrong error: %s\n", what, text);
         failed = true;
     }
     sr_assets_unload(assets);
@@ -262,6 +275,69 @@ static sr_assets_file_section_t* pack_section(uint32_t type)
 static void* pack_at(uint32_t offset)
 {
     return pack + offset;
+}
+
+// Loads size bytes of the pack with a field of it changed, then changes it back: the error it gives,
+// as text, must be the one expected.
+static void expect_error(sr_assets_error_kind_t kind, const char* expected, uint32_t size, void* field, uint32_t value, size_t field_size)
+{
+    uint8_t before[4];
+    assert(field_size <= sizeof(before));
+    memcpy(before, field, field_size);
+    memcpy(field, &value, field_size);  // Little-endian, as packs are.
+    sr_assets_error_t error;
+    sr_assets_t* assets = sr_assets_load(pack, size, assets_allocator, .error = &error);
+    char text[160];
+    sr_assets_error_text(&error, text, sizeof(text));
+    if (assets != NULL || error.kind != kind || strcmp(text, expected) != 0)
+    {
+        fprintf(stderr, "sr_assets.h: an error of kind %d, \"%s\", not \"%s\"\n", (int)error.kind, text, expected);
+        failed = true;
+    }
+    sr_assets_unload(assets);
+    memcpy(field, before, field_size);
+}
+
+#define ERROR(kind, expected, field, value) expect_error(SR_ASSETS_ERROR_##kind, expected, pack_size, &(field), (uint32_t)(value), sizeof(field))
+
+// What an error says of each kind, and of each way to name what is refused.
+static void check_errors(void)
+{
+    sr_assets_file_header_t* header = (sr_assets_file_header_t*)(void*)pack;
+    sr_assets_file_mesh_t* mesh = (sr_assets_file_mesh_t*)pack_at(pack_section(SR_ASSETS_TYPE_MESH)->records_offset);
+    sr_assets_file_submesh_t* submesh = (sr_assets_file_submesh_t*)pack_at(mesh->submeshes_offset);
+    sr_assets_file_prefab_t* file = (sr_assets_file_prefab_t*)pack_at(pack_section(SR_ASSETS_TYPE_PREFAB)->records_offset);
+    sr_3d_node_t* node = (sr_3d_node_t*)pack_at(file->nodes_offset);
+    const sr_assets_file_animation_t* animation = (const sr_assets_file_animation_t*)pack_at(file->animations_offset);
+    sr_3d_node_channel_t* channel = (sr_3d_node_channel_t*)pack_at(animation->channels_offset);
+    sr_assets_file_scene_t* scenes = (sr_assets_file_scene_t*)pack_at(pack_section(SR_ASSETS_TYPE_SCENE)->records_offset);
+
+    ERROR(NOT_A_PACK, "not an asset pack", header->magic[0], 'X');
+    ERROR(VERSION, "a format version that this build can't read (3)", header->version, 3);
+    ERROR(FIXED_SHIFT, "an SR_FIXED_SHIFT that isn't this build's (16)", header->fixed_shift, 16);
+    char truncated[64];
+    snprintf(truncated, sizeof(truncated), "a size larger than the bytes given (%u)", (unsigned)pack_size);
+    expect_error(SR_ASSETS_ERROR_TRUNCATED, truncated, pack_size - 1u, header, 'S', 1);
+    expect_error(SR_ASSETS_ERROR_NOT_A_PACK, "not an asset pack", sizeof(*header) - 1u, header, 'S', 1);
+    ERROR(NOT_A_PACK, "sections outside the pack or misaligned (2)", header->sections_offset, 2);
+    countdown = 0;
+    ERROR(MEMORY, "not enough memory", header->magic[0], 'S');
+    countdown = INT32_MAX;
+
+    ERROR(INVALID, "mesh section: a record size that it can't have (4)", pack_section(SR_ASSETS_TYPE_MESH)->record_size, 4);
+    ERROR(INVALID, "mesh 0: more than 256 colors (300)", mesh[0].colors_count, 300);
+    ERROR(INVALID, "mesh 0, submesh 0: a material that isn't in the pack (99)", submesh[0].material, 99);
+    ERROR(INVALID, "prefab 0, node 2: a parent that isn't before it (3)", node[NODE_BOX].parent, NODE_BODY);
+    ERROR(INVALID, "prefab 0, animation 0: a camera's channel of a node that isn't a camera (12)", channel[CHANNEL_CAMERA_PLANES].node, NODE_GROUP);
+    char unnamed[64];
+    snprintf(unnamed, sizeof(unnamed), "scene 0 (0x%08x): an unknown clear (9)", (unsigned)sr_assets_hash("scene"));
+    ERROR(INVALID, unnamed, scenes[SCENE].clear, 9);
+
+    // Cut to fit.
+    const sr_assets_error_t error = { .kind = SR_ASSETS_ERROR_NOT_A_PACK, .reason = "not an asset pack", .index = -1 };
+    char cut[4] = { 'x', 'x', 'x', 'x' };
+    sr_assets_error_text(&error, cut, 3);
+    expect(strcmp(cut, "no") == 0 && cut[3] == 'x', "an error's text cut to fit");
 }
 
 // A pack written with names: without them it is the pack written by sr_assets_write(), byte for
@@ -317,6 +393,9 @@ static void check_names(void)
     sr_assets_file_section_t* section = pack_section(SR_ASSETS_TYPE_NAMES);
     expect(section->type == SR_ASSETS_TYPE_NAMES && section->count == ENTRIES_COUNT + 1u, "a pack's names section");
     sr_assets_file_name_t* name = (sr_assets_file_name_t*)pack_at(section->records_offset);
+    sr_assets_file_scene_t* scenes = (sr_assets_file_scene_t*)pack_at(pack_section(SR_ASSETS_TYPE_SCENE)->records_offset);
+    ERROR(INVALID, "scene 0 \"scene\": an unknown clear (9)", scenes[SCENE].clear, 9);
+    refused_type = SR_ASSETS_TYPE_NAMES;
     REFUSED(section->record_size, uint16_t, sizeof(sr_assets_file_name_t) - 4u);
     REFUSED(section->ids_count, uint32_t, 1);
     REFUSED(section->count, uint32_t, named_size);
@@ -359,7 +438,9 @@ static void check_damaged(void)
     // A pack from before there were prefabs.
     LOADED(header->sections_count, uint32_t, SR_ASSETS_TYPE_PREFAB);
     // Scenes without the prefabs' section.
+    refused_type = SR_ASSETS_TYPE_SCENE;
     REFUSED(pack_section(SR_ASSETS_TYPE_PREFAB)->type, uint16_t, 1000);
+    refused_type = SR_ASSETS_TYPE_PREFAB;
 
     // The prefab's arrays.
     REFUSED(file->nodes_offset, uint32_t, 0);
@@ -506,6 +587,7 @@ static void check_damaged(void)
 
     // Scenes. The sprite's image is a bitmap, which can't be a background.
     const sr_assets_file_sheet_t* sheet = (const sr_assets_file_sheet_t*)pack_at(pack_section(SR_ASSETS_TYPE_SHEET)->records_offset);
+    refused_type = SR_ASSETS_TYPE_SCENE;
     REFUSED(scenes[SCENE].environment, uint32_t, PREFABS_COUNT);
     REFUSED(scenes[SCENE].environment, uint32_t, SR_ASSETS_NONE);
     REFUSED(scenes[SCENE].background_texture, uint32_t, textures_count);
@@ -583,6 +665,7 @@ bool check_assets(void)
     {
         check_loaded(assets);
         sr_assets_unload(assets);
+        check_errors();
         check_damaged();
         check_names();
 

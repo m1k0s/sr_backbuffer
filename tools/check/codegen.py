@@ -11,6 +11,7 @@
 #   tools/check/codegen.py [--update] [--build] [env]
 #   tools/check/codegen.py --disasm FUNCTION [--build [--flags FLAGS]] [env]
 #   tools/check/codegen.py --disasm FUNCTION --obj FILE.o
+#   tools/check/codegen.py --sizes REV [--flags FLAGS] [env]
 #
 # env is a platformio.ini env (T-Display-S3-AMOLED-touch, the one timed, by default). --update
 # rewrites codegen.txt from the build, after a change that makes a loop better, or worse on
@@ -25,40 +26,112 @@
 # into .pio, where pio takes an object as current while its sources' content is unchanged, so a
 # later check reads the experiment's code.
 #
-# It reads the object file the scanlines are compiled into, not the linked firmware: there,
+# --sizes builds the git revision REV and the working tree, in temporary folders (.pio stays as it
+# is), and prints every function of the linked firmware whose size differs, the biggest change
+# first, and each code section's total. Functions that grow or shrink move the code after them,
+# which can slow code that didn't change: it ends with tools/board.py's arguments that pad each to
+# the same size in both builds, to time them without that. --flags builds both with those flags:
+# -DTEST_PERF=1 for the code tools/board.py --perf times. It checks nothing.
+#
+# The check and --disasm read the object file the scanlines are compiled into, not the linked firmware: there,
 # PC-relative operands (an l32r's literal) change with the link layout, which changes how padding
 # inside a function decodes, and with it the loops found, when the code hasn't changed at all.
-import argparse, os, re, shutil, subprocess, sys
+import argparse, json, os, re, shlex, shutil, subprocess, sys, tempfile
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
 
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(os.path.dirname(here))
+sys.path.insert(0, os.path.join(repo, 'tools'))
+import pad_function, revision
 budget_path = os.path.join(here, 'codegen.txt')
 parser = argparse.ArgumentParser(description='Checks the ESP32 build\'s pixel loops against codegen.txt.')
 parser.add_argument('env', nargs='?', default='T-Display-S3-AMOLED-touch')
 parser.add_argument('--update', action='store_true', help='rewrite codegen.txt from the build')
 parser.add_argument('--build', action='store_true', help='pio run -e env first')
-parser.add_argument('--flags', help='with --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
+parser.add_argument('--flags', help='with --sizes, or --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
+parser.add_argument('--sizes', metavar='REV', help='print each function whose size differs from this git revision\'s')
 parser.add_argument('--disasm', metavar='FUNCTION', help='print FUNCTION\'s instructions and loops')
 parser.add_argument('--obj', metavar='FILE', help='with --disasm: read this object file rather than the env\'s build')
-options = parser.parse_args()
+arguments = sys.argv[1:]
+if '--flags' in arguments[:-1]:
+    # argparse takes a lone value starting with '-' (-DTEST_PERF=1) for an option.
+    at = arguments.index('--flags')
+    arguments[at:at + 2] = [f'--flags={arguments[at + 1]}']
+options = parser.parse_args(arguments)
 update = options.update
 env = options.env
-if options.flags is not None and not (options.build and options.disasm):
-    sys.exit('codegen: --flags needs --build and --disasm (codegen.txt is of the normal build)')
+if options.sizes and (options.update or options.build or options.disasm or options.obj):
+    sys.exit('codegen: --sizes goes with --flags and an env alone (it always builds)')
+if options.flags is not None and not options.sizes and not (options.build and options.disasm):
+    sys.exit('codegen: --flags needs --sizes, or --build and --disasm (codegen.txt is of the normal build)')
 if options.obj is not None and (not options.disasm or options.build):
     sys.exit('codegen: --obj goes with --disasm, without --build')
 if options.update and options.disasm:
     sys.exit('codegen: --update and --disasm don\'t go together')
-if options.build:
+if options.build or options.sizes:
     pio = os.environ.get('PIO') or os.path.expanduser('~/.platformio/penv/bin/pio')
     if not os.path.exists(pio):
         pio = shutil.which('pio') or sys.exit('codegen: no PlatformIO (PIO, ~/.platformio or pio on the PATH)')
     build_env = {k: v for k, v in os.environ.items() if k not in ('PLATFORMIO_BUILD_FLAGS', 'SR_APP')}
     if options.flags:
         build_env['PLATFORMIO_BUILD_FLAGS'] = options.flags
+
+# The functions of the firmware the tree's build links: {(section, name): its symbols' sizes}.
+def firmware_functions(tree, folder):
+    environment = dict(build_env, PLATFORMIO_BUILD_DIR=folder)
+    done = subprocess.run([pio, 'run', '-e', env], cwd=tree, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    if done.returncode:
+        sys.exit('\n'.join(done.stdout.splitlines()[-40:]) + f'\ncodegen: pio run -e {env} failed in {tree}')
+    def output(*command):
+        return subprocess.run(command, cwd=tree, env=environment, capture_output=True, text=True, check=True).stdout
+    metadata = json.loads(output(pio, 'project', 'metadata', '-e', env, '--json-output'))[env]
+    objdump = output(metadata['cc_path'], '-print-prog-name=objdump').strip()
+    found = {}
+    for line in output(objdump, '-t', metadata['prog_path']).splitlines():
+        m = re.match(r'[0-9a-f]+ .{6}F (\S+)\t([0-9a-f]+) (?:\.hidden )?(\S+)$', line)
+        # The chip's ROM functions are absolute symbols, not code of the firmware.
+        if m and m.group(1) != '*ABS*' and int(m.group(2), 16):
+            found.setdefault((m.group(1), pad_function.base(m.group(3)) or m.group(3)), []).append(int(m.group(2), 16))
+    return found
+
+if options.sizes:
+    with tempfile.TemporaryDirectory(prefix='codegen_sizes_') as folder:
+        def progress(text):
+            print(f'codegen: {text}', file=sys.stderr)
+        tree = revision.checkout(repo, options.sizes, progress)
+        try:
+            progress(f'building {options.sizes}')
+            was = firmware_functions(tree, os.path.join(folder, 'was'))
+        finally:
+            shutil.rmtree(tree, ignore_errors=True)
+        progress('building the working tree')
+        now = firmware_functions(repo, os.path.join(folder, 'now'))
+    changes = [(sum(now.get(key, [])) - sum(was.get(key, [])), key) for key in set(was) | set(now)]
+    pads = []
+    for change, (section, name) in sorted(changes, key=lambda c: (-abs(c[0]), c[1])):
+        before, after = was.get((section, name), []), now.get((section, name), [])
+        if sorted(before) == sorted(after):
+            continue
+        note = 'new' if not before else 'gone' if not after else f'{change:+d}, {change * 100 / sum(before):+.1f}%'
+        if len(before) > 1 or len(after) > 1:
+            note += f'; {len(before)} copies, now {len(after)}'
+        print(f'{name:<44} {sum(before):6} -> {sum(after):6} bytes ({note}) {section}')
+        if len(before) == len(after) == 1:
+            # Functions start at multiples of 4: what moves the next is the sizes rounded up.
+            pad = (after[0] + 3) // 4 * 4 - (before[0] + 3) // 4 * 4
+            if pad:
+                pads += ['--pad-function-against' if pad > 0 else '--pad-function', f'{name}={abs(pad)}']
+    for section in sorted({section for section, _ in set(was) | set(now)}):
+        before, after = (sum(sum(sizes) for (s, _), sizes in side.items() if s == section) for side in (was, now))
+        print(f'codegen: {section}: {before} -> {after} bytes of functions ({after - before:+d})')
+    if pads:
+        print(f'codegen: to time both with these the same size (new, gone and copied functions aside):\n'
+              f'  tools/board.py {env} --perf --against {shlex.quote(options.sizes)} {shlex.join(pads)}')
+    sys.exit(0)
+
+if options.build:
     if subprocess.run([pio, 'run', '-e', env], cwd=repo, env=build_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         sys.exit(f'codegen: pio run -e {env} failed (run it alone to see why)')
 # The checked functions are in src; a disassembled one can be in a library's objects too.
