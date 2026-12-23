@@ -552,6 +552,11 @@ static void check_damaged(void)
     REFUSED(channel[CHANNEL_TRANSLATION].node, uint16_t, NODES_COUNT);
     REFUSED(channel[CHANNEL_TRANSLATION].node, uint16_t, NODE_INSTANCE);
     REFUSED(channel[CHANNEL_FLAT_PLANES].property, uint8_t, SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1);
+    // Stepped, each is as good, and its values are checked as they are blended.
+    for (uint32_t i = 0; i < CHANNELS_COUNT; ++i) { LOADED(channel[i].property, uint8_t, channels[i].property | SR_3D_NODE_CHANNEL_STEPPED); }
+    REFUSED(channel[CHANNEL_FLAT_PLANES].property, uint8_t, (SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1) | SR_3D_NODE_CHANNEL_STEPPED);
+    REFUSED(channel[CHANNEL_FRAME].property, uint8_t, SR_3D_NODE_CHANNEL_TRANSLATION | SR_3D_NODE_CHANNEL_STEPPED);
+    REFUSED(channel[CHANNEL_FADE].property, uint8_t, SR_3D_NODE_CHANNEL_SHININESS + 0x40);
     REFUSED(channel[CHANNEL_LIGHT_COLOR].node, uint16_t, NODE_CAMERA);
     REFUSED(channel[CHANNEL_LIGHT_COLOR].node, uint16_t, NODE_BOX);
     REFUSED(channel[CHANNEL_CAMERA_FOVY].node, uint16_t, NODE_LIGHT);
