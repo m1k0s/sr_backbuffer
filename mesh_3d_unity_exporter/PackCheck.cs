@@ -17,7 +17,8 @@
 // whose top left quarter (as drawn) is red, top right green, bottom left blue and bottom right white,
 // tiled 3 across and 2 up and offset by a quarter across, so each row starts halfway through red
 // or blue, and the top left texel is red. Right of it is a square that must look the same, its own
-// texture coordinates tiling the texture, from below 0. "spin" scrolls the first square's texture.
+// texture coordinates tiling the texture, from below 0. "spin" scrolls the first square's texture,
+// and flips the second's by half of it, a stepped channel.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -185,6 +186,32 @@ static class PackCheck
 		return mesh;
 	}
 
+	// Whether channels are told to jump alone, sampled as the exporter samples them: beside each jump,
+	// a step of fixed point apart, or up to 3 at the end of a clip.
+	static bool ChecksJumps()
+	{
+		const float Step = 1.0f / 4096.0f;
+		var onlyJumps = Nested("PrefabBuilder").GetMethod("OnlyJumps", Any);
+		foreach (var (what, times, values, jumps) in new[] {
+			("flips", new[] { 0.0f, 0.25f, 0.5f - Step, 0.5f, 0.75f, 1.0f }, new[] { 0, 0, 0, 2048, 2048, 2048 }, true),
+			("flips at its end", new[] { 0.0f, 0.5f, 1.0f - 3.0f * Step, 1.0f }, new[] { 0, 0, 0, 2048 }, true),
+			("is still", new[] { 0.0f, 0.5f, 1.0f }, new[] { 7, 7, 7 }, true),
+			("has one sample", new[] { 0.0f }, new[] { 7 }, true),
+			("scrolls", new[] { 0.0f, 0.5f, 1.0f }, new[] { 0, 2048, 4096 }, false),
+			("scrolls, then jumps", new[] { 0.0f, 0.5f - Step, 0.5f, 1.0f }, new[] { 0, 2048, 0, 0 }, false),
+			("moves between two samples", new[] { 0.0f, 1.0f / 30.0f, 2.0f / 30.0f }, new[] { 0, 0, 1 }, false) })
+		{
+			var samples = new List<int[]>();
+			foreach (var value in values) { samples.Add(new[] { 5, value }); }
+			if ((bool)onlyJumps.Invoke(null, new object[] { new List<float>(times), samples }) != jumps)
+			{
+				Console.Error.WriteLine($"PackCheck: a channel that {what} is {(jumps ? "blended" : "stepped")}");
+				return false;
+			}
+		}
+		return true;
+	}
+
 	static object Packed(string name, object mesh)
 	{
 		var packed = New("PackMesh");
@@ -239,7 +266,7 @@ static class PackCheck
 		var exporter = assembly.GetType("Editor.MeshExporter");
 		Debug.unityLogger.logHandler = new ConsoleLog();
 		var quarters = Quarters(exporter);
-		if (!ChecksMoves(exporter) || !ChecksRanges(exporter, quarters)) { return 1; }
+		if (!ChecksMoves(exporter) || !ChecksRanges(exporter, quarters) || !ChecksJumps()) { return 1; }
 		var hash = E.GetMethod("AssetHash", Any);
 		uint Hash(string name) => (uint)hash.Invoke(null, new object[] { name });
 
@@ -280,14 +307,15 @@ static class PackCheck
 		// The second square's v runs down the texture, so -1 to 1 is the first's 2 tiles.
 		var squares = new[] {
 			Packed("tiled", Square(exporter, "tiled", quarters, new[] { (3.0f, 0.25f), (2.0f, 0.0f) }, new[] { (0.0f, 1.0f), (0.0f, 1.0f) }, TextureWrapMode.Repeat, out _)),
-			Packed("spread", Square(exporter, "spread", quarters, new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (-1.75f, 1.25f), (-1.0f, 1.0f) }, TextureWrapMode.Repeat, out _)) };
-		int tiled = 0;
+			Packed("spread", Square(exporter, "spread", quarters, new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (-1.75f, 1.25f), (-1.0f, 1.0f) }, TextureWrapMode.Repeat, out var spreadMaterial)) };
+		var spreadOffset = (int[])Get(spreadMaterial, "TexCoordOffset");
+		int tiled = 0, spread = 0;
 		for (int i = 0; i < 2; ++i)
 		{
 			meshes.Add(squares[i]);
 			((IList)Get(prefab, "Meshes")).Add(squares[i]);
 			int square = Node(prefab, $"Square {i}", 0, Placement(new Vector3(i * 1.7f, 2.2f, 0), Quaternion.identity, Vector3.one), 0, 1, i);
-			if (i == 0) { tiled = square; }
+			if (i == 0) { tiled = square; } else { spread = square; }
 		}
 
 		// Whole turns off the texture coordinates are put back by the offset, scaled.
@@ -299,8 +327,9 @@ static class PackCheck
 			return 1;
 		}
 
-		// Its animation, as above: the group's rotation, the middle sprite's visibility and the
-		// first square's texture offset, key frames as the exporter samples them (PlacementValues).
+		// Its animation, as above: the group's rotation, the middle sprite's visibility, the last's
+		// fade and the squares' texture offsets, key frames as the exporter samples them
+		// (PlacementValues).
 		var animation = New("PackAnimation");
 		Set(animation, "Node", group);
 		var channels = (IList)Get(animation, "Channels");
@@ -308,12 +337,14 @@ static class PackCheck
 		channels.Add((group + 2, (byte)3, (byte)0));
 		channels.Add((group + 3, (byte)4, (byte)0));
 		channels.Add((tiled, (byte)13, (byte)0));
+		channels.Add((spread, (byte)(13 | 0x80), (byte)0)); // SR_3D_NODE_CHANNEL_STEPPED.
 		var values = E.GetMethod("PlacementValues", Any);
 		var frames = (IList)Get(animation, "Frames");
-		void Frame(float degrees, bool shows, int fade, float scroll)
+		void Frame(float degrees, bool shows, int fade, float scroll, int flip)
 		{
 			var v = (int[])values.Invoke(null, new object[] { Placement(new Vector3(0, 0.5f, 0), About(Vector3.up, 30.0f + degrees), Vector3.one), null });
-			frames.Add(new[] { v[3], v[4], v[5], v[6], shows ? 1 : 0, fade, Moved(3.0f, 0.25f + scroll, false, 0).Item2, Moved(2.0f, 0.0f, true, 0).Item2 });
+			frames.Add(new[] { v[3], v[4], v[5], v[6], shows ? 1 : 0, fade, Moved(3.0f, 0.25f + scroll, false, 0).Item2, Moved(2.0f, 0.0f, true, 0).Item2,
+				spreadOffset[0] + flip, spreadOffset[1] });
 		}
 		var clipType = exporter.GetNestedType("SimpleClip");
 		object Clip(string name, int first, float[] times, bool loops)
@@ -324,8 +355,8 @@ static class PackCheck
 			foreach (var time in times) { ((List<float>)Get(clip, "FrameTimes")).Add(time); }
 			return clip;
 		}
-		Frame(0.0f, true, 128, 0.0f);
-		for (int i = 0; i < 4; ++i) { Frame(i * 90.0f, i != 2, i == 2 ? 255 : 128, i * 0.25f); }
+		Frame(0.0f, true, 128, 0.0f, 0);
+		for (int i = 0; i < 4; ++i) { Frame(i * 90.0f, i != 2, i == 2 ? 255 : 128, i * 0.25f, i < 2 ? 0 : 2048); }
 		var clips = (IList)Get(animation, "Clips");
 		clips.Add(Clip("idle", 0, new[] { 0.0f }, false));
 		clips.Add(Clip("spin", 1, new[] { 0.0f, 0.25f, 0.5f, 0.75f }, true));

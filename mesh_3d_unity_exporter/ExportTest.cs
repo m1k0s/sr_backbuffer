@@ -9,7 +9,8 @@
 //
 //   tools/assets/make_pack.py --view anim_test.srpack view.png anim_test_assets.h --time 0.25
 //
-// and make_pack.py --dump shows each hand_slot on bone 3 of its skin.
+// and make_pack.py --dump shows each hand_slot on bone 3 of its skin, and of the channels only
+// the flipping texture's offset and the spot light's colour stepped.
 //
 // The cases, each a prefab, and a scene of them all, whose clips' names differ:
 // - walker: a skin with two clips, one looping, whose bones are no nodes;
@@ -19,8 +20,8 @@
 // - fan: rigid parts with no skin, turned, moved, hidden by a clip turning off a group that is
 //   folded away, and faded by an SrFade on the group of a globe that is half faded at rest;
 // - signs: a row whose materials move: a texture that scrolls right round, one that flips through its
-//   quarters, one tiled by its mesh that shrinks, a colour given to both materials of one, and
-//   a pane that fades by its alpha;
+//   quarters, and in a second clip through two of them, one tiled by its mesh that shrinks, a colour
+//   given to both materials of one, and a pane that fades by its alpha;
 // - lights: a post whose omni light changes colour and brightness and whose spot is turned off for
 //   half of the clip, and, in the scene alone, the camera's rig, which zooms and moves its planes.
 //
@@ -117,14 +118,11 @@ namespace Editor
 			Animate(signs, Clip("show", 1.0f, true, c =>
 			{
 				Property(c, "scroll", "_MainTex_ST", "xyzw", t => new[] { 1.0f, 1.0f, t, 0.0f });
-				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.x", AnimationCurve.Constant(0.0f, 1.0f, 0.5f));
-				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.y", AnimationCurve.Constant(0.0f, 1.0f, 0.5f));
-				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.z", Steps(0.0f, 0.5f, 0.5f, 0.0f));
-				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.w", Steps(0.5f, 0.5f, 0.0f, 0.0f));
+				Flip(c.clip, Steps(0.0f, 0.5f, 0.5f, 0.0f), Steps(0.5f, 0.5f, 0.0f, 0.0f));
 				Property(c, "shrink", "_MainTex_ST", "xyzw", t => new[] { 1.0f + t, 1.0f + t, 0.25f * t, 0.0f });
 				Property(c, "tint", "_Color", "rgba", t => new[] { 1.0f - t, t, 0.2f, 1.0f });
 				Property(c, "pane", "_Color", "rgba", t => new[] { 0.4f, 0.6f, 1.0f, 1.0f - t });
-			}));
+			}), Clip("blink", 1.0f, false, c => Flip(c.clip, Steps(0.5f, 0.0f), Steps(0.0f, 0.5f))));
 
 			var lights = Lights(new Vector3(0.0f, 0.0f, 1.2f));
 			Animate(lights, Clip("glow", 1.0f, true, c =>
@@ -494,6 +492,14 @@ namespace Editor
 				curve.AddKey(new Keyframe((float)i / values.Length, values[Mathf.Min(i, values.Length - 1)], float.PositiveInfinity, float.PositiveInfinity));
 			}
 			return curve;
+		}
+
+		// Shows a quarter of the flip sign's texture at a time, its corner at u and v.
+		private static void Flip(AnimationClip clip, AnimationCurve u, AnimationCurve v)
+		{
+			var half = AnimationCurve.Constant(0.0f, 1.0f, 0.5f);
+			var curves = new[] { half, half, u, v };
+			for (int i = 0; i < 4; ++i) { clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST." + "xyzw"[i], curves[i]); }
 		}
 
 		// Turns path off from off to on, fractions of the clip.
