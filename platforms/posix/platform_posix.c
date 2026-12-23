@@ -147,6 +147,7 @@ static void pool_work(void)
 static void* pool_worker(void* data)
 {
     thread_stack_record((uint32_t)(uintptr_t)data);
+    desktop_tracy_thread((uint32_t)(uintptr_t)data);
     pool_semaphore_post(&pool.done);
     for (;;)
     {
@@ -163,6 +164,7 @@ static void pool_start(void)
     pool_semaphore_init(&pool.start);
     pool_semaphore_init(&pool.done);
     thread_stack_record(0);
+    desktop_tracy_thread(0);
     int32_t workers = (int32_t)sysconf(_SC_NPROCESSORS_ONLN) - 1;
     if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
     for (pool.workers = 0; pool.workers < workers; ++pool.workers)

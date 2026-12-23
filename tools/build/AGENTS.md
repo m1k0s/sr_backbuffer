@@ -24,6 +24,8 @@ are side by side under `#if defined(_WIN32)`; each platform compiles only its ow
   `check_make_pack.py`, with gcc and clang.
 - Test a change to `check` with `tools/check/regression.sh`, `--sanitize`, `--compare`,
   `coverage.sh` and `regression.bat` with clang-cl and cl.
+- CI doesn't build `--tracy DIR`, as it has no checkout of Tracy: after a change to it, to the
+  probes' hooks or to `desktop_tracy.c`, build with it on all three desktops.
 - Test a change with `platforms/macos/build.sh`, `platforms/linux/build.sh` (gcc and clang) and
   `platforms\windows\build.bat` (clang-cl and cl) for an app in debug and release, and once
   with `CI=1`, which prints every command. A change to the rebuild: two builds at once after

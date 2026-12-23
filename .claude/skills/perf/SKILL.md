@@ -58,6 +58,13 @@ the run takes. After it, compare what was measured with the estimate.
   investigation: remove them with it. One that stays is a stage of the frame, never per triangle
   or per row.
 
+## A frame on a timeline
+
+To see what runs when, on which thread, build a desktop app with `--tracy DIR` (a checkout of
+Tracy): it sends every probe to Tracy's viewer, live. `platforms/desktop/desktop_tracy.c`'s top
+says how to get a viewer. It shows the order and overlap of a frame's stages; their times are the
+desktop's.
+
 ## An app's frame rate
 
 `-DREPORT_FPS=1` prints `fps: N.N` every 2 seconds. Ruin Dash, playing the same run each time:

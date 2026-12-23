@@ -1309,6 +1309,7 @@ static void report_stack(void)
 
 void desktop_frame_end(void)
 {
+    desktop_tracy_frame();
 #if REPORT_SNAPSHOT
     if (whole_frames != NULL)
     {

@@ -2,7 +2,7 @@
 // number of compiles at a time, then links and packages it.
 //
 //   tools/build/bin/build-<system>-<machine> macos|linux|windows [debug|release] [app] [-j N]
-//                                            [--run] [compiler flags...]
+//                                            [--run] [--tracy DIR] [compiler flags...]
 //
 // (bin/build.exe on Windows; <system> and <machine> are uname's -s and -m, so a tree shared by
 // a Mac and Linux keeps a program for each). The platform scripts (platforms/<name>/build.sh,
@@ -19,6 +19,10 @@
 // PATH and SR_CCACHE isn't 0. Jobs: -j N, else SR_JOBS, else every core on a CI runner (CI
 // set) and the cores less two elsewhere; on Apple silicon only the performance cores count. It
 // prints each command on a CI runner, and otherwise only errors and its last line.
+//
+// --tracy DIR sends the app's probes (SR_PROBE_BEGIN) to Tracy, a profiler with a viewer of its
+// own, live: DIR is a checkout of Tracy, whose client is compiled into the app without our
+// warnings, and with the flags given that name a TRACY_ switch. Not with cl.
 //
 // The Mac: platforms/macos/build/<configuration>/<app>.app, signed with the hardened runtime
 // and get-task-allow by SR_SIGN's identity ("Apple Development" by default, - for an ad hoc
@@ -1177,13 +1181,14 @@ typedef struct
     const char *app;
     const char *jobs;
     bool run;
+    const char *tracy;      // Tracy's checkout, or NULL to build without it
     list_t flags;
 } options_t;
 
 // How an app's sources compile: the command that starts each kind's (the compiler and its own
 // flags), the flags every source takes, where the objects go, and whether the compiler takes
 // cl's options (clang-cl and cl: /c, /Fo, .obj) rather than cc's.
-typedef struct
+typedef struct compile_t
 {
     list_t c;
     list_t cpp;
@@ -1191,6 +1196,8 @@ typedef struct
     list_t common;
     const char *objects_folder;
     bool msvc;
+    const struct compile_t *tracy;  // how Tracy's client compiles, or NULL to leave it out
+    const char *tracy_client;       // its source
 } compile_t;
 
 // The sources every app on the platform builds from: the platform's, given, then the app's
@@ -1365,6 +1372,34 @@ static bool add_compile(const compile_t *compile, const char *ccache, const char
     return cpp;
 }
 
+// Adds Tracy to the app's compile. The client's compile already has its compiler and flags; it
+// gets Tracy's switches, those among the flags given too, and none of the app's flags. The app's
+// sources find Tracy's headers through system_include, the compiler's flag for a folder whose
+// headers it doesn't warn of.
+static void add_tracy(const options_t *options, const char *system_include, compile_t *client,
+                      compile_t *compile)
+{
+    const char *const switches[] = {"-DTRACY_ENABLE", "-DTRACY_ON_DEMAND", NULL};
+    list_add_many(&client->common, switches);
+    for (int32_t i = 0; i < options->flags.count; i++)
+    {
+        if (strncmp(options->flags.items[i] + 1, "DTRACY_", 7) == 0)
+        {
+            list_add(&client->common, options->flags.items[i]);
+        }
+    }
+    client->objects_folder = compile->objects_folder;
+    client->msvc = compile->msvc;
+    list_add_many(&compile->common, switches);
+    const char *const app_switches[] = {"-DDESKTOP_TRACY=1", "-DSR_PROBE_HOOKS=1", NULL};
+    list_add_many(&compile->common, app_switches);
+    char *include = format("%s%s/public", system_include, options->tracy);
+    list_add(&compile->common, include);
+    free(include);
+    compile->tracy = client;
+    compile->tracy_client = format("%s/public/TracyClient.cpp", options->tracy);
+}
+
 // Compiles the sources, jobs at a time, adding their objects to the list; exits if one fails.
 // True if any of them is C++, which the link then needs.
 static bool compile_all(const compile_t *compile, const list_t *sources, int32_t jobs,
@@ -1374,6 +1409,14 @@ static bool compile_all(const compile_t *compile, const list_t *sources, int32_t
     make_folders(compile->objects_folder);
     commands_t compiles = {0};
     bool any_cpp = false;
+    if (compile->tracy != NULL)
+    {
+        // First, as it takes the longest.
+        char *object = object_of(compile->tracy, compile->tracy_client);
+        list_add(objects, object);
+        any_cpp |= add_compile(compile->tracy, ccache, compile->tracy_client, object, &compiles);
+        free(object);
+    }
     for (int32_t i = 0; i < sources->count; i++)
     {
         char *object = object_of(compile, sources->items[i]);
@@ -1458,6 +1501,15 @@ static char *build_macos(const options_t *options)
     list_add_many(common, code_flags);
     list_add_many(common, clang_warnings);
     add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/macos/src", false, common);
+    compile_t tracy = {0};
+    if (options->tracy != NULL)
+    {
+        const char *const client[] = {clangxx, "-std=c++17", "-isysroot", sdk,
+                                      "-mmacosx-version-min=" MACOS_MINIMUM, "-O2", "-g", "-w",
+                                      "-DNDEBUG=1", "-fvisibility=hidden", NULL};
+        list_add_many(&tracy.cpp, client);
+        add_tracy(options, "-isystem", &tracy, &compile);
+    }
 
     list_t objects = {0};
     bool any_cpp = compile_all(&compile, &sources, job_count(options->jobs), &objects);
@@ -1619,6 +1671,13 @@ static char *build_linux(const options_t *options)
     list_add(common, render ? "-DLINUX_XRENDER=1" : "-DLINUX_XRENDER=0");
     list_add(common, xinput ? "-DLINUX_XINPUT=1" : "-DLINUX_XINPUT=0");
     add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/linux/src", false, common);
+    compile_t tracy = {0};
+    if (options->tracy != NULL)
+    {
+        const char *const client[] = {cxx, "-std=c++17", "-O2", "-w", "-DNDEBUG=1", NULL};
+        list_add_many(&tracy.cpp, client);
+        add_tracy(options, "-isystem", &tracy, &compile);
+    }
 
     list_t objects = {0};
     bool any_cpp = compile_all(&compile, &sources, job_count(options->jobs), &objects);
@@ -1721,6 +1780,19 @@ static char *build_windows(const options_t *options, const char *build_dir)
     }
     list_add(common, "/D_CRT_SECURE_NO_WARNINGS");
     add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/windows/src", !clang, common);
+    compile_t tracy = {0};
+    if (options->tracy != NULL)
+    {
+        if (!clang)
+        {
+            fail("--tracy needs clang-cl: cl can't build SR_PROBE_HOOKS");
+        }
+        // The C runtime the app takes. The client's #pragmas name the libraries it links.
+        const char *const client[] = {cc, "/nologo", "/std:c++17", "/EHsc", "/O2", "/w",
+                                      "/DNDEBUG=1", options->debug ? "/MTd" : "/MT", NULL};
+        list_add_many(&tracy.cpp, client);
+        add_tracy(options, "-imsvc", &tracy, &compile);
+    }
 
     // clang-cl and cl link C++ the same as C.
     list_t objects = {0};
@@ -2276,7 +2348,7 @@ static void print_usage(FILE *file, const char *platform)
                                   : "CC, CXX, CFLAGS, SR_JOBS, SR_CCACHE=0, LINUX_XRENDER=0";
 #endif
     fprintf(file,
-            "usage: %s [debug|release] [app] [-j N] [compiler flags...]\n"
+            "usage: %s [debug|release] [app] [-j N] [--tracy DIR] [compiler flags...]\n"
             "  %s takes the same arguments, builds, then starts the app.\n"
             "  debug|release   the configuration, release by default\n"
             "  app             a folder in apps/, demo (the test app) by default:\n"
@@ -2304,6 +2376,7 @@ static void print_usage(FILE *file, const char *platform)
     fprintf(file,
             "\n"
             "  -j N            compiles at once, SR_JOBS by default, else the cores less two\n"
+            "  --tracy DIR     sends the probes to Tracy, from its checkout DIR\n"
             "  compiler flags  given to every compile, e.g. -DTEST_NUKLEAR=1; a pixel format\n"
             "                  (-DSR_PIXEL_XRGB8888) replaces SR_PIXEL_RGB565\n"
             "  %-15s this\n"
@@ -2391,7 +2464,7 @@ int main(int argc, char **argv)
     const char *ci = getenv("CI");
     on_ci = ci != NULL && *ci != '\0';
 
-    options_t options = {false, NULL, NULL, NULL, false, {0}};
+    options_t options = {false, NULL, NULL, NULL, false, NULL, {0}};
     const char *platform = argc > 1 ? argv[1] : NULL;
     for (int32_t i = 1; i < argc; i++)
     {
@@ -2532,6 +2605,23 @@ int main(int argc, char **argv)
         else if (strncmp(argument, "-j", 2) == 0 && argument[2] != '\0')
         {
             options.jobs = argument + 2;
+        }
+        else if (strcmp(argument, "--tracy") == 0)
+        {
+            if (i + 1 >= argc)
+            {
+                error = "--tracy needs the folder of a Tracy checkout";
+            }
+            else
+            {
+                options.tracy = from_caller(start_folder, repo, argv[++i]);
+                char *client = format("%s/public/TracyClient.cpp", options.tracy);
+                if (!is_file(client))
+                {
+                    error = format("no Tracy checkout in %s (no public/TracyClient.cpp)", argv[i]);
+                }
+                free(client);
+            }
         }
         else if (strcmp(argument, "--run") == 0)
         {
