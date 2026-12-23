@@ -149,8 +149,11 @@ def parse(path):
     commands = collections.Counter()
     error_kinds = collections.Counter()
     ci_calls = 0
-    runs = {}           # ci.py's run number: [board or ci, failed jobs, first error, passed]
+    runs = {}           # ci.py's run number: [board or ci, failed jobs, first error, passed, job lines]
     prompt = None       # [time, text, turns, cache read] of the prompt being answered
+
+    def job_lines(text):
+        return re.findall(r'^\s+(ok|FAILED)\s{2,}(.+)$', text, re.M)
 
     def scan_ci(text):
         # ci.py prints "pushed ... to wip/... (or board/...)", "run N on BRANCH: URL", a line per
@@ -162,13 +165,14 @@ def parse(path):
             block = text[found.start():starts[i + 1].start() if i + 1 < len(starts) else None]
             before = text[max(0, found.start() - 400):found.start()]
             run = runs.setdefault(found.group(1), ['board' if 'to board/' in before else 'ci',
-                                                   set(), '', False])
+                                                   set(), '', False, set()])
+            run[4].update(job_lines(block))
             run[1].update(one_line(j, 90) for j in re.findall(r'^\s*FAILED\s+(.+)$', block, re.M))
             error = re.search(r'^== .*\n(.+)', block, re.M)
             if error and not run[2]:
                 run[2] = one_line(error.group(1), 110)
             run[3] = run[3] or 'all passed' in block
-        jobs = re.findall(r'^\s+(ok|FAILED)\s{2,}(.+)$', text, re.M)
+        jobs = job_lines(text)
         ci_jobs = ('macos', 'linux', 'windows', 'coverage', 'board')
         if jobs and not starts and any(job.startswith(ci_jobs) for _, job in jobs):
             # Output filtered through grep or tail, without its header: one run, keyed by its
@@ -179,7 +183,8 @@ def parse(path):
             board = all(job.startswith('board') for _, job in jobs)
             named = re.search(r'^failed in run (\d+):', text, re.M)
             run = runs.setdefault(named.group(1) if named else '~' + str(hash(tuple(jobs))),
-                                  ['board' if board else 'ci', set(), '', False])
+                                  ['board' if board else 'ci', set(), '', False, set()])
+            run[4].update(jobs)
             run[1].update(one_line(j, 90) for s_, j in jobs if s_ == 'FAILED')
             run[3] = run[3] or 'all passed' in text
 
@@ -276,8 +281,33 @@ def parse(path):
                 prompt = [stamp, text, 0, 0]
                 s['prompts'].append(prompt)
 
+    # Output read without its header (keyed ~), in part or while the run went on, is of a run read
+    # elsewhere when they share a job line, whole or cut short (cut -c), and no job of both has
+    # only other lines there (another runner or time): it counts once, with that run.
+    def same_run(jobs, others):
+        shared = 0
+        for word, job in jobs:
+            name = job.split(' on ')[0]
+            lines = [(w, line) for w, line in others if line.split(' on ')[0] == name]
+            found = any(w == word and (line.startswith(job) or job.startswith(line)) for w, line in lines)
+            if lines and not found:
+                return False
+            shared += found
+        return shared > 0
+
+    for number in [n for n in runs if n.startswith('~')]:
+        kind, failed, error, passed, jobs = runs[number]
+        whole = next((run for n, run in runs.items()
+                      if n != number and run[0] == kind and same_run(jobs, run[4])), None)
+        if whole:
+            whole[1] = whole[1] or failed
+            whole[2] = whole[2] or error
+            whole[3] = whole[3] or passed
+            whole[4] |= jobs
+            del runs[number]
+
     # A run with failed jobs that then passed had them run again by ci.py (the CI's failure).
-    for number, (kind, failed, error, passed) in runs.items():
+    for number, (kind, failed, error, passed, _) in runs.items():
         status = ('ok' if not failed else 'ok, rerun: ' + '; '.join(sorted(failed))) if passed else \
             ('FAILED ' + '; '.join(sorted(failed)) if failed else '?')
         number = number if number.isdigit() else '-'
