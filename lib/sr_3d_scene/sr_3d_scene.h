@@ -84,10 +84,19 @@ extern "C" {
  *  How many nodes each of a world's blocks of memory holds: a power of two, up to 32768. A world
  *  allocates this many at a time, about 6 KB on the ESP32 at the default of 32. Set it the same
  *  in every file that includes this one.
+ *  @ingroup sr_3d_scene_worlds
  */
 #ifndef SR_3D_WORLD_CHUNK_NODES
 #define SR_3D_WORLD_CHUNK_NODES 32
 #endif
+
+/**
+ *  @defgroup sr_3d_scene_prefabs Prefabs and scenes
+ *  The read-only templates that worlds are made from: nodes, what they hold, and a scene's camera,
+ *  fog and background. A game writes them as const structs, or loads them from an asset pack
+ *  (sr_assets.h).
+ *  @{
+ */
 
 /** A scope with every bit set, so that it meets every scope but a live node's of 0. A stored scope of 0 is this one. */
 #define SR_3D_NODE_SCOPE_ALL 0xffffffffu
@@ -190,6 +199,15 @@ typedef struct
     uint8_t type;                   ///< SR_3D_NODE_LIGHT_AMBIENT (0) to SR_3D_NODE_LIGHT_SPOT.
     uint8_t reserved[3];            ///< 0.
 } sr_3d_node_light_t;
+
+/** @} */
+
+/**
+ *  @defgroup sr_3d_scene_animation Node animation
+ *  Animating a prefab's nodes, their materials, lights and cameras, and playing the clips on each
+ *  instance. Clips, animators and skins are sr_3d.h's.
+ *  @{
+ */
 
 /** sr_3d_node_channel_t::property: a node's position. 3 values, each an sr_fixed_t. */
 #define SR_3D_NODE_CHANNEL_TRANSLATION 0
@@ -310,6 +328,13 @@ typedef struct
     uint16_t node;                          ///< The node this animation is played on; 0 means the instance's group. Animations played on the same node share its animator and must have the same number of clips.
 } sr_3d_prefab_animation_t;
 
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_scene_prefabs
+ *  @{
+ */
+
 /**
  *  A template: nodes and their animations, to make instances of. An instance is a copy of the
  *  nodes, which the game then changes freely. Nothing done to it reaches the prefab or another
@@ -367,6 +392,15 @@ typedef struct
     uint8_t background_color[3];                ///< The background's red, green and blue, each 0 to 255.
 } sr_3d_scene_t;
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_scene_worlds Worlds and nodes
+ *  The live nodes of a game: making a world, adding instances of prefabs to it, and finding,
+ *  moving, reparenting and removing their nodes.
+ *  @{
+ */
+
 /**
  *  Names a node of a world. It is that world's alone. Once its node is removed it names none: the
  *  next node in its place has another handle, until that place has been used 65535 times.
@@ -385,8 +419,8 @@ typedef struct sr_3d_world_animator_t
     sr_3d_animator_t animator;                  ///< Its clips are the animation's, or those of the mesh whose skin it poses. Of one that follows, only its clips and the key frames that its blend holds are used.
     const sr_3d_prefab_animation_t* animation;  ///< What it plays, or NULL for one that is free.
     struct sr_3d_world_animator_t* next;        ///< What plays the next animation on the same node, or NULL.
-    uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes come after, or SR_3D_WORLD_NO_RUN for one that follows: it plays at the time of the node's first, whose group is its own.
-    uint16_t first_posed_skin;                  ///< The index of the first node whose skin the node's animations pose, or SR_3D_WORLD_NO_RUN. One that follows has none.
+    uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes come after, or 0xffff for one that follows: it plays at the time of the node's first, whose group is its own.
+    uint16_t first_posed_skin;                  ///< The index of the first node whose skin the node's animations pose, or 0xffff. One that follows has none.
 } sr_3d_world_animator_t;
 
 /**
@@ -400,7 +434,7 @@ typedef struct
 {
     sr_3d_pose_t pose;                      ///< The pose of a mesh with a skin. The library's if an animation poses the skin.
     uint32_t id;                            ///< What it is found by, or 0 for none.
-    uint16_t run;                           ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
+    uint16_t run;                           ///< Internal: the first index of the run it was made in, 0xffff once it is removed, or in a free run's first place the next free run's.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
     uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. 0 for none.
     const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group. A light's or a camera's is the node's own copy once it has one (sr_3d_world_node_unshare_light(), sr_3d_world_node_unshare_camera()), as one that an animation changes does from the start.
@@ -419,15 +453,15 @@ typedef struct
     sr_3d_placement_t placed_from;          ///< Internal: the placement that its world transform was made from, so that one that stays is kept. With a scale of 0 it is to be made anew.
     sr_3d_transform_t world;                ///< To read: its transform to world space, as the last draw made it. One in a subtree both hidden and not pickable keeps an older one. sr_3d_world_node_transform() gives it as it is now.
     sr_fixed_t drawn_depth;                 ///< Internal: while the world is drawn, where its origin is along the camera's +z axis: less is further away.
-    uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or SR_3D_WORLD_NO_RUN. A light, which isn't drawn, keeps the next light's here.
+    uint16_t next_drawn;                    ///< Internal: while the world is drawn, the index of the node to draw after it, or 0xffff. A light, which isn't drawn, keeps the next light's here.
     uint8_t drawn_rank;                     ///< Internal: while the world is drawn, the layer and kind of what is drawn of it next.
     bool drawn_unsorted;                    ///< Internal: while the world is drawn, whether what is drawn of it next goes by its index if it is opaque, before what goes by its depth.
     sr_3d_world_animator_t* animator;       ///< Internal: what plays the first animation on it, or NULL.
     uint16_t frame;                         ///< A sprite's frame of its sheet.
-    uint16_t first_copy;                    ///< Internal: the index of the first of its own copies, of its mesh's materials or of its light or camera, or SR_3D_WORLD_NO_RUN for none.
+    uint16_t first_copy;                    ///< Internal: the index of the first of its own copies, of its mesh's materials or of its light or camera, or 0xffff for none.
     uint16_t run_count;                     ///< Internal: in a run's first place, how many nodes the run has.
     uint16_t run_live;                      ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
-    uint16_t next_posed_skin;               ///< Internal: the index of the next node whose skin the same animator poses, or SR_3D_WORLD_NO_RUN. It outlives the node, as its place does.
+    uint16_t next_posed_skin;               ///< Internal: the index of the next node whose skin the same animator poses, or 0xffff. It outlives the node, as its place does.
     uint16_t held_frame;                    ///< Internal: for a skin that an animator poses, the key frame that its blend holds.
 } sr_3d_world_node_t;
 
@@ -459,8 +493,8 @@ typedef struct
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
     sr_3d_world_pool_t copies;                  ///< Internal: its nodes' own copies of materials, lights and cameras.
-    uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_WORLD_NO_RUN.
-    uint16_t first_light;                       ///< Internal: the lowest index of a light, or SR_3D_WORLD_NO_RUN.
+    uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or 0xffff.
+    uint16_t first_light;                       ///< Internal: the lowest index of a light, or 0xffff.
 } sr_3d_world_t;
 
 /**
@@ -687,6 +721,13 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
  */
 void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform);
 
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_scene_animation
+ *  @{
+ */
+
 /**
  *  Advances every animator in the world (sr_3d_animator_advance()), then writes each clip's current
  *  values into the nodes it animates. Call it once per frame, before the game makes its own changes
@@ -749,6 +790,14 @@ void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node,
  *  @return the animator, or NULL if no animation is played on the node.
  */
 sr_3d_animator_t* sr_3d_world_node_animator(const sr_3d_world_t* world, sr_3d_world_node_handle_t node);
+
+/** @} */
+
+/**
+ *  @defgroup sr_3d_scene_copies Node materials and lights
+ *  Giving one node its own copy of a material, light or camera, to change it for that node alone.
+ *  @{
+ */
 
 /**
  *  Gives a mesh node its own copy of one of its mesh's materials, which it is drawn with from then
@@ -834,6 +883,15 @@ sr_3d_node_light_t* sr_3d_world_node_unshare_light(sr_3d_world_t* world, sr_3d_w
  */
 sr_3d_node_camera_t* sr_3d_world_node_unshare_camera(sr_3d_world_t* world, sr_3d_world_node_handle_t node);
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_scene_drawing Drawing a world
+ *  Drawing a world as one of its cameras sees it, and drawing other things with its lights and
+ *  nodes.
+ *  @{
+ */
+
 /**
  *  sr_3d_world_draw()'s last argument and the optional ones after it, given by name. Those left out
  *  are zero, which means their defaults.
@@ -851,11 +909,11 @@ typedef struct
  *  - **What is drawn**: nodes that are visible, with every ancestor visible, whose scope shares a
  *    bit with the camera's. A node fades out by its fade and its ancestors'. At 255 it
  *    isn't drawn. A hidden camera can still be drawn through.
- *  - **What hiding saves**: a hidden node isn't drawn, but it can be picked (sr_3d_world_pick()), so
- *    each draw still works out its transform and its subtree's, and the bones that nodes hang from.
- *    Nodes are pickable to begin with, so a pool of hidden enemies costs this every frame. Clear
- *    sr_3d_world_node_t::pickable as well on the top node of what is out of use, and the draw skips
- *    its whole subtree:
+ *  - **What hiding saves**: a hidden node isn't drawn, but it can be picked (sr_3d_world_pick()),
+ *    so each draw still works out its transform and its subtree's, and the bones that nodes hang
+ *    from. Nodes are pickable to begin with, so a pool of hidden enemies costs this every frame.
+ *    Clear sr_3d_world_node_t::pickable as well on the top node of what is out of use, and the draw
+ *    skips its whole subtree:
  *  @code
  *  node->visible = false;      // not drawn, but placed at each draw
  *  node->pickable = false;     // nor placed, with its subtree: next to free
@@ -866,27 +924,29 @@ typedef struct
  *    negative scale doesn't mirror it. A sprite drawn at its frame's pixel size keeps that size.
  *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
  *    ancestors', doesn't change what it sees but for where it puts the camera.
- *  - **The lights**: each mesh is lit by the visible lights whose scope shares a bit with its own and
- *    with the camera's. The ambient lights are added up. The directional lights come next, then the
- *    omni and spot lights that reach the mesh's bounding box, up to SR_3D_MAX_LIGHTS in all. A mesh
- *    that no light reaches has only its materials' emissive colours.
+ *  - **The lights**: each mesh is lit by the visible lights whose scope shares a bit with its own
+ *    and with the camera's. The ambient lights are added up. The directional lights come next, then
+ *    the omni and spot lights that reach the mesh's bounding box, up to SR_3D_MAX_LIGHTS in all. A
+ *    mesh that no light reaches has only its materials' emissive colours.
  *  - **Too many lights**: the directional lights with the lowest indices are kept, and the omni and
  *    spot lights that are strongest at the mesh. Ties go to the lowest index, so that reparenting
- *    nodes changes nothing. An omni or spot light that is kept is dimmed as its strength comes within
- *    a quarter of the strongest one left out, down to black where they are equal, so that no light
- *    appears or disappears at once as things move. A mesh among more lights than it can have is
- *    therefore darker than they would make it. A light that is hidden or turns black gives up its
- *    place at once, so where a mesh has too many lights another can then appear. Split a large mesh, such as a floor, so that each part
- *    has the lights near it, or raise SR_3D_MAX_LIGHTS. Within each instance, lights' indices are in
- *    prefab order; the order among instances is unspecified.
+ *    nodes changes nothing. An omni or spot light that is kept is dimmed as its strength comes
+ *    within a quarter of the strongest one left out, down to black where they are equal, so that no
+ *    light appears or disappears at once as things move. A mesh among more lights than it can have
+ *    is therefore darker than they would make it. A light that is hidden or turns black gives up
+ *    its place at once, so where a mesh has too many lights another can then appear. Split a large
+ *    mesh, such as a floor, so that each part has the lights near it, or raise SR_3D_MAX_LIGHTS.
+ *    Within each instance, lights' indices are in prefab order; the order among instances is
+ *    unspecified.
  *  - **The order**: by layer, lowest first (sr_3d_material_t::layer, sr_3d_sprite_t::layer). In a
  *    layer what is opaque is drawn first, from front to back, as what is hidden costs less to draw
- *    after what hides it. What blends (sr_3d_material_blends()) follows, from back to front. A mesh whose materials differ in layer, or in whether they blend, is drawn in parts,
- *    each in its own place in the order: a car's body before a tree behind it, then its windows
- *    with the tree seen through them. Everything in a node that fades blends. Distance is along
- *    the camera's view to each node's origin, using one depth for the whole node. Large blended
- *    meshes that extend past each other can therefore be drawn in the wrong order. Ties follow
- *    prefab order within an instance; the order among instances and added nodes is unspecified.
+ *    after what hides it. What blends (sr_3d_material_blends()) follows, from back to front. A mesh
+ *    whose materials differ in layer, or in whether they blend, is drawn in parts, each in its own
+ *    place in the order: a car's body before a tree behind it, then its windows with the tree seen
+ *    through them. Everything in a node that fades blends. Distance is along the camera's view to
+ *    each node's origin, using one depth for the whole node. Large blended meshes that extend past
+ *    each other can therefore be drawn in the wrong order. Ties follow prefab order within an
+ *    instance; the order among instances and added nodes is unspecified.
  *  - **Opaque materials without depth**: where the z-buffer doesn't settle what shows, opaque
  *    objects aren't sorted by distance, but ordered as ties are. Without a z-buffer, this is so for
  *    all of them: a prefab whose nodes are listed from far to near is drawn that way. With one, it
@@ -900,8 +960,8 @@ typedef struct
  *    it among what is drawn already, by depth.
  *  - **When**: into a display's backbuffer it is deferred as sr_3d_draw_mesh() is, so it can be
  *    called before sr_display_wait(). Nodes, and their own copies of materials, lights and cameras,
- *    can be changed and removed as soon as it returns. The meshes, sprites, meshes' materials, textures, fog and
- *    background image must stay as they are until the frame is presented.
+ *    can be changed and removed as soon as it returns. The meshes, sprites, meshes' materials,
+ *    textures, fog and background image must stay as they are until the frame is presented.
  *
  *  It sets sr_3d_world_node_t::world and sr_3d_world_t::drawn_camera. Objects not held by the world
  *  can be drawn afterwards with that camera, sr_3d_world_t::fog and the lights that
@@ -967,6 +1027,14 @@ void sr_3d_world_lighting(const sr_3d_world_t* world, const sr_fixed_t center[3]
  */
 void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_sprite_instance_t* instance);
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_scene_picking Picking in a world
+ *  Finding the node at a point of a world's last draw, such as where a screen was touched.
+ *  @{
+ */
+
 /**
  *  Picks a node: finds the nearest mesh or sprite at a point of the world's last draw, as
  *  sr_3d_pick_mesh() and sr_3d_pick_sprite() do.
@@ -1007,6 +1075,8 @@ void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_no
  */
 sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
 
+/** @} */
+
 #ifdef  __cplusplus
 }
 #endif
@@ -1031,7 +1101,7 @@ sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t 
 #endif
 
 // The index of no run: past the last free run, of a node that was removed, or where none was found.
-// Past the last node to draw too.
+// Past the last node to draw too. The fields' public comments give it as 0xffff.
 #define SR_3D_WORLD_NO_RUN 0xffff
 
 // The most blocks of nodes a world can have: an index is 16 bits, and SR_3D_WORLD_NO_RUN is none.
