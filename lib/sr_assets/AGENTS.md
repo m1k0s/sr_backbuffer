@@ -15,8 +15,9 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   pointers, rather than a record copied field by field.
 - A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
   indices, bones, references between records) is checked at load, which returns NULL rather
-  than asserting. A new field the draw calls read gets a check, and a pack that fails it alone in
-  `tools/check/check_assets.c`. Counts aren't checked when the block's size is added up: in 64 bits.
+  than asserting. A new field the draw calls read gets a check that says why through
+  `sr_assets_refuse()`, and a pack that fails it alone in `tools/check/check_assets.c`.
+  Counts aren't checked when the block's size is added up: in 64 bits.
 - Prefabs and scenes are checked against what `sr_3d_scene.h` asserts, so an assert added there needs
   a check here. It includes that header for its types alone: call none of its functions.
 - Pixmaps are `SR_PIXEL_RGB565_SWAPPED` in the pack, alpha pixmaps' colours too, read in place

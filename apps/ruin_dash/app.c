@@ -240,11 +240,17 @@ static sr_assets_t* fonts;
 static sr_assets_t* pack_load(const char* name, platform_file_t* file)
 {
     sr_assets_t* pack = NULL;
-    if (!platform_file_open(PLATFORM_FILES_RESOURCES, name, display->allocator, file) ||
-        (pack = sr_assets_load(file->data, file->size, display->allocator)) == NULL)
+    char why[160] = "it can't be read";
+    if (platform_file_open(PLATFORM_FILES_RESOURCES, name, display->allocator, file))
     {
-        char text[96];
-        snprintf(text, sizeof(text), "ruin_dash: resources/%s is missing or doesn't load\n", name);
+        sr_assets_error_t error;
+        pack = sr_assets_load(file->data, file->size, display->allocator, .error = &error);
+        sr_assets_error_text(&error, why, sizeof(why));
+    }
+    if (pack == NULL)
+    {
+        char text[256];
+        snprintf(text, sizeof(text), "ruin_dash: resources/%s doesn't load: %s\n", name, why);
         platform_log(text);
         assert(false);
     }
