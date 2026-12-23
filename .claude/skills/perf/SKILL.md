@@ -60,10 +60,21 @@ the run takes. After it, compare what was measured with the estimate.
 
 ## A frame on a timeline
 
-To see what runs when, on which thread, build a desktop app with `--tracy DIR` (a checkout of
-Tracy): it sends every probe to Tracy's viewer, live. `platforms/desktop/desktop_tracy.c`'s top
-says how to get a viewer. It shows the order and overlap of a frame's stages; their times are the
-desktop's.
+A timeline shows what runs when, on which core or thread, where one waits for another, and which
+frame of many is slow: `SR_PROBES=1` gives sums, which hide all three.
+
+- **On a board**, whose times count: `tools/board.py ENV --trace FILE.json` with any `--app`,
+  `--flags` and `--input`, and `--trace-after SECONDS` to reach the part to record. It records up
+  to 8192 events a core or 10 seconds, whole frames only; `-DTRACE_EVENTS=N` holds more. The user
+  opens FILE in https://ui.perfetto.dev; a session reads its JSON (`B` and `E` events, `ts` in us,
+  a `tid` for each core) with a script.
+- **On a desktop**, live: build with `--tracy DIR` (a checkout of Tracy).
+  `platforms/desktop/desktop_tracy.c`'s top says how to get a viewer. The order and overlap of the
+  stages are the board's, but for its bands; their times are the desktop's.
+
+On the ESP32 a run of a probe costs 0.3 us in a `--trace` build that isn't recording and 0.8 us in
+one that is: about 0.2% of a 3D scene's frame, whose stages run some 60 a core. The probes also
+move code (Placement, above): read an entry's time from a build without them.
 
 ## An app's frame rate
 
