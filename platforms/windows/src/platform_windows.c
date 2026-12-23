@@ -119,6 +119,7 @@ static void pool_work(void)
 static DWORD WINAPI pool_worker(LPVOID data)
 {
     thread_stack_record((uint32_t)(uintptr_t)data);
+    desktop_tracy_thread((uint32_t)(uintptr_t)data);
     ReleaseSemaphore(pool.done, 1, NULL);
     for (;;)
     {
@@ -134,6 +135,7 @@ static void pool_start(void)
     pool.start = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
     pool.done = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
     thread_stack_record(0);
+    desktop_tracy_thread(0);
     int32_t workers = (int32_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) - 1;
     if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
     for (pool.workers = 0; pool.workers < workers; ++pool.workers)

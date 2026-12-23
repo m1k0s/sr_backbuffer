@@ -16,6 +16,9 @@ to the pixels drawn is listed under Changed.
   The library, the platforms and the demo have probes around a frame's stages and the thread
   pool's jobs, which `-DSR_PROBES=1` builds count too. `SR_CLEANUP()` and `SR_ATOMIC_ADD32()` are
   new compiler shims.
+- The desktops' builds can send the probes to [Tracy](https://github.com/wolfpld/tracy), which shows
+  each frame's stages on every thread on a timeline, live: `build.sh --tracy DIR` (`build.bat`,
+  `run.sh`), where `DIR` is a checkout of Tracy. MSVC's cl can't build it.
 - `sr_3d_z_buffer_read()` copies the depths of a rectangle of a z-buffer into the caller's memory, to
   find which pixels a mesh drawn into it covers, or how far away they are, without its internal
   fields. `pack_viewer`'s outline uses it.

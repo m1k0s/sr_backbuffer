@@ -249,11 +249,27 @@ void desktop_snapshot_size(app_config_t* config, int argc, const char* const arg
 // and changes of focus stop here.
 void desktop_event(const app_event_t* event);
 
-// Call after every app_frame. Makes the reports built in (REPORT_FPS, REPORT_MEMORY,
+// Call after every app_frame. Marks the frame's end for Tracy (desktop_tracy_frame). Makes the reports built in (REPORT_FPS, REPORT_MEMORY,
 // REPORT_STACK) that are due. With --snap or --record (desktop_snapshot) it makes a banded
 // display's next frame send every band, as one that skips the bands it leaves unchanged
 // (sr_display_present) would leave them out of the file.
 void desktop_frame_end(void);
+
+// 1 in builds with build.sh's --tracy, which defines it: desktop_tracy.c then sends the probes to
+// Tracy. The two calls below do nothing in other builds.
+#ifndef DESKTOP_TRACY
+#define DESKTOP_TRACY 0
+#endif
+#if DESKTOP_TRACY
+// Marks the end of a frame on Tracy's timeline.
+void desktop_tracy_frame(void);
+// Names the calling thread on Tracy's timeline: 0 for the app's, then the pool's workers, as
+// platform_stack numbers them.
+void desktop_tracy_thread(uint32_t thread);
+#else
+static inline void desktop_tracy_frame(void) {}
+static inline void desktop_tracy_thread(uint32_t thread) { SR_UNUSED(thread); }
+#endif
 
 #ifdef __cplusplus
 }
