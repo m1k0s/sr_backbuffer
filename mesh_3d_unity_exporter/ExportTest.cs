@@ -20,7 +20,9 @@
 //   folded away, and faded by an SrFade on the group of a globe that is half faded at rest;
 // - signs: a row whose materials move: a texture that scrolls right round, one that flips through its
 //   quarters, one tiled by its mesh that shrinks, a colour given to both materials of one, and
-//   a pane that fades by its alpha.
+//   a pane that fades by its alpha;
+// - lights: a post whose omni light changes colour and brightness and whose spot is turned off for
+//   half of the clip, and, in the scene alone, the camera's rig, which zooms and moves its planes.
 //
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one has no ExportMesh.PackOf. Install it by copying it into the project:
@@ -124,13 +126,30 @@ namespace Editor
 				Property(c, "pane", "_Color", "rgba", t => new[] { 0.4f, 0.6f, 1.0f, 1.0f - t });
 			}));
 
+			var lights = Lights(new Vector3(0.0f, 0.0f, 1.2f));
+			Animate(lights, Clip("glow", 1.0f, true, c =>
+			{
+				var color = Keys(c, 3, t => new[] { 1.0f, t, 0.0f });
+				for (int i = 0; i < 3; ++i) { c.clip.SetCurve("omni", typeof(Light), "m_Color." + "rgb"[i], color[i]); }
+				c.clip.SetCurve("omni", typeof(Light), "m_Intensity", Keys(c, 1, t => new[] { 4.0f * t })[0]);
+				c.clip.SetCurve("spot", typeof(Light), "m_Enabled", Steps(1.0f, 1.0f, 0.0f, 0.0f));
+				c.clip.SetCurve("spot", typeof(Light), "m_SpotAngle", AnimationCurve.Constant(0.0f, 1.0f, 40.0f)); // Left out, and said.
+			}));
+
+			var rig = new GameObject("rig").transform;
 			var camera = new GameObject("camera").AddComponent<Camera>();
+			camera.transform.SetParent(rig, false);
 			camera.tag = "MainCamera";
 			camera.transform.position = new Vector3(0.0f, 1.1f, -8.0f);
 			camera.transform.LookAt(new Vector3(0.0f, 0.9f, 0.0f));
 			camera.fieldOfView = 40.0f;
 			camera.clearFlags = CameraClearFlags.SolidColor;
 			camera.backgroundColor = new Color(0.15f, 0.15f, 0.2f);
+			Animate(rig, Clip("zoom", 1.0f, true, c =>
+			{
+				c.clip.SetCurve("camera", typeof(Camera), "field of view", Keys(c, 1, t => new[] { 40.0f - 40.0f * Mathf.Min(t, 1.0f - t) })[0]);
+				c.clip.SetCurve("camera", typeof(Camera), "near clip plane", Keys(c, 1, t => new[] { 0.3f + t })[0]);
+			}));
 			var light = new GameObject("sun").AddComponent<Light>();
 			light.type = LightType.Directional;
 			light.transform.rotation = Quaternion.Euler(50.0f, -30.0f, 0.0f);
@@ -138,15 +157,40 @@ namespace Editor
 
 			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
 			if (packOf == null) { throw new InvalidOperationException("ExportTest: the synced exporter has no ExportMesh.PackOf: sync one that has."); }
-			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan), ("signs", signs) };
+			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan), ("signs", signs), ("lights", lights) };
 			var scenes = new List<(string, Scene)> { (Name, scene) };
 			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { roots, scenes, Name });
 			File.WriteAllBytes(Path.Combine(output, Name + ".srpack"), pack);
 			File.WriteAllText(Path.Combine(output, Name + "_assets.h"), ids);
 
-			Render(camera, new[] { walker, bearer, grouped, nested, fan, signs }, output);
+			Render(camera, new[] { walker, bearer, grouped, nested, fan, signs, lights, rig }, output);
 			Debug.Log($"ExportTest: {pack.Length} bytes, and Unity's view at {string.Join(", ", Array.ConvertAll(Times, Seconds))} seconds, in {output}.");
 			return output;
+		}
+
+		// A wall behind the figures, with an omni and a spot light before it.
+		private static Transform Lights(Vector3 position)
+		{
+			var root = new GameObject("lights").transform;
+			root.position = position;
+			var wall = GameObject.CreatePrimitive(PrimitiveType.Plane);
+			wall.name = "wall";
+			wall.transform.SetParent(root, false);
+			wall.transform.localPosition = new Vector3(0.0f, 1.0f, 1.0f);
+			wall.transform.localRotation = Quaternion.Euler(-90.0f, 0.0f, 0.0f);
+			var omni = new GameObject("omni").AddComponent<Light>();
+			omni.transform.SetParent(root, false);
+			omni.transform.localPosition = new Vector3(-1.5f, 1.2f, -0.5f);
+			omni.type = LightType.Point;
+			omni.range = 6.0f;
+			var spot = new GameObject("spot").AddComponent<Light>();
+			spot.transform.SetParent(root, false);
+			spot.transform.localPosition = new Vector3(2.0f, 1.2f, -2.0f);
+			spot.type = LightType.Spot;
+			spot.range = 12.0f;
+			spot.spotAngle = 40.0f;
+			spot.intensity = 3.0f;
+			return root;
 		}
 
 		// Unity's view through camera, each of animated playing its first clip, at each of Times.

@@ -15,6 +15,18 @@ to the pixels drawn is listed under Changed.
   writes PNGs, as many as wanted in one run. The app's clock moves on a 60th of a second a frame and
   the window's own input is ignored, so that a script makes the same frames every run
   (`platforms/desktop/platform_desktop.h` lists the commands).
+- Animations can change a light's colour (`SR_3D_NODE_CHANNEL_LIGHT_COLOR`), and a camera's field of
+  view (`SR_3D_NODE_CHANNEL_CAMERA_FOVY`) and near and far planes (`_CAMERA_PLANES`). Instances of
+  such a prefab have lights and cameras of their own from the start.
+  `sr_3d_world_node_unshare_light()` and `sr_3d_world_node_unshare_camera()` give any light or camera
+  node its own copy, for a game to flicker or zoom, and `sr_3d_world_node_t::object` then points to
+  the copy. Asset packs can hold these channels; builds from before this refuse such packs.
+- `m3g_to_header.py` converts animated lights' colours and intensities, and animated cameras' fields
+  of view and planes, which it dropped. `pack_viewer`'s Animation panel shows them, and its inspector
+  changes the colour of the chosen light alone, not of every node that shares it.
+- `MeshExporter.cs` exports clips that animate lights' colours, intensities and whether they are
+  enabled, and cameras' fields of view, orthographic sizes and planes. It warns of what else clips
+  animate of them, such as a light's range or spot angle.
 - Nodes of a world can have materials of their own. `sr_3d_world_node_unshare_material()` gives a node
   its own copy of one of its mesh's materials, to recolour, fade or scroll a part of that node alone,
   and `sr_3d_world_node_material()` returns the copy if there is one. Animations can change

@@ -22,6 +22,8 @@
 #define sr_3d_world_node_animator check_scene_world_node_animator
 #define sr_3d_world_node_unshare_material check_scene_world_node_unshare_material
 #define sr_3d_world_node_material check_scene_world_node_material
+#define sr_3d_world_node_unshare_light check_scene_world_node_unshare_light
+#define sr_3d_world_node_unshare_camera check_scene_world_node_unshare_camera
 #define sr_3d_world_draw_with_args check_scene_world_draw_with_args
 #define sr_3d_world_lighting check_scene_world_lighting
 #define sr_3d_world_node_sprite_instance check_scene_world_node_sprite_instance
@@ -2370,7 +2372,7 @@ static void check_materials(void)
     {
         countdown = fail;
         expect(sr_3d_world_node_unshare_material(world, left, MATERIAL_MOVING) == NULL, "a material copied without memory");
-        expect(live_blocks == shared_blocks && world->materials.chunks_count == 0 && sr_3d_world_node_material(world, left, MATERIAL_MOVING) == NULL, "a failed copy changed the world");
+        expect(live_blocks == shared_blocks && world->copies.chunks_count == 0 && sr_3d_world_node_material(world, left, MATERIAL_MOVING) == NULL, "a failed copy changed the world");
     }
     countdown = INT32_MAX;
     sr_3d_material_t* own = sr_3d_world_node_unshare_material(world, left, MATERIAL_MOVING);
@@ -2429,16 +2431,16 @@ static void check_materials(void)
     sr_3d_world_node_remove(world, animated);
     sr_3d_world_advance(world, SR_FIXED_1 / 2);
     sr_3d_world_node_remove(world, a);
-    const uint32_t chunks = world->materials.chunks_count;
+    const uint32_t chunks = world->copies.chunks_count;
     for (uint32_t i = 0; i < 100; ++i) { sr_3d_world_node_remove(world, sr_3d_world_instantiate(world, &prefab, world->root)); }
-    expect(world->materials.chunks_count == chunks, "copies not used again");
+    expect(world->copies.chunks_count == chunks, "copies not used again");
     expect(own->shininess == 5 && memcmp(sr_3d_world_node_unshare_material(world, right, MATERIAL_MOVING), &material_shared[MATERIAL_MOVING], sizeof(*own)) == 0, "a copy left as another's");
 
     // An instance that fails, its animators, copies or nodes, keeps nothing.
     uint32_t failures = 0;
     for (uint32_t made = 0; made < 40 && !failed; ++made)
     {
-        const uint32_t before[3] = { world->animators.chunks_count, world->materials.chunks_count, world->nodes.chunks_count };
+        const uint32_t before[3] = { world->animators.chunks_count, world->copies.chunks_count, world->nodes.chunks_count };
         for (int32_t fail = 0; fail < 10; ++fail)
         {
             const int32_t blocks = live_blocks;
@@ -2451,13 +2453,174 @@ static void check_materials(void)
                 break;
             }
             ++failures;
-            expect(live_blocks == blocks && before[0] == world->animators.chunks_count && before[1] == world->materials.chunks_count && before[2] == world->nodes.chunks_count,
+            expect(live_blocks == blocks && before[0] == world->animators.chunks_count && before[1] == world->copies.chunks_count && before[2] == world->nodes.chunks_count,
                 "a failed instantiate kept memory");
         }
     }
     expect(failures > 0, "no allocation failed");
     sr_3d_world_destroy(world);
     expect(live_blocks == 0, "a destroyed world left memory allocated");
+}
+
+// Nodes' own lights and cameras: a prefab with a box, a sun and an orthographic camera that a clip
+// changes, and a perspective one whose planes alone it does. The second light shares the sun's.
+enum { HELD_GROUP, HELD_BOX, HELD_SUN, HELD_SHARING, HELD_FLAT, HELD_DEEP, HELD_NODES };
+enum { HELD_CAMERA_FLAT, HELD_CAMERA_DEEP, HELD_CAMERAS };
+#define HELD_VALUES 8
+static const sr_3d_node_channel_t held_channels[4] =
+{
+    { HELD_FLAT, SR_3D_NODE_CHANNEL_CAMERA_PLANES, 0 },
+    { HELD_SUN, SR_3D_NODE_CHANNEL_LIGHT_COLOR, 0 },
+    { HELD_FLAT, SR_3D_NODE_CHANNEL_CAMERA_FOVY, 0 },
+    { HELD_DEEP, SR_3D_NODE_CHANNEL_CAMERA_PLANES, 0 },
+};
+// Half way, the flat camera's planes round to closer than 1/64, which is kept.
+static const int32_t held_frames[2 * HELD_VALUES] =
+{
+    ONE, ONE + ONE / 64,            ONE, 0, ONE / 2,    6 * ONE,    ONE / 2, 50 * ONE,
+    2 * ONE + 1, 2 * ONE + ONE / 64 + 1,    0, 3 * ONE, -ONE,   3 * ONE,    ONE, 100 * ONE,
+};
+static const sr_3d_prefab_animation_t held_animation = { .channels = held_channels, .frames = held_frames, .clips = &material_clip,
+    .channels_count = 4, .values_count = HELD_VALUES, .frames_count = 2, .clips_count = 1 };
+static const sr_3d_node_light_t held_lights[1] = { { .color = { 9 * ONE, 9 * ONE, 9 * ONE }, .attenuation = { ONE, 2, 3 }, .scope = 3, .type = SR_3D_NODE_LIGHT_DIRECTIONAL } };
+static const sr_3d_node_camera_t held_cameras[HELD_CAMERAS] =
+{
+    [HELD_CAMERA_FLAT] = { .fovy = 4 * ONE, .near = 0, .far = 90 * ONE, .scope = 5, .type = SR_3D_PROJECTION_ORTHOGRAPHIC },
+    [HELD_CAMERA_DEEP] = { .fovy = 45 * ONE, .near = ONE, .far = 80 * ONE },
+};
+
+// An instance's lights and cameras against the key frames, part way from the first to the second.
+static void expect_held(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, sr_fixed_t blend, const char* what)
+{
+    sr_fixed_t v[HELD_VALUES];
+    sr_3d_linear_interpolate(v, held_frames, held_frames + HELD_VALUES, blend, HELD_VALUES);
+    const void* held[HELD_NODES];
+    for (uint32_t i = 1; i < HELD_NODES; ++i) { held[i] = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, i))->object; }
+    sr_3d_node_light_t sun = held_lights[0];
+    sun.color = (sr_3d_color_t) { v[2], v[3], v[4] };
+    sr_3d_node_camera_t flat = held_cameras[HELD_CAMERA_FLAT], deep = held_cameras[HELD_CAMERA_DEEP];
+    flat.near = v[0];
+    flat.far = v[1] - v[0] < ONE / 64 ? v[0] + ONE / 64 : v[1];
+    flat.fovy = v[5];
+    deep.near = v[6];
+    deep.far = v[7];
+    expect(memcmp(held[HELD_SUN], &sun, sizeof(sun)) == 0 && memcmp(held[HELD_FLAT], &flat, sizeof(flat)) == 0 && memcmp(held[HELD_DEEP], &deep, sizeof(deep)) == 0, what);
+    expect(held[HELD_SHARING] == &held_lights[0], "a light copied that isn't animated");
+}
+
+static void check_held(void)
+{
+    enum { WIDTH = 48, HEIGHT = 32 };
+    const sr_3d_mesh_t* const meshes[1] = { &cube_mesh };
+    const sr_3d_node_t nodes[HELD_NODES] =
+    {
+        [HELD_BOX] = { .kind = SR_3D_NODE_KIND_MESH },
+        [HELD_SUN] = { .kind = SR_3D_NODE_KIND_LIGHT },
+        [HELD_SHARING] = { .kind = SR_3D_NODE_KIND_LIGHT, .flags = SR_3D_NODE_HIDDEN },
+        [HELD_FLAT] = { .kind = SR_3D_NODE_KIND_CAMERA, .object = HELD_CAMERA_FLAT },
+        [HELD_DEEP] = { .kind = SR_3D_NODE_KIND_CAMERA, .object = HELD_CAMERA_DEEP, .placement.position[2] = 6 * ONE },
+    };
+    const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .cameras = held_cameras, .lights = held_lights, .animations = &held_animation,
+        .nodes_count = HELD_NODES, .meshes_count = 1, .cameras_count = HELD_CAMERAS, .lights_count = 1, .animations_count = 1 };
+
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t lamp = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &held_lights[0], world->root);
+    const sr_3d_world_node_handle_t eye = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &held_cameras[HELD_CAMERA_DEEP], world->root);
+    const int32_t shared_blocks = live_blocks;
+    for (int32_t fail = 0; fail < 2; ++fail)
+    {
+        countdown = fail;
+        expect(sr_3d_world_node_unshare_light(world, lamp) == NULL, "a light copied without memory");
+        countdown = fail;
+        expect(sr_3d_world_node_unshare_camera(world, eye) == NULL, "a camera copied without memory");
+        expect(live_blocks == shared_blocks && world->copies.chunks_count == 0 && sr_3d_world_node(world, lamp)->object == &held_lights[0]
+            && sr_3d_world_node(world, eye)->object == &held_cameras[HELD_CAMERA_DEEP], "a failed copy of a light or a camera changed the world");
+    }
+    countdown = INT32_MAX;
+    sr_3d_node_light_t* own = sr_3d_world_node_unshare_light(world, lamp);
+    sr_3d_node_camera_t* lens = sr_3d_world_node_unshare_camera(world, eye);
+    if (own == NULL || lens == NULL)
+    {
+        expect(false, "a light or a camera not copied");
+        return;
+    }
+    expect(memcmp(own, &held_lights[0], sizeof(*own)) == 0 && memcmp(lens, &held_cameras[HELD_CAMERA_DEEP], sizeof(*lens)) == 0, "a copy other than its node's light or camera");
+    expect(sr_3d_world_node(world, lamp)->object == own && sr_3d_world_node(world, eye)->object == lens, "a copy that its node doesn't hold");
+    own->color.r = 5;
+    lens->fovy = 30 * ONE;
+    expect(sr_3d_world_node_unshare_light(world, lamp) == own && own->color.r == 5 && sr_3d_world_node_unshare_camera(world, eye) == lens && lens->fovy == 30 * ONE, "a light or a camera copied again");
+
+    // Animated, each instance with its own.
+    const sr_3d_world_node_handle_t a = sr_3d_world_instantiate(world, &prefab, world->root);
+    const sr_3d_world_node_handle_t b = sr_3d_world_instantiate(world, &prefab, world->root);
+    expect_held(world, a, 0, "a new instance's lights and cameras");
+    sr_3d_world_node_animator(world, b)->paused = true;
+    const int32_t allocations = countdown;
+    sr_3d_world_advance(world, ONE / 2);
+    expect_held(world, a, ONE / 2, "lights and cameras half way");
+    expect_held(world, b, 0, "a paused instance's lights and cameras");
+    for (sr_fixed_t t = 0; t < ONE / 2; t += 37) { sr_3d_world_advance(world, 37); }
+    sr_3d_world_advance(world, ONE);
+    expect_held(world, a, ONE, "lights and cameras at a clip's end");
+    expect(countdown == allocations && own->color.r == 5, "an animation of lights that allocates, or copies that moved");
+
+    // What is drawn is as with lights and cameras given by hand, through each camera.
+    sr_3d_world_node_remove(world, lamp);
+    sr_3d_world_node_remove(world, b);
+    sr_backbuffer_t* pixmaps[2];
+    for (uint32_t i = 0; i < 2; ++i) { pixmaps[i] = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator); }
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, scene_allocator);
+    world->clear = SR_3D_SCENE_CLEAR_COLOR;
+    sr_3d_world_node(world, sr_3d_world_instance_node(world, a, HELD_FLAT))->placement.position[2] = 3 * ONE;
+    for (uint32_t camera = HELD_FLAT; camera <= HELD_DEEP; ++camera)
+    {
+        uint32_t differ = 0;
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            sr_3d_world_node_play(world, a, 0, 0, SR_3D_PLAY_FROM_START);
+            sr_3d_world_advance(world, ONE / 4);
+            sr_3d_node_light_t sun = *(const sr_3d_node_light_t*)sr_3d_world_node(world, sr_3d_world_instance_node(world, a, HELD_SUN))->object;
+            sr_3d_node_camera_t held = *(const sr_3d_node_camera_t*)sr_3d_world_node(world, sr_3d_world_instance_node(world, a, camera))->object;
+            if (i == 0)
+            {
+                world->camera = sr_3d_world_instance_node(world, a, camera);
+                sr_3d_world_draw(world, pixmaps[0], z_buffer);
+                continue;
+            }
+            sr_3d_world_t* hand = sr_3d_world_create(NULL, scene_allocator);
+            hand->clear = SR_3D_SCENE_CLEAR_COLOR;
+            sr_3d_world_node_add(hand, SR_3D_NODE_KIND_MESH, &cube_mesh, hand->root);
+            sr_3d_world_node_add(hand, SR_3D_NODE_KIND_LIGHT, &sun, hand->root);
+            hand->camera = sr_3d_world_node_add(hand, SR_3D_NODE_KIND_CAMERA, &held, hand->root);
+            sr_3d_world_node(hand, hand->camera)->placement = sr_3d_world_node(world, world->camera)->placement;
+            sr_3d_world_draw(hand, pixmaps[1], z_buffer);
+            sr_3d_world_destroy(hand);
+        }
+        uint32_t drawn = 0;
+        for (int32_t y = 0; y < HEIGHT; ++y)
+        {
+            const sr_pixel_t* rows[2] = { (const sr_pixel_t*)sr_backbuffer_row(pixmaps[0], y), (const sr_pixel_t*)sr_backbuffer_row(pixmaps[1], y) };
+            for (int32_t x = 0; x < WIDTH; ++x)
+            {
+                differ += rows[0][x] != rows[1][x] ? 1 : 0;
+                drawn += rows[0][x] != 0 ? 1 : 0;
+            }
+        }
+        expect(differ == 0 && drawn > 20, camera == HELD_FLAT ? "an animated orthographic camera or light drawn otherwise" : "an animated perspective camera or light drawn otherwise");
+    }
+    sr_3d_z_buffer_destroy(z_buffer);
+    for (uint32_t i = 0; i < 2; ++i) { sr_backbuffer_destroy(pixmaps[i]); }
+
+    // A removed node's copy is used again, and what else is animated carries on.
+    sr_3d_world_node_remove(world, sr_3d_world_instance_node(world, a, HELD_SUN));
+    sr_3d_world_advance(world, ONE / 4);
+    sr_3d_world_node_remove(world, a);
+    const uint32_t chunks = world->copies.chunks_count;
+    for (uint32_t i = 0; i < 100; ++i) { sr_3d_world_node_remove(world, sr_3d_world_instantiate(world, &prefab, world->root)); }
+    expect(world->copies.chunks_count == chunks && lens->fovy == 30 * ONE, "lights' and cameras' copies not used again");
+    sr_3d_world_destroy(world);
+    expect(live_blocks == 0, "a destroyed world left lights or cameras allocated");
 }
 #undef ONE
 
@@ -2485,5 +2648,6 @@ bool check_scene(void)
     check_mesh_clips();
     check_animator_failures();
     check_materials();
+    check_held();
     return !failed;
 }
