@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_z_buffer_read()` copies the depths of a rectangle of a z-buffer into the caller's memory, to
+  find which pixels a mesh drawn into it covers, or how far away they are, without its internal
+  fields. `pack_viewer`'s outline uses it.
 - `sr_assets_load()` can say why it refuses a pack: `sr_assets_load(data, size, allocator, .error =
   &error)` fills an `sr_assets_error_t` with the kind of failure (another format version or
   `SR_FIXED_SHIFT`, a truncated pack, no memory, an invalid asset), the check that failed, its value,

@@ -454,6 +454,17 @@ static void send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch,
     }
 }
 
+static void ignore_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    SR_UNUSED(display);
+    SR_UNUSED(pixels);
+    SR_UNUSED(pitch);
+    SR_UNUSED(x);
+    SR_UNUSED(y);
+    SR_UNUSED(w);
+    SR_UNUSED(h);
+}
+
 // Hashes a rect of the screen, as sending it did before displays skipped bands.
 static void hash_screen(int32_t x, int32_t y, int32_t w, int32_t h)
 {
@@ -2023,6 +2034,116 @@ static void place_mesh(sr_3d_mesh_instance_t* instance, const sr_3d_mesh_t* mesh
     sr_3d_transform_scale(&instance->model, scale, scale, scale);
 }
 
+// Whether sr_3d_z_buffer_read gives a z-buffer's depths as expected, all of them and in rectangles
+// that start and end within segments and at their edges, and writes nothing past a rectangle's.
+static bool z_buffer_reads_as(sr_3d_z_buffer_t* z_buffer, const sr_3d_depth_t* expected, sr_3d_depth_t* depths)
+{
+    const int32_t width = z_buffer->width;
+    const int32_t height = z_buffer->height;
+    const int32_t rectangles[][4] = {
+        { 0, 0, width, height }, { 0, 7, width, 1 }, { 32, 3, 64, 20 }, { 31, 5, 34, 21 }, { 45, 10, 7, 9 },
+        { width - 41, height - 11, 41, 11 }, { width / 2, height / 2, 1, 1 }, { width, 0, 0, height }, { 0, height, width, 0 },
+    };
+    for (size_t r = 0; r < sizeof(rectangles) / sizeof(rectangles[0]); ++r)
+    {
+        const int32_t* rectangle = rectangles[r];
+        const size_t count = (size_t)rectangle[2] * (size_t)rectangle[3];
+        memset(depths, 0xA5, sizeof(sr_3d_depth_t) * (count + 1));
+        sr_3d_z_buffer_read(z_buffer, rectangle[0], rectangle[1], rectangle[2], rectangle[3], depths);
+        if (depths[count] != 0xA5A5) { return false; }
+        for (size_t i = 0; i < count; ++i)
+        {
+            const size_t row = (size_t)rectangle[1] + i / (size_t)rectangle[2];
+            const size_t column = (size_t)rectangle[0] + i % (size_t)rectangle[2];
+            if (depths[i] != expected[row * (size_t)width + column]) { return false; }
+        }
+    }
+    return true;
+}
+
+// sr_3d_z_buffer_read: a z-buffer cleared, drawn into, cleared to another's depth, drawn over that
+// and cleared to far within a display's frame reads as one whose every pixel was cleared
+// beforehand holds. What the memory held before shows nowhere. In rows of 32-pixel segments and of
+// wider ones.
+static void check_z_buffer_read(sr_allocator_t a)
+{
+    enum { HEIGHT = 48, STEPS = 5 };
+    const uint16_t widths[2] = { 120, 1100 };
+    const char* const steps[STEPS] = { "cleared", "drawn into", "cleared to a depth", "drawn over a depth", "cleared to far in a frame" };
+    for (int32_t w = 0; w < 2; ++w)
+    {
+        const uint16_t width = widths[w];
+        const size_t count = (size_t)width * HEIGHT;
+        const size_t bytes = sizeof(sr_3d_depth_t) * count;
+        sr_backbuffer_t* pixmap = sr_pixmap_create(width, HEIGHT, NULL, a, a);
+        sr_3d_z_buffer_t* source = sr_3d_z_buffer_create(width, HEIGHT, a);
+        sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(width, HEIGHT, a);
+        sr_3d_z_buffer_t* reference = sr_3d_z_buffer_create(width, HEIGHT, a);
+        sr_3d_depth_t* depths = (sr_3d_depth_t*)malloc(bytes + sizeof(sr_3d_depth_t));
+        sr_display_t* display = sr_display_create(width, HEIGHT, 0, a, NULL, &ignore_send, NULL, a);
+        memset(source->depth, 0x5A, bytes);
+        memset(z_buffer->depth, 0x5A, bytes);
+        memset(reference->depth, 0, bytes);
+        memset(reference->cleared, 0xFF, sizeof(uint32_t) * HEIGHT);
+
+        sr_3d_camera_t camera;
+        memset(&camera, 0, sizeof(camera));
+        sr_3d_transform_identity(&camera.transform);
+        camera.half_width = SR_INT32_TO_FIXED(width / 2);
+        camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
+        sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(55), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(40));
+        const sr_3d_lighting_t lighting = { 0 };
+        // The second overlaps the first and reaches segments that it doesn't.
+        sr_3d_mesh_instance_t first;
+        sr_3d_mesh_instance_t second;
+        memset(&first, 0, sizeof(first));
+        memset(&second, 0, sizeof(second));
+        place_mesh(&first, &utah_teapot_mesh, NULL, 0, 0, SR_INT32_TO_FIXED(-6), SR_INT32_TO_FIXED(3));
+        place_mesh(&second, &cube_mesh, NULL, SR_INT32_TO_FIXED(-3), SR_FLOAT_TO_FIXED(0.5f), SR_INT32_TO_FIXED(-5), SR_FLOAT_TO_FIXED(1.5f));
+        sr_3d_draw_mesh(NULL, source, &camera, NULL, first.mesh, NULL, &first.model);
+
+        for (int32_t step = 0; step < STEPS; ++step)
+        {
+            if (step == 1)
+            {
+                sr_3d_draw_mesh(NULL, z_buffer, &camera, NULL, first.mesh, NULL, &first.model);
+                sr_3d_draw_mesh(NULL, reference, &camera, NULL, first.mesh, NULL, &first.model);
+            }
+            else if (step == 2) { sr_3d_clear(pixmap, z_buffer, SR_PIXEL_BLACK, .depth = source); }
+            else if (step == 3)
+            {
+                sr_3d_draw_mesh(pixmap, z_buffer, &camera, &lighting, second.mesh, NULL, &second.model);
+                sr_3d_draw_mesh(NULL, reference, &camera, NULL, second.mesh, NULL, &second.model);
+            }
+            else if (step == 4)
+            {
+                sr_backbuffer_t* backbuffer = display->backbuffer;
+                sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK, .depth = source);
+                sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, first.mesh, NULL, &first.model);
+                sr_3d_clear(backbuffer, z_buffer, 0, .z_buffer_only = true);
+                sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &lighting, second.mesh, NULL, &second.model);
+                sr_display_present(display);
+                memset(reference->depth, 0, bytes);
+                sr_3d_draw_mesh(NULL, reference, &camera, NULL, second.mesh, NULL, &second.model);
+            }
+            // Something is drawn and something isn't, once anything is.
+            size_t covered = 0;
+            for (size_t i = 0; i < count; ++i) { covered += reference->depth[i] != 0; }
+            if ((covered == 0) != (step == 0) || covered == count || !z_buffer_reads_as(z_buffer, reference->depth, depths))
+            {
+                fprintf(stderr, "sr_3d_z_buffer_read, %d wide, %s: other depths than expected\n", (int)width, steps[step]);
+                check.failed = true;
+            }
+        }
+        sr_display_destroy(display);
+        free(depths);
+        sr_3d_z_buffer_destroy(reference);
+        sr_3d_z_buffer_destroy(z_buffer);
+        sr_3d_z_buffer_destroy(source);
+        sr_backbuffer_destroy(pixmap);
+    }
+}
+
 // Meshes and sprites, through a list if there is one, as a display draws them, or with
 // sr_3d_draw_mesh and sr_3d_draw_sprites.
 static void draw_staged_part(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* meshes, uint32_t mesh_count, const sr_3d_sprite_instance_t* sprites, uint32_t sprite_count, sr_run_parallel_t run)
@@ -3011,17 +3132,6 @@ static void count_wait(sr_display_t* display)
 {
     SR_UNUSED(display);
     ++waits;
-}
-
-static void ignore_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
-{
-    SR_UNUSED(display);
-    SR_UNUSED(pixels);
-    SR_UNUSED(pitch);
-    SR_UNUSED(x);
-    SR_UNUSED(y);
-    SR_UNUSED(w);
-    SR_UNUSED(h);
 }
 
 // What check_allocation_failures makes and destroys.
@@ -4271,6 +4381,7 @@ int main(int argc, char** argv)
     check_asset_layers(a);
     check_asset_texcoords(a);
     check_depth_only(a);
+    check_z_buffer_read(a);
     check_staged_clear(a);
     check_clear_image(a);
     check_submeshes(a);
