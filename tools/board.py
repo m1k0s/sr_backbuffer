@@ -8,6 +8,7 @@
 #   tools/board.py ENV --perf --against master [--pads 0,688,1376] [--flags -DPERF_ONLY=arc]
 #   tools/board.py ENV --perf --against-lib v1.2   today's perf suite on REV's libraries
 #   tools/board.py ENV --perf --against master --pad-function-against sr_fill_arc=96
+#   tools/board.py ENV --perf --pad-function sr_fill_arc=0,32,64   a run at each size of pad
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
@@ -52,7 +53,11 @@
 # code before it, which --pads doesn't show, as it moves both. With the smaller side's function
 # padded to the size of the other's, what still differs isn't that. NAME is as in the source, or
 # with GCC's suffix (.constprop.0) when it has several copies. tools/check/codegen.py --sizes REV
-# prints the sizes, and these arguments. A pad that reaches no function fails the run.
+# prints the sizes, and these arguments. A pad that reaches no function fails the run. With --perf,
+# NAME=N,N,... is a run at each size, 0 among them for none, summed up as --pads does: an entry
+# that moves with the pad by as much as a slowdown did is placement. Functions with several sizes
+# step through them together, one with a single size keeps it in every run, and with --against each
+# build runs its own.
 #
 # --snap FILE asks the board for a frame ("snap" on its serial port, every few seconds until it
 # begins one; see snapshot in main_esp32.cpp) and writes it to FILE as a PNG, ending the read
@@ -146,9 +151,9 @@ parser.add_argument('--against-lib', metavar='REV', help='as --against, with REV
 parser.add_argument('--perf', action='store_true', help='the perf suite: -DTEST_PERF=1, from "perf: begin" to "perf: end"')
 parser.add_argument('--pads', metavar='N,N,...', help='with --perf, a run at each PLACEMENT_PAD, e.g. 0,688,1376: each '
                     'entry\'s median, range and every run\'s time')
-parser.add_argument('--pad-function', metavar='NAME=BYTES', action='append', default=[], help='add never-run bytes to '
-                    'the end of this function (repeatable)')
-parser.add_argument('--pad-function-against', metavar='NAME=BYTES', action='append', default=[], help='the same in the '
+parser.add_argument('--pad-function', metavar='NAME=N[,N...]', action='append', default=[], help='add N never-run bytes '
+                    'to the end of this function (repeatable); with --perf, several are a run at each')
+parser.add_argument('--pad-function-against', metavar='NAME=N[,N...]', action='append', default=[], help='the same in the '
                     'build of --against or --against-lib')
 parser.add_argument('--read', action='store_true', help="don't flash: read the board as it is")
 parser.add_argument('--keep', action='store_true', help="leave the build on the board")
@@ -200,13 +205,34 @@ if args.pad_function and args.read:
     parser.error('--read flashes nothing, so takes no --pad-function')
 if (args.pad_function or args.pad_function_against) and os.name == 'nt':
     parser.error('--pad-function needs macOS or Linux')
-for given in (args.pad_function, args.pad_function_against):
+
+
+def function_pad_steps(given):
+    # A build's --pad-function arguments as its runs: [(label, [NAME=BYTES, ...])], one run when each
+    # has a single size, none when there are no arguments.
+    sizes = {}
     for pad in given:
-        match = re.fullmatch(r'([\w$.]+)=(\d+)', pad)
-        if not match or int(match.group(2)) == 0 or int(match.group(2)) % 4:
-            parser.error(f'a function\'s pad is NAME=BYTES, a multiple of 4 above 0, not {pad}')
-    if len({pad.rsplit('=', 1)[0] for pad in given}) != len(given):
-        parser.error('a function takes one pad a build')
+        match = re.fullmatch(r'([\w$.]+)=(\d+(?:,\d+)*)', pad)
+        counts = [int(count) for count in match.group(2).split(',')] if match else []
+        if not counts or any(count % 4 for count in counts) or counts == [0] or len(set(counts)) != len(counts):
+            parser.error(f'a function\'s pad is NAME=N or NAME=N,N,..., distinct multiples of 4, not {pad}')
+        if match.group(1) in sizes:
+            parser.error(f'{match.group(1)} is padded twice in one build')
+        sizes[match.group(1)] = counts
+    stepped = [counts for counts in sizes.values() if len(counts) > 1]
+    if len({len(counts) for counts in stepped}) > 1:
+        parser.error('functions padded by several sizes step together: give each as many')
+    if stepped and (not args.perf or args.snap or pads):
+        parser.error('several sizes of a function\'s pad go with --perf, without --snap or --pads')
+    steps = []
+    for step in range(len(stepped[0]) if stepped else 1 if sizes else 0):
+        each = {name: counts[step] if len(counts) > 1 else counts[0] for name, counts in sizes.items()}
+        steps.append(('+'.join(str(counts[step]) for counts in stepped), [f'{name}={n}' for name, n in each.items() if n]))
+    return steps
+
+
+function_pads, function_pads_against = (function_pad_steps(given) for given in (args.pad_function, args.pad_function_against))
+stepped = max(len(function_pads), len(function_pads_against)) > 1
 
 
 def input_schedule(script):
@@ -241,8 +267,8 @@ def input_schedule(script):
 
 
 inputs = input_schedule(args.input) if args.input else []
-if args.input and (pads or against):
-    parser.error('--input goes without --pads or --against')
+if args.input and (pads or against or stepped):
+    parser.error('--input goes without --pads, --against or several sizes of --pad-function')
 if args.check_args:
     sys.exit(0)
 if (args.snap or args.input) and not args.read:
@@ -623,7 +649,7 @@ def across_placements(runs):
                    f"spread {spread:.1f}%; " + ', '.join(f'{pad}: {each[pad][0]:.2f}' for pad, _ in runs) + ')')
     first = {line for line in runs[0][1] if not timed.match(line)}
     for pad, lines in runs[1:]:
-        out += [f'{line} (PLACEMENT_PAD {pad})' for line in lines if not timed.match(line) and line not in first]
+        out += [f'{line} (pad {pad})' for line in lines if not timed.match(line) and line not in first]
     return out
 
 
@@ -653,7 +679,7 @@ def entry_times(runs):
 def against_lines(base_runs, new_runs):
     # The second build's lines, each timed entry as REV's time, the new time and the change.
     base, new = entry_times(base_runs), entry_times(new_runs)
-    spreads = len(new_runs) > 1
+    spreads = max(len(base_runs), len(new_runs)) > 1
     out, seen = [], set()
     for line in new_runs[0][1]:
         match = timed.match(line)
@@ -686,7 +712,7 @@ missed = {}
 flags = '' if args.read else args.flags
 # Lines print as they come, but with --from, which can start the output again, or --pads, which
 # sums the runs up: then at the end.
-live = args.start is None and not pads and not against
+live = args.start is None and not pads and not against and not stepped
 if live:
     heading()
 flashed = not args.read and bool(flags or args.app or args.rev or args.pad_function)
@@ -697,18 +723,19 @@ try:
         if against:
             at = f'at {args.against}' if args.against else f'with lib/ at {args.against_lib}'
             trees.append([revision.checkout(repo, args.against, progress) if args.against else with_lib_of(args.against_lib),
-                          at, args.pad_function_against, []])
+                          at, function_pads_against, []])
         trees.append([revision.checkout(repo, args.rev, progress) if args.rev else repo, f'at {args.rev}' if args.rev else '',
-                      args.pad_function, []])
-        for tree, at, function_pads, runs in trees:
+                      function_pads, []])
+        for tree, at, steps, runs in trees:
             running = at or 'the working tree'
-            for pad in pads or [None]:
+            # Each run: its label, its PLACEMENT_PAD or None, and its functions' pads.
+            for label, pad, padded in ([(pad, pad, steps[0][1] if steps else []) for pad in pads]
+                                       or [(label, None, padded) for label, padded in steps] or [(None, None, [])]):
                 missed.update({'bytes': 0, 'started': True, 'pending': '', 'recent': collections.deque(maxlen=5)})
                 if not args.read:
-                    flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree, at,
-                          function_pads)
+                    flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree, at, padded)
                 lines, ended, panics = read()
-                runs.append((pad, lines))
+                runs.append((label, lines))
                 if panics or ended != 'done':
                     break
             if panics or ended != 'done':
@@ -725,11 +752,12 @@ whole = not panics and ended == 'done'
 if against and whole:
     lines = against_lines(trees[0][3], trees[1][3])
     flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}' if pads else ''
-elif pads and whole:
+elif (pads or stepped) and whole:
     lines = across_placements(runs)
-    flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}'
-elif pads or against:
-    progress(f'stopped in the build {running}' + (f', PLACEMENT_PAD={runs[-1][0]}' if pads else '')
+    flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}' if pads else ''
+elif pads or against or stepped:
+    progress(f'stopped in the build {running}' + (f', PLACEMENT_PAD={runs[-1][0]}' if pads else
+                                                    f', functions padded by {runs[-1][0]}' if runs[-1][0] else '')
              + ': its output alone follows')
 if args.snap and ended != 'done':
     progress('no frame came' + (': --read needs a board running a build with -DREPORT_SNAPSHOT=1 (--snap --keep '
