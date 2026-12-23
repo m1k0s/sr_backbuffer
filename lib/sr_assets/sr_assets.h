@@ -23,7 +23,8 @@ extern "C" {
  *    and makes the library's own structs for everything in it (sr_backbuffer_t, sr_sprite_sheet_t,
  *    sr_3d_sprite_t, sr_3d_material_t, sr_3d_mesh_t, sr_3d_animation_clip_t, sr_font_t,
  *    sr_3d_prefab_t, sr_3d_scene_t) in one allocation. Their arrays (positions, strips, key
- *    frames, pixels, glyphs, nodes) stay in the pack and are read in place.
+ *    frames, pixels, glyphs, nodes) stay in the pack and are read in place. A pack that is damaged,
+ *    or that this build can't read, doesn't load, and sr_assets_error_t says why.
  *  - **Finding:** sr_assets_get() gives an asset by type and id. An id is a hash of the asset's
  *    name (sr_assets_hash()), so it can be a constant the exporter generates or a name hashed as
  *    the program runs. sr_assets_count() and sr_assets_at() list the named assets of a type, for
@@ -83,6 +84,46 @@ typedef enum
 /** A loaded pack: see sr_assets_load(). Its fields are internal. */
 typedef struct sr_assets_t sr_assets_t;
 
+/** Why a pack didn't load, as far as a program would act on it: see sr_assets_error_t. */
+typedef enum
+{
+    SR_ASSETS_ERROR_NONE = 0,       ///< The pack loaded.
+    SR_ASSETS_ERROR_NOT_A_PACK,     ///< The bytes aren't a pack's or aren't 4-byte aligned, or the pack's header is damaged.
+    SR_ASSETS_ERROR_VERSION,        ///< The pack was written in a format version that this build can't read, which is in sr_assets_error_t::value.
+    SR_ASSETS_ERROR_FIXED_SHIFT,    ///< The pack was written for another SR_FIXED_SHIFT, which is in sr_assets_error_t::value.
+    SR_ASSETS_ERROR_TRUNCATED,      ///< The pack is longer than the bytes given. Its size is in sr_assets_error_t::value.
+    SR_ASSETS_ERROR_MEMORY,         ///< The block couldn't be allocated.
+    SR_ASSETS_ERROR_INVALID         ///< A section of the pack, or an asset in it, fails a check: sr_assets_error_t says which.
+} sr_assets_error_kind_t;
+
+/**
+ *  Why sr_assets_load() refused a pack: the first check that failed, and what failed it.
+ *  sr_assets_error_text() writes it as text. The fields from type on are only for
+ *  SR_ASSETS_ERROR_INVALID.
+ */
+typedef struct
+{
+    sr_assets_error_kind_t kind;    ///< What went wrong.
+    const char* reason;             ///< The check that failed, in English, such as "more than 256 colors": a constant. NULL if the pack loaded.
+    int32_t value;                  ///< The value that was refused, as the pack stores it (fixed point as its bits), or 0 where the reason has none. For an animation's channel, the channel's index.
+    sr_assets_type_t type;          ///< The type of the section, and so of the asset. SR_ASSETS_TYPE_NAMES for the names.
+    int32_t index;                  ///< The asset's index in its section, where unnamed assets count too, or -1 if the section itself is refused.
+    uint32_t id;                    ///< The asset's id, or 0 if it has none.
+    const char* name;               ///< The asset's name, or NULL if the pack doesn't store it. It points into the pack's bytes, and is valid while they are.
+    const char* part;               ///< The kind of part of the asset that was refused, such as "submesh" or "node": a constant. NULL for the asset itself.
+    uint32_t part_index;            ///< The part's index among the asset's parts of its kind.
+} sr_assets_error_t;
+
+/**
+ *  sr_assets_load()'s last argument and the optional ones after it, given by name. Those left out
+ *  are zero, which means their defaults.
+ */
+typedef struct
+{
+    sr_allocator_t allocator;       ///< The allocator the block comes from: sr_assets_load()'s last positional argument.
+    sr_assets_error_t* error;       ///< Receives why the pack didn't load, or SR_ASSETS_ERROR_NONE if it did. NULL, the default, if it isn't needed.
+} sr_assets_load_args_t;
+
 /**
  *  Loads a pack: checks it, and makes a struct for each asset in it, in one block from the
  *  allocator. The structs point into the pack's bytes, which must stay valid and unchanged until
@@ -98,10 +139,38 @@ typedef struct sr_assets_t sr_assets_t;
  *  @param data         the pack's bytes, 4-byte aligned, as a mapped file and a block from an
  *                      allocator are.
  *  @param size         how many bytes it has.
- *  @param allocator    the allocator the block comes from.
+ *  @param args         the allocator and the optional arguments (sr_assets_load_args_t).
  *  @return the pack, or NULL if it doesn't load or the block can't be allocated.
  */
-sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allocator);
+sr_assets_t* sr_assets_load_with_args(const void* data, uint32_t size, sr_assets_load_args_t args);
+
+/**
+ *  Loads a pack: sr_assets_load_with_args() with the allocator last, then any optional arguments
+ *  by name (sr_assets_load_args_t). In C++, which needs C++20, they go in the order they are
+ *  declared.
+ *  @code
+ *  sr_assets_t* forest = sr_assets_load(file.data, file.size, allocator);
+ *
+ *  sr_assets_error_t error;
+ *  sr_assets_t* cave = sr_assets_load(file.data, file.size, allocator, .error = &error);
+ *  if (cave == NULL)
+ *  {
+ *      char text[160];
+ *      sr_assets_error_text(&error, text, sizeof(text));   // mesh 3 "fence": more than 256 colors (300)
+ *  }
+ *  @endcode
+ */
+#define sr_assets_load(data, size, ...) \
+    sr_assets_load_with_args(data, size, SR_ARGS(sr_assets_load_args_t){ .allocator = __VA_ARGS__ })
+
+/**
+ *  Writes an error as one line of text, with no newline, for a log or a tool's output. The text
+ *  names the asset by its index and its name, or by its id if the pack doesn't store the name.
+ *  @param error        the error, from sr_assets_load(). The pack's bytes must still be valid.
+ *  @param[out] text    receives the text, null-terminated and cut to fit.
+ *  @param size         the size of text in bytes, at least 1.
+ */
+void sr_assets_error_text(const sr_assets_error_t* error, char* text, size_t size);
 
 /**
  *  Unloads a pack: frees its block, after which none of its assets can be used. The caller then
@@ -249,6 +318,7 @@ bool sr_assets_write_with_args(const sr_assets_entry_t* entries, uint32_t count,
 #if defined(SR_ASSETS_IMPLEMENTATION) && !defined(SR_ASSETS_IMPLEMENTED_)
 #define SR_ASSETS_IMPLEMENTED_
 
+#include <stdio.h>
 #include <string.h>
 
 // The pack format's version this build reads and sr_assets_write() writes. A change that older
@@ -612,15 +682,36 @@ typedef struct
     uint32_t size;
 } sr_assets_pack_t;
 
+// Notes why the asset or section being checked is refused, for the check to return: always false.
+// sr_assets_make() and the directory's loop have set which it is. The reason is a noun phrase of what
+// is wrong, and doesn't depend on a value of 0 being shown.
+static bool sr_assets_refuse(sr_assets_error_t* error, const char* reason, int32_t value)
+{
+    error->kind = SR_ASSETS_ERROR_INVALID;
+    error->reason = reason;
+    error->value = value;
+    return false;
+}
+
+// Notes which part of the asset was refused, once its check has returned false: always false.
+static bool sr_assets_refuse_part(sr_assets_error_t* error, const char* part, uint32_t index)
+{
+    error->part = part;
+    error->part_index = index;
+    return false;
+}
+
 // Whether an array of count elements of element_size bytes at offset lies in the pack, and is
 // aligned for them: sets *array to it, or to NULL for offset 0, which only count 0 may have
-// unless optional.
-static bool sr_assets_array(const sr_assets_pack_t* pack, uint32_t offset, uint64_t count, uint32_t element_size, uint32_t alignment, bool optional, const void** array)
+// unless optional. The reason is for one that doesn't: SR_ASSETS_OUTSIDE().
+#define SR_ASSETS_OUTSIDE(what) what " outside the pack or misaligned"
+static bool sr_assets_array(const sr_assets_pack_t* pack, uint32_t offset, uint64_t count, uint32_t element_size, uint32_t alignment, bool optional, const void** array,
+    sr_assets_error_t* error, const char* reason)
 {
     *array = NULL;
-    if (offset == 0) { return optional || count == 0; }
+    if (offset == 0) { return optional || count == 0 || sr_assets_refuse(error, reason, 0); }
     const uint64_t bytes = count * element_size;
-    if ((offset & (alignment - 1u)) != 0 || (uint64_t)offset + bytes > pack->size) { return false; }
+    if ((offset & (alignment - 1u)) != 0 || (uint64_t)offset + bytes > pack->size) { return sr_assets_refuse(error, reason, (int32_t)offset); }
     *array = pack->data + offset;
     return true;
 }
@@ -632,15 +723,15 @@ static const void* sr_assets_record(const sr_assets_section_t* section, uint32_t
 }
 
 // Whether every index in an array of count bytes or uint16_t is under limit.
-static bool sr_assets_indices_u8(const uint8_t* indices, uint32_t count, uint32_t limit)
+static bool sr_assets_indices_u8(const uint8_t* indices, uint32_t count, uint32_t limit, sr_assets_error_t* error, const char* reason)
 {
-    for (uint32_t i = 0; i < count; ++i) { if (indices[i] >= limit) { return false; } }
+    for (uint32_t i = 0; i < count; ++i) { if (indices[i] >= limit) { return sr_assets_refuse(error, reason, indices[i]); } }
     return true;
 }
 
-static bool sr_assets_indices_u16(const uint16_t* indices, uint32_t count, uint32_t limit)
+static bool sr_assets_indices_u16(const uint16_t* indices, uint32_t count, uint32_t limit, sr_assets_error_t* error, const char* reason)
 {
-    for (uint32_t i = 0; i < count; ++i) { if (indices[i] >= limit) { return false; } }
+    for (uint32_t i = 0; i < count; ++i) { if (indices[i] >= limit) { return sr_assets_refuse(error, reason, indices[i]); } }
     return true;
 }
 
@@ -657,39 +748,40 @@ static uint64_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
     }
 }
 
-static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets_file_texture_t* record, sr_backbuffer_t* texture, uint8_t** converted)
+static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets_file_texture_t* record, sr_backbuffer_t* texture, uint8_t** converted, sr_assets_error_t* error)
 {
     const uint32_t width = record->width;
     const uint32_t height = record->height;
     const uint32_t pitch = record->pitch;
-    if (width == 0 || height == 0) { return false; }
+    if (width == 0 || height == 0) { return sr_assets_refuse(error, "a width or height of 0", 0); }
     const void* pixels;
     sr_backbuffer_type_t type;
     switch (record->kind)
     {
     case SR_ASSETS_TEXTURE_PIXMAP:
-        if (pitch < width * 2u || !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 2, false, &pixels)) { return false; }
+        if (pitch < width * 2u) { return sr_assets_refuse(error, "a pitch shorter than a row", (int32_t)pitch); }
+        if (!sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 2, false, &pixels, error, SR_ASSETS_OUTSIDE("pixels"))) { return false; }
         type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external);
         if ((record->flags & SR_ASSETS_TEXTURE_KEYED) != 0) { type = (sr_backbuffer_type_t)(type | sr_backbuffer_type_keyed); }
         break;
     case SR_ASSETS_TEXTURE_ALPHA:
-        if (pitch < width * 4u || (pitch & 3u) != 0 || record->flags != 0 ||
-            !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 4, false, &pixels))
-        {
-            return false;
-        }
+        if (pitch < width * 4u || (pitch & 3u) != 0) { return sr_assets_refuse(error, "a pitch shorter than a row, or not a multiple of 4", (int32_t)pitch); }
+        if (record->flags != 0) { return sr_assets_refuse(error, "flags that an alpha pixmap can't have", (int32_t)record->flags); }
+        if (!sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 4, false, &pixels, error, SR_ASSETS_OUTSIDE("pixels"))) { return false; }
         type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external);
         break;
     case SR_ASSETS_TEXTURE_BITMAP:
-        if (pitch < (width + 7u) / 8u || !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 1, false, &pixels)) { return false; }
+        if (pitch < (width + 7u) / 8u) { return sr_assets_refuse(error, "a pitch shorter than a row", (int32_t)pitch); }
+        if (!sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 1, false, &pixels, error, SR_ASSETS_OUTSIDE("pixels"))) { return false; }
         type = (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_external);
         break;
     case SR_ASSETS_TEXTURE_BITMAP_MSB:
-        if (pitch < width || !sr_assets_array(pack, record->pixels_offset, ((uint64_t)pitch * height + 7u) / 8u, 1, 1, false, &pixels)) { return false; }
+        if (pitch < width) { return sr_assets_refuse(error, "a pitch shorter than a row", (int32_t)pitch); }
+        if (!sr_assets_array(pack, record->pixels_offset, ((uint64_t)pitch * height + 7u) / 8u, 1, 1, false, &pixels, error, SR_ASSETS_OUTSIDE("pixels"))) { return false; }
         type = (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external);
         break;
     default:
-        return false;
+        return sr_assets_refuse(error, "an unknown kind", record->kind);
     }
     texture->buffer = (uint8_t*)pixels;
     texture->width = (uint16_t)width;
@@ -757,16 +849,13 @@ static bool sr_assets_sheet_fits(const sr_sprite_sheet_t* sheet)
 // Makes a font, its image one of the textures. Every glyph that draws must lie in its image, as
 // sr_draw_text() reads it: a pixmap or bitmap glyph's rectangle in the texture, within the
 // 16-bit scissor it is drawn through, or a concat bitmap glyph's bytes in the bits.
-static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_font_t* record, sr_font_t* font)
+static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_font_t* record, sr_font_t* font, sr_assets_error_t* error)
 {
     const uint32_t first = record->first;
     const uint32_t last = record->last;
     const void* glyphs;
-    if (first > ' ' || last < ' ' || last > 255 ||
-        !sr_assets_array(pack, record->glyphs_offset, last - first + 1u, sizeof(sr_glyph_t), 2, false, &glyphs))
-    {
-        return false;
-    }
+    if (first > ' ' || last < ' ' || last > 255) { return sr_assets_refuse(error, "characters without the space, or past 255", (int32_t)last); }
+    if (!sr_assets_array(pack, record->glyphs_offset, last - first + 1u, sizeof(sr_glyph_t), 2, false, &glyphs, error, SR_ASSETS_OUTSIDE("glyphs"))) { return false; }
     const sr_assets_section_t* textures = &assets->sections[SR_ASSETS_TYPE_TEXTURE];
     const sr_backbuffer_t* image = NULL;
     const void* bits = NULL;
@@ -775,18 +864,19 @@ static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t*
     case sr_font_pixmap:
     case sr_font_bitmap:
     {
-        if (record->texture >= textures->count) { return false; }
+        if (record->texture >= textures->count) { return sr_assets_refuse(error, "a texture that isn't in the pack", (int32_t)record->texture); }
         image = (const sr_backbuffer_t*)textures->objects + record->texture;
         const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0 && (image->type & sr_backbuffer_type_alpha) == 0;
         const bool bitmap_lsb = (image->type & sr_backbuffer_type_bitmap) != 0 && (image->type & sr_backbuffer_type_bitmap_msb) == 0;
-        if (record->format == sr_font_pixmap ? !pixmap : !bitmap_lsb) { return false; }
+        if (record->format == sr_font_pixmap ? !pixmap : !bitmap_lsb) { return sr_assets_refuse(error, "a texture that isn't of the font's format", (int32_t)record->texture); }
         break;
     }
     case sr_font_concat_bitmaps:
-        if (!sr_assets_array(pack, record->bits_offset, record->bits_size, 1, 1, false, &bits) || bits == NULL) { return false; }
+        if (!sr_assets_array(pack, record->bits_offset, record->bits_size, 1, 1, false, &bits, error, SR_ASSETS_OUTSIDE("bitmaps"))) { return false; }
+        if (bits == NULL) { return sr_assets_refuse(error, "no bitmaps", 0); }
         break;
     default:
-        return false;
+        return sr_assets_refuse(error, "an unknown format", record->format);
     }
     const sr_glyph_t* glyph = (const sr_glyph_t*)glyphs;
     for (uint32_t i = 0; i <= last - first; ++i)
@@ -798,11 +888,16 @@ static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t*
         if (width == 0 || height == 0) { continue; }
         if (image != NULL)
         {
-            if (x + width > image->width || y + height > image->height || x + width > (uint32_t)INT16_MAX + 1u || y + height > (uint32_t)INT16_MAX + 1u) { return false; }
+            if (x + width > image->width || y + height > image->height || x + width > (uint32_t)INT16_MAX + 1u || y + height > (uint32_t)INT16_MAX + 1u)
+            {
+                sr_assets_refuse(error, "a rectangle outside the font's texture", 0);
+                return sr_assets_refuse_part(error, "glyph", i);
+            }
         }
         else if (y != 0 || x + (width * height + 7u) / 8u > record->bits_size)
         {
-            return false;
+            sr_assets_refuse(error, "bits past the font's bitmaps", 0);
+            return sr_assets_refuse_part(error, "glyph", i);
         }
     }
     *font = (sr_font_t){ .data = image != NULL ? (void*)image : (void*)bits, .glyphs = (sr_glyph_t*)glyph, .first = (uint16_t)first,
@@ -810,14 +905,15 @@ static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t*
     return true;
 }
 
-static bool sr_assets_load_submesh(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_submesh_t* record, const sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh)
+static bool sr_assets_load_submesh(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_submesh_t* record, const sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh,
+    sr_assets_error_t* error)
 {
     const void* strips;
     const void* lengths;
     const void* colors;
-    if (!sr_assets_array(pack, record->strips_offset, record->strips_count, 2, 2, false, &strips) ||
-        !sr_assets_array(pack, record->strip_lengths_offset, record->strip_lengths_count, 2, 2, false, &lengths) ||
-        !sr_assets_indices_u16((const uint16_t*)strips, record->strips_count, mesh->vertices_count))
+    if (!sr_assets_array(pack, record->strips_offset, record->strips_count, 2, 2, false, &strips, error, SR_ASSETS_OUTSIDE("strips")) ||
+        !sr_assets_array(pack, record->strip_lengths_offset, record->strip_lengths_count, 2, 2, false, &lengths, error, SR_ASSETS_OUTSIDE("strips' lengths")) ||
+        !sr_assets_indices_u16((const uint16_t*)strips, record->strips_count, mesh->vertices_count, error, "a strip with a vertex that the mesh doesn't have"))
     {
         return false;
     }
@@ -826,18 +922,18 @@ static bool sr_assets_load_submesh(const sr_assets_pack_t* pack, const sr_assets
     for (uint32_t i = 0; i < record->strip_lengths_count; ++i)
     {
         const uint32_t length = ((const uint16_t*)lengths)[i];
-        if (length < 3) { return false; }
+        if (length < 3) { return sr_assets_refuse(error, "a strip of fewer than 3 vertices", (int32_t)length); }
         total += length;
     }
-    if (total != record->strips_count) { return false; }
+    if (total != record->strips_count) { return sr_assets_refuse(error, "strips' lengths that don't add up to its strips", (int32_t)total); }
     const uint32_t triangles = total - 2u * record->strip_lengths_count;
-    if (!sr_assets_array(pack, record->triangle_colors_offset, triangles, 1, 1, true, &colors) ||
-        (colors != NULL && !sr_assets_indices_u8((const uint8_t*)colors, triangles, mesh->colors_count)))
+    if (!sr_assets_array(pack, record->triangle_colors_offset, triangles, 1, 1, true, &colors, error, SR_ASSETS_OUTSIDE("triangles' colors")) ||
+        (colors != NULL && !sr_assets_indices_u8((const uint8_t*)colors, triangles, mesh->colors_count, error, "a triangle with a color that the mesh doesn't have")))
     {
         return false;
     }
     const sr_assets_section_t* materials = &assets->sections[SR_ASSETS_TYPE_MATERIAL];
-    if (record->material != SR_ASSETS_NONE && record->material >= materials->count) { return false; }
+    if (record->material != SR_ASSETS_NONE && record->material >= materials->count) { return sr_assets_refuse(error, "a material that isn't in the pack", (int32_t)record->material); }
     submesh->strips = (const uint16_t*)strips;
     submesh->strips_count = record->strips_count;
     submesh->strip_lengths = (const uint16_t*)lengths;
@@ -849,22 +945,23 @@ static bool sr_assets_load_submesh(const sr_assets_pack_t* pack, const sr_assets
 
 // A clips_count run of the clips' section, each clip's frames among the frames_count there are: sets
 // *clips to it, or to NULL for none.
-static bool sr_assets_clips(const sr_assets_t* assets, uint32_t first_clip, uint32_t clips_count, uint32_t frames_count, const sr_3d_animation_clip_t** clips)
+static bool sr_assets_clips(const sr_assets_t* assets, uint32_t first_clip, uint32_t clips_count, uint32_t frames_count, const sr_3d_animation_clip_t** clips, sr_assets_error_t* error)
 {
     *clips = NULL;
     if (clips_count == 0) { return true; }
     const sr_assets_section_t* section = &assets->sections[SR_ASSETS_TYPE_CLIP];
-    if ((uint64_t)first_clip + clips_count > section->count) { return false; }
+    if ((uint64_t)first_clip + clips_count > section->count) { return sr_assets_refuse(error, "clips that aren't in the pack", (int32_t)first_clip); }
     const sr_3d_animation_clip_t* clip = (const sr_3d_animation_clip_t*)section->objects + first_clip;
     for (uint32_t i = 0; i < clips_count; ++i)
     {
-        if ((uint32_t)clip[i].first_frame + clip[i].frames_count > frames_count) { return false; }
+        if ((uint32_t)clip[i].first_frame + clip[i].frames_count > frames_count) { return sr_assets_refuse(error, "a clip that plays key frames past the last", (int32_t)(first_clip + i)); }
     }
     *clips = clip;
     return true;
 }
 
-static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_mesh_t* record, sr_3d_mesh_t* mesh, sr_3d_submesh_t** submeshes, sr_3d_skin_t** skins)
+static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_mesh_t* record, sr_3d_mesh_t* mesh, sr_3d_submesh_t** submeshes, sr_3d_skin_t** skins,
+    sr_assets_error_t* error)
 {
     const uint32_t vertices = record->vertices_count;
     const void* positions;
@@ -873,19 +970,23 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
     const void* colors;
     const void* vertex_colors;
     const void* submesh_records;
-    if (record->positions_range_log2 < -16 || record->positions_range_log2 > 15 || record->colors_count > 256 ||
-        record->submeshes_count > SR_3D_MESH_MAX_SUBMESHES ||
-        !sr_assets_array(pack, record->positions_offset, vertices * 3u, 2, 2, false, &positions) ||
-        !sr_assets_array(pack, record->normals_offset, vertices * 3u, 1, 1, true, &normals) ||
-        !sr_assets_array(pack, record->texcoords0_offset, vertices * 2u, 2, 2, true, &texcoords) ||
-        !sr_assets_array(pack, record->colors_offset, record->colors_count * 4u, 1, 1, true, &colors) ||
-        !sr_assets_array(pack, record->vertex_colors_offset, vertices, 1, 1, true, &vertex_colors) ||
-        !sr_assets_array(pack, record->submeshes_offset, record->submeshes_count, sizeof(sr_assets_file_submesh_t), 4, false, &submesh_records))
+    if (record->positions_range_log2 < -16 || record->positions_range_log2 > 15)
+    {
+        return sr_assets_refuse(error, "a positions' range that isn't from 2^-16 to 2^15", record->positions_range_log2);
+    }
+    if (record->colors_count > 256) { return sr_assets_refuse(error, "more than 256 colors", (int32_t)record->colors_count); }
+    if (record->submeshes_count > SR_3D_MESH_MAX_SUBMESHES) { return sr_assets_refuse(error, "more submeshes than SR_3D_MESH_MAX_SUBMESHES", (int32_t)record->submeshes_count); }
+    if (!sr_assets_array(pack, record->positions_offset, vertices * 3u, 2, 2, false, &positions, error, SR_ASSETS_OUTSIDE("positions")) ||
+        !sr_assets_array(pack, record->normals_offset, vertices * 3u, 1, 1, true, &normals, error, SR_ASSETS_OUTSIDE("normals")) ||
+        !sr_assets_array(pack, record->texcoords0_offset, vertices * 2u, 2, 2, true, &texcoords, error, SR_ASSETS_OUTSIDE("texture coordinates")) ||
+        !sr_assets_array(pack, record->colors_offset, record->colors_count * 4u, 1, 1, true, &colors, error, SR_ASSETS_OUTSIDE("colors")) ||
+        !sr_assets_array(pack, record->vertex_colors_offset, vertices, 1, 1, true, &vertex_colors, error, SR_ASSETS_OUTSIDE("vertices' colors")) ||
+        !sr_assets_array(pack, record->submeshes_offset, record->submeshes_count, sizeof(sr_assets_file_submesh_t), 4, false, &submesh_records, error, SR_ASSETS_OUTSIDE("submeshes")))
     {
         return false;
     }
     const uint32_t colors_count = colors == NULL ? 0 : record->colors_count;
-    if (vertex_colors != NULL && !sr_assets_indices_u8((const uint8_t*)vertex_colors, vertices, colors_count)) { return false; }
+    if (vertex_colors != NULL && !sr_assets_indices_u8((const uint8_t*)vertex_colors, vertices, colors_count, error, "a vertex with a color that the mesh doesn't have")) { return false; }
     mesh->positions = (const int16_t*)positions;
     mesh->vertices_count = (uint16_t)vertices;
     mesh->positions_range_log2 = record->positions_range_log2;
@@ -905,7 +1006,7 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
     sr_3d_submesh_t* submesh = *submeshes;
     for (uint32_t i = 0; i < record->submeshes_count; ++i)
     {
-        if (!sr_assets_load_submesh(pack, assets, (const sr_assets_file_submesh_t*)submesh_records + i, mesh, &submesh[i])) { return false; }
+        if (!sr_assets_load_submesh(pack, assets, (const sr_assets_file_submesh_t*)submesh_records + i, mesh, &submesh[i], error)) { return sr_assets_refuse_part(error, "submesh", i); }
     }
     mesh->submeshes = submesh;
     mesh->submeshes_count = record->submeshes_count;
@@ -916,16 +1017,21 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
         const uint32_t bones = record->skin_bones_count;
         const void* skin_vertices;
         const void* frames;
-        if (bones == 0 || record->skin_frames_count == 0 || record->skin_rigid_count > vertices ||
-            !sr_assets_array(pack, record->skin_vertices_offset, vertices, sizeof(sr_3d_skin_vertex_t), 1, false, &skin_vertices) ||
-            !sr_assets_array(pack, record->skin_frames_offset, (uint64_t)record->skin_frames_count * bones * SR_3D_SKIN_BONE_SIZE, 2, 2, false, &frames))
+        if (bones == 0 || record->skin_frames_count == 0) { return sr_assets_refuse(error, "a skin with no bones or no key frames", 0); }
+        if (record->skin_rigid_count > vertices) { return sr_assets_refuse(error, "a skin with more rigid vertices than the mesh's", (int32_t)record->skin_rigid_count); }
+        if (!sr_assets_array(pack, record->skin_vertices_offset, vertices, sizeof(sr_3d_skin_vertex_t), 1, false, &skin_vertices, error, SR_ASSETS_OUTSIDE("a skin's vertices")) ||
+            !sr_assets_array(pack, record->skin_frames_offset, (uint64_t)record->skin_frames_count * bones * SR_3D_SKIN_BONE_SIZE, 2, 2, false, &frames, error, SR_ASSETS_OUTSIDE("a skin's key frames")))
         {
             return false;
         }
         const sr_3d_skin_vertex_t* skin_vertex = (const sr_3d_skin_vertex_t*)skin_vertices;
         for (uint32_t i = 0; i < vertices; ++i)
         {
-            if (skin_vertex[i].bones[0] >= bones || (i >= record->skin_rigid_count && skin_vertex[i].weight != 0 && skin_vertex[i].bones[1] >= bones)) { return false; }
+            if (skin_vertex[i].bones[0] >= bones || (i >= record->skin_rigid_count && skin_vertex[i].weight != 0 && skin_vertex[i].bones[1] >= bones))
+            {
+                sr_assets_refuse(error, "a bone that the skin doesn't have", 0);
+                return sr_assets_refuse_part(error, "vertex", i);
+            }
         }
         sr_3d_skin_t* skin = (*skins)++;
         skin->vertices = skin_vertex;
@@ -937,7 +1043,7 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
     }
 
     // Its clips, which play its skin's key frames.
-    if (!sr_assets_clips(assets, record->first_clip, record->clips_count, mesh->skin != NULL ? mesh->skin->frames_count : 0u, &mesh->clips)) { return false; }
+    if (!sr_assets_clips(assets, record->first_clip, record->clips_count, mesh->skin != NULL ? mesh->skin->frames_count : 0u, &mesh->clips, error)) { return false; }
     mesh->clips_count = record->clips_count;
     return true;
 }
@@ -969,70 +1075,80 @@ static bool sr_assets_frame_fits(const sr_sprite_sheet_t* sheet, uint32_t frame)
 }
 
 // Whether a camera is within what sr_3d_perspective_init() and sr_3d_orthographic_init() assert.
-static bool sr_assets_camera_fits(const sr_3d_node_camera_t* camera)
+static bool sr_assets_camera_fits(const sr_3d_node_camera_t* camera, sr_assets_error_t* error)
 {
     if (camera->type == SR_3D_PROJECTION_PERSPECTIVE)
     {
-        if (camera->fovy <= 0 || camera->fovy >= SR_INT32_TO_FIXED(180) || camera->near < SR_FIXED_1 / 128 || camera->far <= camera->near) { return false; }
+        if (camera->near < SR_FIXED_1 / 128) { return sr_assets_refuse(error, "a near plane closer than 1/128", camera->near); }
+        if (camera->far <= camera->near) { return sr_assets_refuse(error, "a far plane no further than the near one", camera->far); }
         // An angle so near 0 or 180 that its half's sine or cosine is 0 has no projection.
-        sr_fixed_t sina, cosa;
-        sr_maths_trig(camera->fovy / 2, &sina, &cosa);
-        return sina != 0 && cosa != 0;
+        sr_fixed_t sina = 0;
+        sr_fixed_t cosa = 0;
+        if (camera->fovy > 0 && camera->fovy < SR_INT32_TO_FIXED(180)) { sr_maths_trig(camera->fovy / 2, &sina, &cosa); }
+        return (sina != 0 && cosa != 0) || sr_assets_refuse(error, "a field of view that isn't between 0 and 180 degrees", camera->fovy);
     }
+    if (camera->type != SR_3D_PROJECTION_ORTHOGRAPHIC) { return sr_assets_refuse(error, "an unknown projection", camera->type); }
     // The width is the height times the viewport's aspect: room for that of any from 1:32 to 32:1.
-    return camera->type == SR_3D_PROJECTION_ORTHOGRAPHIC && camera->fovy >= SR_FIXED_1 / 64 && camera->fovy <= SR_FIXED_MAX / 32 &&
-        camera->near >= 0 && (int64_t)camera->far - camera->near >= SR_FIXED_1 / 64;
+    if (camera->fovy < SR_FIXED_1 / 64 || camera->fovy > SR_FIXED_MAX / 32) { return sr_assets_refuse(error, "an orthographic height that is too small or too large", camera->fovy); }
+    if (camera->near < 0) { return sr_assets_refuse(error, "a near plane behind the camera", camera->near); }
+    return (int64_t)camera->far - camera->near >= SR_FIXED_1 / 64 || sr_assets_refuse(error, "a far plane less than 1/64 past the near one", camera->far);
 }
 
 // Whether a prefab's node is one that a world can hold and draw, those before it being so. The
 // animation that poses its skin is checked once the prefab's are made.
-static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index)
+static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index, sr_assets_error_t* error)
 {
     const sr_3d_node_t* node = &prefab->nodes[index];
     const sr_3d_quaternion_t* rotation = &node->placement.rotation;
     const sr_fixed_t* scale = node->placement.scale;
     // The first stands for the instance's group, and is all 0.
     static const sr_3d_node_t unset = { { { 0 } } };
-    if (index == 0) { return memcmp(node, &unset, sizeof(unset)) == 0; }
+    if (index == 0) { return memcmp(node, &unset, sizeof(unset)) == 0 || sr_assets_refuse(error, "fields that aren't 0, as all of the first node's must be", 0); }
     // A scale or a rotation of all 0 is the default.
-    if (node->parent >= index || ((scale[0] | scale[1] | scale[2]) != 0 && !sr_assets_scale_fits(scale)) ||
-        ((rotation->x | rotation->y | rotation->z | rotation->w) != 0 && !sr_assets_rotation_fits(rotation->x, rotation->y, rotation->z, rotation->w)))
+    if (node->parent >= index) { return sr_assets_refuse(error, "a parent that isn't before it", node->parent); }
+    if ((scale[0] | scale[1] | scale[2]) != 0 && !sr_assets_scale_fits(scale)) { return sr_assets_refuse(error, "a scale of 0 along some axes only", 0); }
+    if ((rotation->x | rotation->y | rotation->z | rotation->w) != 0 && !sr_assets_rotation_fits(rotation->x, rotation->y, rotation->z, rotation->w))
     {
-        return false;
+        return sr_assets_refuse(error, "a rotation whose length isn't 1", 0);
     }
-    if ((node->flags & SR_3D_NODE_ON_BONE) == 0 && node->bone != 0) { return false; }
+    if ((node->flags & SR_3D_NODE_ON_BONE) == 0 && node->bone != 0) { return sr_assets_refuse(error, "a bone without SR_3D_NODE_ON_BONE", node->bone); }
     if ((node->flags & SR_3D_NODE_ON_BONE) != 0)
     {
-        if (prefab->nodes[node->parent].kind != SR_3D_NODE_KIND_MESH) { return false; }
+        if (prefab->nodes[node->parent].kind != SR_3D_NODE_KIND_MESH) { return sr_assets_refuse(error, "a bone of a parent that isn't a mesh", node->parent); }
         const sr_3d_skin_t* skin = prefab->meshes[prefab->nodes[node->parent].object]->skin;
-        if (skin == NULL || node->bone >= skin->bones_count) { return false; }
+        if (skin == NULL || node->bone >= skin->bones_count) { return sr_assets_refuse(error, "a bone that its parent's mesh doesn't have", node->bone); }
     }
+    uint32_t objects_count;
     switch (node->kind)
     {
     case SR_3D_NODE_KIND_GROUP: return true;
-    case SR_3D_NODE_KIND_MESH: return node->object < prefab->meshes_count;
-    case SR_3D_NODE_KIND_SPRITE: return node->object < prefab->sprites_count && sr_assets_frame_fits(prefab->sprites[node->object]->sheet, node->frame);
-    case SR_3D_NODE_KIND_CAMERA: return node->object < prefab->cameras_count;
-    case SR_3D_NODE_KIND_LIGHT: return node->object < prefab->lights_count;
-    default: return false;
+    case SR_3D_NODE_KIND_MESH: objects_count = prefab->meshes_count; break;
+    case SR_3D_NODE_KIND_SPRITE: objects_count = prefab->sprites_count; break;
+    case SR_3D_NODE_KIND_CAMERA: objects_count = prefab->cameras_count; break;
+    case SR_3D_NODE_KIND_LIGHT: objects_count = prefab->lights_count; break;
+    default: return sr_assets_refuse(error, "an unknown kind", node->kind);
     }
+    if (node->object >= objects_count) { return sr_assets_refuse(error, "an object that the prefab doesn't have", node->object); }
+    return node->kind != SR_3D_NODE_KIND_SPRITE || sr_assets_frame_fits(prefab->sprites[node->object]->sheet, node->frame) ||
+        sr_assets_refuse(error, "a frame that its sprite's sheet doesn't have", node->frame);
 }
 
 // How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_CAMERA_PLANES is the last.
 static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2 };
 
 // Whether a channel is of a node of the prefab's, and its values, values_count apart from one key
-// frame to the next, are ones the node can take.
-static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_node_channel_t* channel, const int32_t* values, uint32_t values_count, uint32_t frames_count)
+// frame to the next, are ones the node can take. The error's value is index, the channel's.
+static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_node_channel_t* channel, uint32_t index, const int32_t* values, uint32_t values_count, uint32_t frames_count,
+    sr_assets_error_t* error)
 {
-    if (channel->node == 0 || channel->node >= prefab->nodes_count) { return false; }
+    if (channel->node == 0 || channel->node >= prefab->nodes_count) { return sr_assets_refuse(error, "a channel of a node that the prefab doesn't have", (int32_t)index); }
     const sr_3d_node_t* node = &prefab->nodes[channel->node];
     if (channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE && channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET)
     {
         // Of a material that the node's mesh has.
-        if (node->kind != SR_3D_NODE_KIND_MESH) { return false; }
+        if (node->kind != SR_3D_NODE_KIND_MESH) { return sr_assets_refuse(error, "a material's channel of a node that isn't a mesh", (int32_t)index); }
         const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
-        if (channel->submesh >= mesh->submeshes_count || mesh->submeshes[channel->submesh].material == NULL) { return false; }
+        if (channel->submesh >= mesh->submeshes_count || mesh->submeshes[channel->submesh].material == NULL) { return sr_assets_refuse(error, "a material's channel of a submesh that has none", (int32_t)index); }
     }
     switch (channel->property)
     {
@@ -1040,34 +1156,34 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
         for (uint32_t i = 0; i < frames_count; ++i)
         {
             const int32_t* q = values + (size_t)i * values_count;
-            if (!sr_assets_rotation_fits(q[0], q[1], q[2], q[3])) { return false; }
+            if (!sr_assets_rotation_fits(q[0], q[1], q[2], q[3])) { return sr_assets_refuse(error, "a channel with a rotation whose length isn't 1", (int32_t)index); }
         }
         return true;
     case SR_3D_NODE_CHANNEL_SCALE:
-        for (uint32_t i = 0; i < frames_count; ++i) { if (!sr_assets_scale_fits(values + (size_t)i * values_count)) { return false; } }
+        for (uint32_t i = 0; i < frames_count; ++i) { if (!sr_assets_scale_fits(values + (size_t)i * values_count)) { return sr_assets_refuse(error, "a channel with a scale of 0", (int32_t)index); } }
         return true;
     case SR_3D_NODE_CHANNEL_FADE:
-        for (uint32_t i = 0; i < frames_count; ++i) { if ((uint32_t)values[(size_t)i * values_count] > 255u) { return false; } }
+        for (uint32_t i = 0; i < frames_count; ++i) { if ((uint32_t)values[(size_t)i * values_count] > 255u) { return sr_assets_refuse(error, "a channel with a fade that isn't from 0 to 255", (int32_t)index); } }
         return true;
     case SR_3D_NODE_CHANNEL_FRAME:
-        if (node->kind != SR_3D_NODE_KIND_SPRITE) { return false; }
+        if (node->kind != SR_3D_NODE_KIND_SPRITE) { return sr_assets_refuse(error, "a frame's channel of a node that isn't a sprite", (int32_t)index); }
         for (uint32_t i = 0; i < frames_count; ++i)
         {
-            if (!sr_assets_frame_fits(prefab->sprites[node->object]->sheet, (uint32_t)values[(size_t)i * values_count])) { return false; }
+            if (!sr_assets_frame_fits(prefab->sprites[node->object]->sheet, (uint32_t)values[(size_t)i * values_count])) { return sr_assets_refuse(error, "a channel with a frame that its sprite's sheet doesn't have", (int32_t)index); }
         }
         return true;
     case SR_3D_NODE_CHANNEL_TEXCOORD_SCALE:
         for (uint32_t i = 0; i < frames_count; ++i)
         {
             const int32_t* scale = values + (size_t)i * values_count;
-            if (scale[0] == 0 || scale[1] == 0) { return false; }
+            if (scale[0] == 0 || scale[1] == 0) { return sr_assets_refuse(error, "a channel with a texture scale of 0", (int32_t)index); }
         }
         return true;
     case SR_3D_NODE_CHANNEL_LIGHT_COLOR:
-        return node->kind == SR_3D_NODE_KIND_LIGHT;
+        return node->kind == SR_3D_NODE_KIND_LIGHT || sr_assets_refuse(error, "a light's channel of a node that isn't a light", (int32_t)index);
     case SR_3D_NODE_CHANNEL_CAMERA_FOVY:
     case SR_3D_NODE_CHANNEL_CAMERA_PLANES:
-        if (node->kind != SR_3D_NODE_KIND_CAMERA) { return false; }
+        if (node->kind != SR_3D_NODE_KIND_CAMERA) { return sr_assets_refuse(error, "a camera's channel of a node that isn't a camera", (int32_t)index); }
         for (uint32_t i = 0; i < frames_count; ++i)
         {
             // What fits doesn't depend on the other channel, so each is checked with the camera's own.
@@ -1079,7 +1195,7 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
                 camera.near = value[0];
                 camera.far = value[1];
             }
-            if (!sr_assets_camera_fits(&camera)) { return false; }
+            if (!sr_assets_camera_fits(&camera, error)) { return sr_assets_refuse(error, "a channel with a field of view or planes that its camera can't have", (int32_t)index); }
         }
         return true;
     default:
@@ -1090,15 +1206,16 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
 }
 
 // Makes an animation of a prefab whose nodes are made.
-static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_animation_t* record, const sr_3d_prefab_t* prefab, sr_3d_prefab_animation_t* animation)
+static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_animation_t* record, const sr_3d_prefab_t* prefab, sr_3d_prefab_animation_t* animation,
+    sr_assets_error_t* error)
 {
     const void* channels;
     const void* frames;
     const sr_3d_animation_clip_t* clips;
-    if ((record->node != 0 && record->node >= prefab->nodes_count) ||
-        !sr_assets_array(pack, record->channels_offset, record->channels_count, sizeof(sr_3d_node_channel_t), 2, false, &channels) ||
-        !sr_assets_array(pack, record->frames_offset, (uint64_t)record->frames_count * record->values_count, 4, 4, false, &frames) ||
-        !sr_assets_clips(assets, record->first_clip, record->clips_count, record->frames_count, &clips))
+    if (record->node != 0 && record->node >= prefab->nodes_count) { return sr_assets_refuse(error, "a node that the prefab doesn't have", record->node); }
+    if (!sr_assets_array(pack, record->channels_offset, record->channels_count, sizeof(sr_3d_node_channel_t), 2, false, &channels, error, SR_ASSETS_OUTSIDE("channels")) ||
+        !sr_assets_array(pack, record->frames_offset, (uint64_t)record->frames_count * record->values_count, 4, 4, false, &frames, error, SR_ASSETS_OUTSIDE("key frames")) ||
+        !sr_assets_clips(assets, record->first_clip, record->clips_count, record->frames_count, &clips, error))
     {
         return false;
     }
@@ -1107,12 +1224,13 @@ static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_asse
     uint32_t total = 0;
     for (uint32_t i = 0; i < record->channels_count; ++i)
     {
-        if (channel[i].property > SR_3D_NODE_CHANNEL_CAMERA_PLANES) { return false; }
+        if (channel[i].property > SR_3D_NODE_CHANNEL_CAMERA_PLANES) { return sr_assets_refuse(error, "a channel of an unknown property", (int32_t)i); }
         const uint32_t first = total;
         total += sr_assets_channel_sizes[channel[i].property];
-        if (total > record->values_count || !sr_assets_channel_fits(prefab, &channel[i], (const int32_t*)frames + first, record->values_count, record->frames_count)) { return false; }
+        if (total > record->values_count) { return sr_assets_refuse(error, "a channel with values past its key frames'", (int32_t)i); }
+        if (!sr_assets_channel_fits(prefab, &channel[i], i, (const int32_t*)frames + first, record->values_count, record->frames_count, error)) { return false; }
     }
-    if (total != record->values_count) { return false; }
+    if (total != record->values_count) { return sr_assets_refuse(error, "key frames of more values than its channels'", record->values_count); }
     *animation = (sr_3d_prefab_animation_t){ .channels = channel, .frames = (const int32_t*)frames, .clips = clips, .channels_count = record->channels_count,
         .values_count = record->values_count, .frames_count = record->frames_count, .clips_count = record->clips_count, .node = record->node };
     return true;
@@ -1143,7 +1261,8 @@ static uint32_t sr_assets_animation_clips_count(const sr_3d_prefab_t* prefab, ui
     return 0;
 }
 
-static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_prefab_t* record, sr_3d_prefab_t* prefab, sr_assets_arrays_t* arrays)
+static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_prefab_t* record, sr_3d_prefab_t* prefab, sr_assets_arrays_t* arrays,
+    sr_assets_error_t* error)
 {
     const void* nodes;
     const void* meshes;
@@ -1151,12 +1270,12 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
     const void* cameras;
     const void* lights;
     const void* animation_records;
-    if (!sr_assets_array(pack, record->nodes_offset, record->nodes_count, sizeof(sr_3d_node_t), 4, false, &nodes) ||
-        !sr_assets_array(pack, record->meshes_offset, record->meshes_count, sizeof(uint32_t), 4, false, &meshes) ||
-        !sr_assets_array(pack, record->sprites_offset, record->sprites_count, sizeof(uint32_t), 4, false, &sprites) ||
-        !sr_assets_array(pack, record->cameras_offset, record->cameras_count, sizeof(sr_3d_node_camera_t), 4, false, &cameras) ||
-        !sr_assets_array(pack, record->lights_offset, record->lights_count, sizeof(sr_3d_node_light_t), 4, false, &lights) ||
-        !sr_assets_array(pack, record->animations_offset, record->animations_count, sizeof(sr_assets_file_animation_t), 4, false, &animation_records))
+    if (!sr_assets_array(pack, record->nodes_offset, record->nodes_count, sizeof(sr_3d_node_t), 4, false, &nodes, error, SR_ASSETS_OUTSIDE("nodes")) ||
+        !sr_assets_array(pack, record->meshes_offset, record->meshes_count, sizeof(uint32_t), 4, false, &meshes, error, SR_ASSETS_OUTSIDE("meshes")) ||
+        !sr_assets_array(pack, record->sprites_offset, record->sprites_count, sizeof(uint32_t), 4, false, &sprites, error, SR_ASSETS_OUTSIDE("sprites")) ||
+        !sr_assets_array(pack, record->cameras_offset, record->cameras_count, sizeof(sr_3d_node_camera_t), 4, false, &cameras, error, SR_ASSETS_OUTSIDE("cameras")) ||
+        !sr_assets_array(pack, record->lights_offset, record->lights_count, sizeof(sr_3d_node_light_t), 4, false, &lights, error, SR_ASSETS_OUTSIDE("lights")) ||
+        !sr_assets_array(pack, record->animations_offset, record->animations_count, sizeof(sr_assets_file_animation_t), 4, false, &animation_records, error, SR_ASSETS_OUTSIDE("animations")))
     {
         return false;
     }
@@ -1172,23 +1291,36 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
     for (uint32_t i = 0; i < record->meshes_count; ++i)
     {
         const uint32_t mesh = ((const uint32_t*)meshes)[i];
-        if (mesh >= all_meshes->count) { return false; }
+        if (mesh >= all_meshes->count) { return sr_assets_refuse(error, "a mesh that isn't in the pack", (int32_t)mesh); }
         *arrays->meshes++ = (const sr_3d_mesh_t*)all_meshes->objects + mesh;
     }
     const sr_assets_section_t* all_sprites = &assets->sections[SR_ASSETS_TYPE_SPRITE];
     for (uint32_t i = 0; i < record->sprites_count; ++i)
     {
         const uint32_t sprite = ((const uint32_t*)sprites)[i];
-        if (sprite >= all_sprites->count) { return false; }
+        if (sprite >= all_sprites->count) { return sr_assets_refuse(error, "a sprite that isn't in the pack", (int32_t)sprite); }
         *arrays->sprites++ = (const sr_3d_sprite_t*)all_sprites->objects + sprite;
     }
-    for (uint32_t i = 0; i < prefab->cameras_count; ++i) { if (!sr_assets_camera_fits(&prefab->cameras[i])) { return false; } }
-    for (uint32_t i = 0; i < prefab->lights_count; ++i) { if (prefab->lights[i].type > SR_3D_NODE_LIGHT_SPOT) { return false; } }
-    for (uint32_t i = 0; i < prefab->nodes_count; ++i) { if (!sr_assets_node_fits(prefab, i)) { return false; } }
+    for (uint32_t i = 0; i < prefab->cameras_count; ++i)
+    {
+        if (!sr_assets_camera_fits(&prefab->cameras[i], error)) { return sr_assets_refuse_part(error, "camera", i); }
+    }
+    for (uint32_t i = 0; i < prefab->lights_count; ++i)
+    {
+        if (prefab->lights[i].type > SR_3D_NODE_LIGHT_SPOT)
+        {
+            sr_assets_refuse(error, "an unknown type", prefab->lights[i].type);
+            return sr_assets_refuse_part(error, "light", i);
+        }
+    }
+    for (uint32_t i = 0; i < prefab->nodes_count; ++i)
+    {
+        if (!sr_assets_node_fits(prefab, i, error)) { return sr_assets_refuse_part(error, "node", i); }
+    }
 
     for (uint32_t i = 0; i < prefab->animations_count; ++i)
     {
-        if (!sr_assets_load_animation(pack, assets, (const sr_assets_file_animation_t*)animation_records + i, prefab, &animations[i])) { return false; }
+        if (!sr_assets_load_animation(pack, assets, (const sr_assets_file_animation_t*)animation_records + i, prefab, &animations[i], error)) { return sr_assets_refuse_part(error, "animation", i); }
     }
     // A skin that an animation poses plays its mesh's clip of the same index.
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
@@ -1196,13 +1328,22 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
         const sr_3d_node_t* node = &prefab->nodes[i];
         if ((node->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) == 0)
         {
-            if (node->animation != 0) { return false; }
-            continue;
+            if (node->animation == 0) { continue; }
+            sr_assets_refuse(error, "an animation without SR_3D_NODE_SKIN_POSED_BY_ANIMATION", node->animation);
+            return sr_assets_refuse_part(error, "node", i);
         }
-        if (node->animation >= prefab->animations_count || node->kind != SR_3D_NODE_KIND_MESH) { return false; }
+        if (node->animation >= prefab->animations_count || node->kind != SR_3D_NODE_KIND_MESH)
+        {
+            sr_assets_refuse(error, "a skin posed by an animation, without a mesh or that animation", node->animation);
+            return sr_assets_refuse_part(error, "node", i);
+        }
         const sr_3d_mesh_t* mesh = prefab->meshes[node->object];
         // The first that the animation poses is this node at the latest, and those before it are checked.
-        if (mesh->skin == NULL || mesh->clips_count < sr_assets_animation_clips_count(prefab, node->animation)) { return false; }
+        if (mesh->skin == NULL || mesh->clips_count < sr_assets_animation_clips_count(prefab, node->animation))
+        {
+            sr_assets_refuse(error, "a mesh with no skin, or with fewer clips than the animation that poses it", node->animation);
+            return sr_assets_refuse_part(error, "node", i);
+        }
     }
     // Animations played on one node change clips together, so each has as many, but those that
     // have none to play.
@@ -1213,14 +1354,18 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
             if (animations[j].node != animations[i].node) { continue; }
             const uint32_t clips_count = sr_assets_animation_clips_count(prefab, i);
             const uint32_t others_count = sr_assets_animation_clips_count(prefab, j);
-            if (clips_count != 0 && others_count != 0 && clips_count != others_count) { return false; }
+            if (clips_count != 0 && others_count != 0 && clips_count != others_count)
+            {
+                sr_assets_refuse(error, "other than as many clips as another animation of its node", (int32_t)clips_count);
+                return sr_assets_refuse_part(error, "animation", i);
+            }
             if (others_count != 0) { break; } // Those before it are checked against it.
         }
     }
     return true;
 }
 
-static bool sr_assets_load_scene(const sr_assets_t* assets, const sr_assets_file_scene_t* record, sr_3d_scene_t* scene)
+static bool sr_assets_load_scene(const sr_assets_t* assets, const sr_assets_file_scene_t* record, sr_3d_scene_t* scene, sr_assets_error_t* error)
 {
     const sr_assets_section_t* prefabs = &assets->sections[SR_ASSETS_TYPE_PREFAB];
     const sr_assets_section_t* textures = &assets->sections[SR_ASSETS_TYPE_TEXTURE];
@@ -1228,66 +1373,76 @@ static bool sr_assets_load_scene(const sr_assets_t* assets, const sr_assets_file
     const sr_backbuffer_t* image = NULL;
     if (record->environment != SR_ASSETS_NONE)
     {
-        if (record->environment >= prefabs->count) { return false; }
+        if (record->environment >= prefabs->count) { return sr_assets_refuse(error, "an environment that isn't in the pack", (int32_t)record->environment); }
         environment = (const sr_3d_prefab_t*)prefabs->objects + record->environment;
     }
     if (record->background_texture != SR_ASSETS_NONE)
     {
-        if (record->background_texture >= textures->count) { return false; }
+        if (record->background_texture >= textures->count) { return sr_assets_refuse(error, "a background that isn't in the pack", (int32_t)record->background_texture); }
         image = (const sr_backbuffer_t*)textures->objects + record->background_texture;
-        if ((image->type & sr_backbuffer_type_bitmap) != 0) { return false; }
+        if ((image->type & sr_backbuffer_type_bitmap) != 0) { return sr_assets_refuse(error, "a bitmap for a background", (int32_t)record->background_texture); }
     }
     if (record->camera != 0 &&
         (environment == NULL || record->camera >= environment->nodes_count || environment->nodes[record->camera].kind != SR_3D_NODE_KIND_CAMERA))
     {
-        return false;
+        return sr_assets_refuse(error, "a camera that isn't a camera node of its environment", record->camera);
     }
-    if (record->clear > SR_3D_SCENE_CLEAR_COLOR) { return false; }
+    if (record->clear > SR_3D_SCENE_CLEAR_COLOR) { return sr_assets_refuse(error, "an unknown clear", record->clear); }
     const sr_3d_fog_t* fog = record->fog.far_distance != 0 ? &record->fog : NULL;
-    if (fog != NULL && (fog->near_distance < 0 || fog->far_distance <= fog->near_distance)) { return false; }
+    if (fog != NULL && (fog->near_distance < 0 || fog->far_distance <= fog->near_distance)) { return sr_assets_refuse(error, "a fog that starts behind the camera or past its end", fog->near_distance); }
     *scene = (sr_3d_scene_t){ .environment = environment, .background_image = image, .fog = fog, .camera = record->camera, .clear = record->clear,
         .background_color = { record->background_color[0], record->background_color[1], record->background_color[2] } };
     return true;
 }
 
 // Makes every section's structs in the block, in an order in which what they refer to is
-// made first.
-static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr_assets_arrays_t* arrays)
+// made first. The error's type and index are kept at the asset being made.
+static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr_assets_arrays_t* arrays, sr_assets_error_t* error)
 {
     sr_assets_section_t* sections = assets->sections;
 
     sr_assets_section_t* textures = &sections[SR_ASSETS_TYPE_TEXTURE];
+    error->type = SR_ASSETS_TYPE_TEXTURE;
     for (uint32_t i = 0; i < textures->count; ++i)
     {
-        if (!sr_assets_load_texture(pack, (const sr_assets_file_texture_t*)sr_assets_record(textures, i), (sr_backbuffer_t*)textures->objects + i, &arrays->converted)) { return false; }
+        error->index = (int32_t)i;
+        if (!sr_assets_load_texture(pack, (const sr_assets_file_texture_t*)sr_assets_record(textures, i), (sr_backbuffer_t*)textures->objects + i, &arrays->converted, error)) { return false; }
     }
 
     sr_assets_section_t* sheets = &sections[SR_ASSETS_TYPE_SHEET];
+    error->type = SR_ASSETS_TYPE_SHEET;
     for (uint32_t i = 0; i < sheets->count; ++i)
     {
+        error->index = (int32_t)i;
         const sr_assets_file_sheet_t* record = (const sr_assets_file_sheet_t*)sr_assets_record(sheets, i);
-        if (record->texture >= textures->count) { return false; }
+        if (record->texture >= textures->count) { return sr_assets_refuse(error, "a texture that isn't in the pack", (int32_t)record->texture); }
         sr_sprite_sheet_t* sheet = (sr_sprite_sheet_t*)sheets->objects + i;
         *sheet = (sr_sprite_sheet_t){ .image = (const sr_backbuffer_t*)textures->objects + record->texture, .x = record->x, .y = record->y,
             .w = record->w, .h = record->h, .stride_x = record->stride_x, .stride_y = record->stride_y, .columns = record->columns, .count = record->count };
-        if (!sr_assets_sheet_fits(sheet)) { return false; }
+        if (!sr_assets_sheet_fits(sheet)) { return sr_assets_refuse(error, "frames outside its texture", 0); }
     }
 
     sr_assets_section_t* sprites = &sections[SR_ASSETS_TYPE_SPRITE];
+    error->type = SR_ASSETS_TYPE_SPRITE;
     for (uint32_t i = 0; i < sprites->count; ++i)
     {
+        error->index = (int32_t)i;
         const sr_assets_file_sprite_t* record = (const sr_assets_file_sprite_t*)sr_assets_record(sprites, i);
         const int8_t layer = (int8_t)(sprites->record_size > SR_ASSETS_SPRITE_SIZE_NO_LAYER ? record->layer : 0);
-        if (record->sheet >= sheets->count || !sr_assets_layer_fits(layer)) { return false; }
+        if (record->sheet >= sheets->count) { return sr_assets_refuse(error, "a sheet that isn't in the pack", (int32_t)record->sheet); }
+        if (!sr_assets_layer_fits(layer)) { return sr_assets_refuse(error, "a layer that isn't from -63 to 63", layer); }
         *((sr_3d_sprite_t*)sprites->objects + i) = (sr_3d_sprite_t){ .sheet = (const sr_sprite_sheet_t*)sheets->objects + record->sheet,
             .size = { record->size[0], record->size[1] }, .anchor = record->anchor, .compositing = record->compositing, .color = sr_assets_pixel(record->color), .layer = layer };
     }
 
     sr_assets_section_t* materials = &sections[SR_ASSETS_TYPE_MATERIAL];
+    error->type = SR_ASSETS_TYPE_MATERIAL;
     for (uint32_t i = 0; i < materials->count; ++i)
     {
+        error->index = (int32_t)i;
         const sr_assets_file_material_t* record = (const sr_assets_file_material_t*)sr_assets_record(materials, i);
-        if ((record->texture != SR_ASSETS_NONE && record->texture >= textures->count) || !sr_assets_layer_fits(record->layer)) { return false; }
+        if (record->texture != SR_ASSETS_NONE && record->texture >= textures->count) { return sr_assets_refuse(error, "a texture that isn't in the pack", (int32_t)record->texture); }
+        if (!sr_assets_layer_fits(record->layer)) { return sr_assets_refuse(error, "a layer that isn't from -63 to 63", record->layer); }
         sr_3d_material_t* material = (sr_3d_material_t*)materials->objects + i;
         *material = (sr_3d_material_t){
             .emissive = { record->emissive[0], record->emissive[1], record->emissive[2] },
@@ -1309,42 +1464,50 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
     }
 
     sr_assets_section_t* clips = &sections[SR_ASSETS_TYPE_CLIP];
+    error->type = SR_ASSETS_TYPE_CLIP;
     for (uint32_t i = 0; i < clips->count; ++i)
     {
+        error->index = (int32_t)i;
         const sr_assets_file_clip_t* record = (const sr_assets_file_clip_t*)sr_assets_record(clips, i);
         const void* times;
-        if (record->frames_count == 0 || record->loops > 1 ||
-            !sr_assets_array(pack, record->frame_times_offset, (uint32_t)record->frames_count + record->loops, 4, 4, true, &times) ||
-            (times == NULL && record->frames_per_second <= 0))
-        {
-            return false;
-        }
+        if (record->frames_count == 0) { return sr_assets_refuse(error, "no key frames", 0); }
+        if (record->loops > 1) { return sr_assets_refuse(error, "a loops that isn't 0 or 1", record->loops); }
+        if (!sr_assets_array(pack, record->frame_times_offset, (uint32_t)record->frames_count + record->loops, 4, 4, true, &times, error, SR_ASSETS_OUTSIDE("key frames' times"))) { return false; }
+        if (times == NULL && record->frames_per_second <= 0) { return sr_assets_refuse(error, "neither times nor a frame rate above 0", record->frames_per_second); }
         *((sr_3d_animation_clip_t*)clips->objects + i) = (sr_3d_animation_clip_t){ .frame_times = (const sr_fixed_t*)times,
             .frames_per_second = record->frames_per_second, .first_frame = record->first_frame, .frames_count = record->frames_count, .loops = record->loops != 0 };
     }
 
     sr_assets_section_t* meshes = &sections[SR_ASSETS_TYPE_MESH];
+    error->type = SR_ASSETS_TYPE_MESH;
     for (uint32_t i = 0; i < meshes->count; ++i)
     {
-        if (!sr_assets_load_mesh(pack, assets, (const sr_assets_file_mesh_t*)sr_assets_record(meshes, i), (sr_3d_mesh_t*)meshes->objects + i, &arrays->submeshes, &arrays->skins)) { return false; }
+        error->index = (int32_t)i;
+        if (!sr_assets_load_mesh(pack, assets, (const sr_assets_file_mesh_t*)sr_assets_record(meshes, i), (sr_3d_mesh_t*)meshes->objects + i, &arrays->submeshes, &arrays->skins, error)) { return false; }
     }
 
     sr_assets_section_t* fonts = &sections[SR_ASSETS_TYPE_FONT];
+    error->type = SR_ASSETS_TYPE_FONT;
     for (uint32_t i = 0; i < fonts->count; ++i)
     {
-        if (!sr_assets_load_font(pack, assets, (const sr_assets_file_font_t*)sr_assets_record(fonts, i), (sr_font_t*)fonts->objects + i)) { return false; }
+        error->index = (int32_t)i;
+        if (!sr_assets_load_font(pack, assets, (const sr_assets_file_font_t*)sr_assets_record(fonts, i), (sr_font_t*)fonts->objects + i, error)) { return false; }
     }
 
     sr_assets_section_t* prefabs = &sections[SR_ASSETS_TYPE_PREFAB];
+    error->type = SR_ASSETS_TYPE_PREFAB;
     for (uint32_t i = 0; i < prefabs->count; ++i)
     {
-        if (!sr_assets_load_prefab(pack, assets, (const sr_assets_file_prefab_t*)sr_assets_record(prefabs, i), (sr_3d_prefab_t*)prefabs->objects + i, arrays)) { return false; }
+        error->index = (int32_t)i;
+        if (!sr_assets_load_prefab(pack, assets, (const sr_assets_file_prefab_t*)sr_assets_record(prefabs, i), (sr_3d_prefab_t*)prefabs->objects + i, arrays, error)) { return false; }
     }
 
     sr_assets_section_t* scenes = &sections[SR_ASSETS_TYPE_SCENE];
+    error->type = SR_ASSETS_TYPE_SCENE;
     for (uint32_t i = 0; i < scenes->count; ++i)
     {
-        if (!sr_assets_load_scene(assets, (const sr_assets_file_scene_t*)sr_assets_record(scenes, i), (sr_3d_scene_t*)scenes->objects + i)) { return false; }
+        error->index = (int32_t)i;
+        if (!sr_assets_load_scene(assets, (const sr_assets_file_scene_t*)sr_assets_record(scenes, i), (sr_3d_scene_t*)scenes->objects + i, error)) { return false; }
     }
     return true;
 }
@@ -1352,20 +1515,24 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
 // Checks the names section and keeps its records. Each name's bytes and its 0 must be in the pack,
 // which a constant-time check per name says; a name that doesn't hash to its id is only wrong, not
 // unsafe, so it isn't hashed.
-static bool sr_assets_load_names(const sr_assets_pack_t* pack, const sr_assets_file_section_t* entry, sr_assets_t* assets)
+static bool sr_assets_load_names(const sr_assets_pack_t* pack, const sr_assets_file_section_t* entry, sr_assets_t* assets, sr_assets_error_t* error)
 {
     const void* records;
-    if (entry->record_size < sizeof(sr_assets_file_name_t) || (entry->record_size & 3u) != 0 || entry->ids_count != 0 || entry->ids_offset != 0 ||
-        entry->count == 0 || !sr_assets_array(pack, entry->records_offset, entry->count, entry->record_size, 4, false, &records))
+    if (entry->record_size < sizeof(sr_assets_file_name_t) || (entry->record_size & 3u) != 0 || entry->ids_count != 0 || entry->ids_offset != 0 || entry->count == 0)
     {
-        return false;
+        return sr_assets_refuse(error, "a record size or counts that it can't have", entry->record_size);
     }
+    if (!sr_assets_array(pack, entry->records_offset, entry->count, entry->record_size, 4, false, &records, error, SR_ASSETS_OUTSIDE("records"))) { return false; }
     for (uint32_t i = 0; i < entry->count; ++i)
     {
         const sr_assets_file_name_t* name = (const sr_assets_file_name_t*)(const void*)((const uint8_t*)records + (size_t)i * entry->record_size);
         const uint64_t end = (uint64_t)name->offset + name->length;
-        if (name->offset == 0 || end >= pack->size || pack->data[end] != 0) { return false; }
-        if (i > 0 && name->hash <= ((const sr_assets_file_name_t*)(const void*)((const uint8_t*)records + (size_t)(i - 1u) * entry->record_size))->hash) { return false; }
+        error->index = (int32_t)i;
+        if (name->offset == 0 || end >= pack->size || pack->data[end] != 0) { return sr_assets_refuse(error, "text outside the pack, or with no 0 at its end", (int32_t)name->offset); }
+        if (i > 0 && name->hash <= ((const sr_assets_file_name_t*)(const void*)((const uint8_t*)records + (size_t)(i - 1u) * entry->record_size))->hash)
+        {
+            return sr_assets_refuse(error, "a hash that isn't above the last one's", 0);
+        }
     }
     assets->pack = pack->data;
     assets->names = (const uint8_t*)records;
@@ -1377,18 +1544,35 @@ static bool sr_assets_load_names(const sr_assets_pack_t* pack, const sr_assets_f
 // Rounds a size up to the block's alignment, which every struct in it is aligned to.
 #define SR_ASSETS_ALIGN(n) (((uint64_t)(n) + 15u) & ~(uint64_t)15u)
 
-sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allocator)
+// Notes a failure that no section is to blame for, for sr_assets_load_with_args() to return.
+static sr_assets_t* sr_assets_fail(sr_assets_error_t* error, sr_assets_error_kind_t kind, const char* reason, uint32_t value)
+{
+    *error = (sr_assets_error_t){ .kind = kind, .reason = reason, .value = (int32_t)value, .index = -1 };
+    return NULL;
+}
+
+sr_assets_t* sr_assets_load_with_args(const void* data, uint32_t size, sr_assets_load_args_t args)
 {
     assert(data != NULL);
+    const sr_allocator_t allocator = args.allocator;
+    sr_assets_error_t unread;
+    sr_assets_error_t* error = args.error != NULL ? args.error : &unread;
+    *error = (sr_assets_error_t){ .kind = SR_ASSETS_ERROR_NONE, .index = -1 };
+
     const sr_assets_file_header_t* header = (const sr_assets_file_header_t*)data;
-    if (((uintptr_t)data & 3u) != 0 || size < sizeof(*header) || memcmp(header->magic, SR_ASSETS_MAGIC, 4) != 0 ||
-        header->version != SR_ASSETS_FORMAT_VERSION || header->fixed_shift != SR_FIXED_SHIFT || header->size > size || header->size < sizeof(*header))
-    {
-        return NULL;
-    }
+    if (((uintptr_t)data & 3u) != 0) { return sr_assets_fail(error, SR_ASSETS_ERROR_NOT_A_PACK, "bytes that aren't 4-byte aligned", 0); }
+    if (size < sizeof(*header) || memcmp(header->magic, SR_ASSETS_MAGIC, 4) != 0) { return sr_assets_fail(error, SR_ASSETS_ERROR_NOT_A_PACK, "not an asset pack", 0); }
+    if (header->version != SR_ASSETS_FORMAT_VERSION) { return sr_assets_fail(error, SR_ASSETS_ERROR_VERSION, "a format version that this build can't read", header->version); }
+    if (header->fixed_shift != SR_FIXED_SHIFT) { return sr_assets_fail(error, SR_ASSETS_ERROR_FIXED_SHIFT, "an SR_FIXED_SHIFT that isn't this build's", header->fixed_shift); }
+    if (header->size > size) { return sr_assets_fail(error, SR_ASSETS_ERROR_TRUNCATED, "a size larger than the bytes given", header->size); }
+    if (header->size < sizeof(*header)) { return sr_assets_fail(error, SR_ASSETS_ERROR_NOT_A_PACK, "a size smaller than its header", header->size); }
     const sr_assets_pack_t pack = { (const uint8_t*)data, header->size };
     const void* directory;
-    if (!sr_assets_array(&pack, header->sections_offset, header->sections_count, sizeof(sr_assets_file_section_t), 4, false, &directory)) { return NULL; }
+    if (!sr_assets_array(&pack, header->sections_offset, header->sections_count, sizeof(sr_assets_file_section_t), 4, false, &directory, error, SR_ASSETS_OUTSIDE("sections")))
+    {
+        error->kind = SR_ASSETS_ERROR_NOT_A_PACK;
+        return NULL;
+    }
 
     // The sections of the types this build knows, checked; the others skipped.
     sr_assets_t found;
@@ -1397,25 +1581,50 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     for (uint32_t i = 0; i < header->sections_count; ++i)
     {
         const sr_assets_file_section_t* entry = (const sr_assets_file_section_t*)directory + i;
+        if (entry->type > SR_ASSETS_TYPE_NAMES) { continue; }
+        error->type = (sr_assets_type_t)entry->type;
+        error->index = -1;
         if (entry->type == SR_ASSETS_TYPE_NAMES)
         {
-            if (found.names != NULL || !sr_assets_load_names(&pack, entry, &found)) { return NULL; }
+            if (found.names != NULL)
+            {
+                sr_assets_refuse(error, "a second section of its type", 0);
+                return NULL;
+            }
+            if (!sr_assets_load_names(&pack, entry, &found, error)) { return NULL; }
             continue;
         }
-        if (entry->type >= SR_ASSETS_TYPES) { continue; }
         const uint32_t type = entry->type;
         const void* records;
         const void* ids;
-        if (seen[type] || entry->record_size < sr_assets_smallest_record_sizes[type] || (entry->record_size & 3u) != 0 || entry->ids_count > entry->count ||
-            !sr_assets_array(&pack, entry->records_offset, entry->count, entry->record_size, 4, false, &records) ||
-            !sr_assets_array(&pack, entry->ids_offset, entry->ids_count, sizeof(sr_assets_file_id_t), 4, false, &ids))
+        if (seen[type])
+        {
+            sr_assets_refuse(error, "a second section of its type", 0);
+            return NULL;
+        }
+        if (entry->record_size < sr_assets_smallest_record_sizes[type] || (entry->record_size & 3u) != 0)
+        {
+            sr_assets_refuse(error, "a record size that it can't have", entry->record_size);
+            return NULL;
+        }
+        if (entry->ids_count > entry->count)
+        {
+            sr_assets_refuse(error, "more ids than assets", (int32_t)entry->ids_count);
+            return NULL;
+        }
+        if (!sr_assets_array(&pack, entry->records_offset, entry->count, entry->record_size, 4, false, &records, error, SR_ASSETS_OUTSIDE("records")) ||
+            !sr_assets_array(&pack, entry->ids_offset, entry->ids_count, sizeof(sr_assets_file_id_t), 4, false, &ids, error, SR_ASSETS_OUTSIDE("ids")))
         {
             return NULL;
         }
         const sr_assets_file_id_t* id = (const sr_assets_file_id_t*)ids;
         for (uint32_t j = 0; j < entry->ids_count; ++j)
         {
-            if (id[j].index >= entry->count || (j > 0 && id[j].hash <= id[j - 1].hash)) { return NULL; }
+            if (id[j].index >= entry->count || (j > 0 && id[j].hash <= id[j - 1].hash))
+            {
+                sr_assets_refuse(error, "an id of no asset, or that isn't above the last one", (int32_t)j);
+                return NULL;
+            }
         }
         seen[type] = true;
         sr_assets_section_t* section = &found.sections[type];
@@ -1477,9 +1686,8 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     }
 #endif
 
-    if (bytes != (size_t)bytes) { return NULL; }
-    uint8_t* block = (uint8_t*)allocator.allocate(allocator.data, (size_t)bytes);
-    if (block == NULL) { return NULL; }
+    uint8_t* block = bytes == (size_t)bytes ? (uint8_t*)allocator.allocate(allocator.data, (size_t)bytes) : NULL;
+    if (block == NULL) { return sr_assets_fail(error, SR_ASSETS_ERROR_MEMORY, "not enough memory", 0); }
     memset(block, 0, (size_t)bytes);
     sr_assets_t* assets = (sr_assets_t*)block;
     *assets = found;
@@ -1488,12 +1696,43 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     sr_assets_arrays_t arrays = { .converted = block + pixels_offset, .submeshes = (sr_3d_submesh_t*)(block + submeshes_offset), .skins = (sr_3d_skin_t*)(block + skins_offset),
         .meshes = (const sr_3d_mesh_t**)(block + prefab_meshes_offset), .sprites = (const sr_3d_sprite_t**)(block + prefab_sprites_offset),
         .animations = (sr_3d_prefab_animation_t*)(block + animations_offset) };
-    if (!sr_assets_make(&pack, assets, &arrays))
+    if (!sr_assets_make(&pack, assets, &arrays, error))
     {
         allocator.free(allocator.data, block);
+        // Its id, if it has one, and its name, which is in the pack's bytes.
+        const sr_assets_section_t* section = &found.sections[error->type];
+        for (uint32_t i = 0; i < section->ids_count; ++i)
+        {
+            if (section->ids[i].index != (uint32_t)error->index) { continue; }
+            error->id = section->ids[i].hash;
+            error->name = sr_assets_name(&found, error->id);
+            break;
+        }
         return NULL;
     }
+    *error = (sr_assets_error_t){ .kind = SR_ASSETS_ERROR_NONE, .index = -1 };
     return assets;
+}
+
+void sr_assets_error_text(const sr_assets_error_t* error, char* text, size_t size)
+{
+    assert(error != NULL && text != NULL && size > 0);
+    static const char* const types[SR_ASSETS_TYPES + 1] = { "texture", "sheet", "sprite", "material", "mesh", "clip", "font", "prefab", "scene", "name" };
+    char asset[24] = "";
+    char id[16] = "";
+    char part[32] = "";
+    char value[16] = "";
+    if (error->kind == SR_ASSETS_ERROR_INVALID)
+    {
+        if (error->index < 0) { snprintf(asset, sizeof(asset), "%s section", types[error->type]); }
+        else { snprintf(asset, sizeof(asset), "%s %d", types[error->type], (int)error->index); }
+        if (error->name == NULL && error->id != 0) { snprintf(id, sizeof(id), " (0x%08x)", (unsigned)error->id); }
+        if (error->part != NULL) { snprintf(part, sizeof(part), ", %s %u", error->part, (unsigned)error->part_index); }
+    }
+    if (error->value != 0) { snprintf(value, sizeof(value), " (%d)", (int)error->value); }
+    const bool named = error->name != NULL;
+    snprintf(text, size, "%s%s%s%s%s%s%s%s%s", asset, id, named ? " \"" : "", named ? error->name : "", named ? "\"" : "", part,
+        asset[0] != 0 ? ": " : "", error->reason != NULL ? error->reason : "no error", value);
 }
 
 void sr_assets_unload(sr_assets_t* assets)
