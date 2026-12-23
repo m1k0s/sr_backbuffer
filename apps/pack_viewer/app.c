@@ -145,6 +145,7 @@ static sr_3d_z_buffer_t* z_buffer;
 #define OUTLINE_REACHED 0x4             // it covers one of the row's within 2
 #define OUTLINE_COLOR sr_pack_pixel(255, 102, 0)
 static sr_3d_z_buffer_t* outline_z_buffer;
+static sr_3d_depth_t* outline_depths;   // read from it
 static uint8_t* outline;
 static uint32_t last_ms;
 static const sr_font_t* const font = &proggy_clean_8pt_7b;
@@ -627,20 +628,18 @@ static void draw_outline(sr_backbuffer_t* backbuffer)
     const int32_t height = backbuffer->height;
     const int32_t stride = width + 2 * OUTLINE_WIDTH;
     memset(outline, 0, (size_t)stride * (size_t)(height + 2 * OUTLINE_WIDTH));
+    sr_3d_z_buffer_read(outline_z_buffer, 0, 0, width, height, outline_depths);
     int32_t first_row = height;
     int32_t last_row = -1;
     for (int32_t y = 0; y < height; ++y)
     {
-        // A row's depths are only there in the segments marked as cleared, and 0 is the farthest.
-        const uint32_t cleared = outline_z_buffer->cleared[y];
-        if (cleared == 0) { continue; }
-        if (first_row > y) { first_row = y; }
-        last_row = y;
-        const sr_3d_depth_t* depth = outline_z_buffer->depth + (size_t)y * (size_t)width;
+        const sr_3d_depth_t* depths = outline_depths + (size_t)y * (size_t)width;
         uint8_t* flags = outline + (y + OUTLINE_WIDTH) * stride + OUTLINE_WIDTH;
         for (int32_t x = 0; x < width; ++x)
         {
-            if ((cleared >> (x >> outline_z_buffer->segment_shift) & 1u) == 0 || depth[x] == 0) { continue; }
+            if (depths[x] == 0) { continue; }   // far: it doesn't cover the pixel
+            if (first_row > y) { first_row = y; }
+            last_row = y;
             flags[x - 2] |= OUTLINE_REACHED;
             flags[x - 1] |= OUTLINE_REACHED | OUTLINE_NEAR;
             flags[x] |= OUTLINE_REACHED | OUTLINE_NEAR | OUTLINE_COVERED;
@@ -3082,9 +3081,11 @@ static void free_buffers(void)
 {
     sr_3d_z_buffer_destroy(z_buffer);
     sr_3d_z_buffer_destroy(outline_z_buffer);
+    if (outline_depths != NULL) { display->allocator.free(display->allocator.data, outline_depths); }
     if (outline != NULL) { display->allocator.free(display->allocator.data, outline); }
     z_buffer = NULL;
     outline_z_buffer = NULL;
+    outline_depths = NULL;
     outline = NULL;
 }
 
@@ -3093,9 +3094,11 @@ static void resize(const sr_backbuffer_t* backbuffer)
     free_buffers();
     z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
     outline_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
+    outline_depths = (sr_3d_depth_t*)display->allocator.allocate(display->allocator.data,
+        sizeof(sr_3d_depth_t) * (size_t)backbuffer->width * (size_t)backbuffer->height);
     outline = (uint8_t*)display->allocator.allocate(display->allocator.data,
         (size_t)(backbuffer->width + 2 * OUTLINE_WIDTH) * (size_t)(backbuffer->height + 2 * OUTLINE_WIDTH));
-    assert(z_buffer != NULL && outline_z_buffer != NULL && outline != NULL);
+    assert(z_buffer != NULL && outline_z_buffer != NULL && outline_depths != NULL && outline != NULL);
 }
 
 void app_configure(app_config_t* config)
