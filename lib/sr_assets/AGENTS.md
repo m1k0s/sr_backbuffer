@@ -41,6 +41,8 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
 - `tools/assets/m3g_to_header.py` turns M3G files into headers of a scene or a prefab, several
   meshes (`<NAME>_MESHES`) and sprites (`<NAME>_SPRITES`) that share their textures, materials and
   sheets, which make_pack.py packs: the writer shares one only between assets pointing at the
-  same struct. `--flatten` writes meshes alone, in the root's space; compare it with master's
-  output when changing what both share. `check_m3g.py` checks its choices (blending, sprites,
-  nodes' placements and shears, names, the background).
+  same struct. `--flatten` writes meshes alone, in the root's space. `check_m3g.py` checks its choices
+  (blending, sprites, nodes' placements and shears, names, the background).
+- After changing `m3g_to_header.py`, `tools/assets/convert_corpus.py` converts the M3G corpus with
+  it and with master's, in parallel, and says what changed in which files; again with
+  `-- --flatten` when changing what both share. Don't write another loop for it: it caches both.
