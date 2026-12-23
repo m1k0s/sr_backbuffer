@@ -137,16 +137,14 @@ static int32_t track_property;
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
 
-// The outline of what is selected: a z-buffer that it alone is drawn into, then the gizmos, and from it a byte a pixel
-// of OUTLINE_ flags, with OUTLINE_WIDTH more pixels on every side so that their neighbours are there.
+// The outline of what is selected: a z-buffer that it alone is drawn into, then the gizmos, and from it a bit a pixel,
+// set where it covers the pixel. The lowest bit of a word is its leftmost pixel. A word on either side of each row and
+// OUTLINE_WIDTH rows above and below stay 0, so that every pixel's neighbours are there.
 #define OUTLINE_WIDTH 2
-#define OUTLINE_COVERED 0x1             // it covers the pixel
-#define OUTLINE_NEAR 0x2                // it covers one of the row's within 1
-#define OUTLINE_REACHED 0x4             // it covers one of the row's within 2
 #define OUTLINE_COLOR sr_pack_pixel(255, 102, 0)
 static sr_3d_z_buffer_t* outline_z_buffer;
 static sr_3d_depth_t* outline_depths;   // read from it
-static uint8_t* outline;
+static uint32_t* outline;
 static uint32_t last_ms;
 static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static struct nk_context nk;
@@ -618,6 +616,12 @@ static bool outline_selected(void)
     return drawn;
 }
 
+// The words in a row of the outline's bits, with the one on either side.
+static int32_t outline_stride(int32_t width)
+{
+    return (width + 31) / 32 + 2;
+}
+
 // Outlines what is selected: colours the pixels that it doesn't cover within OUTLINE_WIDTH of one
 // that it does, a disc about each. So the line is as wide whatever its shape and distance, which a
 // larger copy of the mesh behind it wouldn't give one that isn't convex and round its origin.
@@ -626,46 +630,75 @@ static void draw_outline(sr_backbuffer_t* backbuffer)
     if (!outline_selected()) { return; }
     const int32_t width = backbuffer->width;
     const int32_t height = backbuffer->height;
-    const int32_t stride = width + 2 * OUTLINE_WIDTH;
-    memset(outline, 0, (size_t)stride * (size_t)(height + 2 * OUTLINE_WIDTH));
+    const int32_t stride = outline_stride(width);
+    const int32_t words = stride - 2;
     sr_3d_z_buffer_read(outline_z_buffer, 0, 0, width, height, outline_depths);
     int32_t first_row = height;
     int32_t last_row = -1;
+    const sr_3d_depth_t* depths = outline_depths;
     for (int32_t y = 0; y < height; ++y)
     {
-        const sr_3d_depth_t* depths = outline_depths + (size_t)y * (size_t)width;
-        uint8_t* flags = outline + (y + OUTLINE_WIDTH) * stride + OUTLINE_WIDTH;
-        for (int32_t x = 0; x < width; ++x)
+        uint32_t* covered = outline + (y + OUTLINE_WIDTH) * stride + 1;
+        uint32_t any = 0;
+        for (int32_t w = 0; w < words; ++w)
         {
-            if (depths[x] == 0) { continue; }   // far: it doesn't cover the pixel
-            if (first_row > y) { first_row = y; }
-            last_row = y;
-            flags[x - 2] |= OUTLINE_REACHED;
-            flags[x - 1] |= OUTLINE_REACHED | OUTLINE_NEAR;
-            flags[x] |= OUTLINE_REACHED | OUTLINE_NEAR | OUTLINE_COVERED;
-            flags[x + 1] |= OUTLINE_REACHED | OUTLINE_NEAR;
-            flags[x + 2] |= OUTLINE_REACHED;
+            const int32_t count = w < words - 1 ? 32 : width - 32 * w;
+            uint32_t bits = 0;
+            uint32_t written = 0;           // 0 only if they all are, which is far: most words, and quick to find
+            for (int32_t i = 0; i < count; ++i) { written |= depths[i]; }
+            if (written != 0)
+            {
+                for (int32_t i = 0; i < count; ++i) { bits |= (uint32_t)(depths[i] != 0) << i; }
+            }
+            covered[w] = bits;
+            any |= bits;
+            depths += count;
         }
+        if (any == 0) { continue; }
+        if (first_row > y) { first_row = y; }
+        last_row = y;
     }
+    if (last_row < 0) { return; }
+    first_row = first_row > OUTLINE_WIDTH ? first_row - OUTLINE_WIDTH : 0;
+    last_row = last_row + OUTLINE_WIDTH < height ? last_row + OUTLINE_WIDTH : height - 1;
 
     const sr_pixel_t color = OUTLINE_COLOR;
-    const int32_t end_row = last_row + OUTLINE_WIDTH < height ? last_row + OUTLINE_WIDTH + 1 : height;
-    for (int32_t y = first_row > OUTLINE_WIDTH ? first_row - OUTLINE_WIDTH : 0; y < end_row; ++y)
+    const uint16_t clip = sr_scissor_check_rect(backbuffer, 0, (int16_t)first_row, (int16_t)width, (int16_t)(last_row - first_row + 1));
+    const uint32_t last_word = UINT32_MAX >> (32 * words - width);
+    for (int32_t y = first_row; y <= last_row; ++y)
     {
-        const uint8_t* flags = outline + (y + OUTLINE_WIDTH) * stride + OUTLINE_WIDTH;
+        // The disc is 2 pixels either side in the row and those next to it, and 1 in the rows 2 away.
+        const uint32_t* covered = outline + (y + OUTLINE_WIDTH) * stride + 1;
+        #define OUTLINE_WITHIN_1(w) (covered[(w) - stride] | covered[w] | covered[(w) + stride])
+        #define OUTLINE_WITHIN_2(w) (OUTLINE_WITHIN_1(w) | covered[(w) - 2 * stride] | covered[(w) + 2 * stride])
         int32_t start = -1;                 // of the run of the outline's pixels that x is in, or -1
-        for (int32_t x = 0; x <= width; ++x)
+        uint32_t previous = 0;              // whether the last word's last pixel is in the outline
+        for (int32_t w = 0; w < words; ++w)
         {
-            const bool on = x < width && (flags[x] & OUTLINE_COVERED) == 0 &&
-                (((flags[x] | flags[x - stride] | flags[x + stride]) & OUTLINE_REACHED) != 0 ||
-                ((flags[x - 2 * stride] | flags[x + 2 * stride]) & OUTLINE_NEAR) != 0);
-            if (on && start < 0) { start = x; }
-            else if (!on && start >= 0)
+            const uint32_t near_rows = OUTLINE_WITHIN_1(w);
+            const uint32_t all_rows = OUTLINE_WITHIN_2(w);
+            uint32_t on = all_rows | all_rows << 1 | all_rows >> 1 | near_rows << 2 | near_rows >> 2;
+            on |= OUTLINE_WITHIN_2(w - 1) >> 31 | OUTLINE_WITHIN_2(w + 1) << 31;
+            on |= OUTLINE_WITHIN_1(w - 1) >> 30 | OUTLINE_WITHIN_1(w + 1) << 30;
+            on &= ~covered[w];
+            if (w == words - 1) { on &= last_word; }
+
+            // The bits that differ from the one before, where runs start and end.
+            for (uint32_t edges = on ^ (on << 1 | previous); edges != 0; edges &= edges - 1)
             {
-                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)start, (int16_t)y, (int16_t)(x - start), 1, color);
-                start = -1;
+                const int32_t x = 32 * w + (int32_t)SR_CTZ32(edges);
+                if (start < 0) { start = x; }
+                else
+                {
+                    sr_draw_line_horizontal(backbuffer, clip, (int16_t)start, (int16_t)y, (int16_t)(x - 1), color);
+                    start = -1;
+                }
             }
+            previous = on >> 31;
         }
+        if (start >= 0) { sr_draw_line_horizontal(backbuffer, clip, (int16_t)start, (int16_t)y, (int16_t)(width - 1), color); }
+        #undef OUTLINE_WITHIN_1
+        #undef OUTLINE_WITHIN_2
     }
 }
 
@@ -3096,9 +3129,10 @@ static void resize(const sr_backbuffer_t* backbuffer)
     outline_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
     outline_depths = (sr_3d_depth_t*)display->allocator.allocate(display->allocator.data,
         sizeof(sr_3d_depth_t) * (size_t)backbuffer->width * (size_t)backbuffer->height);
-    outline = (uint8_t*)display->allocator.allocate(display->allocator.data,
-        (size_t)(backbuffer->width + 2 * OUTLINE_WIDTH) * (size_t)(backbuffer->height + 2 * OUTLINE_WIDTH));
+    const size_t outline_size = sizeof(uint32_t) * (size_t)outline_stride(backbuffer->width) * (size_t)(backbuffer->height + 2 * OUTLINE_WIDTH);
+    outline = (uint32_t*)display->allocator.allocate(display->allocator.data, outline_size);
     assert(z_buffer != NULL && outline_z_buffer != NULL && outline_depths != NULL && outline != NULL);
+    memset(outline, 0, outline_size);
 }
 
 void app_configure(app_config_t* config)
