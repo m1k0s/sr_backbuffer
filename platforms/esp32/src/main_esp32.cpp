@@ -6,6 +6,7 @@
 #include <driver/usb_serial_jtag.h>
 #include <esp_attr.h>
 #include <esp_heap_caps.h>
+#include <esp_rom_sys.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -76,6 +77,22 @@
 // in flash moved some timings by up to 12%.
 #ifndef REPORT_SNAPSHOT
 #define REPORT_SNAPSHOT 0
+#endif
+
+// 1 to record the probes (SR_PROBE_BEGIN) of a few frames when the host asks, and send them to it
+// as a timeline of both cores (see trace): tools/board.py ENV --trace FILE.json builds with it,
+// and with the two switches it needs, SR_PROBE_HOOKS and REPORT_SNAPSHOT (for poll_commands).
+#ifndef REPORT_TRACE
+#define REPORT_TRACE 0
+#endif
+#if REPORT_TRACE && !(SR_PROBE_HOOKS && REPORT_SNAPSHOT)
+#error "REPORT_TRACE needs SR_PROBE_HOOKS=1 and REPORT_SNAPSHOT=1"
+#endif
+
+// The most events a trace holds for each core, 8 bytes each, in PSRAM: a run of a probe is two.
+// A trace ends with the last whole frame that fits.
+#ifndef TRACE_EVENTS
+#define TRACE_EVENTS 8192
 #endif
 
 // How many seconds the board waits with no input (its buttons, its touch screen) before it turns
@@ -847,6 +864,92 @@ static void report_memory(void)
 #endif
 
 #if REPORT_SNAPSHOT
+// Data for the host, a snapshot's or a trace's, one at a time: lines of text (host_write) and
+// bytes as lines of 64 base64 digits (host_add), counted with their crc32 from host_begin to
+// host_end. A write the host doesn't take within host_timeout_ms ends it: nothing more is sent.
+static const uint32_t host_timeout_ms = 500;
+
+static struct
+{
+    bool failed;                // a write timed out
+    uint32_t bytes;             // how many bytes so far
+    uint32_t crc;               // their crc32, as it goes (inverted)
+    uint32_t group;             // up to 2 bytes not yet in base64, and how many
+    uint32_t group_bytes;
+    char line[64 + 1];          // base64 digits not yet sent, and their newline
+    uint32_t line_length;
+} host;
+
+static void host_begin(void)
+{
+    host.failed = false;
+    host.bytes = 0;
+    host.crc = 0xffffffffu;
+    host.group = 0;
+    host.group_bytes = 0;
+    host.line_length = 0;
+}
+
+static void host_write(const char* text, uint32_t length)
+{
+    if (host.failed) { return; }
+    host.failed = !serial_write(text, length, pdMS_TO_TICKS(host_timeout_ms));
+}
+
+static void host_digits(uint32_t group, uint32_t count)
+{
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    // group holds 3 bytes, the first highest; count of its 4 digits are sent, then padding.
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        host.line[host.line_length++] = i < count ? digits[(group >> (18 - 6 * i)) & 63] : '=';
+    }
+}
+
+static void host_flush_line(void)
+{
+    if (host.line_length == 0) { return; }
+    host.line[host.line_length++] = '\n';
+    host_write(host.line, host.line_length);
+    host.line_length = 0;
+}
+
+static void host_add(const uint8_t* bytes, uint32_t count)
+{
+    uint32_t crc = host.crc;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        crc ^= bytes[i];
+        for (uint32_t bit = 0; bit < 8; ++bit)
+        {
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        }
+        host.group = (host.group << 8) | bytes[i];
+        if (++host.group_bytes == 3)
+        {
+            host_digits(host.group, 4);
+            host.group = 0;
+            host.group_bytes = 0;
+            if (host.line_length == 64) { host_flush_line(); }
+        }
+    }
+    host.crc = crc;
+    host.bytes += count;
+}
+
+// The last of the bytes, then "@@NAME end <bytes> <crc32 of the bytes, in hex>".
+static void host_end(const char* name)
+{
+    if (host.group_bytes > 0)
+    {
+        host_digits(host.group << (8 * (3 - host.group_bytes)), host.group_bytes + 1);
+    }
+    host_flush_line();
+    char line[64];
+    const int length = snprintf(line, sizeof(line), "@@%s end %u %08x\n", name, (unsigned)host.bytes, (unsigned)~host.crc);
+    host_write(line, (uint32_t)length);
+}
+
 // Snapshots: the host sends "snap" (tools/board.py --snap) and the next frame the display
 // sends to the panel goes to the host too, as it is sent: the whole frame, or band by band,
 // so that a banded display needs no memory for it. It goes on the USB serial port as base64
@@ -857,71 +960,14 @@ static void report_memory(void)
 //     @@snap end <bytes> <crc32 of the bytes, in hex>
 //
 // Sending them stalls that frame, by about the time the host takes to read 4/3 of the frame's
-// bytes. A write the host doesn't take within snapshot_timeout_ms ends the snapshot without its
-// end line. Lines logged meanwhile can fall between the base64 lines (the host skips them), or
+// bytes. A snapshot the host stops taking has no end line (host_timeout_ms). Lines logged meanwhile can fall between the base64 lines (the host skips them), or
 // inside one (the crc then fails).
-static const uint32_t snapshot_timeout_ms = 500;
-
 static struct
 {
     sr_display_send_t send;     // the panel display's own
     bool requested;             // the next frame goes to the host
     bool sending;               // this one is going
-    bool failed;                // a write timed out: send nothing more of it
-    uint32_t bytes;             // how many bytes of pixels so far
-    uint32_t crc;               // their crc32, as it goes (inverted)
-    uint32_t group;             // up to 2 bytes not yet in base64, and how many
-    uint32_t group_bytes;
-    char line[64 + 1];          // base64 digits not yet sent, and their newline
-    uint32_t line_length;
 } snapshot;
-
-static void snapshot_write(const char* text, uint32_t length)
-{
-    if (snapshot.failed) { return; }
-    snapshot.failed = !serial_write(text, length, pdMS_TO_TICKS(snapshot_timeout_ms));
-}
-
-static void snapshot_digits(uint32_t group, uint32_t count)
-{
-    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    // group holds 3 bytes, the first highest; count of its 4 digits are sent, then padding.
-    for (uint32_t i = 0; i < 4; ++i)
-    {
-        snapshot.line[snapshot.line_length++] = i < count ? digits[(group >> (18 - 6 * i)) & 63] : '=';
-    }
-}
-
-static void snapshot_flush_line(void)
-{
-    if (snapshot.line_length == 0) { return; }
-    snapshot.line[snapshot.line_length++] = '\n';
-    snapshot_write(snapshot.line, snapshot.line_length);
-    snapshot.line_length = 0;
-}
-
-static void snapshot_add(const uint8_t* bytes, uint32_t count)
-{
-    uint32_t crc = snapshot.crc;
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        crc ^= bytes[i];
-        for (uint32_t bit = 0; bit < 8; ++bit)
-        {
-            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-        }
-        snapshot.group = (snapshot.group << 8) | bytes[i];
-        if (++snapshot.group_bytes == 3)
-        {
-            snapshot_digits(snapshot.group, 4);
-            snapshot.group = 0;
-            snapshot.group_bytes = 0;
-            if (snapshot.line_length == 64) { snapshot_flush_line(); }
-        }
-    }
-    snapshot.crc = crc;
-    snapshot.bytes += count;
-}
 
 // The panel display's send, which also sends a requested frame to the host. The band's pixels
 // stay as they are until this returns (see sr_display_send_t), so they are written after the
@@ -941,34 +987,246 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
 #endif
         snapshot.requested = false;
         snapshot.sending = true;
-        snapshot.failed = false;
-        snapshot.bytes = 0;
-        snapshot.crc = 0xffffffffu;
-        snapshot.group = 0;
-        snapshot.group_bytes = 0;
-        snapshot.line_length = 0;
+        host_begin();
         char line[64];
         const int length = snprintf(line, sizeof(line), "\n@@snap begin %u %u %s\n", (unsigned)backbuffer->width, (unsigned)backbuffer->height, format);
-        snapshot_write(line, (uint32_t)length);
+        host_write(line, (uint32_t)length);
     }
     if (!snapshot.sending) { return; }
     // Whole rows: what isn't, the host would put in the wrong place.
     assert(x == 0 && w == backbuffer->width);
-    for (uint32_t row = 0; row < h && !snapshot.failed; ++row)
+    for (uint32_t row = 0; row < h && !host.failed; ++row)
     {
-        snapshot_add((const uint8_t*)pixels + (int32_t)row * pitch, (uint32_t)w * sizeof(sr_pixel_t));
+        host_add((const uint8_t*)pixels + (int32_t)row * pitch, (uint32_t)w * sizeof(sr_pixel_t));
     }
     if (y + h < backbuffer->height) { return; }
-    if (snapshot.group_bytes > 0)
-    {
-        snapshot_digits(snapshot.group << (8 * (3 - snapshot.group_bytes)), snapshot.group_bytes + 1);
-    }
-    snapshot_flush_line();
-    char line[64];
-    const int length = snprintf(line, sizeof(line), "@@snap end %u %08x\n", (unsigned)snapshot.bytes, (unsigned)~snapshot.crc);
-    snapshot_write(line, (uint32_t)length);
+    host_end("snap");
     snapshot.sending = false;
 }
+
+#if REPORT_TRACE
+// Traces: the host sends "trace" (tools/board.py --trace), and the runs of the probes from then on
+// are recorded (sr_probe_hook_begin and sr_probe_hook_end) until a core's buffer is full or
+// trace_seconds have passed. Those of the whole frames then go to the host, between two frames:
+//
+//     @@trace recording                               at once, in answer
+//     @@trace begin <CPU MHz> <frames> <recorded us> <recorded ticks> <round trip> <drift>
+//     @@trace probe <index> <line> <name> <function> <file>        for each probe
+//     @@trace core <events> <app or worker>                        for each core
+//     <the cores' events in turn (trace_event_t), 64 base64 digits a line>
+//     @@trace end <bytes> <crc32 of the bytes, in hex>
+//
+// No whole frame (0 frames) sends what there is of the first one. On each core runs nest, and
+// each that began has its end.
+//
+// The events' times are CCOUNT's, a counter of each core's own. Both count the same clock, so
+// they stay a fixed number of ticks apart, which trace_clock_measure finds: before the recording,
+// to put both cores' times on the app's, and after it, to show that they did (drift, in ticks).
+typedef struct
+{
+    uint32_t ticks;             // since the recording started
+    uint32_t probe;             // the probe's index, with trace_event_end if its run ended
+} trace_event_t;
+
+static const uint32_t trace_event_end = 0x80000000u;
+
+// CCOUNT wraps after 17.9 seconds at 240 MHz, which leaves the runs open at the limit time to end.
+static const uint32_t trace_seconds = 10;
+
+// A core's events. Only the core itself writes them while recording: each has one task that runs
+// probes, the app's or the pool's worker.
+typedef struct
+{
+    trace_event_t* events;      // TRACE_EVENTS of them
+    uint32_t count;
+    uint32_t frames_count;      // of those, the ones in whole frames
+    uint32_t open;              // recorded runs that haven't ended
+    uint32_t start;             // the core's CCOUNT when the recording started
+} trace_core_t;
+
+static struct
+{
+    trace_core_t cores[portNUM_PROCESSORS];
+    bool recording;             // changes only between frames, when the worker is idle
+    bool full;                  // a run found no room or no time: no more begin
+    uint32_t frames;
+    uint32_t ticks_max;         // trace_seconds
+    uint32_t offset;            // the worker's CCOUNT less the app's
+    uint64_t start_us;
+} trace;
+
+void sr_probe_hook_begin(sr_probe_scope_t* scope)
+{
+    const uint32_t probe = scope->probe->index;
+    if (!trace.recording || probe >= SR_PROBES_MAX || __atomic_load_n(&trace.full, __ATOMIC_RELAXED)) { return; }
+    trace_core_t* core = &trace.cores[xPortGetCoreID()];
+    // Room for this run's two events and for the ends of those it is in.
+    if (core->count + core->open + 2 > TRACE_EVENTS || SR_PROBE_TICKS() - core->start > trace.ticks_max)
+    {
+        __atomic_store_n(&trace.full, true, __ATOMIC_RELAXED);
+        return;
+    }
+    scope->hook[0] = 1;
+    ++core->open;
+    trace_event_t* event = &core->events[core->count++];
+    event->probe = probe;
+    event->ticks = SR_PROBE_TICKS() - core->start;
+}
+
+void sr_probe_hook_end(sr_probe_scope_t* scope)
+{
+    const uint32_t ticks = SR_PROBE_TICKS();
+    if (scope->hook[0] == 0) { return; }
+    trace_core_t* core = &trace.cores[xPortGetCoreID()];
+    --core->open;
+    trace_event_t* event = &core->events[core->count++];
+    event->probe = scope->probe->index | trace_event_end;
+    event->ticks = ticks - core->start;
+}
+
+// The app's core asks and the worker's answers with its CCOUNT, trace_clock_rounds times. The
+// answer was read between the app's two readings, so halfway between those of the quickest
+// round it is out by half that round at most.
+static const uint32_t trace_clock_rounds = 64;
+
+static struct
+{
+    BaseType_t app_core;
+    uint32_t arrived;
+    uint32_t asked;             // the round, from 1
+    uint32_t answered;
+    uint32_t worker_ticks;
+    uint32_t round_trip;        // the quickest round, in ticks
+    uint32_t offset;            // the worker's CCOUNT less the app's
+} trace_clock;
+
+static void trace_clock_job(void* data, uint32_t index)
+{
+    SR_UNUSED(data);
+    SR_UNUSED(index);
+    // Waits for the other job, so that each is on a core of its own.
+    __atomic_add_fetch(&trace_clock.arrived, 1u, __ATOMIC_ACQ_REL);
+    while (__atomic_load_n(&trace_clock.arrived, __ATOMIC_ACQUIRE) < 2) {}
+    const bool asks = xPortGetCoreID() == trace_clock.app_core;
+    for (uint32_t round = 1; round <= trace_clock_rounds; ++round)
+    {
+        if (!asks)
+        {
+            while (__atomic_load_n(&trace_clock.asked, __ATOMIC_ACQUIRE) != round) {}
+            trace_clock.worker_ticks = SR_PROBE_TICKS();
+            __atomic_store_n(&trace_clock.answered, round, __ATOMIC_RELEASE);
+            continue;
+        }
+        const uint32_t before = SR_PROBE_TICKS();
+        __atomic_store_n(&trace_clock.asked, round, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&trace_clock.answered, __ATOMIC_ACQUIRE) != round) {}
+        const uint32_t round_trip = SR_PROBE_TICKS() - before;
+        if (round_trip < trace_clock.round_trip)
+        {
+            trace_clock.round_trip = round_trip;
+            trace_clock.offset = trace_clock.worker_ticks - (before + round_trip / 2);
+        }
+    }
+}
+
+// Fills in trace_clock's offset and round_trip: both 0 without a worker.
+static void trace_clock_measure(void)
+{
+    memset(&trace_clock, 0, sizeof(trace_clock));
+    if (platform_thread_count() < 2) { return; }
+    trace_clock.app_core = xPortGetCoreID();
+    trace_clock.round_trip = UINT32_MAX;
+    platform_run_parallel(&trace_clock_job, NULL, 2);
+}
+
+// Starts a recording, between two frames, unless one is under way.
+static void trace_start(void)
+{
+    if (trace.recording) { return; }
+    const BaseType_t app_core = xPortGetCoreID();
+    for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i)
+    {
+        trace_core_t* core = &trace.cores[i];
+        // Kept for the next recording.
+        if (core->events == NULL) { core->events = (trace_event_t*)default_allocate({ NULL }, TRACE_EVENTS * sizeof(trace_event_t)); }
+        if (core->events == NULL)
+        {
+            platform_log("trace: no memory for TRACE_EVENTS\n");
+            return;
+        }
+        core->count = 0;
+        core->frames_count = 0;
+        core->open = 0;
+    }
+    host_begin();
+    static const char answer[] = "\n@@trace recording\n";
+    host_write(answer, sizeof(answer) - 1);
+    trace.full = false;
+    trace.frames = 0;
+    trace.ticks_max = trace_seconds * esp_rom_get_cpu_ticks_per_us() * 1000000u;
+    trace_clock_measure();
+    trace.offset = trace_clock.offset;
+    trace.start_us = platform_micros64();
+    const uint32_t start = SR_PROBE_TICKS();
+    for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i)
+    {
+        trace.cores[i].start = (BaseType_t)i == app_core ? start : start + trace.offset;
+    }
+    trace.recording = true;
+}
+
+// Sends the recording to the host, ticks and micros long.
+static void trace_send(uint32_t ticks, uint32_t micros)
+{
+    const BaseType_t app_core = xPortGetCoreID();
+    trace_clock_measure();
+    char line[128];
+    host_begin();
+    int length = snprintf(line, sizeof(line), "\n@@trace begin %u %u %u %u %u %d\n", (unsigned)esp_rom_get_cpu_ticks_per_us(), (unsigned)trace.frames,
+        (unsigned)micros, (unsigned)ticks, (unsigned)trace_clock.round_trip, (int)(int32_t)(trace_clock.offset - trace.offset));
+    host_write(line, (uint32_t)length);
+    const sr_probe_t* probe;
+    for (uint32_t i = 0; (probe = sr_probe(i)) != NULL; ++i)
+    {
+        // In parts, as the names and the path can be of any length.
+        length = snprintf(line, sizeof(line), "@@trace probe %u %u ", (unsigned)i, (unsigned)probe->line);
+        host_write(line, (uint32_t)length);
+        host_write(probe->name, (uint32_t)strlen(probe->name));
+        host_write(" ", 1);
+        host_write(probe->function, (uint32_t)strlen(probe->function));
+        host_write(" ", 1);
+        host_write(probe->file, (uint32_t)strlen(probe->file));
+        host_write("\n", 1);
+    }
+    for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i)
+    {
+        trace_core_t* core = &trace.cores[i];
+        if (trace.frames == 0) { core->frames_count = core->count; }
+        length = snprintf(line, sizeof(line), "@@trace core %u %s\n", (unsigned)core->frames_count, (BaseType_t)i == app_core ? "app" : "worker");
+        host_write(line, (uint32_t)length);
+    }
+    for (uint32_t i = 0; i < portNUM_PROCESSORS && !host.failed; ++i)
+    {
+        host_add((const uint8_t*)trace.cores[i].events, trace.cores[i].frames_count * sizeof(trace_event_t));
+    }
+    host_end("trace");
+}
+
+// After each frame: counts it if all of it was recorded, and otherwise ends the recording.
+static void trace_frame_end(void)
+{
+    if (!trace.recording) { return; }
+    if (!trace.full)
+    {
+        ++trace.frames;
+        for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i) { trace.cores[i].frames_count = trace.cores[i].count; }
+        return;
+    }
+    trace.recording = false;
+    const uint32_t ticks = SR_PROBE_TICKS() - trace.cores[xPortGetCoreID()].start;
+    trace_send(ticks, (uint32_t)(platform_micros64() - trace.start_us));
+}
+#endif
 
 // The keys the host can press (command_key), by name.
 static const struct
@@ -1059,8 +1317,9 @@ static bool command_touch(const char* line)
 }
 
 // Commands from the host, a line at a time on the USB serial port: "snap" sends the next frame
-// to the host (snapshot); "key ..." and "touch ..." are input, as if from the board's buttons
-// and touch screen (command_key, command_touch: tools/board.py --input). Others are ignored.
+// to the host (snapshot); "trace" records the next frames' probes and sends them (trace); "key
+// ..." and "touch ..." are input, as if from the board's buttons and touch screen (command_key,
+// command_touch: tools/board.py --input). Others are ignored.
 static void poll_commands(void)
 {
     static char line[32];
@@ -1083,6 +1342,9 @@ static void poll_commands(void)
             // missing from it.
             sr_display_invalidate(panel_display);
         }
+#if REPORT_TRACE
+        else if (strcmp(line, "trace") == 0) { trace_start(); }
+#endif
         else if (!command_key(line))
         {
             command_touch(line);
@@ -1324,6 +1586,10 @@ static const char* idle_input_pressed(void)
 // IDLE_SECONDS, nothing being held. Kept on, the time counts from the last frame.
 static void idle_check(void)
 {
+#if REPORT_TRACE
+    // Going idle changes the CPU's clock, which a trace's times are in.
+    if (trace.recording) { return; }
+#endif
     if (idle_kept_on || idle_input_down())
     {
         idle_input_ms = platform_millis();
@@ -1448,6 +1714,9 @@ static void esp32_frame(void)
     SR_PROBE_BEGIN(frame);
     app_frame();
     SR_PROBE_END(frame);
+#if REPORT_TRACE
+    trace_frame_end();
+#endif
 #if REPORT_STACK
     report_stack();
 #endif

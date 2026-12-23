@@ -19,6 +19,9 @@ to the pixels drawn is listed under Changed.
 - The desktops' builds can send the probes to [Tracy](https://github.com/wolfpld/tracy), which shows
   each frame's stages on every thread on a timeline, live: `build.sh --tracy DIR` (`build.bat`,
   `run.sh`), where `DIR` is a checkout of Tracy. MSVC's cl can't build it.
+- An ESP32 board can record the probes of a few seconds' frames, on both cores, and
+  `tools/board.py ENV --trace FILE.json` writes them as a timeline that Perfetto opens, and that
+  Tracy's `tracy-import-chrome` converts for its viewer. `-DREPORT_TRACE=1` builds do it.
 - `sr_3d_z_buffer_read()` copies the depths of a rectangle of a z-buffer into the caller's memory, to
   find which pixels a mesh drawn into it covers, or how far away they are, without its internal
   fields. `pack_viewer`'s outline uses it.

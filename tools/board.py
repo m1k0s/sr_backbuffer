@@ -13,6 +13,7 @@
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
 #   tools/board.py ENV --snap shot.png --flags -DTEST_3D_SCENE=1   a frame of a build, as a PNG
+#   tools/board.py ENV --trace frames.json --app scene_raid   where each frame's time goes, on a timeline
 #   tools/board.py ENV --flags "-DTEST_3D_SCENE=1 -DREPORT_FPS=1" --input "wait 3000; right 5000; left 300"
 #
 # --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), which replace (-D) or remove (-U)
@@ -38,7 +39,7 @@
 # when a build or upload fails (its last 40 lines), or all of it as it comes with -v.
 # Two failures that need a hand on the board say so and stop, without retrying: an upload that
 # can't reach the board's download mode, and a flash followed by nothing for the whole read when
-# --until, --from, --grep or --snap expected lines.
+# --until, --from, --grep, --snap or --trace expected lines.
 #
 # --against REV times REV's build first, then the working tree's (or --rev's), each at every pad
 # when --pads is given, and prints each entry once: REV's time, the other's and the change in %,
@@ -64,6 +65,15 @@
 # (exit status 1 if none came in time, or each failed its crc). It flashes a build with
 # -DREPORT_SNAPSHOT=1 (and any --flags, --app or --rev) and snaps one of its first frames; with
 # --read, the board as it is, which must be running such a build (one left there by --keep).
+#
+# --trace FILE records the probes (SR_PROBE_BEGIN) of the frames from --trace-after seconds (2)
+# after the board's first line on, and writes them to FILE as a timeline of both cores: Chrome's
+# trace format, which https://ui.perfetto.dev opens (the file stays in the browser) and Tracy's
+# tracy-import-chrome converts for its viewer. It ends the read, with exit status 1 if none came
+# in time. The board records until TRACE_EVENTS (8192 for each core, two a run of a probe) or 10
+# seconds, and sends the whole frames afterwards (trace in main_esp32.cpp). It flashes a build
+# with -DREPORT_TRACE=1 -DSR_PROBE_HOOKS=1 -DREPORT_SNAPSHOT=1, or with --read asks the board as
+# it is. With --input, the script starts at the same first line: --trace-after says how far into it.
 #
 # --input SCRIPT presses the board's keys and touches its screen, through the same build's
 # commands (command_key and command_touch in main_esp32.cpp), so that a session can reproduce
@@ -165,6 +175,10 @@ parser.add_argument('--grep', metavar='REGEX', help='output only the lines match
 parser.add_argument('--seconds', type=float, help='read for at most this long (30; 600 with --perf)')
 parser.add_argument('--output', metavar='FILE', help='write the output to FILE too')
 parser.add_argument('--snap', metavar='FILE', help='write the next frame the board shows to FILE, a PNG')
+parser.add_argument('--trace', metavar='FILE', help="record the probes of some frames and write them to FILE, Chrome's "
+                    'trace format (Perfetto opens it)')
+parser.add_argument('--trace-after', metavar='SECONDS', type=float, default=2, help="when to start --trace's recording, "
+                    "after the board's first line (2)")
 parser.add_argument('--input', metavar='SCRIPT', help='press keys and touch the screen once the board starts, e.g. '
                     '"wait 2000; right 5000; touch 100 120 800" (see the top of this file)')
 parser.add_argument('-v', '--verbose', action='store_true', help="PlatformIO's output as it builds and flashes, on stderr")
@@ -185,6 +199,8 @@ if args.read and (args.flags or args.app or args.rev):
 against = args.against or args.against_lib
 if against and (not args.perf or args.snap or args.read):
     parser.error('--against and --against-lib go with --perf, without --snap or --read')
+if args.trace and (args.snap or args.perf):
+    parser.error('--trace goes without --snap and --perf')
 if args.against and args.against_lib:
     parser.error('--against or --against-lib, not both')
 pads = []
@@ -271,7 +287,9 @@ if args.input and (pads or against or stepped):
     parser.error('--input goes without --pads, --against or several sizes of --pad-function')
 if args.check_args:
     sys.exit(0)
-if (args.snap or args.input) and not args.read:
+if args.trace and not args.read:
+    args.flags = f'-DREPORT_TRACE=1 -DSR_PROBE_HOOKS=1 {args.flags}'.strip()
+if (args.snap or args.trace or args.input) and not args.read:
     args.flags = f'-DREPORT_SNAPSHOT=1 {args.flags}'.strip()
 
 # What to run for a board on another machine: the local CI's boards are on debian.
@@ -510,6 +528,93 @@ class Snapshot:
         return False
 
 
+def write_trace(path, mhz, probes, cores, events):
+    # The cores' events, in turn, as Chrome's trace format: a thread for each core.
+    out = []
+    at = 0
+    for thread, (count, name) in enumerate(cores):
+        out.append({'ph': 'M', 'name': 'thread_name', 'pid': 1, 'tid': thread, 'args': {'name': name}})
+        for ticks, probe in struct.iter_unpack('<II', events[at:at + count * 8]):
+            ends = probe >> 31
+            name, function, file, line = probes[probe & 0x7fffffff]
+            event = {'ph': 'E' if ends else 'B', 'name': name, 'pid': 1, 'tid': thread, 'ts': round(ticks / mhz, 3)}
+            if not ends:
+                # Perfetto shows args; loc is where Tracy's importer reads the source line.
+                event['loc'] = f'{file}:{line}'
+                event['args'] = {'function': function, 'file': f'{file}:{line}'}
+            out.append(event)
+        at += count * 8
+    with open(path, 'w') as f:
+        f.write('{"displayTimeUnit": "ns", "traceEvents": [\n' + ',\n'.join(map(json.dumps, out)) + '\n]}\n')
+
+
+class Trace:
+    # Asks for a trace once the board has run for --trace-after, and takes its lines, asking again
+    # if one fails.
+    ask_seconds = 3
+    send_seconds = 20   # from the board's answer: the recording's 10 seconds at most, and the sending
+
+    def __init__(self, board):
+        self.board = board
+        self.opened = time.monotonic()
+        self.first = None       # when the board's first line came, or 3 s in, as --input's
+        self.wait_until = None  # when to ask again
+        self.begin = None
+        self.written = False
+
+    def poll(self):
+        now = time.monotonic()
+        if self.first is None:
+            self.first = now if missed['bytes'] or now - self.opened >= 3 else None
+        elif now - self.first >= args.trace_after and (self.wait_until is None or now > self.wait_until):
+            self.board.write(b'trace\n')
+            self.begin = None
+            self.wait_until = now + self.ask_seconds
+
+    def take(self, line):
+        # True if the line was the trace's; it is done once written is set.
+        if line.startswith('@@trace '):
+            words = line.split(' ', 6)
+            if words[1] == 'recording':
+                progress('trace: recording')
+                self.wait_until = time.monotonic() + self.send_seconds
+            elif words[1] == 'begin':
+                self.begin = [int(word) for word in line.split()[2:]]
+                self.probes, self.cores, self.digits = {}, [], []
+            elif self.begin is None:
+                pass    # the end of one begun before this read
+            elif words[1] == 'probe':
+                self.probes[int(words[2])] = (words[4], words[5], words[6], int(words[3]))
+            elif words[1] == 'core':
+                self.cores.append((int(words[2]), words[3]))
+            elif words[1] == 'end':
+                self.end(int(words[2]), int(words[3], 16))
+            return True
+        if self.begin is not None and base64_line.match(line):
+            self.digits.append(line)
+            return True
+        return False
+
+    def end(self, size, crc):
+        mhz, frames, micros, ticks, round_trip, drift = self.begin
+        self.begin = None
+        events = base64.b64decode(''.join(self.digits))
+        if len(events) != size or size != sum(count for count, _ in self.cores) * 8 or zlib.crc32(events) != crc:
+            progress(f'trace: {len(events)} bytes failed their size or crc, asking again')
+            self.wait_until = None
+            return
+        write_trace(args.trace, mhz, self.probes, self.cores, events)
+        what = f'{frames} frames' if frames else 'part of a frame, too long for TRACE_EVENTS or 10 seconds,'
+        progress(f'trace: wrote {args.trace}, {what} in {micros / 1e6:.2f} s, '
+                 + ', '.join(f'{count} events on the {name}\'s core' for count, name in self.cores)
+                 + f'; the cores\' clocks agree to {round_trip / 2 / mhz:.2f} us')
+        # A microsecond apart by the end, or the cycles counted not what the clock says.
+        if abs(drift) > mhz or abs(ticks / mhz - micros) > 100 + micros / 1000:
+            progress(f'trace: its times are wrong: the cores\' counters drifted by {drift / mhz:.1f} us, and counted '
+                     f'{ticks / mhz:.0f} us in {micros} us')
+        self.written = True
+
+
 def keep(lines, line):
     # A line of the output, printed at once when nothing can take it back (live).
     lines.append(line)
@@ -525,6 +630,7 @@ def heading():
                                  f'{" ".join(args.pad_function)} padded' if args.pad_function else '',
                                  f'{" ".join(args.pad_function_against)} padded in {against}' if args.pad_function_against else '',
                                  f'input {args.input}' if args.input else '',
+                                 f'trace after {args.trace_after:g} s' if args.trace else '',
                                  f'lines matching {args.grep}' if args.grep else '']))
     print(f'board.py: begin {args.env}' + (f', {what}' if what else ''), flush=True)
 
@@ -545,14 +651,14 @@ def read():
     lines = [] if args.start is None else None
     panics = []
     pending = b''
-    snapshot = Snapshot(board) if args.snap else None
+    capture = Snapshot(board) if args.snap else Trace(board) if args.trace else None
     schedule = collections.deque(inputs)
     began = None    # when --input's script starts: the board's first line, or 3 s in
     opened = time.monotonic()
     with board:
         while time.monotonic() < deadline:
-            if snapshot:
-                snapshot.poll()
+            if capture:
+                capture.poll()
             while schedule and began is not None and time.monotonic() - began >= schedule[0][0]:
                 command = schedule.popleft()[1]
                 board.write(command.encode() + b'\n')
@@ -566,8 +672,8 @@ def read():
             *complete, pending = pending.split(b'\n')
             for raw in complete:
                 line = raw.decode('utf-8', 'replace').rstrip('\r')
-                if snapshot and snapshot.take(line):
-                    if snapshot.written:
+                if capture and capture.take(line):
+                    if capture.written:
                         return lines or [], 'done', panics
                     continue
                 missed['recent'].append(line)
@@ -586,7 +692,7 @@ def read():
                     return lines, 'done', panics
     missed['started'] = lines is not None
     missed['pending'] = pending.decode('utf-8', 'replace').rstrip('\r')
-    return lines or [], ('out of time' if args.until or args.snap else 'done'), panics
+    return lines or [], ('out of time' if args.until or args.snap or args.trace else 'done'), panics
 
 
 def report_missed(lines):
@@ -594,7 +700,7 @@ def report_missed(lines):
     if missed['bytes'] == 0:
         progress(f'nothing came from the board in {seconds:.0f} s')
         # Only when the run expected lines: a build without a REPORT_ flag may print nothing.
-        if not args.read and (args.until or args.start or args.grep or args.snap):
+        if not args.read and (args.until or args.start or args.grep or args.snap or args.trace):
             progress(f'press RST on {args.env}: a board left in download mode after a flash doesn\'t run the new '
                      'build; if it still sends nothing, read longer (--read --seconds 60) to see a panic at boot')
         return
@@ -762,6 +868,9 @@ elif pads or against or stepped:
 if args.snap and ended != 'done':
     progress('no frame came' + (': --read needs a board running a build with -DREPORT_SNAPSHOT=1 (--snap --keep '
                                 'leaves one)' if args.read else ''))
+if args.trace and ended != 'done':
+    progress('no trace came' + (': --read needs a board running a build with -DREPORT_TRACE=1 (--trace --keep leaves '
+                                'one)' if args.read else ''))
 
 if not live:
     heading()
