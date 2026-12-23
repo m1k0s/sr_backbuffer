@@ -44,6 +44,9 @@
 // or pinch to move nearer. A finger's drag turns it and its tap selects. A scene with a camera is
 // seen through it until Orbit is ticked.
 //
+// A frame is drawn only when it could differ from the last: after an input, or while an animation plays
+// or the camera turns.
+//
 // Nothing is allocated each frame: a world is made when an asset is chosen and destroyed with the
 // next choice, and a pack is loaded when chosen and unloaded with the next.
 
@@ -147,6 +150,11 @@ static sr_3d_z_buffer_t* outline_z_buffer;
 static sr_3d_depth_t* outline_depths;   // read from it
 static uint32_t* outline;
 static uint32_t last_ms;
+
+// The frames still to draw: none once nothing on the screen would change. What an input changes can
+// take a frame more to show, as the windows are laid out by what the last frame's held.
+#define SETTLE_FRAMES 4
+static int32_t frames_due = SETTLE_FRAMES;
 static const sr_font_t* const font = &proggy_clean_8pt_7b;
 static struct nk_context nk;
 static struct nk_user_font nk_font;
@@ -3159,6 +3167,21 @@ void app_init(sr_display_t* app_display)
     input_begin();                          // for the input before the first frame
 }
 
+// Whether an animation in the world moves on with time, shown or not, as its timeline does too.
+static bool world_plays(void)
+{
+    if (world == NULL) { return false; }
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
+    {
+        const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, n);
+        if (animator == NULL || animator->clips_count == 0 || animator->paused || animator->speed == 0) { continue; }
+        if (animator->blend_duration > 0) { return true; }
+        // One key frame looks the same at any time.
+        if (clip_duration(&animator->clips[animator->clip]) > 0 && !sr_3d_animator_finished(animator)) { return true; }
+    }
+    return false;
+}
+
 void app_frame(void)
 {
     // The time since the last frame, at most a tenth of a second (as after the app was hidden).
@@ -3166,6 +3189,11 @@ void app_frame(void)
     const uint32_t ms = now - last_ms < 100 ? now - last_ms : 100;
     last_ms = now;
     const sr_fixed_t seconds = SR_INT32_TO_FIXED((int32_t)ms) / 1000;
+
+    // The input stays open for the events before the next frame that is drawn.
+    if (turn_ms != 0 || world_plays()) { frames_due = SETTLE_FRAMES; }
+    if (frames_due == 0) { return; }
+    --frames_due;
 
     nk_input_end(&nk);
     sr_backbuffer_t* backbuffer = display->backbuffer;
@@ -3226,6 +3254,7 @@ void app_cleanup(void)
 
 void app_event(const app_event_t* event)
 {
+    frames_due = SETTLE_FRAMES;
     switch (event->type)
     {
     case APP_EVENT_KEY_DOWN:
