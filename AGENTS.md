@@ -48,9 +48,9 @@ same shared code behind a thin platform layer:
 - `docs/`: the README's images, `issue_numbers.json` (old issue numbers to GitHub's) and
   `commit_map.txt` (commit hashes from before the history rewrite to today's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c`
-  the examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
-  `configurations.txt`; `coverage.sh` measures what they and the perf suite
-  run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
+  the examples' (their input in `scripts/`); `regression.sh` (`.bat` on Windows) compares them
+  with `golden/` in each of `configurations.txt`; `coverage.sh` measures what they and the perf
+  suite run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
 - `tools/docs/`: `doxygen2md.py`, the API wiki's pages from the headers' Doxygen;
   `tools/land_wiki.py` publishes them. Notes: `tools/docs/AGENTS.md`.
 - `tools/build/`: `build.c`, the program every desktop's `build.sh` (`build.bat`) runs. Notes:

@@ -45,8 +45,10 @@
 // builds tools/check/check.c with the demo's scenes in each configuration named
 // (tools/check/configurations.txt) into OUT/<configuration>/check, and with examples each
 // example (examples.txt) with examples.c into OUT/examples/<example>/<example>, its resources
-// and their manifest.txt beside it in resources/; all of them by default. Every compile of them all runs in one pool, then every link. Asserts stay on; the
-// optimisation is -O2 without fused multiply-adds, so that every compiler draws the same pixels.
+// and their manifest.txt beside it in resources/, and its script (tools/check/scripts), if it
+// has one, as script.txt; all of them by default. Every compile of them all runs in one pool,
+// then every link. Asserts stay on; the optimisation is -O2 without fused multiply-adds, so
+// that every compiler draws the same pixels.
 // --sanitize adds AddressSanitizer and UndefinedBehaviorSanitizer, --coverage builds with
 // clang's source-based coverage (macOS and Linux). --root takes lib/ and apps/ from another
 // tree, a revision's that regression.sh --compare draws. OUT is tools/check/build/regression,
@@ -936,6 +938,38 @@ static void copy_resources(const char *app_folder, const char *resources)
     free(args.items);
 #endif
     free(app_resources);
+}
+
+// A file copied over another, or the other deleted if there is no such file.
+static void copy_or_remove(const char *from, const char *to)
+{
+    remove(to);
+    if (!is_file(from))
+    {
+        return;
+    }
+    FILE *in = fopen(from, "rb");
+    FILE *out = fopen(to, "wb");
+    bool copied = in != NULL && out != NULL;
+    char bytes[4096];
+    size_t count;
+    while (copied && (count = fread(bytes, 1, sizeof(bytes), in)) > 0)
+    {
+        copied = fwrite(bytes, 1, count, out) == count;
+    }
+    copied = copied && ferror(in) == 0;
+    if (in != NULL)
+    {
+        fclose(in);
+    }
+    if (out != NULL && fclose(out) != 0)
+    {
+        copied = false;
+    }
+    if (!copied)
+    {
+        fail("can't copy %s to %s", from, to);
+    }
 }
 
 // The number of compiles to run at once: -j N, SR_JOBS, then the cores.
@@ -2000,7 +2034,8 @@ static void add_check_driver(const check_t *check, const check_tools_t *tools,
 
 // Adds the compiles and links of the examples (examples.txt), each built with examples.c in
 // the esp32 configuration's defines into out/examples/<example>/<example>. The platform's files
-// and those of apps/shared compile once for them all; each example's own, with its folder.
+// and those of apps/shared compile once for them all; each example's own, with its folder. The
+// scripts are this tree's, as examples.c is, whatever the root.
 static void add_examples(const check_t *check, const check_tools_t *tools, const char *ccache,
                          commands_t *compiles, commands_t *links)
 {
@@ -2015,6 +2050,11 @@ static void add_examples(const check_t *check, const check_tools_t *tools, const
     char *objects_folder = format("%s/obj", folder);
     make_folders(objects_folder);
     compile_t shared = check_compile(check, tools, NULL, &defines, objects_folder);
+    // The platform's files with the code that runs scripts (platform_desktop.h).
+    list_t platform_defines = {0};
+    list_add_all(&platform_defines, &defines);
+    list_add(&platform_defines, "-DREPORT_SNAPSHOT=1");
+    compile_t scripted = check_compile(check, tools, NULL, &platform_defines, objects_folder);
 
     const char *const platform[] = {"tools/check/examples.c", CHECK_PLATFORM_SOURCE,
                                     "platforms/desktop/platform_desktop.c",
@@ -2022,8 +2062,8 @@ static void add_examples(const check_t *check, const check_tools_t *tools, const
     list_t platform_objects = {0};
     for (int32_t i = 0; platform[i] != NULL; i++)
     {
-        char *object = object_of(&shared, platform[i]);
-        add_compile(&shared, ccache, platform[i], object, compiles);
+        char *object = object_of(&scripted, platform[i]);
+        add_compile(&scripted, ccache, platform[i], object, compiles);
         list_add(&platform_objects, object);
         free(object);
     }
@@ -2068,6 +2108,11 @@ static void add_examples(const check_t *check, const check_tools_t *tools, const
         char *resources = format("%s/resources", executable_folder);
         copy_resources(app_folder, resources);
         free(resources);
+        char *script = format("tools/check/scripts/%s.txt", example);
+        char *script_copy = format("%s/script.txt", executable_folder);
+        copy_or_remove(script, script_copy);
+        free(script);
+        free(script_copy);
         char *executable = format("%s/%s" CHECK_EXECUTABLE, executable_folder, example);
         add_link(tools, executable, &objects, links);
         free(executable);
