@@ -170,6 +170,13 @@ next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app
 the docs from `lib/backbuffer/backbuffer.dox`:
 `cd lib/backbuffer && doxygen backbuffer.dox`.
 
+### Profiling
+
+The libraries and platforms have probes around the stages of a frame, and an app can add its own.
+A build can count them, an ESP32 board can record a few seconds of them as a timeline of both cores,
+and a desktop app can show them live in [Tracy](https://github.com/wolfpld/tracy).
+[docs/profiling.md](docs/profiling.md) says how to do each.
+
 ### Writing an app
 
 To have an app run on every platform here, put it in a folder of `apps/` and implement

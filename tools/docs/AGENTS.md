@@ -11,6 +11,9 @@ options). What a change can break:
   `app.h` and `platform.h` go under Home's "Writing an app" (`APP_HEADERS`).
 - A group's introduction is the text after its `@defgroup` line; its first sentence lists it on
   Home and on its header's page.
+- A guide is a Markdown file in `docs/`, listed in `GUIDES`: its title names its page, so it differs
+  from every group's. Link to repository files relatively (the script makes them source links), and
+  to other wiki pages by their full URL, which works in both places.
 - Doxygen reads one branch of each `#if`: a macro defined in several shows no value.
 - Publishing: the wiki is a git repository of its own, `sr_backbuffer.wiki.git`, on Gitea and
   on GitHub, published by hand when the docs have changed enough: `tools/land_wiki.py` on master
