@@ -207,4 +207,7 @@ and commit `codegen.txt` with the change. `tools/verify.sh` runs it after buildi
 as does the local CI. `--build` runs the `pio run` first: `tools/precommit.sh` runs it after a change to `lib/`.
 `--disasm FUNCTION` prints any function of the build, decoded as the check decodes it, with its
 innermost loops; `--build --flags "-DTEST_PERF=1"` builds those flags first, since
-`tools/board.py` puts the normal build back in `.pio` after flashing another.
+`tools/board.py` puts the normal build back in `.pio` after flashing another. `--sizes REV`
+builds a git revision and the working tree apart from `.pio`, prints each function of the
+firmware whose size differs, and gives the `tools/board.py` arguments that pad them to the same
+size, to tell a slowdown from code that moved.

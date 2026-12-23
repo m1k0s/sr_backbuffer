@@ -112,7 +112,7 @@ REFUSALS = (
     ("a node's id without a name", '"door", "lamp"', '"door"', "is no listed name's"),
     ("too few clip names", '"shut", "open", "lit"', '"shut", "open"', "3 clips to name, but names for 2"),
     ("a name for two clips", '"shut", "open", "lit"', '"shut", "lit", "lit"', "S_PREFAB_HOUSE_CLIP_LIT would stand for two things"),
-    ("a parent after its child", ".parent = 1", ".parent = 2", "the pack doesn't load"),
+    ("a parent after its child", ".parent = 1", ".parent = 2", "a parent that isn't before it (2)"),
 )
 
 

@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_assets_load()` can say why it refuses a pack: `sr_assets_load(data, size, allocator, .error =
+  &error)` fills an `sr_assets_error_t` with the kind of failure (another format version or
+  `SR_FIXED_SHIFT`, a truncated pack, no memory, an invalid asset), the check that failed, its value,
+  and which asset and part of it. `sr_assets_error_text()` writes it as a line of text, which
+  `make_pack.py`, `pack_viewer`, `scene_raid` and `ruin_dash` show. `sr_assets_load()` is now a macro
+  over `sr_assets_load_with_args()`; calls to it stay as they are.
 - A desktop app built with `-DREPORT_SNAPSHOT=1` runs a script with `--script FILE` (`-` for
   stdin): a command a line gives it clicks, drags, the wheel, touches and keys, lets frames run and
   writes PNGs, as many as wanted in one run. The app's clock moves on a 60th of a second a frame and
