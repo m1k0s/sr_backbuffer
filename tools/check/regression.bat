@@ -1,8 +1,8 @@
 @echo off
 rem Checks that the scenes draw what they did, on Windows, as tools/check/regression.sh does
 rem elsewhere: builds the check driver (check.c) in each configuration (configurations.txt;
-rem all of them by default) and compares its hashes with golden\<configuration>.txt; profile
-rem must hash as esp32 does. The name examples stands for the examples in apps\ (examples.txt),
+rem all of them by default, but for probes with cl, which can't build it) and compares its
+rem hashes with golden\<configuration>.txt; profile and probes must hash as esp32 does. The name examples stands for the examples in apps\ (examples.txt),
 rem each built with examples.c in the esp32 configuration's defines, their hashes compared with
 rem golden\examples.txt; checked by default too. It only checks: regression.sh --update writes
 rem the golden files.
@@ -28,7 +28,11 @@ call "%repo%\tools\build\bootstrap.bat" || exit /b 1
 
 set "configurations=%*"
 if not defined configurations (
-    for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do set "configurations=!configurations! %%a"
+    for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do (
+        set "take=1"
+        if /i "%CC%"=="cl" if /i "%%a"=="probes" set "take="
+        if defined take set "configurations=!configurations! %%a"
+    )
     set "configurations=!configurations:~1! examples"
 )
 
@@ -54,7 +58,10 @@ for %%c in (!configurations!) do (
         if defined CI (echo   its output is above) else (type "!out!\run.log")
         set "failed=1"
     ) else (
-        if /i "%%c"=="profile" (
+        set "as_esp32="
+        if /i "%%c"=="profile" set "as_esp32=1"
+        if /i "%%c"=="probes" set "as_esp32=1"
+        if defined as_esp32 (
             set "expected=!build!\esp32\hashes.txt"
             if not exist "!expected!" set "expected=!here!\golden\esp32.txt"
         ) else (

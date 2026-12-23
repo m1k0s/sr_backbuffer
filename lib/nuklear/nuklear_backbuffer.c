@@ -314,6 +314,7 @@ static void nk_backbuffer_stroke_rect(sr_backbuffer_t* backbuffer, int32_t x, in
 NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* backbuffer)
 {
     const struct nk_command* cmd;
+    SR_PROBE_BEGIN(nk_render);
 
     /* Nuklear's scissor commands are applied within the scissor the caller had set,
      * which is put back once the frame is drawn. */
@@ -604,6 +605,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
     backbuffer->scissor_y1 = scissor_y1;
 
     nk_clear(context);
+    SR_PROBE_END(nk_render);
 }
 
 /* nk_backbuffer_changed keeps a frame as how many bytes of commands it has, the commands

@@ -7606,6 +7606,7 @@ static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
     if (top > backbuffer.scissor_y0) { backbuffer.scissor_y0 = (int16_t)top; }
     if (bottom < backbuffer.scissor_y1) { backbuffer.scissor_y1 = (int16_t)bottom; }
     if (sr_scissor_is_empty(&backbuffer)) { return; }
+    SR_PROBE_BEGIN(draw_band_job);
     // Into the band's copy, whose version it alone bumps: nothing is deferred into it by now.
     if (draw->clear != NULL) { sr_3d_clear_backbuffer(&backbuffer, draw->clear); }
     // The batches' clip masks were worked out against the whole scissor, so a triangle is
@@ -7622,6 +7623,7 @@ static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
             sr_3d_triangle_list_draw_triangle(segment, &backbuffer, entry->triangle, entry->batch, mask);
         }
     }
+    SR_PROBE_END(draw_band_job);
 }
 
 // Draws a segment's triangles in one go, in order, with their batches' clip masks anded with
@@ -7648,12 +7650,14 @@ static bool sr_3d_triangle_list_sort(sr_3d_triangle_list_t* list)
 {
     if (list->sorted == SR_3D_TRIANGLE_LIST_SORTED_NOT)
     {
+        SR_PROBE_BEGIN(sort_triangles);
         bool banded = list->band_count > 1;
         for (uint32_t s = 0; s < list->segment_count && banded; ++s)
         {
             banded = list->segments[s].entry_count == 0 || sr_3d_triangle_list_sort_bands(list, &list->segments[s]);
         }
         list->sorted = banded ? SR_3D_TRIANGLE_LIST_SORTED_BANDS : SR_3D_TRIANGLE_LIST_SORTED_NONE;
+        SR_PROBE_END(sort_triangles);
     }
     return list->sorted == SR_3D_TRIANGLE_LIST_SORTED_BANDS;
 }
@@ -7668,6 +7672,7 @@ static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backb
     run = NULL;
 #endif
 
+    SR_PROBE_BEGIN(draw_triangles);
     if (sr_3d_triangle_list_sort(list))
     {
         sr_3d_triangle_list_draw_t draw = { list, backbuffer, first, first_segment, end_segment, clear };
@@ -7695,6 +7700,7 @@ static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backb
             sr_3d_triangle_list_draw_segment(segment, backbuffer, mask);
         }
     }
+    SR_PROBE_END(draw_triangles);
 }
 
 // Draws the part of segments first_segment to before end_segment of a list in the rows of the
@@ -10961,7 +10967,9 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
     // A segment for each instance, which a big mesh on threads splits into parts, each a segment
     // of its own.
     *first_segment = list->segment_count;
+    SR_PROBE_BEGIN(prepare_meshes);
     sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, lighting, instances, count, run);
+    SR_PROBE_END(prepare_meshes);
     // What they were prepared from: every instance is whole words. One with materials of its own
     // is its mesh and what they hold, wherever they were copied to.
     bool copies = false;
@@ -12003,6 +12011,7 @@ static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, con
 // Transforms one range of a split mesh's positions and normals (an sr_job_t, the first run).
 static void sr_3d_prepare_meshes_transform_job(void* data, uint32_t job)
 {
+    SR_PROBE_BEGIN(transform_mesh_job);
     const sr_3d_prepare_meshes_t* prepare = (const sr_3d_prepare_meshes_t*)data;
     const uint32_t code = prepare->transforms[job];
     sr_3d_prepare_meshes_split_t* split = &prepare->splits[code / SR_3D_SPLIT_PARTS];
@@ -12015,6 +12024,7 @@ static void sr_3d_prepare_meshes_transform_job(void* data, uint32_t job)
     if (sr_3d_camera_orthographic(prepare->camera)) { sr_3d_transform_positions(geometry, prepare->camera, first, end, &split->bounds[part], true); }
     else { sr_3d_transform_positions(geometry, prepare->camera, first, end, &split->bounds[part], false); }
     sr_3d_transform_normals(geometry, normals * part / split->parts * SR_3D_NORMAL_SIZE, normals * (part + 1) / split->parts * SR_3D_NORMAL_SIZE);
+    SR_PROBE_END(transform_mesh_job);
 }
 
 // Prepares an instance whole into its own segment, or one part of a split one into its part's
@@ -12022,6 +12032,7 @@ static void sr_3d_prepare_meshes_transform_job(void* data, uint32_t job)
 // split * SR_3D_SPLIT_PARTS + part.
 static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
 {
+    SR_PROBE_BEGIN(prepare_mesh_job);
     const sr_3d_prepare_meshes_t* prepare = (const sr_3d_prepare_meshes_t*)data;
     const uint32_t code = prepare->order != NULL ? prepare->order[job] : job;
     if (code < prepare->count)
@@ -12035,7 +12046,11 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     {
         const sr_3d_prepare_meshes_split_t* split = &prepare->splits[(code - prepare->count) / SR_3D_SPLIT_PARTS];
         const uint32_t part = (code - prepare->count) % SR_3D_SPLIT_PARTS;
-        if (!split->visible) { return; }
+        if (!split->visible)
+        {
+            SR_PROBE_END(prepare_mesh_job);
+            return;
+        }
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
         const size_t first = segment->size;
         if (split->geometry.submeshes != 0)
@@ -12052,6 +12067,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
         }
         if (sr_3d_offsets_depth(prepare->z_buffer, split->geometry.mesh, split->geometry.material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
     }
+    SR_PROBE_END(prepare_mesh_job);
 }
 
 // sr_3d_prepare_meshes on run's threads, or the calling thread's alone (run NULL).
@@ -12238,7 +12254,9 @@ void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t
     for (uint32_t i = 0; i < args.count; ++i) { assert(instances[i].mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES); }
     backbuffer = sr_3d_prepare_target(list, backbuffer, z_buffer);
     lighting = sr_3d_lighting_or_none(lighting, backbuffer, z_buffer);
+    SR_PROBE_BEGIN(prepare_meshes);
     sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, lighting, instances, args.count, sr_3d_run(backbuffer, args.run));
+    SR_PROBE_END(prepare_meshes);
 }
 
 void sr_3d_prepare_sprites_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, sr_3d_prepare_sprites_args_t args)

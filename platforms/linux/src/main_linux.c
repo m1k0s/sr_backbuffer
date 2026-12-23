@@ -1795,7 +1795,9 @@ int main(int argc, char* argv[])
             XResetScreenSaver(x.display);
             x.screen_saver_reset_us = desktop_clock_us();
         }
+        SR_PROBE_BEGIN(frame);
         app_frame();
+        SR_PROBE_END(frame);
         // Still to clear: the app sent no frame, which would have.
         if (x.clear && x.shown) { present_again(); }
         desktop_frame_end();

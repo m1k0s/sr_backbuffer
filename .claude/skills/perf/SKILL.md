@@ -53,8 +53,10 @@ the run takes. After it, compare what was measured with the estimate.
   bytes cost 4.6%. Fit it in spare bits or padding.
 - **Probes**: to split one function's cost, put `SR_PROBE_BEGIN(x)`/`SR_PROBE_END(x)` around
   its parts and run `--perf --flags -DSR_PROBES=1`: each entry is followed by its probes' calls
-  and mean cycles. Read timings from a run without probes. Probes are per investigation: remove
-  them with it, or keep one only with a comment naming the question it answers.
+  and mean cycles, the library's own among them (a frame's stages and the thread pool's jobs,
+  `git grep SR_PROBE_BEGIN`). Read timings from a run without probes. Those you add are per
+  investigation: remove them with it. One that stays is a stage of the frame, never per triangle
+  or per row.
 
 ## An app's frame rate
 
