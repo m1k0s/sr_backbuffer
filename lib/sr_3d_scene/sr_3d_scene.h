@@ -416,7 +416,7 @@ typedef uint32_t sr_3d_world_node_handle_t;
 /** What plays one animation of an instance. Internal: sr_3d_world_node_animator() gives its animator. */
 typedef struct sr_3d_world_animator_t
 {
-    sr_3d_animator_t animator;                  ///< Its clips are the animation's, or those of the mesh whose skin it poses. Of one that follows, only its clips and the key frame that its blend holds are used.
+    sr_3d_animator_t animator;                  ///< Its clips are the animation's, or those of the mesh whose skin it poses. Of one that follows, only its clips and the key frames that its blend holds are used.
     const sr_3d_prefab_animation_t* animation;  ///< What it plays, or NULL for one that is free.
     struct sr_3d_world_animator_t* next;        ///< What plays the next animation on the same node, or NULL.
     uint16_t group;                             ///< The index of the instance's group, which its prefab's nodes come after, or 0xffff for one that follows: it plays at the time of the node's first, whose group is its own.
@@ -746,8 +746,9 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
  *  - **Between key frames** positions, rotations, scales, fades and the properties of materials,
  *    lights and cameras are blended, unless their channel has SR_3D_NODE_CHANNEL_STEPPED. Such
  *    channels, visibility, whether a node can be picked and sprites' frames are held until the next
- *    key frame. While one clip blends into another, they hold the values of the key frame that was
- *    nearest when the blend began, which can be the one about to come, until the blend ends.
+ *    key frame. While one clip blends into another, they keep the values that they had when the
+ *    blend began, until it ends. If another clip is played before then, they keep them until that
+ *    clip's blend ends.
  *  - **A skin that the animation poses** (sr_3d_node_t::animation) takes its mesh's clip of the
  *    same index at the animator's time, and blends from clip to clip as its animator does.
  *  - **Nodes that were removed** are left out. Reparented ones are still animated, in their new
@@ -1594,13 +1595,20 @@ static SR_NOINLINE uint32_t sr_3d_world_write_stepped(const sr_3d_world_t* world
     return counts[property];
 }
 
-// Writes an animation's values in a pose into an instance's nodes, given by its group's index.
-static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_prefab_animation_t* animation, uint32_t group, const sr_3d_pose_t* pose)
+// Writes an animation's values as its animator has them into an instance's nodes, given by its
+// group's index.
+static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_prefab_animation_t* animation, uint32_t group, const sr_3d_animator_t* animator)
 {
     if (animation->channels_count == 0) { return; } // It only poses skins: it needs no frames.
-    assert(pose->frame < animation->frames_count && pose->next_frame < animation->frames_count);
+    sr_3d_pose_t animator_pose;
+    sr_3d_animator_pose(animator, &animator_pose);
+    const sr_3d_pose_t* pose = &animator_pose;
+    const uint32_t stepped_frame = animator->blend_duration > 0 ? animator->stepped_frame : pose->frame;
+    assert(pose->frame < animation->frames_count && pose->next_frame < animation->frames_count && stepped_frame < animation->frames_count);
     const int32_t* from = animation->frames + (size_t)pose->frame * animation->values_count;
     const int32_t* to = animation->frames + (size_t)pose->next_frame * animation->values_count;
+    // Where the values of what steps are, from those to blend from: 0 but in a blend.
+    const int32_t stepped = ((int32_t)stepped_frame - pose->frame) * (int32_t)animation->values_count;
     for (uint32_t i = 0; i < animation->channels_count; ++i)
     {
         const sr_3d_node_channel_t* channel = &animation->channels[i];
@@ -1634,7 +1642,7 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
             }
             break;
         case SR_3D_NODE_CHANNEL_VISIBLE:
-            if (node != NULL) { node->visible = from[0] != 0; }
+            if (node != NULL) { node->visible = from[stepped] != 0; }
             break;
         case SR_3D_NODE_CHANNEL_FADE:
             if (node != NULL)
@@ -1645,15 +1653,15 @@ static void sr_3d_world_write_channels(const sr_3d_world_t* world, const sr_3d_p
             }
             break;
         case SR_3D_NODE_CHANNEL_FRAME:
-            if (node != NULL) { node->frame = (uint16_t)from[0]; }
+            if (node != NULL) { node->frame = (uint16_t)from[stepped]; }
             break;
         case SR_3D_NODE_CHANNEL_PICKABLE:
-            if (node != NULL) { node->pickable = from[0] != 0; }
+            if (node != NULL) { node->pickable = from[stepped] != 0; }
             break;
         default:
             // Stepped channels are told apart here alone, and written by a function of their own: a
             // test or another variable for every channel makes sr_3d_world_advance() 2% slower.
-            count = channel->property >= SR_3D_NODE_CHANNEL_STEPPED ? sr_3d_world_write_stepped(world, node, channel, from)
+            count = channel->property >= SR_3D_NODE_CHANNEL_STEPPED ? sr_3d_world_write_stepped(world, node, channel, from + stepped)
                 : sr_3d_world_write_copy(node != NULL ? sr_3d_world_find_copy(world, node, channel) : NULL, channel->property, from, to, pose->blend);
             break;
         }
@@ -1681,6 +1689,7 @@ static sr_3d_animator_t sr_3d_world_following_animator(const sr_3d_world_animato
     own.clips = follower->animator.clips;
     own.clips_count = follower->animator.clips_count;
     own.blend_frame = follower->animator.blend_frame;
+    own.stepped_frame = follower->animator.stepped_frame;
     return own;
 }
 
@@ -1689,14 +1698,11 @@ static sr_3d_animator_t sr_3d_world_following_animator(const sr_3d_world_animato
 static void sr_3d_world_write_animator(const sr_3d_world_t* world, const sr_3d_world_animator_t* animator)
 {
     assert(animator->group != SR_3D_WORLD_NO_RUN);
-    sr_3d_pose_t pose;
-    sr_3d_animator_pose(&animator->animator, &pose);
-    sr_3d_world_write_channels(world, animator->animation, animator->group, &pose);
+    sr_3d_world_write_channels(world, animator->animation, animator->group, &animator->animator);
     for (const sr_3d_world_animator_t* follower = animator->next; follower != NULL; follower = follower->next)
     {
         const sr_3d_animator_t own = sr_3d_world_following_animator(animator, follower);
-        sr_3d_animator_pose(&own, &pose);
-        sr_3d_world_write_channels(world, follower->animation, animator->group, &pose);
+        sr_3d_world_write_channels(world, follower->animation, animator->group, &own);
     }
     for (uint32_t i = animator->first_posed_skin; i != SR_3D_WORLD_NO_RUN;)
     {
@@ -2238,6 +2244,7 @@ void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node,
         sr_3d_animator_t own = sr_3d_world_following_animator(animator, follower);
         sr_3d_animator_play(&own, clip, blend_seconds, flags);
         follower->animator.blend_frame = own.blend_frame;
+        follower->animator.stepped_frame = own.stepped_frame;
     }
     sr_3d_animator_play(&animator->animator, clip, blend_seconds, flags);
     sr_3d_world_write_animator(world, animator);

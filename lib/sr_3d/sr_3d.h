@@ -1411,6 +1411,13 @@ void sr_3d_skin_bone_transform(const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pos
  *  During a blend, the animator holds the nearest frame from the old clip. The new clip does not
  *  advance until the blend ends. A short blend (about 0.2 seconds) can make the transition look
  *  continuous.
+ *
+ *  The nearest frame can be one that the old clip hadn't reached. Values that step from one key
+ *  frame to the next, such as which picture to show, should therefore come from stepped_frame during
+ *  a blend, and from the pose's frame otherwise:
+ *  @code
+ *  const uint32_t picture = pictures[hero.blend_duration > 0 ? hero.stepped_frame : pose.frame];
+ *  @endcode
  */
 typedef struct
 {
@@ -1422,7 +1429,8 @@ typedef struct
     sr_fixed_t blend_duration;              ///< How long the blend lasts, or 0 when there is none.
     uint16_t clips_count;                   ///< How many clips there are.
     uint16_t clip;                          ///< The clip playing, an index into clips.
-    uint16_t blend_frame;                   ///< The key frame the blend holds, from before the clip changed.
+    uint16_t blend_frame;                   ///< The key frame that the blend starts from: the nearest when the clip changed.
+    uint16_t stepped_frame;                 ///< The key frame whose values are held during a blend, for what steps from one key frame to the next rather than blending: the last at or before the clip's time when the clip changed. Unused when there is no blend: a pose's frame is that key frame then.
     uint16_t step_fraction;                 ///< The library's remainder for accumulating steps smaller than sr_fixed_t's 1/4096-second resolution.
     uint8_t flags;                         ///< How the clip was played: SR_3D_PLAY_FROM_START, SR_3D_PLAY_SYNCED and SR_3D_PLAY_ONCE.
     uint8_t events;                         ///< What the last sr_3d_animator_advance() returned, or 0 after play or seek.
@@ -5281,6 +5289,7 @@ void sr_3d_animator_init(sr_3d_animator_t* animator, const sr_3d_animation_clip_
     animator->blend_duration = 0;
     animator->clip = (uint16_t)clip;
     animator->blend_frame = 0;
+    animator->stepped_frame = 0;
     animator->step_fraction = 0;
     animator->flags = SR_3D_PLAY_FROM_START;
     animator->events = 0;
@@ -5300,6 +5309,9 @@ void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t b
     sr_3d_pose_t pose;
     sr_3d_animator_pose(animator, &pose);
     const uint32_t held = sr_3d_pose_nearest(&pose);
+    // What steps keeps the frame it shows, which isn't the nearest past half way to the next. A
+    // blend cut short already keeps one.
+    if (animator->blend_duration <= 0) { animator->stepped_frame = pose.frame; }
 
     // Synced: the clip's key frame at the same fraction of its cycle as the frame the old clip
     // is nearest at its time (during a blend, the frame the blend is going to).

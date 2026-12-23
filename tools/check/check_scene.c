@@ -2081,9 +2081,59 @@ static void check_posed_skins(uint32_t seed, bool mesh_clips)
     sr_3d_world_destroy(world);
 }
 
-// The clips of body_clips, as long as each, in other key frames.
-static const sr_3d_node_channel_t wave_channels[1] = { { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_TRANSLATION, 0 } };
-static const int32_t wave_frames[7 * 3] = { 1, 2, 3, 400, 500, 600, 7, 8, 9, -1000, 1100, 1200, 13, 14, 15, 1600, -1700, 1800, 19, 20, 21 };
+// A door's sign, whose channels are all held, against a key frame.
+static void expect_sign(const sr_3d_world_t* world, sr_3d_world_node_handle_t instance, uint32_t frame, const char* what)
+{
+    const sr_3d_world_node_t* sign = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_SIGN));
+    const int32_t* v = door_frames + frame * DOOR_VALUES;
+    expect(sign->frame == v[0] && sign->visible == (v[12] != 0) && sign->pickable == (v[13] != 0), what);
+}
+
+// What is held as a blend starts past half way to the next key frame, which what is blended starts
+// from: it stays as it was until the blend ends, one cut short by another too.
+static void check_held_in_blend(void)
+{
+    sr_3d_node_t nodes[ANIMATED_NODES];
+    sr_3d_prefab_t prefab;
+    animated_prefab(&prefab, nodes);
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t door = sr_3d_world_instantiate(world, &prefab, world->root);
+    const sr_3d_world_node_handle_t hinge = sr_3d_world_instance_node(world, door, ANIMATED_HINGE);
+    const sr_3d_world_node_t* panel = sr_3d_world_node(world, sr_3d_world_instance_node(world, door, ANIMATED_PANEL));
+    sr_3d_animator_t* animator = sr_3d_world_node_animator(world, hinge);
+    sr_3d_world_advance(world, SR_FIXED_1 * 3 / 2);
+    expect_sign(world, door, 0, "what is held past half way to the next key frame");
+    sr_3d_world_node_play(world, hinge, DOOR_SHUT, SR_FIXED_1 / 2, SR_3D_PLAY_FROM_START);
+    expect_sign(world, door, 0, "what is held as a blend starts past half way");
+    expect(panel->fade == 55, "a blend that starts from other than the nearest key frame");
+    sr_3d_world_advance(world, SR_FIXED_1 * 3 / 8);
+    expect_sign(world, door, 0, "what is held past half way through a blend");
+    sr_3d_world_node_play(world, hinge, DOOR_SHUT, SR_FIXED_1 / 2, SR_3D_PLAY_FROM_START);
+    expect_sign(world, door, 0, "what is held as a blend cuts another short");
+    expect(panel->fade == 10, "a blend cut short past half way that another doesn't start from");
+    sr_3d_world_advance(world, SR_FIXED_1 / 2);
+    expect(animator->events == SR_3D_ANIMATOR_BLENDED, "the end of a blend that cut another short");
+    expect_sign(world, door, 2, "what is held after a blend");
+
+    // Backwards, it is still the key frame before the clip's time.
+    animator->speed = -SR_FIXED_1;
+    sr_3d_animator_seek(animator, SR_FIXED_1 * 3 / 4);
+    sr_3d_world_advance(world, 0);
+    expect_sign(world, door, 2, "what is held backwards");
+    sr_3d_world_node_play(world, hinge, DOOR_OPEN, SR_FIXED_1 / 2, SR_3D_PLAY_FROM_START);
+    expect_sign(world, door, 2, "what is held as a blend starts backwards");
+    expect(panel->fade == 0, "a blend backwards that starts from other than the nearest key frame");
+
+    // With no blend it changes at once.
+    sr_3d_world_node_play(world, hinge, DOOR_OPEN, 0, SR_3D_PLAY_FROM_START);
+    expect_sign(world, door, 1, "what is held as a clip is played without a blend");
+    sr_3d_world_destroy(world);
+}
+
+// The clips of body_clips, as long as each, in other key frames. The sign's frame is held.
+static const sr_3d_node_channel_t wave_channels[2] = { { ANIMATED_PANEL, SR_3D_NODE_CHANNEL_TRANSLATION, 0 }, { ANIMATED_SIGN, SR_3D_NODE_CHANNEL_FRAME, 0 } };
+static const int32_t wave_frames[7 * 4] = { 1, 2, 3, 10, 400, 500, 600, 11, 7, 8, 9, 12, -1000, 1100, 1200, 13, 13, 14, 15, 14, 1600, -1700, 1800, 15, 19, 20, 21, 16 };
 static const sr_fixed_t wave_times[3] = { 0, SR_FIXED_1 / 8, SR_FIXED_1 * 3 / 2 };
 static const sr_3d_animation_clip_t wave_clips[BODY_CLIPS] =
 {
@@ -2092,7 +2142,7 @@ static const sr_3d_animation_clip_t wave_clips[BODY_CLIPS] =
     { .frames_per_second = 4 * SR_FIXED_1, .first_frame = 4, .frames_count = 3 },
 };
 
-// An animator played as another is, but for its clips and the key frame that its blend holds.
+// An animator played as another is, but for its clips and the key frames that its blend holds.
 static void keep_time(sr_3d_animator_t* animator, const sr_3d_animator_t* first)
 {
     const sr_3d_animator_t own = *animator;
@@ -2100,6 +2150,7 @@ static void keep_time(sr_3d_animator_t* animator, const sr_3d_animator_t* first)
     animator->clips = own.clips;
     animator->clips_count = own.clips_count;
     animator->blend_frame = own.blend_frame;
+    animator->stepped_frame = own.stepped_frame;
 }
 
 // Two animations played on one node against an animator each by hand, all told the same at random,
@@ -2116,7 +2167,7 @@ static void check_shared_animator(uint32_t seed, bool body_first)
     sr_3d_prefab_animation_t animations[3];
     animations[0] = (sr_3d_prefab_animation_t) { .channels = still_channels, .frames = still_frames, .channels_count = 1, .values_count = 1, .frames_count = 1, .node = ANIMATED_GROUP };
     animations[body_index] = animated_animations[1];
-    animations[3 - body_index] = (sr_3d_prefab_animation_t) { .channels = wave_channels, .frames = wave_frames, .clips = wave_clips, .channels_count = 1, .values_count = 3,
+    animations[3 - body_index] = (sr_3d_prefab_animation_t) { .channels = wave_channels, .frames = wave_frames, .clips = wave_clips, .channels_count = 2, .values_count = 4,
         .frames_count = 7, .clips_count = BODY_CLIPS, .node = ANIMATED_GROUP };
     prefab.animations = animations;
     prefab.animations_count = 3;
@@ -2128,7 +2179,8 @@ static void check_shared_animator(uint32_t seed, bool body_first)
     const int32_t allocations = countdown;
     const sr_3d_world_node_t* body = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_BODY));
     const sr_3d_world_node_t* panel = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_PANEL));
-    expect(sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_SIGN))->fade != 200, "an animation without clips written");
+    const sr_3d_world_node_t* sign = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, ANIMATED_SIGN));
+    expect(sign->fade != 200, "an animation without clips written");
     sr_3d_animator_t* animator = sr_3d_world_node_animator(world, instance);
     expect(animator != NULL && animator->clips == animations[1].clips, "a node's animator other than its first animation's");
     if (failed) { return; }
@@ -2170,8 +2222,10 @@ static void check_shared_animator(uint32_t seed, bool body_first)
         sr_3d_animator_pose(body_first ? &first : &second, &pose);
         sr_3d_linear_interpolate(position, body_frames + pose.frame * 3, body_frames + pose.next_frame * 3, pose.blend, 3);
         expect(memcmp(position, body->placement.position, sizeof(position)) == 0, "a body whose node plays two animations");
-        sr_3d_animator_pose(body_first ? &second : &first, &pose);
-        sr_3d_linear_interpolate(position, wave_frames + pose.frame * 3, wave_frames + pose.next_frame * 3, pose.blend, 3);
+        const sr_3d_animator_t* wave = body_first ? &second : &first;
+        sr_3d_animator_pose(wave, &pose);
+        sr_3d_linear_interpolate(position, wave_frames + pose.frame * 4, wave_frames + pose.next_frame * 4, pose.blend, 3);
+        expect(sign->frame == wave_frames[(wave->blend_duration > 0 ? wave->stepped_frame : pose.frame) * 4 + 3], "a held frame whose node plays two animations");
         expect(memcmp(position, panel->placement.position, sizeof(position)) == 0, "a panel whose node plays two animations");
         sr_3d_animator_pose(&skin, &pose);
         expect(same_pose(&pose, &body->pose), "a skin posed by one of a node's two animations");
@@ -2707,6 +2761,7 @@ bool check_scene(void)
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_picking(seed); }
     check_picking_changes();
     check_animation();
+    check_held_in_blend();
     check_sprite_sizes();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_posed_skins(seed, seed > 2); }
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_shared_animator(seed, seed > 2); }

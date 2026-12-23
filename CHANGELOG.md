@@ -1007,6 +1007,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- What an animation holds rather than blends (visibility, picking, sprites' frames and stepped
+  channels) no longer jumps to the next key frame as `sr_3d_world_node_play()` starts a blend past half
+  way to it: it stays as it was until the blend ends. `sr_3d_animator_t::stepped_frame` is the key
+  frame to hold, for callers with key-frame data of their own.
 - `m3g_to_header.py`: an animation that jumps, as where a loop's end isn't its start, jumps where
   M3G's does. It took up to 16 ms to slide there, or kept its old value until after the jump.
 - `MeshExporter.cs` exports an object held on a bone, such as a sword in a hand, as a node on that
