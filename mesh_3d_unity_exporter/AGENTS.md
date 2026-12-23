@@ -60,6 +60,8 @@ Unity attaches none from an Editor folder.
   2022.3: `material._Color.r` reaches every slot whose material has `_Color`; `material[1]._Color.r`
   binds nothing; and once a clip has one component of a property, those without a curve are 0, not
   the material's. An alpha is a transparency only on a material that blends in Unity.
+- Lights and cameras are read as `SampleAnimationClip` poses them (`AnimatedComponents`), not from
+  their curves, which only tell where they jump. A light that a clip disables is black.
 - `ExportTest.cs` can run while the user's project is open: copy it, the exporter and `SrFade.cs` into
   an empty project whose TagManager has the tag `hand_right`.
 - A change to the mesh data's layout is made here too, and applied by script to every generated

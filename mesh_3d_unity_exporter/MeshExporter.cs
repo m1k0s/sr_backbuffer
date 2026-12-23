@@ -2312,6 +2312,9 @@ namespace Editor
 		private const byte ChannelTranslation = 0, ChannelRotation = 1, ChannelScale = 2, ChannelVisible = 3, ChannelFade = 4;
 		// The first of a material's channels, SR_3D_NODE_CHANNEL_EMISSIVE.
 		private const byte ChannelMaterial = 7;
+		// A light's and a camera's, which come after a material's: SR_3D_NODE_CHANNEL_LIGHT_COLOR,
+		// _CAMERA_FOVY and _CAMERA_PLANES.
+		private const byte ChannelLightColor = 14, ChannelCameraFovy = 15, ChannelCameraPlanes = 16;
 		// How far a fade blended between key frames may be from the clip's, of 255.
 		private const float FadeTolerance = 2.0f;
 
@@ -2321,7 +2324,7 @@ namespace Editor
 		private sealed class PackAnimation
 		{
 			public int Node;
-			// A material's channel is of a submesh; a node's own has 0.
+			// A material's channel is of a submesh; a node's own, a light's and a camera's have 0.
 			public readonly List<(int node, byte property, byte submesh)> Channels = new ();
 			public readonly List<int[]> Frames = new ();
 			public readonly List<MeshExporter.SimpleClip> Clips = new ();
@@ -2359,6 +2362,8 @@ namespace Editor
 			public readonly List<PackAnimation> Animations = new ();
 			// The camera nodes, with their cameras, for a scene to choose its own from.
 			public readonly List<(int node, Camera camera)> CameraNodes = new ();
+			// The light nodes, with their lights, for clips that animate them.
+			public readonly List<(int node, Light light)> LightNodes = new ();
 			public int Folded;
 		}
 
@@ -2734,18 +2739,39 @@ namespace Editor
 				Debug.Log($"'{animated.Root.name}': {animated.Clips.Count} clips, {animation.Channels.Count} channels of {values} values, {animation.Frames.Count} key frames, {animated.Skins.Count} skins posed by them.");
 			}
 
-			// A material that an Animator's clips change: one submesh's of a node's mesh.
-			private sealed class AnimatedMaterial
+			// What a node holds that an Animator's clips change: a material, a light or a camera. Its
+			// channels are count of them from first on, and Tolerances how far a blend between key
+			// frames may be from each of its values.
+			private class AnimatedObject
 			{
 				public int Node, Submesh;
+				public byte FirstChannel;
+				public int ChannelsCount;
+				public int[] Tolerances;
+			}
+
+			// A light or a camera, whose Component the clips pose.
+			private sealed class AnimatedComponent : AnimatedObject
+			{
+				public Component Posed;
+				public readonly List<AnimationCurve>[] Curves;
+
+				public AnimatedComponent(int clips)
+				{
+					Curves = new List<AnimationCurve>[clips];
+					for (int i = 0; i < clips; ++i) { Curves[i] = new List<AnimationCurve>(); }
+				}
+			}
+
+			// One submesh's material of a node's mesh.
+			private sealed class AnimatedMaterial : AnimatedObject
+			{
 				public Transform Renderer;
 				public Material Source;
 				public MeshExporter.SimpleMaterial Simple;
 				public Vector2Int Turns;
 				// The most and least of its submesh's texture coordinates along u and v.
 				public Vector2 Low, High;
-				// How far a blend between key frames may be from each of its values.
-				public int[] Tolerances;
 			}
 
 			// The clips' curves of materials' properties, by the renderer's Transform and the curve's
@@ -2757,11 +2783,11 @@ namespace Editor
 				public bool Any(Transform renderer, string component) => Clips.Exists(c => c.ContainsKey((renderer, component)));
 			}
 
-			// A material's animated values, as its channels hold them: where each one's are among
-			// its values, from ChannelMaterial on: emissive, diffuse, specular, shininess,
-			// transparency, texture scale and offset.
-			private static readonly (int first, int count)[] MaterialChannels = { (0, 3), (3, 3), (6, 3), (9, 1), (10, 1), (11, 2), (13, 2) };
-			private const int MaterialValueCount = 15, MaterialTexCoordScale = 5;
+			// Where each channel's values are among an AnimatedObject's, from ChannelMaterial on: a
+			// material's emissive, diffuse, specular, shininess, transparency, texture scale and
+			// offset, then a light's colour, and a camera's field of view and planes.
+			private static readonly (int first, int count)[] ObjectChannels = { (0, 3), (3, 3), (6, 3), (9, 1), (10, 1), (11, 2), (13, 2), (0, 3), (0, 1), (1, 2) };
+			private const int MaterialValueCount = 15, MaterialTexCoordScale = 5, MaterialChannelsCount = 7;
 
 			// The materials that animated's clips change, and the curves that do. Unity gives a
 			// curve on a renderer's material property to every slot whose material has the property.
@@ -2800,7 +2826,7 @@ namespace Editor
 					for (int index = 0; index < submeshes.Count; ++index)
 					{
 						var submesh = submeshes[index];
-						var m = new AnimatedMaterial { Node = node, Submesh = index, Renderer = t, Simple = submesh.Material, Source = (Material)submesh.Material.Source, Turns = submesh.TexCoordTurns };
+						var m = new AnimatedMaterial { Node = node, Submesh = index, FirstChannel = ChannelMaterial, ChannelsCount = MaterialChannelsCount, Renderer = t, Simple = submesh.Material, Source = (Material)submesh.Material.Source, Turns = submesh.TexCoordTurns };
 						exported.UnionWith(new[] { "_EmissionColor", "_SpecColor", "_Shininess", m.Simple.DiffuseColorProperty });
 						if (m.Simple.DiffuseMap != null) { exported.Add(m.Simple.TextureProperty + "_ST"); }
 						WarnOfMissingComponents(curves, m, user);
@@ -2825,6 +2851,62 @@ namespace Editor
 					Debug.LogWarning($"'{animated.Root.name}': its clips animate {string.Join(", ", names)} of materials, which isn't exported.", animated.Root);
 				}
 				return (materials, curves);
+			}
+
+			// The lights and cameras that animated's clips change. Their values are read from the posed
+			// components, and their curves tell only where they jump. Curves on what isn't exported
+			// are left out, with a warning.
+			private static List<AnimatedComponent> AnimatedComponents(PackPrefab prefab, AnimatedRoot animated)
+			{
+				var found = new Dictionary<Component, AnimatedComponent>();
+				var dropped = new SortedSet<string>(System.StringComparer.Ordinal);
+				for (int c = 0; c < animated.Clips.Count; ++c)
+				{
+					foreach (var binding in AnimationUtility.GetCurveBindings(animated.Clips[c]))
+					{
+						if (!(AnimationUtility.GetAnimatedObject(animated.Root.gameObject, binding) is Component posed) || !(posed is Light || posed is Camera)) continue;
+						int node = posed is Light ? prefab.LightNodes.Find(n => n.light == posed).node : prefab.CameraNodes.Find(n => n.camera == posed).node;
+						var property = binding.propertyName;
+						bool exported = posed is Light ? property.StartsWith("m_Color.", System.StringComparison.Ordinal) || property == "m_Intensity" || property == "m_Enabled"
+							: property == "field of view" || property == "orthographic size" || property == "near clip plane" || property == "far clip plane";
+						// A node 0 is none: the light or camera isn't exported.
+						if (!exported || node == 0 || !animated.Moved.Exists(m => m.t == posed.transform))
+						{
+							dropped.Add($"{posed.GetType().Name}.{property.Split('.')[0]} of '{posed.name}'");
+							continue;
+						}
+						if (!found.TryGetValue(posed, out var o))
+						{
+							bool light = posed is Light;
+							o = new AnimatedComponent(animated.Clips.Count) { Node = node, FirstChannel = light ? ChannelLightColor : ChannelCameraFovy, ChannelsCount = light ? 1 : 2, Posed = posed };
+							o.Tolerances = ComponentTolerances(posed);
+							found.Add(posed, o);
+						}
+						o.Curves[c].Add(AnimationUtility.GetEditorCurve(animated.Clips[c], binding));
+					}
+				}
+				if (dropped.Count > 0)
+				{
+					Debug.LogWarning($"'{animated.Root.name}': its clips animate {string.Join(", ", dropped)}, which isn't exported.", animated.Root);
+				}
+				return found.Values.OrderBy(o => o.Node).ToList();
+			}
+
+			// How far a blend may be from each of a light's or a camera's values: 2 of 255 for a
+			// colour, and 1/500 of the field of view and 1/100 of each plane as they are at rest.
+			private static int[] ComponentTolerances(Component posed)
+			{
+				if (posed is Light) return new[] { 2 * 4096 / 255, 2 * 4096 / 255, 2 * 4096 / 255 };
+				var rest = ComponentValues(posed);
+				return new[] { Mathf.Max(1, rest[0] / 500), Mathf.Max(1, rest[1] / 100), Mathf.Max(1, rest[2] / 100) };
+			}
+
+			// A light's or a camera's values as it is posed now, in fixed point.
+			private static int[] ComponentValues(Component posed)
+			{
+				var values = posed is Light light ? LightColor(light) : CameraValues((Camera)posed);
+				var user = $"'{posed.name}' in a clip";
+				return new[] { CheckedFixed(values.x, user), CheckedFixed(values.y, user), CheckedFixed(values.z, user) };
 			}
 
 			// How far a blend may be from each of a material's values: 2 of 255 for a colour or a
@@ -2913,11 +2995,11 @@ namespace Editor
 				return (scale, moved + turns * scale);
 			}
 
-			// Where a clip's materials jump, in steps of sr_fixed_t from its start, each to be
+			// Where a clip's materials, lights and cameras jump, in steps of sr_fixed_t from its start, each to be
 			// sampled: the step before a stepped key and the key's, and both of two keys closer than
 			// the clip's samples, which would miss the change between them. All are after the first
 			// key frame, and before last, the clip's last.
-			private static SortedSet<int> MaterialJumps(IEnumerable<AnimationCurve> curves, int last)
+			private static SortedSet<int> ObjectJumps(IEnumerable<AnimationCurve> curves, int last)
 			{
 				var jumps = new SortedSet<int>();
 				foreach (var curve in curves)
@@ -2947,6 +3029,7 @@ namespace Editor
 			// edges, as SetTiling does for a material at rest.
 			private static void RepeatAnimatedTextures(List<AnimatedMaterial> materials, IEnumerable<int> moved, List<Pose> poses)
 			{
+				// Objects are the materials first.
 				foreach (int index in moved)
 				{
 					var m = materials[index];
@@ -2956,7 +3039,7 @@ namespace Editor
 						float low = 0.0f, high = 1.0f;
 						foreach (var pose in poses)
 						{
-							float scale = pose.Materials[index][11 + i] / 4096.0f, offset = pose.Materials[index][13 + i] / 4096.0f;
+							float scale = pose.Objects[index][11 + i] / 4096.0f, offset = pose.Objects[index][13 + i] / 4096.0f;
 							float from = m.Low[i] * scale + offset, to = m.High[i] * scale + offset;
 							low = Mathf.Min(low, Mathf.Min(from, to));
 							high = Mathf.Max(high, Mathf.Max(from, to));
@@ -2977,10 +3060,10 @@ namespace Editor
 			}
 
 			// The nodes' sampled pose: their placements, whether they show and their fades, and the
-			// animated materials' values.
+			// values of the animated materials, then lights and cameras.
 			private sealed class Pose
 			{
-				public int[][] Materials;
+				public int[][] Objects;
 				public Placement[] Places;
 				public bool[] Shows;
 				public byte[] Fades;
@@ -2991,14 +3074,18 @@ namespace Editor
 			// first, and the last unless the clip loops, as it is set to. A property is a channel if a
 			// clip changes it from its value at rest. Materials come from the clips' curves, sampled
 			// where they jump as well, and one that a looping clip ends elsewhere than it starts, as
-			// a scroll does, has a last key frame just before the loop. Null if the clips move nothing.
+			// a scroll does, has a last key frame just before the loop. Lights and cameras are sampled
+			// so too, but as they are posed. Null if the clips move nothing.
 			private static PackAnimation SampleAnimation(PackPrefab prefab, AnimatedRoot animated)
 			{
 				var moved = animated.Moved;
 				var (materials, curves) = AnimatedMaterials(prefab, animated);
+				var components = AnimatedComponents(prefab, animated);
+				var objects = materials.Concat<AnimatedObject>(components).ToList();
 				Pose Sample(int clip, float materialTime)
 				{
-					var pose = new Pose { Materials = materials.ConvertAll(m => MaterialValues(m, curves, clip, materialTime)).ToArray(), Places = new Placement[moved.Count], Shows = new bool[moved.Count], Fades = new byte[moved.Count] };
+					var values = materials.Select(m => MaterialValues(m, curves, clip, materialTime)).Concat(components.Select(o => ComponentValues(o.Posed)));
+					var pose = new Pose { Objects = values.ToArray(), Places = new Placement[moved.Count], Shows = new bool[moved.Count], Fades = new byte[moved.Count] };
 					for (int i = 0; i < moved.Count; ++i)
 					{
 						pose.Places[i] = moved[i].place();
@@ -3021,7 +3108,7 @@ namespace Editor
 						int intervals = length > 0.0f ? Mathf.Max(1, Mathf.RoundToInt(length * MeshExporter.SampleRate)) : 0;
 						// A looping clip's last key frame, a step before the end, is after its jumps.
 						int end = (int)FixedFromFloat(length) - (clip.isLooping ? 1 : 0);
-						var jumps = MaterialJumps(curves.Clips[c].Where(p => materials.Exists(m => m.Renderer == p.Key.Item1)).Select(p => p.Value), end);
+						var jumps = ObjectJumps(curves.Clips[c].Where(p => materials.Exists(m => m.Renderer == p.Key.Item1)).Select(p => p.Value).Concat(components.SelectMany(o => o.Curves[c])), end);
 						var times = new List<float>();
 						for (int i = 0; i <= intervals; ++i)
 						{
@@ -3035,11 +3122,12 @@ namespace Editor
 						var poses = new List<Pose>();
 						for (int i = 0; i < times.Count; ++i)
 						{
+							// What nodes hold ends, in a looping clip, as it is just before it starts again.
+							var objectTime = i > 0 && i == times.Count - 1 && clip.isLooping ? end / 4096.0f : times[i];
 							AnimationMode.BeginSampling();
-							AnimationMode.SampleAnimationClip(animated.Root.gameObject, clip, times[i]);
+							AnimationMode.SampleAnimationClip(animated.Root.gameObject, clip, components.Count > 0 ? objectTime : times[i]);
 							AnimationMode.EndSampling();
-							// A looping clip's materials end as they are just before it starts again.
-							poses.Add(Sample(c, i > 0 && i == times.Count - 1 && clip.isLooping ? end / 4096.0f : times[i]));
+							poses.Add(Sample(c, objectTime));
 						}
 						clips.Add((poses, times, jumps.Count == 0));
 					}
@@ -3082,27 +3170,27 @@ namespace Editor
 					if (shown) { channels.Add((i, ChannelVisible)); }
 					if (faded) { channels.Add((i, ChannelFade)); }
 				}
-				// Then the materials', whose index is in materials.
+				// Then those of what nodes hold, whose index is in objects.
 				bool Same(int index, byte property, Pose a, Pose b, float weight, Pose middle)
 				{
-					var (first, count) = MaterialChannels[property - ChannelMaterial];
+					var (first, count) = ObjectChannels[property - ChannelMaterial];
 					for (int v = first; v < first + count; ++v)
 					{
-						double from = a.Materials[index][v], to = b.Materials[index][v];
-						if (System.Math.Abs(from + (to - from) * weight - middle.Materials[index][v]) > materials[index].Tolerances[v]) return false;
+						double from = a.Objects[index][v], to = b.Objects[index][v];
+						if (System.Math.Abs(from + (to - from) * weight - middle.Objects[index][v]) > objects[index].Tolerances[v]) return false;
 					}
 					return true;
 				}
-				for (int i = 0; i < materials.Count; ++i)
+				for (int i = 0; i < objects.Count; ++i)
 				{
-					for (int p = 0; p < MaterialChannels.Length; ++p)
+					for (int p = 0; p < objects[i].ChannelsCount; ++p)
 					{
-						var property = (byte)(ChannelMaterial + p);
+						var property = (byte)(objects[i].FirstChannel + p);
 						if (clips.Exists(c => c.poses.Exists(pose => !Same(i, property, rest, rest, 0.0f, pose)))) { channels.Add((i, property)); }
 					}
 				}
 				if (channels.Count == 0) return null;
-				RepeatAnimatedTextures(materials, channels.Where(c => c.property >= ChannelMaterial + MaterialTexCoordScale).Select(c => c.index).Distinct(), clips.SelectMany(c => c.poses).ToList());
+				RepeatAnimatedTextures(materials, channels.Where(c => c.property >= ChannelMaterial + MaterialTexCoordScale && c.property < ChannelMaterial + MaterialChannelsCount).Select(c => c.index).Distinct(), clips.SelectMany(c => c.poses).ToList());
 
 				bool Reproduces(Pose a, Pose b, float weight, Pose middle)
 				{
@@ -3145,7 +3233,7 @@ namespace Editor
 				var animation = new PackAnimation();
 				foreach (var (i, property) in channels)
 				{
-					animation.Channels.Add(property >= ChannelMaterial ? (materials[i].Node, property, (byte)materials[i].Submesh) : (moved[i].node, property, (byte)0));
+					animation.Channels.Add(property >= ChannelMaterial ? (objects[i].Node, property, (byte)objects[i].Submesh) : (moved[i].node, property, (byte)0));
 				}
 				// Each rotation the same way round as the one before it, so that a blend takes the
 				// short way.
@@ -3156,13 +3244,13 @@ namespace Editor
 					var (poses, times, even) = clips[c];
 					int last = poses.Count - 1;
 					bool loops = last > 0 && clip.isLooping;
-					// Whether a material jumps as the clip loops, and so needs its last key frame.
+					// Whether what a node holds jumps as the clip loops, and so needs its last key frame.
 					bool jumps = false;
 					if (loops)
 					{
 						var end = poses[last];
 						jumps = channels.Exists(n => n.property >= ChannelMaterial && !Same(n.index, n.property, poses[0], poses[0], 0.0f, end));
-						poses[last] = jumps ? new Pose { Places = poses[0].Places, Shows = poses[0].Shows, Fades = poses[0].Fades, Materials = end.Materials } : poses[0];
+						poses[last] = jumps ? new Pose { Places = poses[0].Places, Shows = poses[0].Shows, Fades = poses[0].Fades, Objects = end.Objects } : poses[0];
 						if (jumps) { times[last] = (FixedFromFloat(clip.length) - 1) / 4096.0f; }
 					}
 					var kept = new List<int> { 0 };
@@ -3203,8 +3291,8 @@ namespace Editor
 							var (i, property) = channels[n];
 							if (property >= ChannelMaterial)
 							{
-								var (first, count) = MaterialChannels[property - ChannelMaterial];
-								frame.AddRange(poses[k].Materials[i].Skip(first).Take(count));
+								var (first, count) = ObjectChannels[property - ChannelMaterial];
+								frame.AddRange(poses[k].Objects[i].Skip(first).Take(count));
 								continue;
 							}
 							var v = PlacementValues(poses[k].Places[i], null);
@@ -3306,6 +3394,7 @@ namespace Editor
 					prefab.Nodes[node].Kind = held[i].kind;
 					prefab.Nodes[node].Object = held[i].index;
 					if (held[i].kind == NodeKindCamera) { prefab.CameraNodes.Add((node, objects.Camera)); }
+					if (held[i].kind == NodeKindLight) { prefab.LightNodes.Add((node, objects.Light)); }
 				}
 				if (objects.Skinned && animated != null && prefab.Meshes[held[0].index].Mesh is var mesh && mesh.Skinned)
 				{
@@ -3399,21 +3488,36 @@ namespace Editor
 				return IndexIn(prefab.Sprites, ps);
 			}
 
+			// A camera's field of view, or the height that an orthographic one sees, and its near and
+			// far planes, as it is now, within what sr_3d's projections take.
+			private static Vector3 CameraValues(Camera camera)
+			{
+				bool flat = camera.orthographic;
+				var near = Mathf.Max(camera.nearClipPlane, flat ? 0.0f : 1.0f / 128.0f);
+				return new Vector3(flat ? Mathf.Max(2.0f * camera.orthographicSize, 1.0f / 64.0f) : Mathf.Clamp(camera.fieldOfView, 0.1f, 179.0f), near, Mathf.Max(camera.farClipPlane, near + 1.0f / 64.0f));
+			}
+
+			// A light's colour times its intensity, as it is now: black for one that a clip disables.
+			private static Vector3 LightColor(Light light)
+			{
+				var color = light.enabled ? light.color * light.intensity : Color.clear;
+				return new Vector3(color.r, color.g, color.b);
+			}
+
 			// The index in the prefab's cameras of a camera: perspective with its vertical field of
 			// view, or orthographic with the height it sees, with its planes and culling mask.
 			private static int CameraObject(PackPrefab prefab, Camera camera)
 			{
-				var near = camera.nearClipPlane;
-				if (!camera.orthographic && near < 1.0f / 128.0f)
+				var values = CameraValues(camera);
+				if (values.y != camera.nearClipPlane)
 				{
-					Debug.LogWarning($"Camera '{camera.name}': its near plane, {near}, is moved out to 1/128, the nearest sr_3d's perspective takes.");
-					near = 1.0f / 128.0f;
+					Debug.LogWarning($"Camera '{camera.name}': its near plane, {camera.nearClipPlane}, is moved out to {values.y}, the nearest that sr_3d takes.");
 				}
 				prefab.Cameras.Add(new PackCamera
 				{
-					Fovy = camera.orthographic ? 2.0f * camera.orthographicSize : camera.fieldOfView,
-					Near = near,
-					Far = camera.farClipPlane,
+					Fovy = values.x,
+					Near = values.y,
+					Far = values.z,
 					Scope = unchecked((uint)camera.cullingMask),
 					Type = (byte)(camera.orthographic ? 1 : 0)
 				});
@@ -3436,11 +3540,10 @@ namespace Editor
 			// cone is hard-edged, with no exponent.
 			private static int LightObject(PackPrefab prefab, Light light)
 			{
-				var color = light.color * light.intensity;
 				bool directional = light.type == LightType.Directional;
 				prefab.Lights.Add(new PackLight
 				{
-					Color = new Vector3(color.r, color.g, color.b),
+					Color = LightColor(light),
 					Attenuation = directional ? Vector3.zero : new Vector3(1.0f, 0.0f, 25.0f / Mathf.Max(light.range * light.range, 1e-6f)),
 					SpotAngle = light.type == LightType.Spot ? light.spotAngle / 2.0f : 0.0f,
 					Scope = unchecked((uint)light.cullingMask),
