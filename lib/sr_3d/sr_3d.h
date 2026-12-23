@@ -483,9 +483,10 @@ typedef struct sr_3d_z_buffer_t sr_3d_z_buffer_t;
  *  A z-buffer stores a depth value for each pixel of the backbuffer it is used with. Create one
  *  with sr_3d_z_buffer_create() and clear it each frame with sr_3d_z_buffer_clear(). Clearing is
  *  lazy, so its cost is proportional to the area where depth is written, rather than the whole
- *  buffer. The fields are internal. It uses 2 bytes per pixel. Without a z-buffer, later pixels
- *  overwrite earlier ones, as if depth testing and writing were disabled for every material.
- *  This suits meshes drawn back to front or a single convex mesh.
+ *  buffer. The fields are internal: sr_3d_z_buffer_read() copies the depths out. It uses 2 bytes
+ *  per pixel. Without a z-buffer, later pixels overwrite earlier ones, as if depth testing and
+ *  writing were disabled for every material. This suits meshes drawn back to front or a single
+ *  convex mesh.
  *
  *  Meshes and sprites can also be drawn into a z-buffer alone, with a NULL backbuffer. This writes
  *  depth without colour, allowing it to be reused in later frames.
@@ -1226,6 +1227,36 @@ void sr_3d_z_buffer_destroy(sr_3d_z_buffer_t* z_buffer);
  *  @param z_buffer the z-buffer.
  */
 void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
+
+/**
+ *  Copies the depths of a rectangle of a z-buffer into memory of the caller's, once everything
+ *  drawn into the z-buffer so far has been drawn. Use it to find which pixels a mesh covers, such
+ *  as to outline it, or how far away they are. Copy all that is needed in one call rather than a
+ *  row at a time where memory allows: a renderer may have to wait for its drawing to finish.
+ *  - A pixel where nothing wrote depth reads as 0, the far value. That includes what is drawn
+ *    with SR_3D_DEPTH_WRITE_OFF, texels that a key or an alpha of 0 cuts out, and what is so far
+ *    away that its depth rounds to 0 (sr_3d_depth_t).
+ *  - Rely on no exact value but 0. The other depths may differ slightly between renderers.
+ *  - A z-buffer cleared to another's depth (sr_3d_clear_args_t::depth) reads as that depth where
+ *    nothing has been drawn over it. The other z-buffer must still exist, unchanged.
+ *  - The z-buffer must have been drawn into with a NULL backbuffer or with a pixmap. One that is
+ *    drawn with a display's backbuffer can't be read: the display may draw its frame only when it
+ *    is presented, and skips the bands that haven't changed.
+ *  @code
+ *  sr_3d_z_buffer_clear(z_buffer);
+ *  sr_3d_draw_mesh(NULL, z_buffer, &camera, NULL, mesh, NULL, &model);
+ *  sr_3d_z_buffer_read(z_buffer, 0, 0, width, height, depths);
+ *  const bool covered = depths[y * width + x] != 0;
+ *  @endcode
+ *  @param z_buffer the z-buffer.
+ *  @param x        the rectangle's first column. The rectangle must lie within the z-buffer.
+ *  @param y        the rectangle's first row.
+ *  @param width    the rectangle's width in pixels. If it is 0, nothing is copied.
+ *  @param height   the rectangle's height in pixels. If it is 0, nothing is copied.
+ *  @param depths   where the depths are written: width * height entries, row by row, with no gaps
+ *                  between rows.
+ */
+void sr_3d_z_buffer_read(sr_3d_z_buffer_t* z_buffer, int32_t x, int32_t y, int32_t width, int32_t height, sr_3d_depth_t* depths);
 
 /** @} */
 
@@ -6873,6 +6904,38 @@ void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer)
     // Those a banded display has recorded, once its bands are.
     if (sr_3d_recording_backbuffer != NULL) { sr_3d_clear_depth(sr_3d_recording_backbuffer, z_buffer, NULL); }
     else { sr_3d_z_buffer_restart(z_buffer, NULL); }
+}
+
+void sr_3d_z_buffer_read(sr_3d_z_buffer_t* z_buffer, int32_t x, int32_t y, int32_t width, int32_t height, sr_3d_depth_t* depths)
+{
+    assert(z_buffer != NULL && depths != NULL);
+    assert(x >= 0 && width >= 0 && width <= z_buffer->width - x);
+    assert(y >= 0 && height >= 0 && height <= z_buffer->height - y);
+    // Nothing drawn with it is still to be drawn, queued or recorded.
+    assert(sr_3d_draw_mesh_queue.backbuffer == NULL || sr_3d_draw_mesh_queue.z_buffer != z_buffer);
+    assert(sr_3d_recording_backbuffer == NULL || !sr_3d_z_buffer_is_recorded(z_buffer, sr_3d_recording_backbuffer));
+    const int32_t shift = z_buffer->segment_shift;
+    const int32_t x1 = x + width;
+    for (int32_t row = y; row < y + height; ++row)
+    {
+        // Each segment is its own if it has been cleared, or else the source's, or else far.
+        const size_t offset = (size_t)z_buffer->width * (size_t)row;
+        const sr_3d_z_buffer_t* source = z_buffer->far_rows[row] == 0 ? z_buffer->source : NULL;
+        const uint32_t own = z_buffer->cleared[row];
+        const uint32_t kept = source != NULL ? source->cleared[row] : 0;
+        for (int32_t from = x; from < x1;)
+        {
+            const int32_t segment = from >> shift;
+            const int32_t segment_end = (segment + 1) << shift;
+            const int32_t count = (segment_end < x1 ? segment_end : x1) - from;
+            const size_t bytes = sizeof(sr_3d_depth_t) * (size_t)count;
+            if (((own >> segment) & 1u) != 0) { memcpy(depths, z_buffer->depth + offset + from, bytes); }
+            else if (((kept >> segment) & 1u) != 0) { memcpy(depths, source->depth + offset + from, bytes); }
+            else { memset(depths, 0, bytes); }
+            depths += count;
+            from += count;
+        }
+    }
 }
 
 // Checked sizes for allocations: a + b, and a x b, in *result, or false (leaving *result as it

@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_z_buffer_read()` copies the depths of a rectangle of a z-buffer into the caller's memory, to
+  find which pixels a mesh drawn into it covers, or how far away they are, without its internal
+  fields. `pack_viewer`'s outline uses it.
 - Animations' channels can hold each key frame's values until the next, rather than blend them:
   `SR_3D_NODE_CHANNEL_STEPPED`, combined with any property of `sr_3d_node_channel_t`. A texture that
   flips through pictures then needs one key frame for each, and doesn't slide while one clip blends
