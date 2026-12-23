@@ -23,7 +23,7 @@
 // which the sky's colour is.
 //
 // The animator plays the clip the game's state calls for, blending into each: walk into sprint
-// in step as the run speeds up, a jump, a kick and a fall once, the crouch for a slide. The
+// synced as the run speeds up, a jump, a kick and a fall once, the crouch for a slide. The
 // jump clip doesn't lift the runner: the game does, and the clip plays at the speed that spans
 // the jump's ticks.
 //
@@ -1185,12 +1185,12 @@ static void draw_scenery(void)
     }
 }
 
-// The animator's clip for the game's state, with how it plays: in step and looping, once.
+// The animator's clip for the game's state, with how it plays: synced and looping, once.
 static void runner_animate(sr_fixed_t seconds)
 {
     int32_t clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_IDLE;
     uint32_t since = game.tick - game.state_ticks;
-    uint32_t flags = SR_3D_PLAY_IN_STEP;
+    uint32_t flags = SR_3D_PLAY_SYNCED;
     sr_fixed_t blend = F(0.2f);
     sr_fixed_t speed = SR_FIXED_1;
     switch (game.state)

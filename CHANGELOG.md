@@ -680,6 +680,8 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `SR_3D_PLAY_IN_STEP` is renamed `SR_3D_PLAY_SYNCED`, and works as before: replace the name where you
+  use it.
 - The light argument of `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and `sr_3d_prepare_meshes()` is
   an `sr_3d_lighting_t`: pass one that is zeroed but for `lights[0]`, which holds what the light
   did. `sr_3d_mesh_instance_t` has a new field, `lighting`: zero instances before filling them.

@@ -712,7 +712,7 @@ void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds);
  *                          or the instance.
  *  @param clip             the clip, an index into the animation's, or the mesh's if it has none.
  *  @param blend_seconds    how long the blend into it takes, 0 or more: 0 changes at once.
- *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_IN_STEP, with SR_3D_PLAY_ONCE or
+ *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_SYNCED, with SR_3D_PLAY_ONCE or
  *                          not.
  */
 void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
