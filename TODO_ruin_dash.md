@@ -66,7 +66,7 @@ are the clips' as listed so far; the export uses the Animation component's.
 | `emote_yes`   | a new best distance at game over                        |
 
 - Every change blends through `sr_3d_animator_play`. `walk` to `sprint` uses
-  `SR_3D_PLAY_IN_STEP`; back from a jump, slide or kick blends into `sprint`.
+  `SR_3D_PLAY_SYNCED`; back from a jump, slide or kick blends into `sprint`.
 - The exported `jump` is marked as looping. The game plays it once, and the jump's air time has
   to match the clip's length, or the clip has to play faster as the run speeds up. Which one is
   open.

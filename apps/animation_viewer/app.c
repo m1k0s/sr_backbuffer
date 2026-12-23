@@ -23,7 +23,7 @@
 // The line at the top says the clip, the key frame it's on of how many, and how it plays, with
 // a bar for the blend from that key frame to the next, and the frames drawn a second at its right.
 //
-// An animator (sr_3d_animator_t) plays the clips: it blends into another clip in step, at the
+// An animator (sr_3d_animator_t) plays the clips: it blends into another clip synced, at the
 // same point of its cycle, so the feet carry on where they were, and it slows and pauses. The app
 // keeps only what the viewer adds: the key frames alone, stepping, scrubbing, and the one-off.
 //
@@ -292,7 +292,7 @@ static void start_clip(int32_t next, uint32_t flags)
 static void change_clip(int32_t step)
 {
     one_off = false;
-    start_clip((animator.clip + step + CHARACTER_MALE_G_CLIP_COUNT) % CHARACTER_MALE_G_CLIP_COUNT, SR_3D_PLAY_IN_STEP);
+    start_clip((animator.clip + step + CHARACTER_MALE_G_CLIP_COUNT) % CHARACTER_MALE_G_CLIP_COUNT, SR_3D_PLAY_SYNCED);
 }
 
 // Steps a key frame forward or back while paused, round a looping clip and to its ends otherwise.
@@ -316,7 +316,7 @@ static void play(sr_fixed_t seconds)
     if (one_off && (events & SR_3D_ANIMATOR_FINISHED) != 0)
     {
         one_off = false;
-        start_clip(return_clip, SR_3D_PLAY_IN_STEP);
+        start_clip(return_clip, SR_3D_PLAY_SYNCED);
         return;
     }
     if (animator.paused || !sr_3d_animator_finished(&animator)) { return; }
@@ -557,7 +557,7 @@ static void pointer_up(void)
             if (x >= name_x[c] && x < name_x[c + 1])
             {
                 one_off = false;
-                start_clip(c, SR_3D_PLAY_IN_STEP);
+                start_clip(c, SR_3D_PLAY_SYNCED);
                 break;
             }
         }

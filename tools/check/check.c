@@ -3218,9 +3218,9 @@ static void animator_checks(void)
     sr_3d_animator_advance(&a, 3 * quarter);
     expect_pose("walk at 0.75 s", &a, 1, 2, half);
 
-    // In step: walk is nearest its frame 2 of 4, so run starts at its frame 4 of 8, 1 s in, and
+    // Synced: walk is nearest its frame 2 of 4, so run starts at its frame 4 of 8, 1 s in, and
     // the blend holds walk's frame 2 meanwhile.
-    sr_3d_animator_play(&a, RUN, quarter, SR_3D_PLAY_IN_STEP);
+    sr_3d_animator_play(&a, RUN, quarter, SR_3D_PLAY_SYNCED);
     expect_pose("blend into run, start", &a, 2, 8, 0);
     expect_events("blend into run, half way", sr_3d_animator_advance(&a, eighth), 0);
     expect_pose("blend into run, half way", &a, 2, 8, half);

@@ -2151,7 +2151,8 @@ static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotat
 static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2 };
 static const char property_letters[PROPERTIES_COUNT][4] = { "xyz", "xyz", "xyz", "", "", "", "", "rgb", "rgb", "rgb", "", "", "uv", "uv", "rgb", "", "nf" };
 
-// Those that a key frame holds until the next, as bits: the rest are blended from one to the next.
+// Those that a key frame always holds until the next, as bits: the rest are blended from one to the
+// next, unless their channel is stepped (track_t::held has both).
 #define PROPERTIES_HELD (1u << SR_3D_NODE_CHANNEL_VISIBLE | 1u << SR_3D_NODE_CHANNEL_FRAME | 1u << SR_3D_NODE_CHANNEL_PICKABLE)
 
 // track_t::submesh of a node's own properties, and of a bone's.
@@ -2168,6 +2169,7 @@ struct track_t
     uint8_t bone;
     uint8_t submesh;                            // the material's, or TRACK_NO_SUBMESH
     uint32_t properties;                        // a bit for each that changes
+    uint32_t held;                              // a bit for each that a key frame holds until the next
     uint16_t offsets[PROPERTIES_COUNT];         // where a node's are among a key frame's values
 };
 
@@ -2209,18 +2211,20 @@ static void find_tracks(sr_3d_world_node_handle_t node)
         {
             const sr_3d_node_channel_t* channel = &animation->channels[c];
             const sr_3d_world_node_handle_t changed = shown_node(channel->node);
-            const bool material = channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE && channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET;
+            const uint32_t property = channel->property & ~(uint32_t)SR_3D_NODE_CHANNEL_STEPPED;
+            const bool material = property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET;
             const uint8_t submesh = material ? channel->submesh : TRACK_NO_SUBMESH;
             int32_t t = first;
             while (t < tracks_count && (tracks[t].node != changed || tracks[t].submesh != submesh)) { ++t; }
             if (t == tracks_count)
             {
-                tracks[t] = (track_t){ .clips = animation->clips, .animation = animation, .node = changed, .submesh = submesh };
+                tracks[t] = (track_t){ .clips = animation->clips, .animation = animation, .node = changed, .submesh = submesh, .held = PROPERTIES_HELD };
                 ++tracks_count;
             }
-            tracks[t].properties |= 1u << channel->property;
-            tracks[t].offsets[channel->property] = (uint16_t)offset;
-            offset += property_sizes[channel->property];
+            tracks[t].properties |= 1u << property;
+            if (property != channel->property) { tracks[t].held |= 1u << property; }
+            tracks[t].offsets[property] = (uint16_t)offset;
+            offset += property_sizes[property];
         }
     }
     for (uint32_t n = 1; n < prefab->nodes_count; ++n)
@@ -2290,9 +2294,10 @@ static sr_fixed_t nearest_turn(sr_fixed_t angle, sr_fixed_t to)
 // given, so that a curve doesn't jump where they go past half a turn. Returns how many values.
 static int32_t track_sample(const track_t* track, uint32_t property, const sr_3d_pose_t* pose, const sr_fixed_t* near, sr_fixed_t values[3])
 {
+    const bool held = (track->held >> property & 1) != 0;
     int32_t from[4], to[4];
     track_key(track, property, pose->frame, from);
-    track_key(track, property, pose->next_frame, to);
+    track_key(track, property, held ? pose->frame : pose->next_frame, to);
     if (property == SR_3D_NODE_CHANNEL_ROTATION)
     {
         const sr_3d_quaternion_t a = { from[0], from[1], from[2], from[3] };
@@ -2315,12 +2320,11 @@ static int32_t track_sample(const track_t* track, uint32_t property, const sr_3d
         if (other_apart < apart) { memcpy(values, other, sizeof(other)); }
         return 3;
     }
-    const bool held = (PROPERTIES_HELD >> property & 1) != 0;
-    const bool whole = held || property == SR_3D_NODE_CHANNEL_FADE;
+    const bool whole = (PROPERTIES_HELD >> property & 1) != 0 || property == SR_3D_NODE_CHANNEL_FADE;
     const int32_t size = property_sizes[property];
     for (int32_t k = 0; k < size; ++k)
     {
-        const int64_t step = held ? 0 : ((int64_t)to[k] - from[k]) * pose->blend;
+        const int64_t step = ((int64_t)to[k] - from[k]) * pose->blend;
         values[k] = (sr_fixed_t)(whole ? (int64_t)from[k] * SR_FIXED_1 + step : from[k] + step / SR_FIXED_1);
     }
     return size;
@@ -2471,8 +2475,8 @@ static void track_line(int32_t index, const sr_3d_animator_t* animator, const ti
         const uint32_t frame = clip->first_frame + i;
         const bool blended = blends;
         const bool goes_on = i + 1 < count || clip->loops;
-        blends = goes_on && track_changes(track, ~PROPERTIES_HELD, frame, i + 1 < count ? frame + 1 : clip->first_frame);
-        const bool switches = (i > 0 || clip->loops) && track_changes(track, PROPERTIES_HELD, frame, i > 0 ? frame - 1 : frame + count - 1);
+        blends = goes_on && track_changes(track, ~track->held, frame, i + 1 < count ? frame + 1 : clip->first_frame);
+        const bool switches = (i > 0 || clip->loops) && track_changes(track, track->held, frame, i > 0 ? frame - 1 : frame + count - 1);
         if (goes_on)
         {
             const int32_t next = time_x(axis, key_time(clip, i + 1));
@@ -2505,7 +2509,7 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
     const sr_3d_animation_clip_t* clip = &track->clips[animator->clip];
     const uint32_t property = (uint32_t)track_property;
     const bool turns = property == SR_3D_NODE_CHANNEL_ROTATION;
-    const bool held = (PROPERTIES_HELD >> property & 1) != 0;
+    const bool held = (track->held >> property & 1) != 0;
 
     nk_layout_row_dynamic(&nk, GRAPH_HEIGHT, 1);
     struct nk_rect bounds;
@@ -2539,7 +2543,7 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
         {
             const sr_fixed_t start = key_time(clip, i);
             const sr_fixed_t length = i < spans ? key_time(clip, i + 1) - start : 0;
-            const int32_t steps = turns && i < spans ? clamp((time_x(axis, start + length) - time_x(axis, start)) / 4, 1, 64) : 1;
+            const int32_t steps = turns && !held && i < spans ? clamp((time_x(axis, start + length) - time_x(axis, start)) / 4, 1, 64) : 1;
             for (int32_t s = 0; s < steps; ++s)
             {
                 const uint32_t key = i % count;
