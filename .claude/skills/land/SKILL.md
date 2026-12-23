@@ -32,7 +32,8 @@ on the same tree), and ask at step 6: the user hasn't seen the message.
    it fires first, the user is away: say so and take yes. Yes is `/sync`, before CI.
 4. **CI**, unless the branch changes only `*.md`, `docs/` or `.claude/`: say it takes about 8
    minutes, then run `tools/ci.py` in the background, unpiped, and read its end when it
-   finishes. A failure is fixed and committed, and CI run again; one that looks unrelated to
+   finishes. Wait first for any board timing or check whose result could still change the code:
+   a run on a tree that then changes is wasted. A failure is fixed and committed, and CI run again; one that looks unrelated to
    the change is in `tools/ci/AGENTS.md`. With the local CI down, `tools/verify.sh --remote`.
    `--no-ci` only when the user says so.
 5. **Preview and message.** Run `tools/land.py TASK` (it runs anywhere) and write the merge

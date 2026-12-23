@@ -44,6 +44,12 @@ the run takes. After it, compare what was measured with the estimate.
   by several percent with where its blocks land, which any change to an allocation's size moves
   and pads don't. Count its misses (`EXTMEM_DBUS_ACS_SPIRAM_MISS_CNT_REG`; clear with
   `EXTMEM_CACHE_ACS_CNT_CLR_REG`), or time it with its blocks at several offsets.
+- **Earlier entries**: an entry's time can depend on which ran before it (the teapot's prepare, by
+  2%). Before digging into a change that small, time both builds with the entry alone:
+  `--against REV --flags -DPERF_ONLY=teapot`.
+- **Struct sizes**: a field added to a struct kept per mesh or per node can push it past a cache
+  line (32 bytes on the ESP32), which slows large scenes that don't use the field: 96 to 100
+  bytes cost 4.6%. Fit it in spare bits or padding.
 - **Probes**: to split one function's cost, put `SR_PROBE_BEGIN(x)`/`SR_PROBE_END(x)` around
   its parts and run `--perf --flags -DSR_PROBES=1`: each entry is followed by its probes' calls
   and mean cycles. Read timings from a run without probes. Probes are per investigation: remove
