@@ -40,8 +40,9 @@
 // The windows keep to the edges as the app's is resized, and are no larger than what they hold.
 //
 // The camera orbits what is shown, framed on its meshes' bounds: drag with the right button to turn
-// it, with the middle one to move it, and scroll or pinch to move nearer. A finger's drag turns it
-// and its tap selects. A scene with a camera is seen through it until Orbit is ticked.
+// it, with the middle one, or with shift and the right one as on a trackpad, to move it, and scroll
+// or pinch to move nearer. A finger's drag turns it and its tap selects. A scene with a camera is
+// seen through it until Orbit is ticked.
 //
 // Nothing is allocated each frame: a world is made when an asset is chosen and destroyed with the
 // next choice, and a pack is loaded when chosen and unloaded with the next.
@@ -213,6 +214,7 @@ static bool shift_down;
 // moves, which might be about to drag, as it goes up.
 enum { DRAG_NONE, DRAG_ORBIT, DRAG_PAN, DRAG_MOVE };       // the left button's moves the node, once it has a handle
 static int32_t drag;
+static enum nk_buttons drag_button;     // that started it: a finger's is the left
 static int32_t drag_x, drag_y;
 static int32_t drag_dx, drag_dy;
 static int32_t drag_travel;
@@ -3056,10 +3058,11 @@ static void pick(int32_t x, int32_t y)
 }
 
 // A press that starts a drag, unless it is Nuklear's: over one of its windows.
-static void pointer_down(int32_t x, int32_t y, int32_t kind)
+static void pointer_down(int32_t x, int32_t y, enum nk_buttons button, int32_t kind)
 {
     if (nk_window_is_any_hovered(&nk)) { return; }
     drag = kind;
+    drag_button = button;
     drag_x = x;
     drag_y = y;
     drag_travel = 0;
@@ -3256,14 +3259,14 @@ void app_event(const app_event_t* event)
             if (down && drag == DRAG_NONE)
             {
                 move_handle = GIZMO_NONE;
-                pointer_down(b->x, b->y, DRAG_MOVE);
+                pointer_down(b->x, b->y, button, DRAG_MOVE);
             }
             else if (!down && drag == DRAG_MOVE) { drag = DRAG_NONE; }
             break;
         }
-        const int32_t kind = button == NK_BUTTON_RIGHT ? DRAG_ORBIT : DRAG_PAN;
-        if (down) { pointer_down(b->x, b->y, kind); }
-        else if (drag == kind) { drag = DRAG_NONE; }
+        // Shift counts as the button goes down: the drag stays what it was if shift changes.
+        if (down) { pointer_down(b->x, b->y, button, button == NK_BUTTON_RIGHT && !shift_down ? DRAG_ORBIT : DRAG_PAN); }
+        else if (drag_button == button) { drag = DRAG_NONE; }
         break;
     }
     case APP_EVENT_TOUCH_DOWN:
@@ -3276,7 +3279,7 @@ void app_event(const app_event_t* event)
         if (event->type == APP_EVENT_TOUCH_DOWN)
         {
             input_button(NK_BUTTON_LEFT, event->touch.x, event->touch.y, true);
-            pointer_down(event->touch.x, event->touch.y, DRAG_ORBIT);
+            pointer_down(event->touch.x, event->touch.y, NK_BUTTON_LEFT, DRAG_ORBIT);
         }
         else if (event->type == APP_EVENT_TOUCH_MOVE) { pointer_move(event->touch.x, event->touch.y); }
         else
