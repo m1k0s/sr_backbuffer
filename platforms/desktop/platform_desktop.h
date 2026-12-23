@@ -165,6 +165,7 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 //     --snap-frame N      the frame: the Nth the display sends, from 1 (1 by default)
 //     --record FILE       write every frame to FILE as raw 24-bit RGB, top row first, then quit
 //     --record-seconds N  how long a recording is, at 60 frames a second (10 by default)
+//     --script FILE       run the commands in FILE (- for stdin), then quit: see below
 //     --snap-size WxH     the backbuffer's size, from 16 to 8191 each way (desktop_snapshot_size)
 //
 // A snapshot or a recording fixes the app's clock (desktop_clock_fix) at 0 and moves it on a 60th
@@ -175,14 +176,40 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // sends nothing in 600 calls of app_frame, such as one that draws only when something changes,
 // ends a snapshot without its file, saying so, and a recording with the frames it has.
 //
-// Call once the display is made, before the first frame. Without --snap or --record it changes
-// nothing; with one, it takes over the display's send, passing every frame on. Other arguments
+// A script gives the app input and writes frames, as many as wanted in one run. It has a command
+// a line; blank lines and those that start with # are skipped:
+//
+//     frames N            run N frames
+//     wait MS             run the frames that MS milliseconds take, at 60 a second
+//     snap FILE           write the last frame the app sent to FILE as a PNG
+//     KEY MS              hold a key: escape, left, a, 1, f1, button1... (report_input.h's names)
+//     touch X Y MS        hold a finger at X, Y
+//     drag X0 Y0 X1 Y1 MS [BUTTON]    move a finger from one point to the other, or with a
+//                         BUTTON (left, middle or right), the mouse with that button down
+//     move X Y            move the mouse, no button down
+//     click X Y [BUTTON]  move the mouse there and click: left by default. A second click there
+//                         within 0.4 s is a double click
+//     press X Y [BUTTON], release X Y [BUTTON]    a click's halves
+//     scroll DX DY        turn the wheel, in lines (app_scroll_event_t), such as 0 -1.5
+//     quit                end the script here: its last line does too
+//
+// Positions are backbuffer pixels. The steps that tools/board.py --input has are the same here. An
+// app draws a frame before the first command, and then only as the commands take time: a key, a
+// finger and a button are held for a frame at least, and a click takes two frames. So that the
+// app shows what an input did, run a frame or more before the next snap. The clock moves on a
+// 60th of a second with each app_frame, whether or not it sends anything, and the window's own
+// keys, mouse, touches and changes of focus are ignored: a script makes the same frames every
+// run. All of it is read before the first frame, and if a line isn't a command, the app says
+// which and quits without running any.
+//
+// Call once the display is made, before the first frame. Without --snap, --record or --script it
+// changes nothing; with one, it takes over the display's send, passing every frame on. Other arguments
 // are left for the platform. A path is relative to the working directory, which for a Mac app
-// started with open is /. What went wrong (no file name, a file it can't write, both options, a
-// size it can't make, a build without REPORT_SNAPSHOT) goes to platform_log, and the app quits
+// started with open is /. What went wrong (no file name, a file it can't read or write, two
+// of these options at once, a mistake in a script, a size it can't make, a build without REPORT_SNAPSHOT) goes to platform_log, and the app quits
 // all the same.
 //
-// Returns whether it takes a snapshot or a recording. A platform whose wait for the screen or
+// Returns whether it takes a snapshot or a recording or runs a script. A platform whose wait for the screen or
 // for a hidden window may never end, as on a Mac whose screen is asleep, then runs frames without
 // it: the fixed clock makes the same frames however fast they run.
 bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
@@ -218,7 +245,8 @@ void desktop_snapshot_size(app_config_t* config, int argc, const char* const arg
 #endif
 
 // Gives the app an event (app_event): every event a desktop sends goes through it, so that
-// REPORT_INPUT can print it first.
+// REPORT_INPUT can print it first. While a script runs (desktop_snapshot), the window's own input
+// and changes of focus stop here.
 void desktop_event(const app_event_t* event);
 
 // Call after every app_frame. Makes the reports built in (REPORT_FPS, REPORT_MEMORY,

@@ -25,6 +25,14 @@
 
 static void* allocate(sr_handle_t data, size_t size) { SR_UNUSED(data); return malloc(size); }
 static void deallocate(sr_handle_t data, void* p) { SR_UNUSED(data); free(p); }
+// Says why a pack doesn't load.
+static void print_error(const sr_assets_error_t* error)
+{
+    char text[256];
+    sr_assets_error_text(error, text, sizeof(text));
+    fprintf(stderr, "make_pack: the pack doesn't load: %s\n", text);
+}
+
 // The pack at a path, loaded, and its size; or the program exits, saying why.
 static sr_assets_t* load_pack(const char* path, sr_allocator_t allocator, long* size)
 {
@@ -36,8 +44,9 @@ static sr_assets_t* load_pack(const char* path, sr_allocator_t allocator, long* 
     uint8_t* data = (uint8_t*)malloc((size_t)*size);
     if (data == NULL || fread(data, 1, (size_t)*size, in) != (size_t)*size) { exit(1); }
     fclose(in);
-    sr_assets_t* assets = sr_assets_load(data, (uint32_t)*size, allocator);
-    if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load\n"); exit(1); }
+    sr_assets_error_t error;
+    sr_assets_t* assets = sr_assets_load(data, (uint32_t)*size, allocator, .error = &error);
+    if (assets == NULL) { print_error(&error); exit(1); }
     return assets;
 }
 
@@ -252,8 +261,9 @@ static int write_pack(const char* path)
         fprintf(stderr, "make_pack: two assets have the same id%s\n", with_names ? ", or two names the same hash" : "");
         return 1;
     }
-    sr_assets_t* assets = sr_assets_load(pack, size, allocator);
-    if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load: an asset breaks what its struct asks\n"); return 1; }
+    sr_assets_error_t error;
+    sr_assets_t* assets = sr_assets_load(pack, size, allocator, .error = &error);
+    if (assets == NULL) { print_error(&error); return 1; }
     sr_assets_unload(assets);
     FILE* out = fopen(path, "wb");
     if (out == NULL || fwrite(pack, 1, size, out) != size || fclose(out) != 0) { return 1; }
