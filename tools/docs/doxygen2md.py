@@ -11,7 +11,8 @@ writes to OUT_DIR, a checkout of the repository's wiki:
   <group title>.md       A Doxygen group (@defgroup): its introduction, a summary and every
                          declaration in source order.
   <guide title>.md       A guide (GUIDES), Markdown in docs/, with its links to files in the
-                         repository made links to the source.
+                         repository made links to the source, and to a header's group
+                         (sr_3d.h#Picking) links to the group's page.
   Index.md, _Sidebar.md  Every symbol A to Z, and the navigation.
 Pages that an earlier run wrote and this one doesn't are deleted. Other files are left alone.
 Fails on Doxygen's warnings, on a header that mixes grouped and ungrouped declarations and on a
@@ -650,6 +651,8 @@ class Converter:
         blocks = re.split(r"(^```.*?^```$)", guide.body, flags=re.M | re.S)
         anchors = {slugify(h) for block in blocks[0::2] for h in re.findall(r"^#+ (.+)$", block, re.M)}
 
+        groups = {h["path"]: {g.file for g in h["groups"]} for h in self.headers.values()}
+
         def link(m):
             target = m.group(1)
             if re.match(r"[a-z]+:", target):
@@ -662,6 +665,10 @@ class Converter:
             path = os.path.normpath(os.path.join(os.path.dirname(guide.path), path))
             if not os.path.exists(os.path.join(REPO, path)):
                 sys.exit(f"{guide.path}: links to {path}, which doesn't exist")
+            if anchor and path in groups:
+                if anchor not in groups[path]:
+                    sys.exit(f"{guide.path}: {path} has no group whose page is {anchor}")
+                return f"]({anchor})"
             return f"]({self.file_url(path)}{'#' + anchor if anchor else ''})"
 
         blocks[0::2] = [re.sub(r"\]\(([^)\s]+)\)", link, block) for block in blocks[0::2]]

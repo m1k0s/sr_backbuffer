@@ -74,8 +74,8 @@ first time it runs. It comes from `sr_backbuffer.h`, which every app here alread
 A probe added to investigate something goes when the investigation ends. One that stays should be
 a stage of the frame.
 
-The API is on the wiki's [Probes](https://github.com/m1k0s/sr_backbuffer/wiki/Probes) page and in
-[`sr_backbuffer.h`](../lib/backbuffer/sr_backbuffer.h).
+The API is documented under [Probes](../lib/backbuffer/sr_backbuffer.h#Probes) in
+`sr_backbuffer.h`.
 
 ## What the existing probes cover
 
@@ -127,8 +127,7 @@ draw whole frames by default and have `send`. `wait` appears only on a board bui
   `draw_triangles` there. On a whole-frame display it is in `frame`.
 - Preparing sprites with `sr_3d_draw_sprites()` has none.
 - No probe is per triangle or per row. For the 3D pipeline's inner costs, `-DSR_3D_PROFILE=1` builds
-  count them (see the wiki's [Profiling](https://github.com/m1k0s/sr_backbuffer/wiki/Profiling)
-  page).
+  count them (see [Profiling](../lib/sr_3d/sr_3d.h#Profiling) in `sr_3d.h`).
 
 ## Counting
 
