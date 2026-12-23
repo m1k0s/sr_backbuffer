@@ -17,7 +17,7 @@
 // whose top left quarter (as drawn) is red, top right green, bottom left blue and bottom right white,
 // tiled 3 across and 2 up and offset by a quarter across, so each row starts halfway through red
 // or blue, and the top left texel is red. Right of it is a square that must look the same, its own
-// texture coordinates tiling the texture, from below 0.
+// texture coordinates tiling the texture, from below 0. "spin" scrolls the first square's texture.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -281,27 +281,39 @@ static class PackCheck
 		var squares = new[] {
 			Packed("tiled", Square(exporter, "tiled", quarters, new[] { (3.0f, 0.25f), (2.0f, 0.0f) }, new[] { (0.0f, 1.0f), (0.0f, 1.0f) }, TextureWrapMode.Repeat, out _)),
 			Packed("spread", Square(exporter, "spread", quarters, new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (-1.75f, 1.25f), (-1.0f, 1.0f) }, TextureWrapMode.Repeat, out _)) };
+		int tiled = 0;
 		for (int i = 0; i < 2; ++i)
 		{
 			meshes.Add(squares[i]);
 			((IList)Get(prefab, "Meshes")).Add(squares[i]);
-			Node(prefab, $"Square {i}", 0, Placement(new Vector3(i * 1.7f, 2.2f, 0), Quaternion.identity, Vector3.one), 0, 1, i);
+			int square = Node(prefab, $"Square {i}", 0, Placement(new Vector3(i * 1.7f, 2.2f, 0), Quaternion.identity, Vector3.one), 0, 1, i);
+			if (i == 0) { tiled = square; }
 		}
 
-		// Its animation, as above: the group's rotation and the middle sprite's visibility, key
-		// frames as the exporter samples them (PlacementValues).
+		// Whole turns off the texture coordinates are put back by the offset, scaled.
+		var move = Nested("PrefabBuilder").GetMethod("MovedTexCoord", Any);
+		(int, int) Moved(float tiling, float offset, bool topDown, int turns) => ((int, int))move.Invoke(null, new object[] { tiling, offset, topDown, turns });
+		if (Moved(3.0f, 0.25f, false, 0) != (12288, 1024) || Moved(3.0f, 0.25f, false, -2) != (12288, 1024 - 2 * 12288) || Moved(2.0f, 0.5f, true, 1) != (8192, 4096 - 8192 - 2048 + 8192))
+		{
+			Console.Error.WriteLine("PackCheck: MovedTexCoord gives a wrong scale or offset");
+			return 1;
+		}
+
+		// Its animation, as above: the group's rotation, the middle sprite's visibility and the
+		// first square's texture offset, key frames as the exporter samples them (PlacementValues).
 		var animation = New("PackAnimation");
 		Set(animation, "Node", group);
 		var channels = (IList)Get(animation, "Channels");
-		channels.Add((group, (byte)1));
-		channels.Add((group + 2, (byte)3));
-		channels.Add((group + 3, (byte)4));
+		channels.Add((group, (byte)1, (byte)0));
+		channels.Add((group + 2, (byte)3, (byte)0));
+		channels.Add((group + 3, (byte)4, (byte)0));
+		channels.Add((tiled, (byte)13, (byte)0));
 		var values = E.GetMethod("PlacementValues", Any);
 		var frames = (IList)Get(animation, "Frames");
-		void Frame(float degrees, bool shows, int fade)
+		void Frame(float degrees, bool shows, int fade, float scroll)
 		{
 			var v = (int[])values.Invoke(null, new object[] { Placement(new Vector3(0, 0.5f, 0), About(Vector3.up, 30.0f + degrees), Vector3.one), null });
-			frames.Add(new[] { v[3], v[4], v[5], v[6], shows ? 1 : 0, fade });
+			frames.Add(new[] { v[3], v[4], v[5], v[6], shows ? 1 : 0, fade, Moved(3.0f, 0.25f + scroll, false, 0).Item2, Moved(2.0f, 0.0f, true, 0).Item2 });
 		}
 		var clipType = exporter.GetNestedType("SimpleClip");
 		object Clip(string name, int first, float[] times, bool loops)
@@ -312,8 +324,8 @@ static class PackCheck
 			foreach (var time in times) { ((List<float>)Get(clip, "FrameTimes")).Add(time); }
 			return clip;
 		}
-		Frame(0.0f, true, 128);
-		for (int i = 0; i < 4; ++i) { Frame(i * 90.0f, i != 2, i == 2 ? 255 : 128); }
+		Frame(0.0f, true, 128, 0.0f);
+		for (int i = 0; i < 4; ++i) { Frame(i * 90.0f, i != 2, i == 2 ? 255 : 128, i * 0.25f); }
 		var clips = (IList)Get(animation, "Clips");
 		clips.Add(Clip("idle", 0, new[] { 0.0f }, false));
 		clips.Add(Clip("spin", 1, new[] { 0.0f, 0.25f, 0.5f, 0.75f }, true));
@@ -321,7 +333,7 @@ static class PackCheck
 		((IList)Get(prefab, "Animations")).Add(animation);
 		var second = New("PackAnimation");
 		Set(second, "Node", group + 1);
-		((IList)Get(second, "Channels")).Add((group + 1, (byte)3));
+		((IList)Get(second, "Channels")).Add((group + 1, (byte)3, (byte)0));
 		((IList)Get(second, "Frames")).Add(new[] { 1 });
 		((IList)Get(second, "Clips")).Add(Clip("idle", 0, new[] { 0.0f }, false));
 		Set(second, "ClipNames", new List<string> { "idle" });

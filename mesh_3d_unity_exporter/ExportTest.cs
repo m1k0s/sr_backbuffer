@@ -17,7 +17,10 @@
 // - grouped: the bearer with its skeleton and then its skin in one plain group;
 // - nested: the bearer with its skin under its hips, after the bones that hold the sword;
 // - fan: rigid parts with no skin, turned, moved, hidden by a clip turning off a group that is
-//   folded away, and faded by an SrFade on the group of a globe that is half faded at rest.
+//   folded away, and faded by an SrFade on the group of a globe that is half faded at rest;
+// - signs: a row whose materials move: a texture that scrolls right round, one that flips through its
+//   quarters, one tiled by its mesh that shrinks, a colour given to both materials of one, and
+//   a pane that fades by its alpha.
 //
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one has no ExportMesh.PackOf. Install it by copying it into the project:
@@ -108,6 +111,19 @@ namespace Editor
 					Position(c, "slider", t => new Vector3(-0.4f + 0.8f * t, 0.1f, 0.0f));
 				}));
 
+			var signs = Signs(new Vector3(0.0f, 2.3f, 0.0f));
+			Animate(signs, Clip("show", 1.0f, true, c =>
+			{
+				Property(c, "scroll", "_MainTex_ST", "xyzw", t => new[] { 1.0f, 1.0f, t, 0.0f });
+				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.x", AnimationCurve.Constant(0.0f, 1.0f, 0.5f));
+				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.y", AnimationCurve.Constant(0.0f, 1.0f, 0.5f));
+				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.z", Steps(0.0f, 0.5f, 0.5f, 0.0f));
+				c.clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST.w", Steps(0.5f, 0.5f, 0.0f, 0.0f));
+				Property(c, "shrink", "_MainTex_ST", "xyzw", t => new[] { 1.0f + t, 1.0f + t, 0.25f * t, 0.0f });
+				Property(c, "tint", "_Color", "rgba", t => new[] { 1.0f - t, t, 0.2f, 1.0f });
+				Property(c, "pane", "_Color", "rgba", t => new[] { 0.4f, 0.6f, 1.0f, 1.0f - t });
+			}));
+
 			var camera = new GameObject("camera").AddComponent<Camera>();
 			camera.tag = "MainCamera";
 			camera.transform.position = new Vector3(0.0f, 1.1f, -8.0f);
@@ -122,13 +138,13 @@ namespace Editor
 
 			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
 			if (packOf == null) { throw new InvalidOperationException("ExportTest: the synced exporter has no ExportMesh.PackOf: sync one that has."); }
-			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan) };
+			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan), ("signs", signs) };
 			var scenes = new List<(string, Scene)> { (Name, scene) };
 			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { roots, scenes, Name });
 			File.WriteAllBytes(Path.Combine(output, Name + ".srpack"), pack);
 			File.WriteAllText(Path.Combine(output, Name + "_assets.h"), ids);
 
-			Render(camera, new[] { walker, bearer, grouped, nested, fan }, output);
+			Render(camera, new[] { walker, bearer, grouped, nested, fan, signs }, output);
 			Debug.Log($"ExportTest: {pack.Length} bytes, and Unity's view at {string.Join(", ", Array.ConvertAll(Times, Seconds))} seconds, in {output}.");
 			return output;
 		}
@@ -249,16 +265,83 @@ namespace Editor
 			var glow = Group("glow", root, new Vector3(0.45f, 0.5f, 0.0f));
 			glow.gameObject.AddComponent<SrFade>().fade = 0.5f;
 			var blended = Material("globe", new Color(0.4f, 0.6f, 1.0f));
-			// Standard's Fade rendering mode, so that Unity's view shows the fade.
-			blended.SetFloat("_Mode", 2.0f);
-			blended.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
-			blended.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
-			blended.SetInt("_ZWrite", 0);
-			blended.EnableKeyword("_ALPHABLEND_ON");
-			blended.renderQueue = (int)RenderQueue.Transparent;
+			Blend(blended);
 			Shape(PrimitiveType.Sphere, "globe", glow, Vector3.zero, Vector3.one * 0.35f, blended);
 			root.position = position;
 			return root;
+		}
+
+		// Standard's Fade rendering mode, so that Unity's view shows a fade.
+		private static void Blend(Material material)
+		{
+			material.SetFloat("_Mode", 2.0f);
+			material.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+			material.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+			material.SetInt("_ZWrite", 0);
+			material.EnableKeyword("_ALPHABLEND_ON");
+			material.renderQueue = (int)RenderQueue.Transparent;
+		}
+
+		// Five panels in a row about position: those with a texture have quarters of red, green, blue
+		// and white, with a black corner.
+		private static Transform Signs(Vector3 position)
+		{
+			AssetDatabase.CreateFolder(Folder, "signs");
+			var root = new GameObject("signs").transform;
+			var texture = new Texture2D(16, 16, TextureFormat.RGBA32, false) { name = "quarters", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat };
+			for (int y = 0; y < 16; ++y)
+			{
+				for (int x = 0; x < 16; ++x)
+				{
+					var color = y >= 8 ? (x < 8 ? Color.red : Color.green) : (x < 8 ? Color.blue : Color.white);
+					texture.SetPixel(x, y, x < 3 && y < 3 ? Color.black : color);
+				}
+			}
+			texture.Apply();
+			AssetDatabase.CreateAsset(texture, $"{Folder}/signs/quarters.asset");
+			Material Textured(string name)
+			{
+				var material = Material(name, Color.white);
+				material.mainTexture = texture;
+				return material;
+			}
+			Panel("scroll", root, -2.0f, 0.0f, 1.0f, Textured("scroll"));
+			Panel("flip", root, -1.0f, 0.0f, 1.0f, Textured("flip"));
+			Panel("shrink", root, 0.0f, -1.0f, 1.0f, Textured("shrink"));
+			Panel("tint", root, 1.0f, 0.0f, 1.0f, Material("tint_left", Color.red), Material("tint_right", Color.yellow));
+			var pane = Material("pane", new Color(0.4f, 0.6f, 1.0f));
+			Blend(pane);
+			Panel("pane", root, 2.0f, 0.0f, 1.0f, pane);
+			root.position = position;
+			return root;
+		}
+
+		// An upright panel 0.8 square, facing the camera, its texture coordinates from low to high,
+		// divided into a column for each material.
+		private static void Panel(string name, Transform parent, float x, float low, float high, params Material[] materials)
+		{
+			var positions = new List<Vector3>();
+			var normals = new List<Vector3>();
+			var texCoords = new List<Vector2>();
+			var mesh = new Mesh { name = "panel_" + name, subMeshCount = materials.Length };
+			for (int i = 0; i < materials.Length; ++i)
+			{
+				foreach (var (u, v) in new[] { (i, 0), (i, 1), (i + 1, 1), (i + 1, 0) })
+				{
+					var across = (float)u / materials.Length;
+					positions.Add(new Vector3(0.8f * across - 0.4f, 0.8f * v, 0.0f));
+					normals.Add(Vector3.back);
+					texCoords.Add(new Vector2(Mathf.Lerp(low, high, across), Mathf.Lerp(low, high, v)));
+				}
+			}
+			mesh.SetVertices(positions);
+			mesh.SetNormals(normals);
+			mesh.SetUVs(0, texCoords);
+			for (int i = 0; i < materials.Length; ++i) { mesh.SetTriangles(new[] { 4 * i, 4 * i + 1, 4 * i + 2, 4 * i, 4 * i + 2, 4 * i + 3 }, i); }
+			AssetDatabase.CreateAsset(mesh, $"{Folder}/signs/{mesh.name}.asset");
+			var t = Group(name, parent, new Vector3(x, 0.0f, 0.0f));
+			t.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+			t.gameObject.AddComponent<MeshRenderer>().sharedMaterials = materials;
 		}
 
 		private static Transform Group(string name, Transform parent, Vector3 position)
@@ -349,6 +432,24 @@ namespace Editor
 		{
 			var curves = Keys(c, 3, t => { var p = at(t); return new[] { p.x, p.y, p.z }; });
 			for (int i = 0; i < 3; ++i) { c.clip.SetCurve(path, typeof(Transform), "m_LocalPosition." + "xyz"[i], curves[i]); }
+		}
+
+		// Animates a property of path's materials, components naming its values.
+		private static void Property((AnimationClip clip, float length) c, string path, string property, string components, Func<float, float[]> at)
+		{
+			var curves = Keys(c, components.Length, at);
+			for (int i = 0; i < components.Length; ++i) { c.clip.SetCurve(path, typeof(MeshRenderer), $"material.{property}.{components[i]}", curves[i]); }
+		}
+
+		// A curve over a second that holds each of values in turn.
+		private static AnimationCurve Steps(params float[] values)
+		{
+			var curve = new AnimationCurve();
+			for (int i = 0; i <= values.Length; ++i)
+			{
+				curve.AddKey(new Keyframe((float)i / values.Length, values[Mathf.Min(i, values.Length - 1)], float.PositiveInfinity, float.PositiveInfinity));
+			}
+			return curve;
 		}
 
 		// Turns path off from off to on, fractions of the clip.
