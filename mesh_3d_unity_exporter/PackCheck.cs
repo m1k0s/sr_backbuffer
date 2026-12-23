@@ -339,7 +339,7 @@ static class PackCheck
 		Set(second, "ClipNames", new List<string> { "idle" });
 		((IList)Get(prefab, "Animations")).Add(second);
 
-		// The scene, as above.
+		// The scene, as above. Its sun and its camera are animated, as a pack must take.
 		var environment = New("PackPrefab");
 		((IList)Get(environment, "Sprites")).Add(sprite);
 		((IList)Get(environment, "Cameras")).Add(Camera(60.0f, 0.3f, 100.0f));
@@ -349,7 +349,16 @@ static class PackCheck
 		Node(environment, "Left", 0, Placement(new Vector3(-1.5f, 0, 0), Quaternion.identity, Vector3.one), 0, 2, 0);
 		Node(environment, "Far", 0, Placement(new Vector3(0, 0, 6), Quaternion.identity, new Vector3(1, 2, 1)), 0, 2, 0);
 		Node(environment, "Right", 0, Placement(new Vector3(1.5f, 0, 0), Quaternion.identity, Vector3.one), 0, 2, 0, 1);
-		Node(environment, "Sun", 0, Placement(Vector3.zero, About(Vector3.right, 50.0f), Vector3.one), 0, 4, 0);
+		int sun = Node(environment, "Sun", 0, Placement(Vector3.zero, About(Vector3.right, 50.0f), Vector3.one), 0, 4, 0);
+		var third = New("PackAnimation");
+		Set(third, "Node", sun);
+		((IList)Get(third, "Channels")).Add((sun, (byte)14, (byte)0));
+		((IList)Get(third, "Channels")).Add((camera, (byte)15, (byte)0));
+		((IList)Get(third, "Channels")).Add((camera, (byte)16, (byte)0));
+		((IList)Get(third, "Frames")).Add(new[] { 4096, 3891, 3277, 60 * 4096, 1229, 100 * 4096 });
+		((IList)Get(third, "Clips")).Add(Clip("day", 0, new[] { 0.0f }, false));
+		Set(third, "ClipNames", new List<string> { "day" });
+		((IList)Get(environment, "Animations")).Add(third);
 		var scene = New("PackScene");
 		Set(scene, "Name", "yard"); Set(scene, "Environment", environment); Set(scene, "Camera", camera);
 		Set(scene, "Background", new Color32(40, 60, 90, 255));
@@ -366,7 +375,7 @@ static class PackCheck
 		var (pack, ids) = Build(true);
 		if (Names(plain).Count != 0) { Console.Error.WriteLine("PackCheck: a pack without names holds some"); return 1; }
 		if (ids != plainIds) { Console.Error.WriteLine("PackCheck: names change the ids header"); return 1; }
-		var expected = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "Main Camera", "Spawn Point" };
+		var expected = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "yard/day", "Main Camera", "Spawn Point" };
 		expected.Sort((a, b) => Hash(a).CompareTo(Hash(b)));
 		var held = Names(pack);
 		if (string.Join("\n", held.ConvertAll(n => $"{n.Item1:x8} {n.Item2}")) != string.Join("\n", expected.ConvertAll(n => $"{Hash(n):x8} {n}")))

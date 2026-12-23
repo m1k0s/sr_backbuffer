@@ -1018,8 +1018,8 @@ static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index)
     }
 }
 
-// How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET is the last.
-static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET + 1] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2 };
+// How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_CAMERA_PLANES is the last.
+static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2 };
 
 // Whether a channel is of a node of the prefab's, and its values, values_count apart from one key
 // frame to the next, are ones the node can take.
@@ -1027,7 +1027,7 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
 {
     if (channel->node == 0 || channel->node >= prefab->nodes_count) { return false; }
     const sr_3d_node_t* node = &prefab->nodes[channel->node];
-    if (channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE)
+    if (channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE && channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET)
     {
         // Of a material that the node's mesh has.
         if (node->kind != SR_3D_NODE_KIND_MESH) { return false; }
@@ -1063,9 +1063,28 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
             if (scale[0] == 0 || scale[1] == 0) { return false; }
         }
         return true;
+    case SR_3D_NODE_CHANNEL_LIGHT_COLOR:
+        return node->kind == SR_3D_NODE_KIND_LIGHT;
+    case SR_3D_NODE_CHANNEL_CAMERA_FOVY:
+    case SR_3D_NODE_CHANNEL_CAMERA_PLANES:
+        if (node->kind != SR_3D_NODE_KIND_CAMERA) { return false; }
+        for (uint32_t i = 0; i < frames_count; ++i)
+        {
+            // What fits doesn't depend on the other channel, so each is checked with the camera's own.
+            const int32_t* value = values + (size_t)i * values_count;
+            sr_3d_node_camera_t camera = prefab->cameras[node->object];
+            if (channel->property == SR_3D_NODE_CHANNEL_CAMERA_FOVY) { camera.fovy = value[0]; }
+            else
+            {
+                camera.near = value[0];
+                camera.far = value[1];
+            }
+            if (!sr_assets_camera_fits(&camera)) { return false; }
+        }
+        return true;
     default:
         // A position can be anywhere, and any value but 0 is visible or pickable. A material's
-        // other values aren't checked where they are its own either.
+        // other values and a light's colour aren't checked where they are their own either.
         return true;
     }
 }
@@ -1088,7 +1107,7 @@ static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_asse
     uint32_t total = 0;
     for (uint32_t i = 0; i < record->channels_count; ++i)
     {
-        if (channel[i].property > SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { return false; }
+        if (channel[i].property > SR_3D_NODE_CHANNEL_CAMERA_PLANES) { return false; }
         const uint32_t first = total;
         total += sr_assets_channel_sizes[channel[i].property];
         if (total > record->values_count || !sr_assets_channel_fits(prefab, &channel[i], (const int32_t*)frames + first, record->values_count, record->frames_count)) { return false; }
