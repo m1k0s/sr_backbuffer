@@ -1,0 +1,59 @@
+# pack_viewer's input for examples.c: --script's commands (platforms/desktop/platform_desktop.h).
+# Positions are pixels of its 1024x720 backbuffer, with anim_test.srpack loaded.
+wait 500
+
+# A click on the middle figure selects body_2: its outline, handles and place in the inspector.
+click 515 400
+wait 250
+
+# Tick Orbit: from the scene's camera to the viewer's.
+click 21 77
+wait 250
+
+# Turn the camera, move nearer, and move it across.
+drag 500 620 600 590 300 right
+wait 100
+scroll 0 2
+wait 100
+drag 500 620 480 600 200 middle
+wait 200
+
+# Drag the selected node by its x arrow's tip, then by the square between x and y.
+drag 455 423 395 423 300 left
+wait 100
+drag 438 411 470 380 300 left
+wait 100
+
+# Turn it about x: drag the X before the inspector's Rotation.
+drag 803 258 840 258 300 left
+wait 100
+
+# Open the Animation panel's list of clips and choose the second, rest.
+click 860 432
+wait 100
+click 760 470
+wait 400
+
+# Seek in the timeline's seconds.
+drag 830 502 930 502 300 left
+wait 100
+
+# The camera gizmo: its y cone turns the camera to the top, its cube makes it isometric.
+click 650 40
+wait 400
+click 650 67
+wait 200
+
+# Open group #3 in the hierarchy.
+click 34 440
+wait 100
+
+# Show the mesh called cube, then open its material in the inspector.
+click 40 238
+wait 250
+click 762 359
+wait 200
+
+# A finger turns the camera.
+drag 400 640 480 600 300
+wait 200

@@ -1,11 +1,16 @@
 // The examples' check driver, for regression.sh: the platform an example in apps/ (one named in
 // examples.txt) runs on without a window. Linked with the example's sources into an executable
-// named after it, it calls app_configure, app_init, then app_frame EXAMPLE_FRAMES times, with
-// the clock fixed at 0 and moved on a 60th of a second a frame (desktop_clock_fix) and the same
-// keys pressed in every run (script), then app_cleanup; and hashes the screen after each frame
-// (64-bit FNV-1a over its pixels). A frame that sends nothing hashes as the one before it. Run
-// it from the folder holding the apps/ it was built from. It reads the app's resources from the
-// copy that the build put beside it, as a desktop build does, with their manifest.txt.
+// named after it, it calls app_configure, app_init, then app_frame for each frame, with the
+// clock fixed at 0 and moved on a 60th of a second a frame (desktop_clock_fix) and the same
+// input in every run, then app_cleanup; and hashes the screen after each frame (64-bit FNV-1a
+// over its pixels). A frame that sends nothing hashes as the one before it. Run it from the
+// folder holding the apps/ it was built from. It reads the app's resources from the copy that
+// the build put beside it, as a desktop build does, with their manifest.txt.
+//
+// The input is the example's script, scripts/<example>.txt, which the build copies beside the
+// executable as script.txt: the desktops' --script commands (platform_desktop.h), and the run
+// ends where the script does. An example without one runs for EXAMPLE_FRAMES with fixed keys
+// (press_keys).
 //
 //   <example> --hashes        prints a line per second: the example, the second, its frames'
 //                             hashes folded
@@ -21,7 +26,7 @@
 #include "platform_desktop.h"
 #include "sr_backbuffer.h"
 
-// How many frames an example draws: 6 seconds.
+// How many frames an example without a script draws: 6 seconds.
 #define EXAMPLE_FRAMES (6 * 60)
 
 static struct
@@ -33,7 +38,6 @@ static struct
     bool sent;                  // the frame sent something
     bool quitting;              // the app called platform_quit
     sr_display_rotation_t rotation;
-    uint64_t hashes[EXAMPLE_FRAMES];
 } example;
 
 static void send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
@@ -57,10 +61,11 @@ static uint64_t fnv(uint64_t hash, const void* data, size_t size)
     return hash;
 }
 
-// The keys pressed before frame f: from the second second on, space tapped at the start of each
-// second (to start a game, fire, jump), and an arrow held for a third of a second at a time,
-// left then right in even seconds, up then down in odd ones (to move, turn, orbit).
-static void script(uint32_t f)
+// The keys pressed before frame f of an example without a script: from the second second on,
+// space tapped at the start of each second (to start a game, fire, jump), and an arrow held for
+// a third of a second at a time, left then right in even seconds, up then down in odd ones (to
+// move, turn, orbit).
+static void press_keys(uint32_t f)
 {
     if (f < 60)
     {
@@ -186,7 +191,9 @@ int main(int argc, char* argv[])
     const char* slash = strrchr(argv[0], '/');
     const char* backslash = strrchr(argv[0], '\\');
     if (slash == NULL || (backslash != NULL && backslash > slash)) { slash = backslash; }
-    snprintf(resources, sizeof(resources), "%.*s/resources", slash != NULL ? (int)(slash - argv[0]) : 1, slash != NULL ? argv[0] : ".");
+    const int folder_length = slash != NULL ? (int)(slash - argv[0]) : 1;
+    const char* folder = slash != NULL ? argv[0] : ".";
+    snprintf(resources, sizeof(resources), "%.*s/resources", folder_length, folder);
     desktop_files_init(resources, NULL, NULL);
 
     app_config_t config;
@@ -204,21 +211,49 @@ int main(int argc, char* argv[])
     display->run = &platform_run_parallel;
     display->rotation = config.rotation;
 
+    char script[DESKTOP_PATH_SIZE];
+    snprintf(script, sizeof(script), "%.*s/script.txt", folder_length, folder);
+    FILE* script_file = fopen(script, "rb");
+    const bool scripted = script_file != NULL;
+    if (scripted)
+    {
+        fclose(script_file);
+        const char* const options[] = { argv[0], "--script", script };
+        if (!desktop_snapshot(display, 3, options))
+        {
+            fprintf(stderr, "%s: a mistake in tools/check/scripts/%s.txt (the lines are in the output)\n", example.name, example.name);
+            return 1;
+        }
+    }
+
     desktop_clock_fix(0);
     app_init(display);
     uint64_t hash = 0;
+    const uint64_t fold_start = 0xcbf29ce484222325ull;
+    uint64_t folded = fold_start;           // the hashes of the second's frames so far
     uint32_t frames = 0;
-    for (; frames < EXAMPLE_FRAMES && !example.quitting; ++frames)
+    // A script quits (platform_quit) at its end.
+    for (; (scripted || frames < EXAMPLE_FRAMES) && !example.quitting; ++frames)
     {
-        desktop_clock_fix((uint64_t)frames * 1000000u / 60u);
-        script(frames);
+        if (!scripted)
+        {
+            desktop_clock_fix((uint64_t)frames * 1000000u / 60u);
+            press_keys(frames);
+        }
         example.sent = false;
         app_frame();
+        // The script's: moves the clock on and gives the next frame's input.
+        desktop_frame_end();
         if (example.sent)
         {
             hash = fnv(0xcbf29ce484222325ull, example.screen, example.width * example.height * sizeof(sr_pixel_t));
         }
-        example.hashes[frames] = hash;
+        folded = fnv(folded, &hash, sizeof(hash));
+        if (print_hashes && frames % 60 == 59)
+        {
+            printf("%s %us %016llx\n", example.name, (unsigned)(frames / 60), (unsigned long long)folded);
+            folded = fold_start;
+        }
         char id[96];
         snprintf(id, sizeof(id), "%s/%us/%u", example.name, (unsigned)(frames / 60), (unsigned)frames);
         if (print_frames)
@@ -237,17 +272,10 @@ int main(int argc, char* argv[])
     sr_display_destroy(display);
     free(example.screen);
 
-    if (print_hashes)
+    // A last second cut short.
+    if (print_hashes && frames % 60 != 0)
     {
-        for (uint32_t second = 0; second * 60 < frames; ++second)
-        {
-            uint64_t folded = 0xcbf29ce484222325ull;
-            for (uint32_t f = second * 60; f < frames && f < (second + 1) * 60; ++f)
-            {
-                folded = fnv(folded, &example.hashes[f], sizeof(example.hashes[f]));
-            }
-            printf("%s %us %016llx\n", example.name, (unsigned)second, (unsigned long long)folded);
-        }
+        printf("%s %us %016llx\n", example.name, (unsigned)(frames / 60), (unsigned long long)folded);
     }
     return 0;
 }
