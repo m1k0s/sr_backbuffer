@@ -13,11 +13,16 @@
 //
 // Keys are named as tools/board.py --input names them, others as below. Include it once, in the
 // platform's file that defines REPORT_INPUT, and call report_input before app_event. It is
-// empty unless REPORT_INPUT is 1.
+// empty unless REPORT_INPUT is 1, but for report_input_key, the keys' names, which defining
+// REPORT_INPUT_KEYS as 1 before including it gives on its own.
 #ifndef REPORT_INPUT_H
 #define REPORT_INPUT_H
 
-#if REPORT_INPUT
+#ifndef REPORT_INPUT_KEYS
+#define REPORT_INPUT_KEYS 0
+#endif
+
+#if REPORT_INPUT || REPORT_INPUT_KEYS
 
 #include <stdio.h>
 #include "app.h"
@@ -37,6 +42,10 @@ static void report_input_key(app_key_t key, char* name, size_t size)
     else if (key >= APP_KEY_BUTTON_1 && key <= APP_KEY_BUTTON_4) { snprintf(name, size, "button%d", (int)(key - APP_KEY_BUTTON_1 + 1)); }
     else { snprintf(name, size, "key%d", (int)key); }
 }
+
+#endif
+
+#if REPORT_INPUT
 
 // value in hundredths, signed, as "-1.50": no float formatting, which a board's printf may lack.
 static void report_input_hundredths(float value, char* text, size_t size)
