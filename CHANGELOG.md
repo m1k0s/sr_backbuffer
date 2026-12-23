@@ -15,7 +15,8 @@ to the pixels drawn is listed under Changed.
   flips through pictures then needs one key frame for each, and doesn't slide while one clip blends
   into another. Asset packs can hold such channels; builds from before this refuse such packs.
   `m3g_to_header.py` makes stepped channels of what only jumps, and `pack_viewer` and
-  `make_pack.py --dump` show them.
+  `make_pack.py --dump` show them. `MeshExporter.cs` makes them of materials, lights and cameras whose
+  curves only step, in every clip of their Animator, with one key frame a jump rather than two.
 - `sr_assets_load()` can say why it refuses a pack: `sr_assets_load(data, size, allocator, .error =
   &error)` fills an `sr_assets_error_t` with the kind of failure (another format version or
   `SR_FIXED_SHIFT`, a truncated pack, no memory, an invalid asset), the check that failed, its value,
