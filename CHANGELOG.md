@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A desktop app built with `-DREPORT_SNAPSHOT=1` runs a script with `--script FILE` (`-` for
+  stdin): a command a line gives it clicks, drags, the wheel, touches and keys, lets frames run and
+  writes PNGs, as many as wanted in one run. The app's clock moves on a 60th of a second a frame and
+  the window's own input is ignored, so that a script makes the same frames every run
+  (`platforms/desktop/platform_desktop.h` lists the commands).
 - Nodes of a world can have materials of their own. `sr_3d_world_node_unshare_material()` gives a node
   its own copy of one of its mesh's materials, to recolour, fade or scroll a part of that node alone,
   and `sr_3d_world_node_material()` returns the copy if there is one. Animations can change
