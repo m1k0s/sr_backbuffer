@@ -16,7 +16,8 @@ frame goes through, resizing, input. `build.sh` runs `tools/build/build.c`
   [--snap-frame N]` from a build with `-DREPORT_SNAPSHOT=1` (`platform_desktop.h`): no screen
   recording permission, and the app quits after. Add `--snap-size WxH` when comparing frames: an
   app that follows the window otherwise takes its size from the display's scale; `--record FILE
-  [--record-seconds N]` writes a video's frames. For the window itself, `screencapture -l <window id>` (the id from
+  [--record-seconds N]` writes a video's frames, and `--script FILE` (`-` for stdin) gives the app
+  clicks, drags and keys and snaps as often as asked. For the window itself, `screencapture -l <window id>` (the id from
   `CGWindowListCopyWindowInfo`), not the whole screen, which shows whatever else is open.
 - An assert's or crash's backtrace, of the app or the check driver alike, is in the newest
   `~/Library/Logs/DiagnosticReports/<name>-*.ips`; `lldb` in batch mode may print none.

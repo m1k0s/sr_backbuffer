@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A desktop app built with `-DREPORT_SNAPSHOT=1` runs a script with `--script FILE` (`-` for
+  stdin): a command a line gives it clicks, drags, the wheel, touches and keys, lets frames run and
+  writes PNGs, as many as wanted in one run. The app's clock moves on a 60th of a second a frame and
+  the window's own input is ignored, so that a script makes the same frames every run
+  (`platforms/desktop/platform_desktop.h` lists the commands).
 - Animations can change a light's colour (`SR_3D_NODE_CHANNEL_LIGHT_COLOR`), and a camera's field of
   view (`SR_3D_NODE_CHANNEL_CAMERA_FOVY`) and near and far planes (`_CAMERA_PLANES`). Instances of
   such a prefab have lights and cameras of their own from the start.
