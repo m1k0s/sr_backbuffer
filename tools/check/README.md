@@ -150,10 +150,10 @@ It writes them to `build/regression/show` and lists each with its angle and pan.
 
 `examples.c` is a platform without a window for the examples in `apps/` that `examples.txt`
 names. Each is built with it into an executable of its own, in the `esp32` configuration's
-defines, its resources copied beside it as a desktop build copies them, and run for 6 seconds of
-its clock: the clock starts at 0 and moves on a 60th of a
-second a frame, and the same keys are pressed in every run (space each second, then the
-arrows), so that the games start and play. Its frames are hashed, a line per example and
+defines, its resources copied beside it as a desktop build copies them, and run with its clock
+starting at 0 and moving on a 60th of a second a frame. For 6 seconds the same keys are pressed
+in every run (space each second, then the arrows), so that the games start and play; or if there
+is a `scripts/<example>.txt`, its commands are run to its end instead. Its frames are hashed, a line per example and
 second in `golden/examples.txt`. `regression.sh` and `regression.bat` check them by default,
 and take `examples` as a name beside the configurations:
 
@@ -166,6 +166,14 @@ tools/check/regression.sh --compare examples
 example that should be checked goes into `examples.txt`, then `--update examples` adds its
 hashes. Left out are the apps whose frames depend on the machine (`hello_platform`) or on a
 board (`power_test`).
+
+A script has the commands of the desktops' `--script` (`platform_desktop.h`), so
+`platforms/macos/run.sh release <example> -DREPORT_SNAPSHOT=1` can try one out. Leave `snap` out
+of it: it logs a line, which fails the check, and `--dump` writes the frames. Positions are
+pixels at the size the app asks for (536x240 if none), so a click can miss without an error once
+the app's layout changes: when a scripted example's hashes change, look with `--compare` that each
+input still does what the comment above it says, and move those that don't. `--compare` gives
+both revisions the working tree's script.
 
 ## Coverage
 
