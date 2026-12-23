@@ -12,6 +12,9 @@ give each compiler its own, as their objects don't link together.
 - cl's `/W4` warns of things the code isn't written to (narrowing, shadowing, unreachable code,
   some of Nuklear): `build.c`'s `cl_warnings` turns those off, and `regression.bat` repeats it.
   clang-cl takes `/W4` (`-Wall -Wextra`) and the Mac's warnings; its `-Wall` is `-Weverything`.
+- cl alone rejects two things that the other compilers take: `memset` or `memcpy` on an array of
+  pointers to `const` (C4090: clear it in a loop), and a `const` with no initialiser, even a
+  `static` one meant to be zeros (write them: `= { 0, 0, 0 }`).
 - Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
   shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
 - `<exe> --snap FILE.png [--snap-frame N]`, built with `-DREPORT_SNAPSHOT=1`, writes a frame and
