@@ -235,11 +235,16 @@ static void convert_job(void* data, uint32_t index)
 // converting this many.
 #define CONVERT_JOB_PIXELS 16384
 
+// The most jobs: more finish no sooner and cost more processor time. On an M3 Pro, 12 took as long
+// as 4 at 1920x1200, for 1.7 times the time summed over the threads.
+#define CONVERT_JOBS_MAX 4
+
 void desktop_convert(uint8_t* out, size_t stride, const sr_pixel_t* in, int32_t pitch, uint32_t width, uint32_t height, uint32_t alpha, bool swap)
 {
     const uint32_t threads = platform_thread_count();
     const uint32_t most = width * height / CONVERT_JOB_PIXELS;
     uint32_t jobs = threads < most ? threads : most;
+    if (jobs > CONVERT_JOBS_MAX) { jobs = CONVERT_JOBS_MAX; }
     if (jobs > height) { jobs = height; }
     if (jobs == 0) { jobs = 1; }
     convert_t c = { out, stride, in, pitch, width, height, alpha, swap, jobs };
