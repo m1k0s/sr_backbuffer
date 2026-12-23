@@ -102,14 +102,17 @@ static void thread_stack_record(uint32_t thread)
     GetCurrentThreadStackLimits(&thread_stacks[thread].low, &thread_stacks[thread].high);
 }
 
+// The probe is each thread's share of a run of jobs: a gap between two is a thread with none.
 static void pool_work(void)
 {
+    SR_PROBE_BEGIN(pool_work);
     for (;;)
     {
         const uint32_t index = (uint32_t)InterlockedIncrement(&pool.next) - 1;
         if (index >= pool.count) { break; }
         pool.job(pool.data, index);
     }
+    SR_PROBE_END(pool_work);
 }
 
 // Workers run until the process exits: nothing needs them stopped before then.

@@ -51,6 +51,7 @@
 #include "tests_nuklear.h"
 #include "check_assets.h"
 #include "check_scene.h"
+#include "check_probes.h"
 
 static void* allocate(sr_handle_t data, size_t size)
 {
@@ -4405,6 +4406,7 @@ int main(int argc, char** argv)
 
     test_fixed();
     library_checks();
+    if (!check_probes()) { check.failed = true; }
     if (!check_scene()) { check.failed = true; }
     if (!check_assets()) { check.failed = true; }
     animator_checks();
@@ -4516,6 +4518,8 @@ int main(int argc, char** argv)
         test_perf(banded, bitmap, pixmap);
         sr_display_destroy(banded);
     }
+
+    if (!check_probes_end()) { check.failed = true; }
 
     if (print_hashes)
     {

@@ -433,7 +433,9 @@ static void run_frame(void)
     {
         apply_size();
     }
+    SR_PROBE_BEGIN(frame);
     app_frame();
+    SR_PROBE_END(frame);
     desktop_frame_end();
     w.in_frame = false;
 }

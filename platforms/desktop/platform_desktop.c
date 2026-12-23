@@ -211,6 +211,7 @@ typedef struct
 
 static void convert_job(void* data, uint32_t index)
 {
+    SR_PROBE_BEGIN(convert_job);
     const convert_t* c = (const convert_t*)data;
     const uint32_t first_row = (uint32_t)((uint64_t)c->height * index / c->jobs);
     const uint32_t end_row = (uint32_t)((uint64_t)c->height * (index + 1) / c->jobs);
@@ -227,6 +228,7 @@ static void convert_job(void* data, uint32_t index)
             }
         }
     }
+    SR_PROBE_END(convert_job);
 }
 
 // The fewest pixels worth a job of their own: waking a thread costs about as much as

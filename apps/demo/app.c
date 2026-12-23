@@ -876,7 +876,9 @@ static void render(const state_t* state, uint32_t delta_ms)
 #if TEST_NUKLEAR
     // The input since the last frame (see app_event) goes into this frame's demo.
     nk_input_end(&nk_ctx);
+    SR_PROBE_BEGIN(nk_build);
     sr_pixel_t bg = test_nuklear_update();
+    SR_PROBE_END(nk_build);
     input_begin();
 #if TEST_NUKLEAR_ALONE
     {

@@ -27,7 +27,8 @@
  *    frame.
  *  - **Utilities:** 20.12 fixed point, sine and cosine from tables, pixel packing for the
  *    build's pixel format, the allocator and job-runner types the library takes and probes
- *    that time parts of a function (SR_PROBE_BEGIN()).
+ *    that time parts of a function (SR_PROBE_BEGIN()) or give them to a profiler
+ *    (sr_probe_hook_begin()).
  *
  *  Include it the same way everywhere, with the same configuration macros (see below). In
  *  exactly one C or C++ file, define SR_BACKBUFFER_IMPLEMENTATION first:
@@ -239,6 +240,15 @@
 #endif
 
 /**
+ *  1 to call sr_probe_hook_begin() and sr_probe_hook_end(), which the program defines, at each
+ *  SR_PROBE_BEGIN() and its SR_PROBE_END(), as for a profiler that shows a timeline. 0 (the
+ *  default) not to. It works with SR_PROBES or without. MSVC's cl can't build it (SR_CLEANUP()).
+ */
+#ifndef SR_PROBE_HOOKS
+#define SR_PROBE_HOOKS 0
+#endif
+
+/**
  *  @def SR_HOT
  *  Places the rasterizer's per-triangle and per-span functions where code runs fastest. Empty
  *  by default. Where code runs from flash through a small cache, as on the ESP32, define
@@ -405,6 +415,24 @@ extern "C" {
 #endif
 
 /**
+ *  @def SR_CLEANUP(function)
+ *  Calls a function with a local variable's address when the variable's block is left, however
+ *  it is left: GCC's and clang's cleanup attribute, written before the variable's type. MSVC's cl
+ *  has none, so there it is empty and nothing is called.
+ *  @param function     the function, which takes a pointer to the variable's type.
+ */
+#ifndef SR_CLEANUP
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_CLEANUP(function) __attribute__((cleanup(function)))
+#else
+#define SR_CLEANUP(function)
+#if SR_PROBE_HOOKS
+#error "SR_PROBE_HOOKS needs SR_CLEANUP(), which this compiler doesn't have: build with clang-cl"
+#endif
+#endif
+#endif
+
+/**
  *  @def SR_CLZ32(x)
  *  Counts a 32-bit value's leading zero bits: __builtin_clz, or MSVC's _BitScanReverse.
  *  @param x    the value (uint32_t), not 0.
@@ -444,6 +472,14 @@ extern "C" {
  *  @param p    the counter (uint32_t*).
  *  @return the counter's value after the addition (uint32_t).
  */
+/**
+ *  @def SR_ATOMIC_ADD32(p, n)
+ *  Adds to a 32-bit counter that several threads may add to at once: __atomic_add_fetch, relaxed,
+ *  or MSVC's _InterlockedExchangeAdd. MSVC's evaluates n twice.
+ *  @param p    the counter (uint32_t*).
+ *  @param n    what to add (uint32_t).
+ *  @return the counter's value after the addition (uint32_t).
+ */
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 static SR_ALWAYS_INLINE int32_t sr_clz32(uint32_t x) { unsigned long i; _BitScanReverse(&i, x); return 31 - (int32_t)i; }
@@ -461,6 +497,7 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
 #define SR_POPCOUNT32(x) sr_popcount32(x)
 #define SR_BSWAP16(x) ((uint16_t)(((uint16_t)(x) << 8) | ((uint16_t)(x) >> 8)))
 #define SR_ATOMIC_INCREMENT32(p) ((uint32_t)_InterlockedIncrement((volatile long*)(p)))
+#define SR_ATOMIC_ADD32(p, n) ((uint32_t)_InterlockedExchangeAdd((volatile long*)(p), (long)(n)) + (uint32_t)(n))
 #else
 #define SR_CLZ32(x) __builtin_clz(x)
 #define SR_CLZ64(x) __builtin_clzll(x)
@@ -468,6 +505,7 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
 #define SR_POPCOUNT32(x) __builtin_popcount(x)
 #define SR_BSWAP16(x) __builtin_bswap16(x)
 #define SR_ATOMIC_INCREMENT32(p) __atomic_add_fetch((p), 1u, __ATOMIC_RELAXED)
+#define SR_ATOMIC_ADD32(p, n) __atomic_add_fetch((p), (n), __ATOMIC_RELAXED)
 #endif
 
 /**
@@ -1436,7 +1474,8 @@ void sr_run_serial(sr_job_t job, void* data, uint32_t count);
 
 /**
  *  @defgroup sr_probes Probes
- *  Timing parts of a function in SR_PROBES builds, and reading what was counted.
+ *  Timing parts of a function: counting the time in SR_PROBES builds, and reading what was
+ *  counted, or giving each run to functions of the program's in SR_PROBE_HOOKS builds.
  *  @{
  */
 
@@ -1447,63 +1486,120 @@ void sr_run_serial(sr_job_t job, void* data, uint32_t count);
 #define SR_PROBES_MAX 64
 
 /**
- *  What a probe has counted since the last sr_probes_reset(), in SR_PROBES builds. Each
- *  SR_PROBE_END() has one of its own, made the first time it runs.
+ *  A probe: where it is, and what it has counted since the last sr_probes_reset(). Each
+ *  SR_PROBE_BEGIN() has one of its own.
  */
 typedef struct sr_probe_t
 {
-    const char* name;                                   ///< The name given to SR_PROBE_END().
-    uint64_t ticks;                                     ///< SR_PROBE_TICKS() counted between its SR_PROBE_BEGIN() and it.
+    const char* name;                                   ///< The name given to SR_PROBE_BEGIN().
+    const char* function;                               ///< The function its SR_PROBE_BEGIN() is in.
+    const char* file;                                   ///< The source file its SR_PROBE_BEGIN() is in, as the compiler was given it.
+    uint32_t line;                                      ///< The line its SR_PROBE_BEGIN() is on.
+    uint32_t index;                                     ///< Its index in sr_probe(), from its first run on. It is SR_PROBES_MAX or more if sr_probe() doesn't list it.
+    uint64_t ticks;                                     ///< SR_PROBE_TICKS() counted, as of the sr_probe() call that returned it.
     uint32_t calls;                                     ///< How many times it has run.
-    uint32_t listed;                                    ///< Internal: not 0 once sr_probe() lists it.
+    uint32_t claimed;                                   ///< Internal: not 0 once a thread has started giving it its index.
+    uint32_t ticks_low;                                 ///< Internal: the low half of the ticks counted.
+    uint32_t ticks_high;                                ///< Internal: the high half of the ticks counted.
 } sr_probe_t;
 
 /**
+ *  One run of a probe, from its SR_PROBE_BEGIN() to its end. It is on the stack of the thread
+ *  that runs it.
+ */
+typedef struct sr_probe_scope_t
+{
+    sr_probe_t* probe;                                  ///< The probe, or NULL once the run has ended.
+    uint32_t start;                                     ///< SR_PROBE_TICKS() when the run started, in SR_PROBES builds.
+    uint64_t hook[2];                                   ///< For the hooks to keep what they like in from sr_probe_hook_begin() to sr_probe_hook_end(). It starts as zeros.
+} sr_probe_scope_t;
+
+/**
  *  @def SR_PROBE_BEGIN(name)
- *  Starts timing a section of a function in SR_PROBES builds. End it with SR_PROBE_END() using
- *  the same name, in the same block. If the matching end is missing, the unused variable can
- *  reveal the mistake. A return or break between the calls skips the count. Without SR_PROBES,
- *  both macros do nothing.
+ *  Starts timing a section of a function, in SR_PROBES and SR_PROBE_HOOKS builds. End it with
+ *  SR_PROBE_END() using the same name, in the same block. In other builds, both macros do
+ *  nothing.
  *  @code
  *  SR_PROBE_BEGIN(text_measure);
  *  ... // the part to time
  *  SR_PROBE_END(text_measure);
  *  @endcode
- *  Each call reads SR_PROBE_TICKS(); SR_PROBE_END() also makes a function call after the timed
- *  section. Counts use ordinary additions, so simultaneous calls from two threads can lose
- *  updates.
+ *  Leaving the block early, as with a return or a break, ends the probe there. So does the end
+ *  of the block if SR_PROBE_END() is missing. MSVC's cl can't do either (SR_CLEANUP()): the run
+ *  then isn't counted.
+ *
+ *  Several threads can run a probe at once, and none of their counts are lost. The same name in
+ *  two places gives two probes. Don't use probes in an interrupt handler.
  *  @param name     the probe's name, an identifier.
  */
 /**
  *  @def SR_PROBE_END(name)
  *  Ends the SR_PROBE_BEGIN() of the same name and adds the time between them to the probe's
- *  count (sr_probe_t). The same name in two places gives two probes.
+ *  count (sr_probe_t).
  *  @param name     the probe's name, an identifier.
  */
-#if SR_PROBES
-#define SR_PROBE_BEGIN(name) const uint32_t sr_probe_begin_##name = SR_PROBE_TICKS()
-#define SR_PROBE_END(name)                                                                      \
-    do                                                                                          \
-    {                                                                                           \
-        const uint32_t sr_probe_end_ = SR_PROBE_TICKS();                                        \
-        static sr_probe_t sr_probe_##name = { #name, 0, 0, 0 };                                 \
-        sr_probe_add(&sr_probe_##name, sr_probe_end_ - sr_probe_begin_##name);                  \
-    } while (0)
+#if SR_PROBES || SR_PROBE_HOOKS
+#define SR_PROBE_BEGIN(name)                                                                    \
+    static sr_probe_t sr_probe_static_##name = { #name, __func__, __FILE__, __LINE__, UINT32_MAX, 0, 0, 0, 0, 0 }; \
+    SR_CLEANUP(sr_probe_leave) sr_probe_scope_t sr_probe_run_##name;                            \
+    sr_probe_begin(&sr_probe_run_##name, &sr_probe_static_##name)
+#define SR_PROBE_END(name) sr_probe_end(&sr_probe_run_##name)
 #else
 #define SR_PROBE_BEGIN(name) ((void)0)
 #define SR_PROBE_END(name) ((void)0)
 #endif
 
 /**
- *  Adds a timed interval to a probe's count. Normally, use SR_PROBE_END() instead.
- *  @param probe    the probe.
- *  @param ticks    SR_PROBE_TICKS() between its SR_PROBE_BEGIN() and SR_PROBE_END().
+ *  Starts a run of a probe. Normally, use SR_PROBE_BEGIN() instead.
+ *  @param scope    the run, which this function fills in.
+ *  @param probe    the probe. It must stay valid for as long as the program runs.
  */
-void sr_probe_add(sr_probe_t* probe, uint32_t ticks);
+void sr_probe_begin(sr_probe_scope_t* scope, sr_probe_t* probe);
 
 /**
- *  Gets a probe that has run, in the order probes first ran, in SR_PROBES builds. Read probes
- *  only when none is running.
+ *  Ends a run of a probe and counts it. Normally, use SR_PROBE_END() instead.
+ *  @param scope    the run, which must not have ended.
+ */
+void sr_probe_end(sr_probe_scope_t* scope);
+
+#if SR_PROBES || SR_PROBE_HOOKS
+// Ends a run whose block is left before its SR_PROBE_END() (SR_CLEANUP).
+static inline void sr_probe_leave(sr_probe_scope_t* scope)
+{
+    if (scope->probe != NULL) { sr_probe_end(scope); }
+}
+#endif
+
+#if SR_PROBE_HOOKS || defined(SR_DOCS)
+/**
+ *  Called as a run of a probe starts, in SR_PROBE_HOOKS builds, on the thread that runs it. The
+ *  library only declares this function and sr_probe_hook_end(): the program defines them, to
+ *  send the runs to a profiler or to record them.
+ *
+ *  On each thread, runs nest: one that starts within another ends before it. A run's time
+ *  doesn't include its own hooks, but does include those of the runs within it. The hooks must
+ *  not run probes themselves.
+ *  @code
+ *  void sr_probe_hook_begin(sr_probe_scope_t* scope) { scope->hook[0] = my_profiler_begin(scope->probe->name); }
+ *  void sr_probe_hook_end(sr_probe_scope_t* scope) { my_profiler_end(scope->hook[0]); }
+ *  @endcode
+ *  @param scope    the run. Its probe's name, function, file, line and index are set, and stay as
+ *                  they are for as long as the program runs.
+ */
+void sr_probe_hook_begin(sr_probe_scope_t* scope);
+
+/**
+ *  Called as a run of a probe ends, in SR_PROBE_HOOKS builds, on the thread that started it. The
+ *  program defines it (sr_probe_hook_begin()).
+ *  @param scope    the run, with what sr_probe_hook_begin() left in its hook.
+ */
+void sr_probe_hook_end(sr_probe_scope_t* scope);
+#endif
+
+/**
+ *  Gets a probe that has run, in the order probes first ran, in SR_PROBES builds, and brings its
+ *  ticks up to date. Read probes only when none is running. In builds with SR_PROBE_HOOKS alone,
+ *  probes are listed but count nothing.
  *  @code
  *  const sr_probe_t* probe;
  *  for (uint32_t i = 0; (probe = sr_probe(i)) != NULL; ++i)
@@ -1515,7 +1611,7 @@ void sr_probe_add(sr_probe_t* probe, uint32_t ticks);
  *  @endcode
  *  @param index    0 for the first probe.
  *  @return the probe, or NULL past the last one listed (SR_PROBES_MAX), and always without
- *  SR_PROBES.
+ *  SR_PROBES and SR_PROBE_HOOKS.
  */
 const sr_probe_t* sr_probe(uint32_t index);
 
@@ -4534,33 +4630,77 @@ void sr_run_serial(sr_job_t job, void* data, uint32_t count)
     for (uint32_t index = 0; index < count; ++index) { job(data, index); }
 }
 
-// The probes that have run, each listed by the first thread to claim it through its listed
-// count. A slot is written after sr_probe_count claims it, so sr_probe() is read between runs.
+// The probes that have run, each listed by the first thread to claim it. A slot is written after
+// sr_probe_count claims it, so sr_probe() is read between runs.
 static sr_probe_t* sr_probe_list[SR_PROBES_MAX];
 static uint32_t sr_probe_count;
 
-void sr_probe_add(sr_probe_t* probe, uint32_t ticks)
+// Gives a probe its index, once. A thread that finds another giving it waits, a few instructions,
+// so that no hook sees a probe without one.
+static SR_NOINLINE void sr_probe_claim(sr_probe_t* probe)
 {
-    if (SR_NEVER_TAKEN(probe->listed == 0) && SR_ATOMIC_INCREMENT32(&probe->listed) == 1)
+    if (SR_ATOMIC_ADD32(&probe->claimed, 1u) == 1)
     {
         const uint32_t index = SR_ATOMIC_INCREMENT32(&sr_probe_count) - 1;
         if (index < SR_PROBES_MAX) { sr_probe_list[index] = probe; }
+        // From UINT32_MAX, which wraps to the index.
+        SR_ATOMIC_ADD32(&probe->index, index + 1);
     }
-    probe->ticks += ticks;
-    ++probe->calls;
+    else
+    {
+        while (SR_ATOMIC_ADD32(&probe->index, 0u) == UINT32_MAX) {}
+    }
+}
+
+void sr_probe_begin(sr_probe_scope_t* scope, sr_probe_t* probe)
+{
+    if (SR_NEVER_TAKEN(probe->index == UINT32_MAX)) { sr_probe_claim(probe); }
+    scope->probe = probe;
+    scope->start = 0;
+    scope->hook[0] = 0;
+    scope->hook[1] = 0;
+#if SR_PROBE_HOOKS
+    sr_probe_hook_begin(scope);
+#endif
+#if SR_PROBES
+    scope->start = SR_PROBE_TICKS();
+#endif
+}
+
+void sr_probe_end(sr_probe_scope_t* scope)
+{
+#if SR_PROBES
+    const uint32_t ticks = SR_PROBE_TICKS() - scope->start;
+    sr_probe_t* probe = scope->probe;
+    assert(probe != NULL);
+    // Two halves with a carry, as the ESP32 has no 64-bit atomics: the addition that wraps the
+    // low half is the one whose result is less than what it added.
+    if (SR_ATOMIC_ADD32(&probe->ticks_low, ticks) < ticks) { SR_ATOMIC_ADD32(&probe->ticks_high, 1u); }
+    SR_ATOMIC_ADD32(&probe->calls, 1u);
+#endif
+#if SR_PROBE_HOOKS
+    sr_probe_hook_end(scope);
+#endif
+    scope->probe = NULL;
 }
 
 const sr_probe_t* sr_probe(uint32_t index)
 {
-    return index < sr_probe_count && index < SR_PROBES_MAX ? sr_probe_list[index] : NULL;
+    if (index >= sr_probe_count || index >= SR_PROBES_MAX) { return NULL; }
+    sr_probe_t* probe = sr_probe_list[index];
+    probe->ticks = ((uint64_t)probe->ticks_high << 32) | probe->ticks_low;
+    return probe;
 }
 
 void sr_probes_reset(void)
 {
     for (uint32_t i = 0; i < sr_probe_count && i < SR_PROBES_MAX; ++i)
     {
-        sr_probe_list[i]->ticks = 0;
-        sr_probe_list[i]->calls = 0;
+        sr_probe_t* probe = sr_probe_list[i];
+        probe->ticks = 0;
+        probe->ticks_low = 0;
+        probe->ticks_high = 0;
+        probe->calls = 0;
     }
 }
 
@@ -11474,13 +11614,17 @@ void sr_display_present(sr_display_t* display)
     assert(display->send != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
     assert(backbuffer != NULL);
+    SR_PROBE_BEGIN(present);
     // Drawn into the frame, or for a banded display recorded, before it goes.
     if (sr_backbuffer_has_deferred(backbuffer)) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_draw); }
 
     if (display->band_rows == 0)
     {
         sr_display_wait(display);
+        SR_PROBE_BEGIN(send);
         display->send(display, (const sr_pixel_t*)backbuffer->buffer, backbuffer->pitch, 0, 0, backbuffer->width, backbuffer->height);
+        SR_PROBE_END(send);
+        SR_PROBE_END(present);
         return;
     }
 
@@ -11505,13 +11649,18 @@ void sr_display_present(sr_display_t* display)
         assert(band->band_row_count == (display->band_rows < backbuffer->height ? display->band_rows : 0));
         band->band_first_row = (int16_t)y0;
         sr_scissor_reset(band);
+        SR_PROBE_BEGIN(band_draw);
         sr_recording_replay(backbuffer, band);
+        SR_PROBE_END(band_draw);
+        SR_PROBE_BEGIN(band_send);
         display->send(display, (const sr_pixel_t*)band->buffer, band->pitch, 0, (int16_t)y0, band->width, (uint16_t)(sr_backbuffer_band_last_row(band) - y0 + 1));
+        SR_PROBE_END(band_send);
     }
     // A frame missing calls hashed what it had: the next draws every band.
     display->redraw = recorder->overflowed;
     sr_recorder_reset(recorder);
     ++display->presents;
+    SR_PROBE_END(present);
 }
 
 void sr_display_wait(sr_display_t* display)
@@ -11522,7 +11671,9 @@ void sr_display_wait(sr_display_t* display)
     if (sr_backbuffer_has_deferred(backbuffer)) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_prepare); }
     if (display->wait != NULL && display->band_rows == 0)
     {
+        SR_PROBE_BEGIN(wait);
         display->wait(display);
+        SR_PROBE_END(wait);
     }
 }
 

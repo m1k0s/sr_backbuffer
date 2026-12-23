@@ -2212,6 +2212,7 @@ void sr_3d_world_node_reparent_to_bone_with_args(sr_3d_world_t* world, sr_3d_wor
 void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds)
 {
     assert(world != NULL);
+    SR_PROBE_BEGIN(world_advance);
     const uint32_t animators_count = world->animators.chunks_count * SR_3D_WORLD_CHUNK_ANIMATORS;
     for (uint32_t i = 0; i < animators_count; ++i)
     {
@@ -2220,6 +2221,7 @@ void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds)
         sr_3d_animator_advance(&animator->animator, seconds);
         sr_3d_world_write_animator(world, animator);
     }
+    SR_PROBE_END(world_advance);
 }
 
 void sr_3d_world_node_play(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags)
@@ -2873,6 +2875,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     assert(world != NULL && backbuffer != NULL);
     assert(args.camera != NULL || world->camera != SR_3D_WORLD_NODE_NONE);
     assert(world->clear <= SR_3D_SCENE_CLEAR_COLOR);
+    SR_PROBE_BEGIN(world_draw);
 
     sr_3d_world_place_nodes(world);
 
@@ -2936,6 +2939,7 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
     {
         sr_3d_draw_sprites(backbuffer, args.z_buffer, &world->drawn_camera, sprites, sprites_count, .run = args.run, .fog = world->fog);
     }
+    SR_PROBE_END(world_draw);
 }
 
 sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit)

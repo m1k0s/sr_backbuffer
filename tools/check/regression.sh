@@ -1,10 +1,10 @@
 #!/bin/bash
 # Checks that the scenes draw what they did: builds the check driver (check.c) in each
 # configuration and compares the hashes of its frames, a line per setting and scene, with
-# golden/<configuration>.txt. profile has no golden file: it must hash as esp32 does. The name
-# examples stands for the examples in apps/ (examples.txt), each built with examples.c in the
-# esp32 configuration's defines and run for 6 seconds of its clock with keys pressed, its
-# frames hashed a line per example and second against golden/examples.txt.
+# golden/<configuration>.txt. profile and probes have no golden files: they must hash as esp32
+# does. The name examples stands for the examples in apps/ (examples.txt), each built with
+# examples.c in the esp32 configuration's defines and run for 6 seconds of its clock with keys
+# pressed, its frames hashed a line per example and second against golden/examples.txt.
 #
 #   tools/check/regression.sh [configuration ...]             fails, naming what changed
 #   tools/check/regression.sh --update [configuration ...]    rewrites the golden files
@@ -343,11 +343,11 @@ for configuration in $names; do
         failed=1
         continue
     fi
-    if [ "$configuration" = profile ]; then
+    if [ "$configuration" = profile ] || [ "$configuration" = probes ]; then
         expected=$build/esp32/hashes.txt
         [ -f "$expected" ] || expected=$here/golden/esp32.txt
         if ! diff -q "$expected" "$hashes" >/dev/null; then
-            echo "profile: draws differently from esp32:"
+            echo "$configuration: draws differently from esp32:"
             diff "$expected" "$hashes" | sed -n 's/^> /  /p'
             failed=1
         fi

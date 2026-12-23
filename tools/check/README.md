@@ -19,7 +19,8 @@ build it and use those hashes:
 | `arduino.sh` | Checks that no code uses Arduino's APIs, so the ESP32 platform builds on plain ESP-IDF (macOS, Linux). |
 
 Each builds the driver in several configurations (`configurations.txt`): the pixel formats,
-the ESP32's settings, `sr_3d.h` without perspective correction, the triangle rasterisers. The
+the ESP32's settings, `sr_3d.h` without perspective correction, the triangle rasterisers, and
+the probes with hooks that check that they nest on every thread (`check_probes.c`). The
 golden hashes in `golden/` are the same on clang, gcc, clang-cl and cl, so a test that passes on
 one passes on every one. `tools/verify.sh` (`tools\verify.bat` on Windows) runs them on this
 machine, and GitHub on Linux on every push. With the local CI (the maintainer's setup in the

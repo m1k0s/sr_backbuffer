@@ -222,14 +222,17 @@ static struct
     uint32_t next;
 } pool;
 
+// The probe is each thread's share of a run of jobs: a gap between two is a thread with none.
 static void pool_work(void)
 {
+    SR_PROBE_BEGIN(pool_work);
     for (;;)
     {
         const uint32_t index = __atomic_fetch_add(&pool.next, 1u, __ATOMIC_RELAXED);
         if (index >= pool.count) { break; }
         pool.job(pool.data, index);
     }
+    SR_PROBE_END(pool_work);
 }
 
 static void pool_worker(void* data)
@@ -1442,7 +1445,9 @@ static void esp32_frame(void)
         lcd_display_set_brightness(panel_display, brightness_level);
         brightness_changed = false;
     }
+    SR_PROBE_BEGIN(frame);
     app_frame();
+    SR_PROBE_END(frame);
 #if REPORT_STACK
     report_stack();
 #endif

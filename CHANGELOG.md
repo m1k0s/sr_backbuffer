@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Probes can feed a profiler that shows a timeline. In `-DSR_PROBE_HOOKS=1` builds each run of a
+  probe calls `sr_probe_hook_begin()` and `sr_probe_hook_end()`, which the program defines, with or
+  without `SR_PROBES` counting them. `sr_probe_t` says which function, file and line a probe is in.
+  The library, the platforms and the demo have probes around a frame's stages and the thread
+  pool's jobs, which `-DSR_PROBES=1` builds count too. `SR_CLEANUP()` and `SR_ATOMIC_ADD32()` are
+  new compiler shims.
 - `sr_3d_z_buffer_read()` copies the depths of a rectangle of a z-buffer into the caller's memory, to
   find which pixels a mesh drawn into it covers, or how far away they are, without its internal
   fields. `pack_viewer`'s outline uses it.
@@ -385,7 +391,8 @@ to the pixels drawn is listed under Changed.
   configuration builds it.
 - Probes, in `sr_backbuffer.h`: `SR_PROBE_BEGIN(name)` and `SR_PROBE_END(name)` around a part of
   a function count the ticks between them (`SR_PROBE_TICKS()`: CCOUNT's cycles on the ESP32) in
-  `-DSR_PROBES=1` builds and are nothing otherwise. `sr_probe(i)` lists the probes that have run
+  `-DSR_PROBES=1` builds and are nothing otherwise. A `return` or `break` between them ends the
+  probe there, and threads can run one at once, losing no counts. `sr_probe(i)` lists the probes that have run
   and `sr_probes_reset()` zeroes them. The perf suite logs each probe that ran under each entry
   (`perf: probe ...`), beside `perf_op`, its own probe around each call it times.
 - Picking, in `sr_3d.h`: `sr_3d_camera_ray()` makes the ray through a point of a camera's

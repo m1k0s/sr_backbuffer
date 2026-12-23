@@ -99,7 +99,9 @@ static void run_frame(void)
     {
         [app_view applySize:app_display];
     }
+    SR_PROBE_BEGIN(frame);
     app_frame();
+    SR_PROBE_END(frame);
     desktop_frame_end();
 }
 
