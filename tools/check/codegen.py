@@ -43,7 +43,12 @@ parser.add_argument('--build', action='store_true', help='pio run -e env first')
 parser.add_argument('--flags', help='with --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
 parser.add_argument('--disasm', metavar='FUNCTION', help='print FUNCTION\'s instructions and loops')
 parser.add_argument('--obj', metavar='FILE', help='with --disasm: read this object file rather than the env\'s build')
-options = parser.parse_args()
+arguments = sys.argv[1:]
+if '--flags' in arguments[:-1]:
+    # argparse takes a lone value starting with '-' (-DTEST_PERF=1) for an option.
+    at = arguments.index('--flags')
+    arguments[at:at + 2] = [f'--flags={arguments[at + 1]}']
+options = parser.parse_args(arguments)
 update = options.update
 env = options.env
 if options.flags is not None and not (options.build and options.disasm):
