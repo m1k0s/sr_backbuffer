@@ -177,7 +177,7 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // ends a snapshot without its file, saying so, and a recording with the frames it has.
 //
 // A script gives the app input and writes frames, as many as wanted in one run. It has a command
-// a line; blank lines and those that start with # are skipped:
+// a line; blank lines, those that start with # and a UTF-8 byte order mark are skipped:
 //
 //     frames N            run N frames
 //     wait MS             run the frames that MS milliseconds take, at 60 a second
