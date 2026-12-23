@@ -22,6 +22,8 @@ give each compiler its own, as their objects don't link together.
   `--script FILE` (`-` for stdin) gives it input and snaps as often as asked. Add
   `--snap-size WxH` when comparing frames: the monitor's DPI sets the size of an app that
   follows the window.
+- PowerShell doesn't wait for a windowed program: pipe the app's output on (`| Out-Host`), or its
+  snaps aren't written yet when the next command runs. cmd's batch files do wait.
 
 ## Maintainer's setup
 
@@ -32,11 +34,14 @@ With the local CI: `tools/ci.py` builds and tests it in a Windows 11 VM (`win11`
   debian's `~/vm` (the VM's `Z:`), never one another session may be using, and never
   `rsync --delete` into a folder you didn't create; build over ssh (`ssh -J debian.local
   <user>@192.168.122.60`, PowerShell, elevated) with `BUILD_DIR` on `C:`, a folder of your own
-  too: objects and PDBs are slow on the share. A `cmd` line nested in PowerShell over ssh loses
+  too: objects and PDBs are slow on the share. A build that can't read a source that
+  is there (`Error performing inpage operation`, C1084 `Invalid argument`) is the share failing:
+  `robocopy` the sources to `C:` and build those. A `cmd` line nested in PowerShell over ssh loses
   its quoting: write it to a `.bat` in your folder and run that. Reach the VM from the Mac through that jump,
   never from a shell on debian, which fails host key verification: a script that also needs
   debian's `virsh` runs on the Mac and calls each over ssh.
-- A window can't be shown from the ssh session: run the app as a scheduled task on the desktop
+- `--script`, `-` too, runs from the ssh session as it is, its window unseen. To see a window,
+  run the app as a scheduled task on the desktop
   (`schtasks /create /f /it /tn <name> /tr "cmd /c <exe> > C:\build\run.log 2>&1" /sc once /st
   23:59`, then `/run`), read its log from that file, and delete the task after: the app outlives
   the task, so `taskkill /f /im <exe>` it too, or it locks the next link. The screen itself is
