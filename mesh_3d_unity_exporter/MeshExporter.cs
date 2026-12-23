@@ -2315,6 +2315,8 @@ namespace Editor
 		// A light's and a camera's, which come after a material's: SR_3D_NODE_CHANNEL_LIGHT_COLOR,
 		// _CAMERA_FOVY and _CAMERA_PLANES.
 		private const byte ChannelLightColor = 14, ChannelCameraFovy = 15, ChannelCameraPlanes = 16;
+		// SR_3D_NODE_CHANNEL_STEPPED, which a PackAnimation's channel has with its property.
+		private const byte ChannelStepped = 0x80;
 		// How far a fade blended between key frames may be from the clip's, of 255.
 		private const float FadeTolerance = 2.0f;
 
@@ -3025,6 +3027,18 @@ namespace Editor
 				return jumps;
 			}
 
+			// Whether a channel's values, sampled at times in seconds, change only where they jump:
+			// between samples under a millisecond apart, as ObjectJumps places them, a step or two
+			// of sr_fixed_t.
+			private static bool OnlyJumps(List<float> times, List<int[]> values)
+			{
+				for (int i = 1; i < values.Count; ++i)
+				{
+					if (times[i] - times[i - 1] >= 0.001f && !values[i].SequenceEqual(values[i - 1])) return false;
+				}
+				return true;
+			}
+
 			// Sets the materials' textures to repeat where the clips' poses take them past their
 			// edges, as SetTiling does for a material at rest.
 			private static void RepeatAnimatedTextures(List<AnimatedMaterial> materials, IEnumerable<int> moved, List<Pose> poses)
@@ -3075,7 +3089,8 @@ namespace Editor
 			// clip changes it from its value at rest. Materials come from the clips' curves, sampled
 			// where they jump as well, and one that a looping clip ends elsewhere than it starts, as
 			// a scroll does, has a last key frame just before the loop. Lights and cameras are sampled
-			// so too, but as they are posed. Null if the clips move nothing.
+			// so too, but as they are posed. A channel of any of these that only jumps, in every clip,
+			// is stepped, and needs a key frame at each jump alone. Null if the clips move nothing.
 			private static PackAnimation SampleAnimation(PackPrefab prefab, AnimatedRoot animated)
 			{
 				var moved = animated.Moved;
@@ -3192,13 +3207,25 @@ namespace Editor
 				if (channels.Count == 0) return null;
 				RepeatAnimatedTextures(materials, channels.Where(c => c.property >= ChannelMaterial + MaterialTexCoordScale && c.property < ChannelMaterial + MaterialChannelsCount).Select(c => c.index).Distinct(), clips.SelectMany(c => c.poses).ToList());
 
+				// The channels that only jump. One that changes from clip to clip alone, as a pose does,
+				// isn't: it is blended as one clip blends into another.
+				var stepped = new HashSet<(int, byte)>();
+				foreach (var (i, property) in channels)
+				{
+					if (property < ChannelMaterial) continue;
+					var (first, count) = ObjectChannels[property - ChannelMaterial];
+					var runs = clips.ConvertAll(c => (c.times, values: c.poses.ConvertAll(pose => pose.Objects[i].Skip(first).Take(count).ToArray())));
+					if (runs.TrueForAll(r => OnlyJumps(r.times, r.values)) && runs.Exists(r => r.values.Exists(v => !v.SequenceEqual(r.values[0])))) { stepped.Add((i, property)); }
+				}
+
 				bool Reproduces(Pose a, Pose b, float weight, Pose middle)
 				{
 					foreach (var (i, property) in channels)
 					{
 						if (property >= ChannelMaterial)
 						{
-							if (!Same(i, property, a, b, weight, middle)) return false;
+							// Stepped, it is held until the next key frame.
+							if (!Same(i, property, a, b, stepped.Contains((i, property)) ? 0.0f : weight, middle)) return false;
 							continue;
 						}
 						Placement pa = a.Places[i], pb = b.Places[i], pm = middle.Places[i];
@@ -3233,7 +3260,8 @@ namespace Editor
 				var animation = new PackAnimation();
 				foreach (var (i, property) in channels)
 				{
-					animation.Channels.Add(property >= ChannelMaterial ? (objects[i].Node, property, (byte)objects[i].Submesh) : (moved[i].node, property, (byte)0));
+					var flag = stepped.Contains((i, property)) ? ChannelStepped : (byte)0;
+					animation.Channels.Add(property >= ChannelMaterial ? (objects[i].Node, (byte)(property | flag), (byte)objects[i].Submesh) : (moved[i].node, property, (byte)0));
 				}
 				// Each rotation the same way round as the one before it, so that a blend takes the
 				// short way.
@@ -3244,12 +3272,13 @@ namespace Editor
 					var (poses, times, even) = clips[c];
 					int last = poses.Count - 1;
 					bool loops = last > 0 && clip.isLooping;
-					// Whether what a node holds jumps as the clip loops, and so needs its last key frame.
+					// Whether what a node holds jumps as the clip loops, and so needs its last key frame,
+					// which a stepped channel, held until the loop, doesn't.
 					bool jumps = false;
 					if (loops)
 					{
 						var end = poses[last];
-						jumps = channels.Exists(n => n.property >= ChannelMaterial && !Same(n.index, n.property, poses[0], poses[0], 0.0f, end));
+						jumps = channels.Exists(n => n.property >= ChannelMaterial && !stepped.Contains(n) && !Same(n.index, n.property, poses[0], poses[0], 0.0f, end));
 						poses[last] = jumps ? new Pose { Places = poses[0].Places, Shows = poses[0].Shows, Fades = poses[0].Fades, Objects = end.Objects } : poses[0];
 						if (jumps) { times[last] = (FixedFromFloat(clip.length) - 1) / 4096.0f; }
 					}
