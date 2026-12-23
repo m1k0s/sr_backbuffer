@@ -54,7 +54,9 @@ What a change can break:
   `run` tells.
 - A skin that an animator poses holds a key frame of its own in a blend (`held_frame`), which only
   `sr_3d_world_node_play()` sets.
-- A node's own copies of materials are a list from its `first_material`, freed as the node ends.
+- A light or camera node's own copy is what its `object` points to, so readers need nothing more;
+  compare `object` with a prefab's table only for nodes that can't have one.
+- A node's own copies of materials are a list from its `first_copy`, freed as the node ends.
   What draws or orders a mesh node must read them through `sr_3d_world_own_materials()`, not the
   mesh's submeshes alone: a copy can differ in layer and in whether it blends. Picking reads the
   mesh's own.

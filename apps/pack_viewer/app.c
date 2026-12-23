@@ -92,11 +92,9 @@ static sr_3d_prefab_t mesh_prefab;
 // camera starts on, and a dim ambient one.
 static sr_3d_node_light_t viewer_light_objects[2];
 
-// The prefab shown, or the scene's environment, with a copy of its lights in place of the pack's,
-// which are read-only: the inspector changes their colours.
+// The prefab shown, or the scene's environment.
 static sr_3d_prefab_t shown_prefab;
 static sr_3d_world_node_handle_t shown_instance;       // its instance in the world
-static sr_3d_node_light_t* shown_lights;
 
 // The orbit camera: degrees round and up, how far from its target, and how large what it frames
 // is, which sets how near and far it can go.
@@ -1156,8 +1154,6 @@ static void show_none(void)
     track_property = -1;
     sr_3d_world_destroy(world);
     world = NULL;
-    if (shown_lights != NULL) { display->allocator.free(display->allocator.data, shown_lights); }
-    shown_lights = NULL;
     memset(&shown_prefab, 0, sizeof(shown_prefab));
     shown_instance = SR_3D_WORLD_NODE_NONE;
     shown = false;
@@ -1184,19 +1180,6 @@ static void add_viewer_lights(void)
     sr_3d_quaternion_multiply(&sr_3d_world_node(world, viewer_lights[0])->placement.rotation, &round, &down);
 }
 
-// Makes shown_prefab the prefab with lights of its own. Returns false if it runs out of memory.
-static bool copy_prefab(const sr_3d_prefab_t* prefab)
-{
-    shown_prefab = *prefab;
-    if (prefab->lights_count == 0) { return true; }
-    const size_t size = prefab->lights_count * sizeof(*shown_lights);
-    shown_lights = (sr_3d_node_light_t*)display->allocator.allocate(display->allocator.data, size);
-    if (shown_lights == NULL) { return false; }
-    memcpy(shown_lights, prefab->lights, size);
-    shown_prefab.lights = shown_lights;
-    return true;
-}
-
 // Shows an asset of the pack in a world of its own, in place of what was shown.
 static void show(sr_assets_type_t type, uint32_t id)
 {
@@ -1206,10 +1189,9 @@ static void show(sr_assets_type_t type, uint32_t id)
     const sr_3d_prefab_t* prefab = NULL;
     if (type == SR_ASSETS_TYPE_SCENE)
     {
-        sr_3d_scene_t scene = *(const sr_3d_scene_t*)object;
-        const bool copied = scene.environment == NULL || copy_prefab(scene.environment);
-        if (scene.environment != NULL) { scene.environment = &shown_prefab; }
-        if (copied) { world = sr_3d_world_create(&scene, display->allocator); }
+        const sr_3d_scene_t* scene = (const sr_3d_scene_t*)object;
+        if (scene->environment != NULL) { shown_prefab = *scene->environment; }
+        world = sr_3d_world_create(scene, display->allocator);
         if (world != NULL) { shown_instance = world->root; }
     }
     else
@@ -1233,7 +1215,8 @@ static void show(sr_assets_type_t type, uint32_t id)
             mesh_prefab.animations_count = posed ? 1 : 0;
             prefab = &mesh_prefab;
         }
-        if (copy_prefab(prefab)) { world = sr_3d_world_create(NULL, display->allocator); }
+        shown_prefab = *prefab;
+        world = sr_3d_world_create(NULL, display->allocator);
         if (world != NULL)
         {
             world->clear = SR_3D_SCENE_CLEAR_COLOR;
@@ -2050,9 +2033,11 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
     case SR_3D_NODE_KIND_LIGHT:
     {
         static const char* const types[] = { "ambient light", "directional light", "omni light", "spot light" };
-        const sr_3d_node_light_t* held = (const sr_3d_node_light_t*)node->object;
+        // One of its own: the pack's is read-only.
+        sr_3d_node_light_t* held = sr_3d_world_node_unshare_light(world, selected);
+        if (held == NULL) { break; }
         property_text("Kind", held->type < 4 ? types[held->type] : "unknown light");
-        sr_3d_color_t* color = held == &viewer_light_objects[0] || held == &viewer_light_objects[1] ? &viewer_light_objects[held - viewer_light_objects].color : &shown_lights[held - shown_lights].color;
+        sr_3d_color_t* color = &held->color;
         edit_value_t before, after;
         before.light = *color;
         edit_color("Colour", color, &light_color, other);
@@ -2154,14 +2139,15 @@ static void inspector_window(void)
 // ---------------------------------------------------------------------------------------------
 // The animation's key frames
 
-// What an animation's channels change of a node or, from SR_3D_NODE_CHANNEL_EMISSIVE on, of a
-// submesh's material: what each is called, how many values a key frame has for it, and what they
+// What an animation's channels change of a node, of a submesh's material
+// (SR_3D_NODE_CHANNEL_EMISSIVE to SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET), or of the light or camera
+// that a node holds: what each is called, how many values a key frame has for it, and what they
 // are called.
-#define PROPERTIES_COUNT (SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET + 1)
+#define PROPERTIES_COUNT (SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1)
 static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotation", "scale", "visible", "fade", "frame", "pickable",
-    "emissive", "diffuse", "specular", "shininess", "transparency", "tex. scale", "tex. offset" };
-static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2 };
-static const char property_letters[PROPERTIES_COUNT][4] = { "xyz", "xyz", "xyz", "", "", "", "", "rgb", "rgb", "rgb", "", "", "uv", "uv" };
+    "emissive", "diffuse", "specular", "shininess", "transparency", "tex. scale", "tex. offset", "colour", "FOV", "near, far" };
+static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2 };
+static const char property_letters[PROPERTIES_COUNT][4] = { "xyz", "xyz", "xyz", "", "", "", "", "rgb", "rgb", "rgb", "", "", "uv", "uv", "rgb", "", "nf" };
 
 // Those that a key frame holds until the next, as bits: the rest are blended from one to the next.
 #define PROPERTIES_HELD (1u << SR_3D_NODE_CHANNEL_VISIBLE | 1u << SR_3D_NODE_CHANNEL_FRAME | 1u << SR_3D_NODE_CHANNEL_PICKABLE)
@@ -2179,7 +2165,7 @@ struct track_t
     sr_3d_world_node_handle_t node;             // the node, or the one with the submesh's or bone's mesh
     uint8_t bone;
     uint8_t submesh;                            // the material's, or TRACK_NO_SUBMESH
-    uint16_t properties;                        // a bit for each that changes
+    uint32_t properties;                        // a bit for each that changes
     uint16_t offsets[PROPERTIES_COUNT];         // where a node's are among a key frame's values
 };
 
@@ -2221,7 +2207,8 @@ static void find_tracks(sr_3d_world_node_handle_t node)
         {
             const sr_3d_node_channel_t* channel = &animation->channels[c];
             const sr_3d_world_node_handle_t changed = shown_node(channel->node);
-            const uint8_t submesh = channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE ? channel->submesh : TRACK_NO_SUBMESH;
+            const bool material = channel->property >= SR_3D_NODE_CHANNEL_EMISSIVE && channel->property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET;
+            const uint8_t submesh = material ? channel->submesh : TRACK_NO_SUBMESH;
             int32_t t = first;
             while (t < tracks_count && (tracks[t].node != changed || tracks[t].submesh != submesh)) { ++t; }
             if (t == tracks_count)
@@ -2229,7 +2216,7 @@ static void find_tracks(sr_3d_world_node_handle_t node)
                 tracks[t] = (track_t){ .clips = animation->clips, .animation = animation, .node = changed, .submesh = submesh };
                 ++tracks_count;
             }
-            tracks[t].properties |= (uint16_t)(1u << channel->property);
+            tracks[t].properties |= 1u << channel->property;
             tracks[t].offsets[channel->property] = (uint16_t)offset;
             offset += property_sizes[channel->property];
         }
