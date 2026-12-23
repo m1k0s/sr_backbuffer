@@ -209,6 +209,7 @@ int main(int argc, char* argv[])
         return 1;
     }
     display->run = &platform_run_parallel;
+    display->run_threads = platform_thread_count();
     display->rotation = config.rotation;
 
     char script[DESKTOP_PATH_SIZE];
