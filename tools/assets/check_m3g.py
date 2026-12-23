@@ -490,7 +490,8 @@ def add_track(objects, prop, keys, duration=1000, repeat=m3g.REPEAT_LOOP, interp
 
 def channel_size(p):
     p = p.replace("SR_3D_NODE_CHANNEL_", "")
-    return {"ROTATION": 4, "TRANSLATION": 3, "SCALE": 3, "EMISSIVE": 3, "DIFFUSE": 3, "SPECULAR": 3, "TEXCOORD_SCALE": 2, "TEXCOORD_OFFSET": 2}.get(p, 1)
+    return {"ROTATION": 4, "TRANSLATION": 3, "SCALE": 3, "EMISSIVE": 3, "DIFFUSE": 3, "SPECULAR": 3, "TEXCOORD_SCALE": 2, "TEXCOORD_OFFSET": 2,
+            "LIGHT_COLOR": 3, "CAMERA_PLANES": 2}.get(p, 1)
 
 
 def played(animation, clip, ms):
@@ -629,6 +630,53 @@ def check_channels():
     c.add_node(len(c.objects) - 1, c.objects, 0, [])
     check(len(c.channel_nodes) == made and "SR_3D_NODE_HIDDEN | SR_3D_NODE_UNPICKABLE" in c.nodes[-1], f"scope 0: neither shown nor picked by a track: {c.nodes[-1]}")
     check(worst[5, "SR_3D_NODE_CHANNEL_FADE"] <= 2.5, f"a fade played: {worst[5, 'SR_3D_NODE_CHANNEL_FADE']}")
+
+
+def check_held():
+    """Animated cameras and lights."""
+    c = scene_converter()
+    o = [None]
+    glow = node(m3g.LIGHT, mode=m3g.LIGHT_OMNI, color=(255, 0, 51), intensity=9.0, attenuation=(1.0, 0.0, 0.0),
+                tracks=[add_track(o, m3g.PROPERTY_INTENSITY, [(0, (1.0,)), (500, (3.0,))])])
+    # Both change, so their product isn't a straight line. It moves too.
+    shift = node(m3g.LIGHT, mode=m3g.LIGHT_DIRECTIONAL, color=(0, 0, 0), intensity=1.0,
+                 tracks=[add_track(o, m3g.PROPERTY_COLOR, [(0, (0.0, 1.0, 0.0)), (1000, (1.0, 0.0, 2.0))], repeat=0)])
+    controller = o[shift["tracks"][0]]["controller"]
+    shift["tracks"] += [add_track(o, m3g.PROPERTY_INTENSITY, [(0, (0.0,)), (1000, (2.0,))], repeat=0, controller=controller),
+                        add_track(o, m3g.PROPERTY_TRANSLATION, [(0, (0.0, 0.0, 0.0)), (1000, (2.0, 0.0, 0.0))], repeat=0, controller=controller)]
+    zoom = node(m3g.CAMERA, projection=m3g.PROJECTION_PERSPECTIVE, fovy=60.0, near=1.0, far=100.0,
+                tracks=[add_track(o, m3g.PROPERTY_FIELD_OF_VIEW, [(0, (60.0,)), (500, (20.0,))]),
+                        add_track(o, m3g.PROPERTY_NEAR_DISTANCE, [(0, (0.0,)), (500, (2.0,))])])
+    flat = node(m3g.CAMERA, projection=m3g.PROJECTION_PARALLEL, fovy=10.0, near=0.0, far=50.0,
+                tracks=[add_track(o, m3g.PROPERTY_FIELD_OF_VIEW, [(0, (10.0,)), (500, (0.0,))])])
+    generic = node(m3g.CAMERA, projection=m3g.PROJECTION_GENERIC, tracks=[add_track(o, m3g.PROPERTY_FIELD_OF_VIEW, [(0, (60.0,)), (500, (20.0,))])])
+    steady = node(m3g.LIGHT, mode=m3g.LIGHT_AMBIENT, color=(255, 255, 255), intensity=1.0, tracks=[add_track(o, m3g.PROPERTY_INTENSITY, [(0, (0.5,))])])
+    roots = list(range(len(o), len(o) + 6))
+    c.objects = o + [glow, shift, zoom, flat, generic, steady]
+    m3g.LOCAL_TRANSFORMS.clear()
+    c.file_clips()
+    for i in roots:
+        c.add_node(i, c.objects, 0, [])
+    animations = c.node_animations()
+    channels = {(n, p[len("SR_3D_NODE_CHANNEL_"):]) for a in animations for n, p, _ in a[1]}
+    check(channels == {(1, "LIGHT_COLOR"), (2, "LIGHT_COLOR"), (2, "TRANSLATION"), (3, "CAMERA_FOVY"), (3, "CAMERA_PLANES"), (4, "CAMERA_FOVY")},
+          f"channels of cameras and lights, none of what stays or is dropped: {sorted(channels)}")
+
+    def at(index, name, ms):
+        return next(v for a in animations for key, v in played(a, 0, ms).items() if key == (index, "SR_3D_NODE_CHANNEL_" + name))
+
+    def near(a, b, tolerance=1.0):
+        return all(abs(x - y * 4096) <= tolerance for x, y in zip(a, b))
+
+    check(near(at(1, "LIGHT_COLOR", 500.0), (3.0, 0.0, 0.6)) and near(at(1, "LIGHT_COLOR", 0.0), (1.0, 0.0, 0.2)), f"a light's intensity: its colour: {at(1, 'LIGHT_COLOR', 500.0)}")
+    check(".color = { SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(0.0)" in c.lights[0], f"a light at rest as its clip starts: {c.lights[0]}")
+    worst = max(abs(v - e * 4096) for t in range(0, 1001, 10) for f in [t / 1000.0]
+                for v, e in zip(at(2, "LIGHT_COLOR", float(t)), (f * 2 * f, (1 - f) * 2 * f, min(2 * f, 1.0) * 2 * f)))
+    check(worst <= m3g.COLOR_TOLERANCE * 4096 * 2, f"a light's colour times its intensity, each channel of the colour at most 1: {worst / 4096}")
+    check(near(at(3, "CAMERA_FOVY", 250.0), (40.0,), 200) and near(at(3, "CAMERA_PLANES", 500.0), (2.0, 100.0)) and near(at(3, "CAMERA_PLANES", 0.0), (1 / 128, 100.0)),
+          f"a camera zooming, its near plane off 0 and its far one with it: {at(3, 'CAMERA_FOVY', 250.0)} {at(3, 'CAMERA_PLANES', 0.0)}")
+    check(near(at(4, "CAMERA_FOVY", 500.0), (1 / 64,)), f"an orthographic camera's height, 1/64 at least: {at(4, 'CAMERA_FOVY', 500.0)}")
+    check("SR_FLOAT_TO_FIXED(0.5)" in c.lights[2], f"a track that doesn't change: its value the light's: {c.lights[2]}")
 
 
 def check_clips():
@@ -922,6 +970,7 @@ if __name__ == "__main__":
     check_background()
     check_scene_materials()
     check_channels()
+    check_held()
     check_clips()
     check_timeline()
     check_surfaces()

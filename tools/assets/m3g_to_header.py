@@ -33,6 +33,9 @@ sr_3d_scene_t <name>_scene, which <NAME>_SCENES(X) lists; without one, <name>_pr
 - Cameras: perspective and parallel, the World's active one the scene's camera. The aspect is the
   viewport's.
 - Lights: every one, its colour times its intensity.
+- Animated cameras and lights: a camera's field of view (or height) and its planes, and a light's
+  colour and intensity, become channels as a node's own do. A light's attenuation, spot angle and
+  exponent keep their values as stored.
 - The World's Background: the scene's clear and colour, and its image cropped as M3G crops it,
   repeated or the colour outside the image, the image's alpha over the colour.
 - Fog: the scene's is the one most submeshes use; exponential fog becomes linear.
@@ -122,8 +125,8 @@ Approximated or dropped, each said once a file: modulate blending (drawn opaque;
 alpha under the threshold, or 128, becomes the chroma key), vertex colours' alpha where it
 varies, the decal, blend and add texture functions (modulate), further texture units,
 non-uniform scales in skins' animation (uniform), animation of anything but nodes' transforms,
-visibility and in a scene alpha factors, materials and textures (flattened, these keep their values
-as stored; morph weights, cameras' and lights' properties, sprites' crops), flattened a
+visibility and in a scene alpha factors, materials, textures, cameras and lights' colours (flattened,
+these keep their values as stored; morph weights, lights' spot angles and exponents, sprites' crops), flattened a
 sprite's size as its node's scale is animated, sprites that write no colour, node alignment, and in a scene
 fogs but one. Flattened, sprites' places, fog, cameras, lights and backgrounds are dropped too,
 and a node scaled to nothing however it is animated is skipped.
@@ -166,7 +169,8 @@ FOG_EXPONENTIAL, FOG_LINEAR = 80, 81
 IMAGE_BORDER, IMAGE_REPEAT = 32, 33
 INTERPOLATE_LINEAR, INTERPOLATE_SLERP, INTERPOLATE_SPLINE, INTERPOLATE_SQUAD, INTERPOLATE_STEP = 176, 177, 178, 179, 180
 REPEAT_LOOP = 193
-PROPERTY_ALPHA = 256
+PROPERTY_ALPHA, PROPERTY_COLOR = 256, 258
+PROPERTY_FAR_DISTANCE, PROPERTY_FIELD_OF_VIEW, PROPERTY_INTENSITY, PROPERTY_NEAR_DISTANCE = 263, 264, 265, 267
 PROPERTY_DIFFUSE_COLOR, PROPERTY_EMISSIVE_COLOR, PROPERTY_SHININESS, PROPERTY_SPECULAR_COLOR = 261, 262, 271, 272
 PROPERTY_MORPH_WEIGHTS, PROPERTY_ORIENTATION, PROPERTY_PICKABILITY = 266, 268, 269
 PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY = 270, 275, 276
@@ -874,8 +878,20 @@ def chain_tracks(chain):
     return [t for o, objects in chain for t in node_tracks(o, objects)]
 
 
-# What a node's channels animate: the properties of its own that sr_3d_node_channel_t holds.
+# What any node's channels animate: the properties of its own that sr_3d_node_channel_t holds.
 CHANNEL_PROPERTIES = (PROPERTY_TRANSLATION, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_VISIBILITY, PROPERTY_ALPHA, PROPERTY_PICKABILITY)
+CAMERA_PROPERTIES = (PROPERTY_FIELD_OF_VIEW, PROPERTY_NEAR_DISTANCE, PROPERTY_FAR_DISTANCE)
+LIGHT_PROPERTIES = (PROPERTY_COLOR, PROPERTY_INTENSITY)
+
+
+def channel_properties(o):
+    """What a node's channels animate: with those of any node, a camera's or a light's own, unless
+    it is of a kind that is dropped."""
+    if o["kind"] == CAMERA and o["projection"] != PROJECTION_GENERIC:
+        return CHANNEL_PROPERTIES + CAMERA_PROPERTIES
+    if o["kind"] == LIGHT and node_light_type(o["mode"]) is not None:
+        return CHANNEL_PROPERTIES + LIGHT_PROPERTIES
+    return CHANNEL_PROPERTIES
 
 
 # Likewise what sr_3d_node_channel_t holds of a surface: a Material, or a Texture2D's transform.
@@ -883,7 +899,8 @@ SURFACE_PROPERTIES = {
     MATERIAL: (PROPERTY_ALPHA, PROPERTY_DIFFUSE_COLOR, PROPERTY_EMISSIVE_COLOR, PROPERTY_SPECULAR_COLOR, PROPERTY_SHININESS),
     TEXTURE2D: (PROPERTY_TRANSLATION, PROPERTY_SCALE, PROPERTY_ORIENTATION),
 }
-COLOR_TOLERANCE = 2.0 / 255.0  # How far a blend of a material's colours or transparency may stray from its sample.
+COLOR_TOLERANCE = 2.0 / 255.0  # How far a blend of a material's colours or transparency, or a light's colour, may stray from its sample.
+FOVY_TOLERANCE, PLANE_TOLERANCE = 0.002, 0.01  # Likewise a camera's field of view and planes, as shares of their least.
 
 
 def surface_tracks(o, objects):
@@ -2774,15 +2791,18 @@ class Converter:
                 self.add_node(child, objects, parent, chain, local)
             return
         group = self.node_group(o, objects)
-        tracked = {t["property"] for t in node_tracks(o, objects)} & set(CHANNEL_PROPERTIES) if group is not None else set()
+        tracked = {t["property"] for t in node_tracks(o, objects)} & set(channel_properties(o)) if group is not None else set()
         samples = None
+        held_samples = [{}]  # Likewise the values of its camera or light that are tracked.
+        held_tracked = bool(tracked - set(CHANNEL_PROPERTIES))
         if tracked:
             # Its components at every time of each of its group's clips, one clip after another,
             # the groups folded above it taken into them: what it is placed as at its first clip's
             # start, and its channels.
-            samples = []
+            samples, held_samples = [], []
             for _, muted, times, _ in self.clip_groups[group]:
                 sample_clip(muted)
+                held_samples += [animated(o, objects, time, None) for time in times]
                 samples += [self.folded_components(folded, *node_components(o, objects, time)) for time in times]
             sample_clip(())
             t, q, s, _, _, _ = samples[0]
@@ -2840,10 +2860,11 @@ class Converter:
             held = self.scene_sprite(o, objects, chain)
             held_kind = "SR_3D_NODE_KIND_SPRITE" if held is not None else held_kind
         elif kind == CAMERA:
-            held = self.scene_camera(o, scope)
+            # Once for all of its samples, by held_channels().
+            held = self.scene_camera(o, scope, held_samples[0], (lambda message: None) if held_tracked else self.warn)
             held_kind = "SR_3D_NODE_KIND_CAMERA" if held is not None else held_kind
         elif kind == LIGHT:
-            held = self.scene_light(o, scope)
+            held = self.scene_light(o, scope, held_samples[0])
             held_kind = "SR_3D_NODE_KIND_LIGHT" if held is not None else held_kind
         posed = held is not None and held_kind == "SR_3D_NODE_KIND_MESH" and self.last_skinned
         bounds = self.last_bounds if held_kind == "SR_3D_NODE_KIND_MESH" else None
@@ -2889,6 +2910,10 @@ class Converter:
         if held_kind == "SR_3D_NODE_KIND_MESH":
             # On the node that holds the mesh, the inner of two.
             self.channel_nodes += [(len(self.nodes) - 1, surface_group, None, surface) for surface_group, surface in self.last_surfaces]
+        elif held is not None and held_tracked:
+            held_channels = self.held_channels(o, held_samples)
+            if held_channels:
+                self.channel_nodes.append((len(self.nodes) - 1, group, None, held_channels))
         self.node_of[id(o)] = parent
         if len(self.nodes) > 65535:
             raise M3GError("more than 65535 nodes")
@@ -2953,6 +2978,21 @@ class Converter:
         if tracked & {PROPERTY_PICKABILITY}:
             channels.append(("SR_3D_NODE_CHANNEL_PICKABLE", [(1 if pickable else 0,) for _, _, _, _, _, pickable in samples]))
         return [{"property": p, "values": values} for p, values in channels if any(v != values[0] for v in values)]
+
+    def held_channels(self, o, samples):
+        """The channels of the camera or light that a node holds, as node_channels(), each with how far
+        a blend may stray, from what is tracked of it at each time."""
+        if o["kind"] == LIGHT:
+            channels = [("LIGHT_COLOR", [tuple(fixed(c) for c in self.light_color(o, sample)) for sample in samples], COLOR_TOLERANCE * FIXED_ONE)]
+        else:
+            notes = set()
+            values = [tuple(fixed(c) for c in self.camera_values(o, sample, notes.add)) for sample in samples]
+            for note in sorted(notes):
+                self.warn(note)
+            fovy, near, far = (max(share * min(v[k] for v in values), 1.0) for k, share in enumerate((FOVY_TOLERANCE, PLANE_TOLERANCE, PLANE_TOLERANCE)))
+            channels = [("CAMERA_FOVY", [v[:1] for v in values], fovy), ("CAMERA_PLANES", [v[1:] for v in values], (near, far))]
+        return [{"property": "SR_3D_NODE_CHANNEL_" + name, "values": values, "tolerance": tolerance} for name, values, tolerance in channels
+                if any(v != values[0] for v in values)]
 
     def unique_name(self, name):
         """A node's name, entered in self.node_names: as it is, unless make_pack.py's define for it,
@@ -3029,44 +3069,64 @@ class Converter:
                                               [f"    {field}" for field in fields] + ["};"]))
         return self.sprite_names.index(self.sprites[fields])
 
-    def scene_camera(self, camera, scope):
-        """A camera's index in self.cameras, or None for one with a generic projection."""
-        if camera["projection"] == PROJECTION_GENERIC:
-            self.warn("cameras with generic projections dropped")
-            return None
-        # What sr_3d's projections take, as asset packs check it: a perspective camera's near plane
-        # 1/128 away at least, an orthographic one's height and depth 1/64 at least.
-        near, far = camera["near"] * self.scale, camera["far"] * self.scale
+    def camera_values(self, camera, tracked, warn):
+        """A camera's field of view, or height, and its near and far planes, those in tracked, the
+        values of its tracks at a time, in place of what is stored."""
+        # What sr_3d's projections take, as asset packs check it: a perspective camera's field of view
+        # under 180 degrees and its near plane 1/128 away at least, an orthographic one's height and
+        # depth 1/64 at least.
+        fovy, near, far = (tracked[p][0] if p in tracked else camera[field] for p, field in zip(CAMERA_PROPERTIES, ("fovy", "near", "far")))
+        near, far = near * self.scale, far * self.scale
         perspective = camera["projection"] == PROJECTION_PERSPECTIVE
-        fovy = camera["fovy"] if perspective else camera["fovy"] * self.scale
+        if not perspective:
+            fovy *= self.scale
+        elif tracked and not 0.1 <= fovy <= 179.0:
+            warn("animated fields of view kept from 0.1 to 179 degrees")
+            fovy = min(max(fovy, 0.1), 179.0)
         if perspective and near < 1.0 / 128:
-            self.warn("perspective cameras' near planes moved out to 1/128, sr_3d's nearest: try --scale")
+            warn("perspective cameras' near planes moved out to 1/128, sr_3d's nearest: try --scale")
             near = 1.0 / 128
         if not perspective:
             near = max(near, 0.0)
             if fovy < 1.0 / 64:
-                self.warn("orthographic cameras' heights raised to 1/64, sr_3d's least: try --scale")
+                warn("orthographic cameras' heights raised to 1/64, sr_3d's least: try --scale")
                 fovy = 1.0 / 64
         if far - near < 1.0 / 64:
-            self.warn("cameras' far planes moved past their near ones")
+            warn("cameras' far planes moved past their near ones")
             far = near + 1.0 / 64
+        return fovy, near, far
+
+    def scene_camera(self, camera, scope, tracked, warn):
+        """A camera's index in self.cameras, or None for one with a generic projection. tracked is what
+        its tracks have as its first clip starts."""
+        if camera["projection"] == PROJECTION_GENERIC:
+            self.warn("cameras with generic projections dropped")
+            return None
+        fovy, near, far = self.camera_values(camera, tracked, warn)
         fields = [f".fovy = {fixed_text(fixed(fovy))}", f".near = {fixed_text(fixed(near))}", f".far = {fixed_text(fixed(far))}"]
         if scope:
             fields.append(f".scope = 0x{scope:08x}u")
-        if not perspective:
+        if camera["projection"] != PROJECTION_PERSPECTIVE:
             fields.append(".type = SR_3D_PROJECTION_ORTHOGRAPHIC")
         self.cameras.append("{ " + ", ".join(fields) + " },")
         return len(self.cameras) - 1
 
-    def scene_light(self, light, scope):
+    @staticmethod
+    def light_color(light, tracked):
+        """A light's colour times its intensity, each in tracked, the values of its tracks at a time, in
+        place of what is stored."""
+        color = [min(max(c, 0.0), 1.0) for c in tracked[PROPERTY_COLOR][:3]] if PROPERTY_COLOR in tracked else [c / 255.0 for c in light["color"]]
+        intensity = tracked[PROPERTY_INTENSITY][0] if PROPERTY_INTENSITY in tracked else light["intensity"]
+        return [min(max(c * intensity, -FIXED_LIMIT), FIXED_LIMIT) for c in color]
+
+    def scene_light(self, light, scope, tracked):
         """A light's index in self.lights. Its colour takes its intensity, and its attenuation
-        --scale."""
+        --scale. tracked is what its tracks have as its first clip starts."""
         kind = node_light_type(light["mode"])
         if kind is None:
             self.warn("lights of an unknown mode dropped")
             return None
-        color = [min(max(c / 255.0 * light["intensity"], -FIXED_LIMIT), FIXED_LIMIT) for c in light["color"]]
-        fields = [".color = { " + ", ".join(fixed_text(fixed(c)) for c in color) + " }"]
+        fields = [".color = { " + ", ".join(fixed_text(fixed(c)) for c in self.light_color(light, tracked)) + " }"]
         if light["mode"] in (LIGHT_OMNI, LIGHT_SPOT):
             constant, linear, quadratic = light["attenuation"]
             attenuation = (constant, linear / self.scale, quadratic / (self.scale * self.scale))
@@ -3189,7 +3249,9 @@ class Converter:
             for track in node_tracks(o, self.objects):
                 if id(o) in self.surface_group and track["property"] in SURFACE_PROPERTIES[o["kind"]]:
                     continue  # Channels, or reported by what draws it.
-                if track["property"] in PROPERTY_NAMES and (track["property"] != PROPERTY_ALPHA or o["kind"] not in NODE_KINDS):
+                if o["kind"] in NODE_KINDS and track["property"] in channel_properties(o):
+                    continue
+                if track["property"] in PROPERTY_NAMES:
                     self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
                 elif o["kind"] not in NODE_KINDS:
                     self.warn("animation of textures that no mesh draws dropped")
@@ -3227,7 +3289,7 @@ class Converter:
                 if o is None or o["kind"] not in NODE_KINDS:
                     continue
                 for track in node_tracks(o, objects):
-                    if track["property"] not in CHANNEL_PROPERTIES:
+                    if track["property"] not in channel_properties(o):
                         continue
                     c = track["controller"]
                     entry = drives.setdefault(id(c), (c, set(), []))
@@ -3346,7 +3408,7 @@ class Converter:
     def node_group(self, o, objects):
         """The clip group whose controllers drive a node's channels, or None."""
         for track in node_tracks(o, objects):
-            if track["property"] in CHANNEL_PROPERTIES and id(track["controller"]) in self.group_of:
+            if track["property"] in channel_properties(o) and id(track["controller"]) in self.group_of:
                 return self.group_of[id(track["controller"])]
         return None
 
@@ -3369,7 +3431,8 @@ class Converter:
         A node's frames are checked at its subtree's box as stored, in its own space, or for an
         empty one, as a camera's or a light's, a box the scene's size: a blend comes within
         --tolerance of that box's size, posed, of every corner. A fade comes within 2 of 255, and a
-        visibility is held. A surface's channels each have a tolerance of their own.
+        visibility is held. A surface's, a camera's and a light's channels each have a tolerance of
+        their own, for all of its values or for each.
 
         A surface's group whose nodes and their ancestors each play another's clips is played on a
         group added for it below the first of its nodes, as a node plays one group's clips alone."""
@@ -3408,6 +3471,7 @@ class Converter:
                 properties = {c["property"] for c in channels}
                 held = [c["values"] for c in channels if c["property"] in ("SR_3D_NODE_CHANNEL_VISIBLE", "SR_3D_NODE_CHANNEL_PICKABLE")]
                 blended = [(c["values"], c.get("tolerance", 2.0)) for c in channels if "tolerance" in c or c["property"] == "SR_3D_NODE_CHANNEL_FADE"]
+                blended = [(values, t if isinstance(t, tuple) else (t,) * len(values[0])) for values, t in blended]
                 moved = None
                 if properties & {"SR_3D_NODE_CHANNEL_TRANSLATION", "SR_3D_NODE_CHANNEL_ROTATION", "SR_3D_NODE_CHANNEL_SCALE"}:
                     box = boxes[node] or ([-scene_size / 2.0] * 3, [scene_size / 2.0] * 3)
@@ -3421,7 +3485,7 @@ class Converter:
                     f = (times[k] - times[a]) / (times[b] - times[a])
                     if any(values[k] != values[a] for values in held):
                         return False
-                    if any(abs(x + (y - x) * f - z) > tolerance for values, tolerance in blended for x, y, z in zip(values[a], values[b], values[k])):
+                    if any(abs(x + (y - x) * f - z) > t for values, tolerances in blended for x, y, z, t in zip(values[a], values[b], values[k], tolerances)):
                         return False
                     if moved is not None:
                         corners, parts, posed, tolerance_squared = moved
