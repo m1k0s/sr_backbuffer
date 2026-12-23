@@ -185,7 +185,13 @@ run_examples()
         (cd "$root" && "$dir/examples/$example/$example" "--$mode") > "$dir/examples/$example/$mode.txt" &
         pids+=($!)
     done
-    wait_all "${pids[@]}" || return 1
+    if ! wait_all "${pids[@]}"; then
+        # What is wrong with a script goes to stdout, as whatever an app logs.
+        for example in $examples; do
+            grep '^script: ' "$dir/examples/$example/$mode.txt" >&2 || true
+        done
+        return 1
+    fi
     for example in $examples; do
         cat "$dir/examples/$example/$mode.txt"
     done > "$out"
