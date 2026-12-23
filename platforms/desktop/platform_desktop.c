@@ -939,7 +939,9 @@ static bool script_load(const char* path)
     }
     bool valid = true;
     uint32_t line = 1;
-    for (char* text = script.text; text != NULL; ++line)
+    // Windows' editors and PowerShell's pipes may start UTF-8 text with a byte order mark.
+    const uint32_t mark = strncmp(script.text, "\xef\xbb\xbf", 3) == 0 ? 3 : 0;
+    for (char* text = script.text + mark; text != NULL; ++line)
     {
         char* next = strchr(text, '\n');
         if (next != NULL) { *next++ = '\0'; }
