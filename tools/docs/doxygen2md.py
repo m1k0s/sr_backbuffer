@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates the API wiki: Markdown pages from the public headers' Doxygen comments.
+"""Generates the wiki: Markdown pages from the public headers' Doxygen comments, and the guides.
 
 Usage: tools/docs/doxygen2md.py OUT_DIR [--xml DIR] [--source-link TEMPLATE]
 
@@ -10,9 +10,13 @@ writes to OUT_DIR, a checkout of the repository's wiki:
                          declarations here.
   <group title>.md       A Doxygen group (@defgroup): its introduction, a summary and every
                          declaration in source order.
+  <guide title>.md       A guide (GUIDES), Markdown in docs/, with its links to files in the
+                         repository made links to the source, and to a header's group
+                         (sr_3d.h#Picking) links to the group's page.
   Index.md, _Sidebar.md  Every symbol A to Z, and the navigation.
 Pages that an earlier run wrote and this one doesn't are deleted. Other files are left alone.
-Fails on Doxygen's warnings and on a header that mixes grouped and ungrouped declarations.
+Fails on Doxygen's warnings, on a header that mixes grouped and ungrouped declarations and on a
+guide's link to a file or a heading that doesn't exist.
 Links to the source name the commit checked out (--source-link, with {commit}, {path} and
 {line}). Standard library only.
 """
@@ -37,6 +41,10 @@ APP_HEADING = "Writing an app"
 APP_INTRODUCTION = ("An app in this repository's `apps/` implements [`app.h`](app) and calls "
                     "[`platform.h`](platform) for what each platform provides. They work only "
                     "within the repository's build.")
+# Pages written by hand, in the order Home and the sidebar list them, under a heading. A guide's
+# first line is its title, and its first paragraph's first sentence lists it.
+GUIDES = ["docs/profiling.md"]
+GUIDES_HEADING = "Guides"
 # The folders the headers are in.
 HEADER_FOLDERS = ["lib/backbuffer", "lib/sr_3d", "lib/sr_3d_scene", "lib/sr_assets", "lib/nuklear", "platforms/common"]
 # The prefixes of the symbols the text links where Doxygen didn't.
@@ -134,6 +142,21 @@ class Page:
         self.entries.append(entry)
 
 
+class Guide:
+    """A page written by hand in Markdown (GUIDES)."""
+
+    def __init__(self, path):
+        self.path = path
+        with open(os.path.join(REPO, path), encoding="utf-8") as f:
+            first, self.body = f.read().split("\n", 1)
+        if not first.startswith("# "):
+            sys.exit(f"{path}: its first line isn't a title (# ...)")
+        self.title = first[2:].strip()
+        self.file = page_file(self.title)
+        paragraph = " ".join(self.body.strip().split("\n\n")[0].split())
+        self.brief = re.match(r".*?[.!?](?=\s|$)|.*", paragraph).group(0)
+
+
 class Converter:
     def __init__(self, xml_dir, source_link, commit):
         self.xml = xml_dir
@@ -142,6 +165,7 @@ class Converter:
         self.headers = {}       # File name: {"path", "brief", "detail", "page", "groups"}
         self.pages = []         # Every page but Home, Index and the sidebar.
         self.groups = []        # The group pages.
+        self.guides = [Guide(path) for path in GUIDES]
         self.refs = {}          # Doxygen id: Entry, for links.
         self.names = {}         # Symbol name: Entry, for the links Doxygen doesn't make.
         self.page = None        # The page being written, so links to it stay on it.
@@ -234,6 +258,13 @@ class Converter:
             self.pages.extend(h["groups"])
         self.groups = group_pages
 
+        # Without case, as some file systems have it.
+        taken = {page.file.lower() for page in self.pages} | {"home", "index", "_sidebar"}
+        for guide in self.guides:
+            if guide.file.lower() in taken:
+                sys.exit(f"{guide.path}: another page is titled {guide.title!r}")
+            taken.add(guide.file.lower())
+
         # Typedefs of a struct link to the struct.
         for m_id, name in self.typedef_aliases:
             if name in self.names:
@@ -276,6 +307,10 @@ class Converter:
 
     def source_url(self, header, line):
         return self.source_link.format(commit=self.commit, path=self.headers[header]["path"], line=line)
+
+    def file_url(self, path):
+        """A link to a file of the repository, rather than to a line of it."""
+        return self.source_link.format(commit=self.commit, path=path, line=1).partition("#")[0]
 
     def link(self, entry, text):
         if entry is self.entry:
@@ -610,6 +645,37 @@ class Converter:
         self.page = None
         return "\n\n".join(parts) + "\n"
 
+    def render_guide(self, guide):
+        """The guide as it is in the repository, but for its links."""
+        # Outside code blocks, whose lines can look like headings and links.
+        blocks = re.split(r"(^```.*?^```$)", guide.body, flags=re.M | re.S)
+        anchors = {slugify(h) for block in blocks[0::2] for h in re.findall(r"^#+ (.+)$", block, re.M)}
+
+        groups = {h["path"]: {g.file for g in h["groups"]} for h in self.headers.values()}
+
+        def link(m):
+            target = m.group(1)
+            if re.match(r"[a-z]+:", target):
+                return m.group(0)
+            path, _, anchor = target.partition("#")
+            if not path:
+                if anchor not in anchors:
+                    sys.exit(f"{guide.path}: no heading for the link to #{anchor}")
+                return m.group(0)
+            path = os.path.normpath(os.path.join(os.path.dirname(guide.path), path))
+            if not os.path.exists(os.path.join(REPO, path)):
+                sys.exit(f"{guide.path}: links to {path}, which doesn't exist")
+            if anchor and path in groups:
+                if anchor not in groups[path]:
+                    sys.exit(f"{guide.path}: {path} has no group whose page is {anchor}")
+                return f"]({anchor})"
+            return f"]({self.file_url(path)}{'#' + anchor if anchor else ''})"
+
+        blocks[0::2] = [re.sub(r"\]\(([^)\s]+)\)", link, block) for block in blocks[0::2]]
+        note = (f"> Generated from [`{guide.path}`]({self.file_url(guide.path)}) at `{self.commit[:8]}` by "
+                f"`{TOOL}`. [sr_backbuffer](Home)")
+        return f"# {guide.title}\n\n{note}\n\n" + "".join(blocks).strip() + "\n"
+
     def brief_of(self, page):
         para = page.brief.find("para") if page.brief is not None else None
         return self.finish(self.inline(para)) if para is not None else ""
@@ -619,7 +685,8 @@ class Converter:
                  f"> Generated from the headers at `{self.commit[:8]}` by `{TOOL}`: regenerate the pages "
                  "rather than edit them, or the next run will overwrite the edits.",
                  "The API of sr_backbuffer's libraries, from the Doxygen comments in their headers. Each "
-                 "page links to the lines it came from. Every symbol is in the [Index](Index)."]
+                 "page links to the lines it came from. Every symbol is in the [Index](Index).",
+                 f"## {GUIDES_HEADING}\n\n" + "\n".join(f"- [{g.title}]({g.file}): {g.brief}" for g in self.guides)]
         for name in sorted(self.headers, key=self.header_rank):
             h = self.headers[name]
             if name in APP_HEADERS and not any(p.startswith(f"# {APP_HEADING}") for p in parts):
@@ -634,7 +701,8 @@ class Converter:
         return "\n\n".join(parts) + "\n"
 
     def render_sidebar(self):
-        lines = ["**[sr_backbuffer](Home)**", "", "- [Index](Index)"]
+        lines = ["**[sr_backbuffer](Home)**", "", "- [Index](Index)", "", f"*{GUIDES_HEADING}*", ""]
+        lines += [f"- [{g.title}]({g.file})" for g in self.guides]
         for name in sorted(self.headers, key=self.header_rank):
             h = self.headers[name]
             if name in APP_HEADERS and f"*{APP_HEADING}*" not in lines:
@@ -665,6 +733,8 @@ class Converter:
         written["Index"] = self.render_index()
         for page in self.pages:
             written[page.file] = self.render_page(page)
+        for guide in self.guides:
+            written[guide.file] = self.render_guide(guide)
         for name, text in written.items():
             path = os.path.join(out, name + ".md")
             old = None
@@ -706,10 +776,10 @@ def run_doxygen(folder):
 def head_commit():
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
                             check=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain", "--"] + HEADER_FOLDERS, cwd=REPO, capture_output=True,
+    dirty = subprocess.run(["git", "status", "--porcelain", "--"] + HEADER_FOLDERS + GUIDES, cwd=REPO, capture_output=True,
                            text=True, check=True).stdout.strip()
     if dirty:
-        print("warning: the headers have uncommitted changes: the pages link to lines at HEAD",
+        print("warning: the headers or guides have uncommitted changes: the pages link to HEAD",
               file=sys.stderr)
     return commit
 

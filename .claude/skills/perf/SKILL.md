@@ -60,6 +60,8 @@ the run takes. After it, compare what was measured with the estimate.
 
 ## A frame on a timeline
 
+`docs/profiling.md` has what each probe covers, how to read a trace and how to set Tracy up.
+
 A timeline shows what runs when, on which core or thread, where one waits for another, and which
 frame of many is slow: `SR_PROBES=1` gives sums, which hide all three.
 

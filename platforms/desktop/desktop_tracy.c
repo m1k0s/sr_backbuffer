@@ -5,6 +5,8 @@
 //     git clone https://github.com/wolfpld/tracy ../tracy
 //     platforms/macos/run.sh --tracy ../tracy
 //
+// docs/profiling.md is the whole guide.
+//
 // The viewer (tracy-profiler) and the command line's tracy-capture must speak the client's
 // version of the protocol: build them with CMake from the same checkout (its profiler/ and
 // capture/ folders), or check out the tag of the release that a prebuilt one came from. The

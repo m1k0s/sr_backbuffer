@@ -11,8 +11,8 @@ worth it; GitHub's wiki is updated by .github/workflows/wiki.yml, started by han
   --no-push    Commit, but leave the push to you (git -C DIR show, then git -C DIR push).
   --force      Commit even when only the commit the pages name has changed.
 
-It refuses a wiki clone with uncommitted changes, uncommitted changes to the headers or the docs
-tool, and a HEAD that isn't the host's master: the pages link to lines at HEAD, which the host
+It refuses a wiki clone with uncommitted changes, uncommitted changes to the headers, the guides
+or the docs tool, and a HEAD that isn't the host's master: the pages link to lines at HEAD, which the host
 must have.
 """
 import argparse
@@ -24,8 +24,9 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOXYGEN2MD = os.path.join("tools", "docs", "doxygen2md.py")
-# The folders whose changes alter the pages: doxygen2md.py's HEADER_FOLDERS, the tool and its config.
-SOURCES = ["lib", "platforms/common", "tools/docs"]
+# The folders whose changes alter the pages: doxygen2md.py's HEADER_FOLDERS and GUIDES', the tool
+# and its config.
+SOURCES = ["lib", "platforms/common", "docs", "tools/docs"]
 # The source link for a host other than GitHub, whose link is doxygen2md.py's default.
 GITEA_SOURCE_LINK = "{host}/src/commit/{{commit}}/{{path}}#L{{line}}"
 # A commit as the pages name it: in full in links, its first 8 digits in text.
