@@ -767,6 +767,9 @@ typedef struct
  *  transforms at each key frame. Draw calls take a pose (sr_3d_pose_t) that blends two frames.
  *  Clips (sr_3d_animation_clip_t) specify when each frame plays. The bounding box includes every
  *  frame.
+ *
+ *  To define your own mesh, leave serial zero. After changing what a mesh points to, or if its
+ *  memory can have held another mesh, call sr_3d_mesh_identify().
  */
 typedef struct
 {
@@ -787,6 +790,7 @@ typedef struct
     uint8_t color[4];                       ///< The colour of triangles that have neither triangle_colors nor vertex_colors: red, green, blue and alpha (M3G's default colour).
     const sr_3d_submesh_t* submeshes;       ///< The submeshes.
     uint16_t submeshes_count;               ///< How many submeshes there are: at most SR_3D_MESH_MAX_SUBMESHES (32).
+    uint32_t serial;                        ///< Internal: a number no other mesh has, so that a mesh is told from another whose data was at the same addresses. 0 for a mesh of your own until sr_3d_mesh_identify().
 } sr_3d_mesh_t;
 
 /** @} */
@@ -1274,10 +1278,40 @@ void sr_3d_z_buffer_read(sr_3d_z_buffer_t* z_buffer, int32_t x, int32_t y, int32
  *  For a mesh built as the program runs, as exported meshes have theirs. Call it again if the
  *  positions change. A centre in the middle of the positions gives the tightest box. An animated
  *  mesh's box holds every key frame: with a skin, its vertices posed in each of the skin's
- *  frames, which costs a pass over the vertices for each bone of each frame.
+ *  frames, which costs a pass over the vertices for each bone of each frame. The function also
+ *  identifies the mesh, as sr_3d_mesh_identify() does.
  *  @param mesh the mesh.
  */
 void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
+
+/**
+ *  Gives a mesh that you define yourself an identity: a serial number that no other mesh has.
+ *  A banded display does not draw a mesh again while it looks the same as in the last frame, and
+ *  it compares the fields of sr_3d_mesh_t rather than the arrays that they point to. Without a
+ *  new identity, a mesh whose arrays have changed can therefore stay on the screen as it was.
+ *
+ *  Call this function after changing anything that the mesh points to, such as its positions,
+ *  colours, strips or skin, and before drawing the mesh again. Also call it for a mesh whose
+ *  arrays are in memory that held another mesh's. A change to the fields of sr_3d_mesh_t itself,
+ *  or to its materials, is noticed without a call. After drawing into a texture, its own version
+ *  tells (sr_backbuffer_t::version).
+ *
+ *  Do not call this function every frame for a mesh that stays the same, because each call makes
+ *  a banded display redraw the bands that show the mesh. A copy of the struct keeps the identity
+ *  of the original. Builds with assertions check that a mesh with an unchanged identity has
+ *  unchanged arrays.
+ *
+ *  sr_3d_mesh_compute_extents() already calls this function, and meshes from sr_assets_load()
+ *  already have an identity. Constant meshes, such as exported ones in program memory, do not
+ *  need one. Threads may call this function at the same time for different meshes.
+ *  @code
+ *  // The floor's tiles change colour, and its positions stay.
+ *  floor_triangle_colors[tile * 2] = floor_triangle_colors[tile * 2 + 1] = LIT;
+ *  sr_3d_mesh_identify(&floor_mesh);
+ *  @endcode
+ *  @param mesh the mesh.
+ */
+void sr_3d_mesh_identify(sr_3d_mesh_t* mesh);
 
 /**
  *  Whether a material blends with the background (see sr_3d_material_t). Materials with non-zero
@@ -1678,7 +1712,9 @@ typedef struct
  *    immediately. Keep the meshes, z-buffer, materials and textures unchanged until presentation,
  *    except for the materials given in sr_3d_draw_mesh_args_t::materials, which are copied.
  *  - On a banded display, triangle drawing is recorded and happens when the frame is presented;
- *    each band draws only the triangles that intersect its rows.
+ *    each band draws only the triangles that intersect its rows. Meshes drawn exactly as in the
+ *    last frame are only prepared if something else changes in a band that they reach, during
+ *    sr_display_present(). Call sr_3d_mesh_identify() after changing a mesh's arrays.
  *  - On a display backbuffer, or when threads are used, triangle data is stored in separately
  *    allocated memory, like the scratch data. It is allocated on the first such call, grows to
  *    the largest frame's needs and is never freed, as is the storage for deferred meshes. If it
@@ -5106,10 +5142,20 @@ static void sr_3d_skin_compute_extents(sr_3d_mesh_t* mesh)
     for (int32_t i = 0; i < 3; ++i) { mesh->positions_extents[i] = mesh->vertices_count > 0 ? extents[i] + 4 : 0; }
 }
 
+// The last serial sr_3d_mesh_identify gave. Atomic, as threads may load packs at once.
+static uint32_t sr_3d_mesh_serials = 0;
+
+void sr_3d_mesh_identify(sr_3d_mesh_t* mesh)
+{
+    assert(mesh != NULL);
+    mesh->serial = SR_ATOMIC_INCREMENT32(&sr_3d_mesh_serials);
+}
+
 void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
 {
     assert(mesh != NULL);
     assert(mesh->positions_range_log2 >= -16 && mesh->positions_range_log2 <= 15);
+    sr_3d_mesh_identify(mesh);
     if (mesh->skin != NULL)
     {
         sr_3d_skin_compute_extents(mesh);
@@ -6763,8 +6809,14 @@ typedef struct
     const sr_3d_fog_t* fog;             // Sprites': the fog they are drawn in (a mesh's is its instance's).
     sr_3d_camera_t camera;
     uint32_t lighting;                  // Meshes': their first's, in the queue's lightings. Sprites, which aren't lit, have the group before's, or SR_3D_DRAW_MESH_UNLIT.
-    uint32_t first_segment;             // Its first segment of sr_3d_draw_mesh_list, once prepared: its last is before the next prepared group's first, or prepared_end_segment.
+    uint32_t first_segment;             // Its segments of sr_3d_draw_mesh_list, once prepared: from first_segment to before end_segment.
+    uint32_t end_segment;
     bool clears_depth;                  // Led by a clear of the z-buffer alone (sr_3d_clear_args_t::z_buffer_only).
+    bool claimed;                       // The first group of a batch to record whose inputs are hashed (sr_3d_draw_mesh_claim), as are the next three fields.
+    bool postponed;                     // The batch is the last frame's, and prepared only if a band it reaches is drawn.
+    int16_t first_row;                  // Postponed: the rows it was recorded in then, none if the last is before the first.
+    int16_t last_row;
+    uint32_t inputs[2];                 // Claimed: a hash of all that the batch is prepared and drawn from.
 } sr_3d_draw_mesh_group_t;
 
 // The meshes sr_3d_draw_mesh and the sprites sr_3d_draw_sprites have deferred into a display's
@@ -6799,8 +6851,8 @@ typedef struct
     sr_3d_draw_mesh_lighting_t* lightings; // The meshes' lights, in order.
     uint32_t lighting_count;
     size_t lighting_capacity;           // In bytes.
-    uint32_t prepared_groups;           // How many of the groups are prepared into sr_3d_draw_mesh_list, in its segments from the first group's first_segment to before prepared_end_segment. While any are, they hold the list as a recorded batch does (sr_3d_draw_mesh_pending).
-    uint32_t prepared_end_segment;
+    uint32_t prepared_groups;           // How many of the groups sr_display_wait has prepared into sr_3d_draw_mesh_list, or postponed.
+    bool holds_list;                    // Whether any are prepared: they then hold the list as a recorded batch does (sr_3d_draw_mesh_pending).
     sr_allocator_t allocator;
 } sr_3d_draw_mesh_queue_t;
 
@@ -7062,13 +7114,11 @@ typedef struct
     uint32_t* band_start;               // band_count + 1 of them: where each band's triangles start in band_index.
     uint32_t* band_cursor;              // band_count of them, for filling band_index.
     uint16_t band_start_bands;          // How many bands band_start and band_cursor have room for.
-    bool copies;                        // sr_3d_draw_mesh_list's: whether it may draw with materials copied by the draw (sr_3d_draw_mesh_copy_t), which are hashed by what they hold, as their addresses change from frame to frame.
     uint32_t* band_index;               // The triangles' entries, band by band, in order within each.
     size_t band_index_capacity;         // In bytes.
     sr_fixed_t* scratch;                // Transformed positions and normals, as sr_3d_draw_mesh's.
     size_t scratch_capacity;            // In bytes.
-    uint32_t inputs[2];                 // sr_3d_draw_mesh_list's: a hash of what it was prepared from (sr_3d_draw_mesh_add, sr_3d_draw_sprites_add).
-    uint32_t pointees[2];               // sr_3d_draw_mesh_list's: a hash of what its batches reach by pointer as they draw, materials and their textures' pixels, sprites' images' pixels (sr_3d_hash_image), which sr_3d_triangle_list_hash adds to its triangles'.
+    uint32_t unused[4];                 // Keeps it at three cache lines.
     sr_3d_z_buffer_t* clears;           // sr_3d_draw_mesh_list's: the z-buffer whose rows each band clears to far before drawing it (sr_3d_clear_args_t::z_buffer_only), or NULL.
     sr_3d_z_buffer_t* z_buffer;         // What it was prepared with, or NULL.
 } sr_3d_triangle_list_segment_t;
@@ -7104,8 +7154,8 @@ static void sr_3d_hash_image(uint32_t* hash, const sr_backbuffer_t* image)
     sr_3d_hash_words(hash, words, sizeof(words));
 }
 
-// Adds what drawing with a material reads from it, field by field (it ends in padding), and its
-// texture's pixels (sr_3d_hash_image), to a hash: NULL adds a word of its own.
+// Adds all that a material says of how a mesh is prepared and drawn to a hash, field by field (it
+// ends in padding), and its texture's pixels (sr_3d_hash_image): NULL adds a word of its own.
 static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material)
 {
     if (material == NULL)
@@ -7117,27 +7167,94 @@ static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material
     sr_3d_hash_words(hash, &material->emissive, sizeof(material->emissive));
     sr_3d_hash_words(hash, &material->diffuse, sizeof(material->diffuse));
     sr_3d_hash_words(hash, &material->specular, sizeof(material->specular));
-    sr_3d_hash_words(hash, &material->shininess, sizeof(material->shininess));
     sr_3d_hash_words(hash, &material->diffuse_map, sizeof(material->diffuse_map));
-    const uint32_t flags[2] = {
+    const uint32_t words[10] = {
         (uint32_t)material->compositing | ((uint32_t)material->texture_blend << 8) | ((uint32_t)material->texture_wrap << 16) | ((uint32_t)material->shading << 24),
         (uint32_t)material->culling | ((uint32_t)material->perspective << 8),
+        (uint32_t)material->shininess, (uint32_t)material->transparency,
+        (uint32_t)material->depth_offset_factor, (uint32_t)material->depth_offset_units,
+        (uint32_t)material->texcoord_scale[0], (uint32_t)material->texcoord_scale[1],
+        (uint32_t)material->texcoord_offset[0], (uint32_t)material->texcoord_offset[1],
     };
-    sr_3d_hash_words(hash, flags, sizeof(flags));
+    sr_3d_hash_words(hash, words, sizeof(words));
     sr_3d_hash_image(hash, material->diffuse_map);
 }
 
-// Adds all that a material says of how a mesh is prepared and drawn to a hash: what drawing reads
-// (sr_3d_hash_material), and what goes into the triangles.
-static void sr_3d_hash_whole_material(uint32_t* hash, const sr_3d_material_t* material)
+// Adds fog to a hash, field by field, or a word of its own for NULL.
+static void sr_3d_hash_fog(uint32_t* hash, const sr_3d_fog_t* fog)
 {
-    sr_3d_hash_material(hash, material);
-    const sr_fixed_t prepared[7] = {
-        material->transparency, material->depth_offset_factor, material->depth_offset_units,
-        material->texcoord_scale[0], material->texcoord_scale[1], material->texcoord_offset[0], material->texcoord_offset[1],
+    const uint32_t words[3] = {
+        fog != NULL ? (uint32_t)fog->color[0] | ((uint32_t)fog->color[1] << 8) | ((uint32_t)fog->color[2] << 16) | (1u << 24) : 0,
+        fog != NULL ? (uint32_t)fog->near_distance : 0,
+        fog != NULL ? (uint32_t)fog->far_distance : 0,
     };
-    sr_3d_hash_words(hash, prepared, sizeof(prepared));
+    sr_3d_hash_words(hash, words, fog != NULL ? sizeof(words) : sizeof(words[0]));
 }
+
+// Adds the fields of a mesh to a hash, not the arrays they point to: its serial tells those from
+// any others at their addresses (sr_3d_mesh_identify).
+static void sr_3d_hash_mesh(uint32_t* hash, const sr_3d_mesh_t* mesh)
+{
+    const void* const arrays[7] = { mesh->positions, mesh->normals, mesh->skin, mesh->texcoords0, mesh->colors, mesh->vertex_colors, mesh->submeshes };
+    const uint32_t words[5] = {
+        (uint32_t)mesh->vertices_count | ((uint32_t)(uint8_t)mesh->positions_range_log2 << 16),
+        (uint32_t)mesh->colors_count | ((uint32_t)mesh->submeshes_count << 16),
+        (uint32_t)mesh->color[0] | ((uint32_t)mesh->color[1] << 8) | ((uint32_t)mesh->color[2] << 16) | ((uint32_t)mesh->color[3] << 24),
+        (uint32_t)mesh->texcoords0_scale,
+        mesh->serial,
+    };
+    sr_3d_hash_words(hash, arrays, sizeof(arrays));
+    sr_3d_hash_words(hash, mesh->positions_center, sizeof(mesh->positions_center));
+    sr_3d_hash_words(hash, mesh->positions_extents, sizeof(mesh->positions_extents));
+    sr_3d_hash_words(hash, words, sizeof(words));
+}
+
+#ifndef NDEBUG
+// Adds an array of any size and alignment, or NULL, to a hash.
+static void sr_3d_hash_array(uint32_t* hash, const void* data, size_t bytes)
+{
+    if (data == NULL) { return; }
+    for (size_t i = 0; i < bytes; i += 4)
+    {
+        uint32_t word = 0;
+        memcpy(&word, (const uint8_t*)data + i, bytes - i < 4 ? bytes - i : 4);
+        sr_3d_hash_words(hash, &word, sizeof(word));
+    }
+}
+
+// Adds what a mesh points to, other than its materials, to a hash: what must stay the same while
+// its serial does.
+static void sr_3d_hash_mesh_arrays(uint32_t* hash, const sr_3d_mesh_t* mesh)
+{
+    const size_t vertices = mesh->vertices_count;
+    sr_3d_hash_array(hash, mesh->positions, vertices * 3 * sizeof(*mesh->positions));
+    sr_3d_hash_array(hash, mesh->normals, vertices * 3 * sizeof(*mesh->normals));
+    sr_3d_hash_array(hash, mesh->texcoords0, vertices * 2 * sizeof(*mesh->texcoords0));
+    sr_3d_hash_array(hash, mesh->colors, (size_t)mesh->colors_count * 4);
+    sr_3d_hash_array(hash, mesh->vertex_colors, vertices);
+    if (mesh->skin != NULL)
+    {
+        const sr_3d_skin_t* skin = mesh->skin;
+        for (size_t i = 0; i < vertices; ++i)
+        {
+            // Field by field, in case it is padded.
+            sr_3d_hash_array(hash, skin->vertices[i].bones, sizeof(skin->vertices[i].bones));
+            sr_3d_hash_array(hash, &skin->vertices[i].weight, sizeof(skin->vertices[i].weight));
+        }
+        sr_3d_hash_array(hash, skin->frames, (size_t)skin->frames_count * skin->bones_count * SR_3D_SKIN_BONE_SIZE * sizeof(*skin->frames));
+    }
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        const sr_3d_submesh_t* submesh = &mesh->submeshes[i];
+        sr_3d_hash_array(hash, submesh->strips, submesh->strips_count * sizeof(*submesh->strips));
+        sr_3d_hash_array(hash, submesh->strip_lengths, submesh->strip_lengths_count * sizeof(*submesh->strip_lengths));
+        if (submesh->strips_count > 2 * (uint32_t)submesh->strip_lengths_count)
+        {
+            sr_3d_hash_array(hash, submesh->triangle_colors, submesh->strips_count - 2 * (size_t)submesh->strip_lengths_count);
+        }
+    }
+}
+#endif
 
 // Adds the lights that are on, where they are and the ambient light to a hash.
 static void sr_3d_hash_lighting(uint32_t* hash, const sr_3d_lighting_t* lighting)
@@ -7398,7 +7515,6 @@ static sr_3d_triangle_list_segment_t* sr_3d_triangle_list_add_segments(sr_3d_tri
         first[i].entries_refused = 0;
         first[i].clears = NULL;
         first[i].z_buffer = z_buffer;
-        first[i].copies = false;
     }
     list->segment_count = needed;
     return first;
@@ -9859,7 +9975,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             uint8_t* room = sr_3d_triangle_list_reserve(list, segment, SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t)));
             if (room == NULL) { return false; }
             sr_3d_triangle_list_batch_t* batch = (sr_3d_triangle_list_batch_t*)room;
-            // Zeroed, padding and all, so that the same triangles hash the same (sr_3d_triangle_list_hash).
+            // Zeroed, padding and all, so that the same triangles are the same bytes.
             memset(batch, 0, sizeof(*batch));
             batch->context.mesh = context;
             if (SR_NEVER_TAKEN(apart))
@@ -10364,7 +10480,7 @@ static void sr_3d_emit_sprite(const sr_3d_triangle_list_t* list, sr_3d_triangle_
         uint8_t* room = sr_3d_triangle_list_reserve(list, segment, SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t)));
         if (room == NULL) { return; }
         sr_3d_triangle_list_batch_t* batch = (sr_3d_triangle_list_batch_t*)room;
-        // Zeroed, padding and all, so that the same triangles hash the same (sr_3d_triangle_list_hash).
+        // Zeroed, padding and all, so that the same triangles are the same bytes.
         memset(batch, 0, sizeof(*batch));
         batch->context.sprite = placed->context;
         batch->interpolate_scanline = placed->interpolate_scanline;
@@ -10662,6 +10778,8 @@ static void sr_3d_draw_mesh_release(void)
     assert(sr_3d_draw_mesh_pending >= sr_3d_draw_mesh_recorded_batches);
     sr_3d_draw_mesh_pending -= sr_3d_draw_mesh_recorded_batches;
     sr_3d_draw_mesh_recorded_batches = 0;
+    // Now, as the next batches may be postponed and hold it before anything is added to it.
+    if (sr_3d_draw_mesh_pending == 0 && sr_3d_draw_mesh_list != NULL) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
 }
 
 // Lets go of the batches of a recording that has since been presented. The backbuffer they were
@@ -10816,117 +10934,194 @@ static void sr_3d_draw_mesh_hold(sr_backbuffer_t* backbuffer, sr_deferred_mode_t
     if (held && mode == sr_deferred_mode_draw) { sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred); }
 }
 
-// sr_3d_draw_mesh into a backbuffer that records, by way of its list: what it records.
+// A batch recorded into a display's backbuffer by way of sr_3d_draw_mesh_list: segments of the
+// list, or while they are postponed the meshes to prepare into it, when the first band that they
+// reach is drawn.
 typedef struct
 {
-    uint32_t first_segment;             // The mesh's segments of sr_3d_draw_mesh_list (more than one when it was split): from first_segment to before end_segment.
+    uint32_t first_segment;             // Its segments, once prepared: from first_segment to before end_segment (more than one a mesh when it was split).
     uint32_t end_segment;
-    sr_run_parallel_t run;              // The threads to draw its bands on, or NULL.
-    int16_t last_row;                   // The last row it draws in.
-    uint32_t stamp;                     // The backbuffer's version, nonzero, when what its segments were prepared from differs from the last frame's; else 0, and hash holds them.
-    uint32_t hash[2];                   // Its segments' triangles hashed (sr_3d_triangle_list_hash), so that a band they reach is skipped when they are the last frame's.
+    sr_run_parallel_t run;              // The threads to prepare it and draw its bands on, or NULL.
+    bool postponed;                     // Not prepared yet. The fields below are set only for a batch recorded so.
+    bool as_is;                         // The list had no room for it: each band draws its meshes as they are.
+    int16_t scissor_x0;                 // The backbuffer's scissor when they were drawn.
+    int16_t scissor_y0;
+    int16_t scissor_x1;
+    int16_t scissor_y1;
+    sr_backbuffer_t* backbuffer;
+    sr_3d_z_buffer_t* z_buffer;
+    uint32_t first_instance;            // Its meshes, in sr_3d_draw_mesh_batches' instances.
+    uint32_t instance_count;
+    uint32_t lighting;                  // The first's lights, in its lightings.
+    sr_3d_camera_t camera;
+} sr_3d_draw_mesh_batch_t;
+
+// The batches recorded, in order, and copies of what the postponed ones are prepared from, as the
+// queue is filled again before the frame is presented. The arrays are grown as the queue's are, and
+// emptied once no recorded batch is still to be drawn.
+typedef struct
+{
+    sr_3d_draw_mesh_batch_t* batches;
+    uint32_t count;
+    size_t capacity;                    // In bytes.
+    sr_3d_mesh_instance_t* instances;
+    uint32_t instance_count;
+    size_t instance_capacity;           // In bytes.
+    sr_3d_draw_mesh_lighting_t* lightings;
+    uint32_t lighting_count;
+    size_t lighting_capacity;           // In bytes.
+} sr_3d_draw_mesh_batches_t;
+
+static sr_3d_draw_mesh_batches_t sr_3d_draw_mesh_batches;
+
+// What a batch records. The same bytes in two frames draw the same pixels.
+typedef struct
+{
+    uint32_t batch;                     // Its place in sr_3d_draw_mesh_batches.
+    int32_t last_row;                   // The last row it draws in.
+    uint32_t stamp;                     // 0, or for a batch without a hash of its inputs the backbuffer's version, nonzero, which has its bands drawn every frame.
+    uint32_t inputs[2];                 // A hash of all that it is prepared and drawn from (sr_3d_draw_mesh_claim), but for the depth its z-buffer was cleared to:
+    uint32_t source_serial;             // that depth's serial and version, or 0.
+    uint32_t source_version;
 } sr_3d_draw_mesh_prepared_t;
 
-// What each batch recorded into a display's backbuffer this frame and the last was prepared
-// from, in the order recorded: a batch whose inputs are the last frame's batch's in its place
-// hashes its triangles, and one whose inputs changed takes the backbuffer's version, so that
-// frames that change throughout hash no triangles. The first SR_3D_DRAW_MESH_FRAME_BATCHES
-// batches a frame; any after them take the version.
+// The batches recorded into a display's backbuffer this frame and the last, in order: what each
+// was prepared from and the rows it was recorded in. A batch whose inputs are those of the last
+// frame's in its place reaches the same rows, so it is recorded without being prepared. The first
+// SR_3D_DRAW_MESH_FRAME_BATCHES batches a frame; any after them are always prepared.
 #define SR_3D_DRAW_MESH_FRAME_BATCHES 16
+typedef struct
+{
+    uint32_t inputs[2];
+    int16_t first_row;                  // None if the last is before the first.
+    int16_t last_row;
+    bool rows_known;                    // Whether it was recorded.
+#ifndef NDEBUG
+    uint32_t arrays[2];                 // A hash of its meshes' arrays, to check that they change with their serials.
+#endif
+} sr_3d_draw_mesh_frame_batch_t;
+
 typedef struct
 {
     uint32_t display;                   // The serial of the display they were recorded into, as one created later may have its address. 0 before the first.
     uint32_t presents;                  // Its presents as this frame's were recorded.
     uint32_t count;                     // This frame's, so far.
     uint32_t last_count;                // The last frame's, or 0 if that wasn't the frame before.
-    uint32_t inputs[SR_3D_DRAW_MESH_FRAME_BATCHES][2];
-    uint32_t last_inputs[SR_3D_DRAW_MESH_FRAME_BATCHES][2];
+    sr_3d_draw_mesh_frame_batch_t batches[SR_3D_DRAW_MESH_FRAME_BATCHES];
+    sr_3d_draw_mesh_frame_batch_t last_batches[SR_3D_DRAW_MESH_FRAME_BATCHES];
 } sr_3d_draw_mesh_frame_t;
 
 static sr_3d_draw_mesh_frame_t sr_3d_draw_mesh_frame;
 
-// Whether a batch recorded for the display was prepared from what the last frame's batch in
-// its place was, noting its inputs for the next frame.
-static bool sr_3d_draw_mesh_inputs_still(const sr_display_t* display, const uint32_t* inputs)
+// This frame's next batch recorded for the display, with nothing known of it, or NULL if there are
+// too many. *last is the last frame's in its place, or NULL.
+static sr_3d_draw_mesh_frame_batch_t* sr_3d_draw_mesh_frame_next(const sr_display_t* display, const sr_3d_draw_mesh_frame_batch_t** last)
 {
     sr_3d_draw_mesh_frame_t* frame = &sr_3d_draw_mesh_frame;
     if (frame->display != display->serial || frame->presents != display->presents)
     {
         const bool next = frame->display == display->serial && display->presents == frame->presents + 1u;
         frame->last_count = next ? frame->count : 0;
-        if (next) { memcpy(frame->last_inputs, frame->inputs, sizeof(frame->inputs[0]) * frame->count); }
+        if (next) { memcpy(frame->last_batches, frame->batches, sizeof(frame->batches[0]) * frame->count); }
         frame->display = display->serial;
         frame->presents = display->presents;
         frame->count = 0;
     }
     const uint32_t k = frame->count;
-    if (k >= SR_3D_DRAW_MESH_FRAME_BATCHES) { return false; }
+    *last = k < frame->last_count ? &frame->last_batches[k] : NULL;
+    if (k >= SR_3D_DRAW_MESH_FRAME_BATCHES) { return NULL; }
     frame->count = k + 1u;
-    frame->inputs[k][0] = inputs[0];
-    frame->inputs[k][1] = inputs[1];
-    return k < frame->last_count && frame->last_inputs[k][0] == inputs[0] && frame->last_inputs[k][1] == inputs[1];
+    memset(&frame->batches[k], 0, sizeof(frame->batches[k]));
+    return &frame->batches[k];
 }
 
-// Adds a segment's triangles to a hash as sr_3d_triangle_list_hash does, but with what each
-// batch's material holds in place of its address. Every batch is a mesh's. Field by field, as the
-// context's padding is whatever the stack held where it was copied from.
-static void sr_3d_triangle_list_hash_copies(const sr_3d_triangle_list_segment_t* segment, uint32_t* hash)
+// Notes the rows that a batch of this frame with those inputs is recorded in.
+static void sr_3d_draw_mesh_frame_rows(const sr_display_t* display, const uint32_t* inputs, int32_t first_row, int32_t last_row)
 {
-    for (size_t offset = 0; offset < segment->size; )
+    sr_3d_draw_mesh_frame_t* frame = &sr_3d_draw_mesh_frame;
+    if (frame->display != display->serial || frame->presents != display->presents) { return; }
+    for (uint32_t k = 0; k < frame->count; ++k)
     {
-        const sr_3d_triangle_list_batch_t* batch = (const sr_3d_triangle_list_batch_t*)(segment->data + offset);
-        // The blend is zeros in the batch of a submesh that doesn't blend.
-        const sr_3d_blend_context_t* context = &batch->context.blended;
-        const uint32_t words[3] = {
-            (uint32_t)context->keep | ((uint32_t)context->depth_mode << 16) | ((uint32_t)context->add << 24),
-            batch->triangles,
-            (uint32_t)batch->checked | ((uint32_t)batch->vertex_size << 16),
-        };
-        sr_3d_hash_words(hash, &context->mesh.z_buffer, sizeof(context->mesh.z_buffer));
-        sr_3d_hash_material(hash, context->mesh.material);
-        sr_3d_hash_words(hash, context->mesh.specular, sizeof(context->mesh.specular));
-        sr_3d_hash_words(hash, words, sizeof(words));
-        sr_3d_hash_words(hash, &batch->interpolate_scanline, sizeof(batch->interpolate_scanline));
-        sr_3d_hash_words(hash, &batch->flat_scanline, sizeof(batch->flat_scanline));
-        const size_t triangles = offset + SR_3D_TRIANGLE_LIST_ALIGN(sizeof(*batch));
-        const size_t bytes = SR_3D_TRIANGLE_LIST_TRIANGLE_BYTES(batch->vertex_size) * batch->triangles;
-        sr_3d_hash_words(hash, segment->data + triangles, bytes);
-        offset = SR_3D_TRIANGLE_LIST_ALIGN(triangles + bytes);
+        sr_3d_draw_mesh_frame_batch_t* batch = &frame->batches[k];
+        // Two with the same inputs reach the same rows.
+        if (batch->inputs[0] != inputs[0] || batch->inputs[1] != inputs[1]) { continue; }
+        batch->first_row = (int16_t)first_row;
+        batch->last_row = (int16_t)last_row;
+        batch->rows_known = true;
     }
 }
 
-// A hash of the triangles in segments first_segment to before end_segment of a list: their
-// batches, context and vertices, byte for byte. Two frames that hash the same draw the same
-// pixels, but for what a batch reaches through a pointer (a material and its texture), which
-// must stay as it is, as an image drawn into a banded display must.
-static void sr_3d_triangle_list_hash(const sr_3d_triangle_list_t* list, uint32_t first_segment, uint32_t end_segment, uint32_t* hash)
+// Points count meshes from first on at their lights, the first's at index lighting.
+static void sr_3d_draw_mesh_light(sr_3d_mesh_instance_t* instances, uint32_t first, uint32_t count, const sr_3d_draw_mesh_lighting_t* lightings, uint32_t lighting, uint32_t lighting_count)
 {
-    hash[0] = 0x811c9dc5u;
-    hash[1] = 0x9e3779b9u;
-    for (uint32_t s = first_segment; s < end_segment; ++s)
+    for (uint32_t i = first; i < first + count; ++i)
     {
-        const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
-        if (segment->copies) { sr_3d_triangle_list_hash_copies(segment, hash); }
-        else { sr_3d_hash_words(hash, segment->data, segment->size); }
-        sr_3d_hash_words(hash, segment->pointees, sizeof(segment->pointees));
-        hash[0] ^= (uint32_t)segment->size;
+        while (lighting + 1 < lighting_count && lightings[lighting + 1].first_instance <= i) { ++lighting; }
+        instances[i].lighting = &lightings[lighting].lighting;
     }
 }
 
-// Draws a mesh's segment of sr_3d_draw_mesh_list in a band (an sr_draw_callback_t), emptying the
-// list after the last segment's last row: the band's scissor is the one the mesh was drawn with,
-// clipped to the band, so it reaches that row in the last band only.
+static sr_3d_triangle_list_t* sr_3d_draw_mesh_list_ready(sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, sr_run_parallel_t run);
+
+// Prepares a postponed batch, as its recording is replayed.
+static SR_NOINLINE void sr_3d_draw_mesh_prepare_postponed(sr_3d_draw_mesh_batch_t* batch)
+{
+    sr_3d_draw_mesh_batches_t* kept = &sr_3d_draw_mesh_batches;
+    batch->postponed = false;
+    sr_3d_draw_mesh_light(kept->instances, batch->first_instance, batch->instance_count, kept->lightings, batch->lighting, kept->lighting_count);
+    // The recording's own scissor isn't read while it is replayed.
+    sr_backbuffer_t* backbuffer = batch->backbuffer;
+    const int16_t x0 = backbuffer->scissor_x0;
+    const int16_t y0 = backbuffer->scissor_y0;
+    const int16_t x1 = backbuffer->scissor_x1;
+    const int16_t y1 = backbuffer->scissor_y1;
+    backbuffer->scissor_x0 = batch->scissor_x0;
+    backbuffer->scissor_y0 = batch->scissor_y0;
+    backbuffer->scissor_x1 = batch->scissor_x1;
+    backbuffer->scissor_y1 = batch->scissor_y1;
+    sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list_ready(backbuffer, batch->z_buffer, batch->run);
+    if (list != NULL)
+    {
+        const sr_3d_mesh_instance_t* instances = &kept->instances[batch->first_instance];
+        batch->first_segment = list->segment_count;
+        SR_PROBE_BEGIN(prepare_postponed_meshes);
+        sr_3d_prepare_meshes_run(list, backbuffer, batch->z_buffer, &batch->camera, instances->lighting, instances, batch->instance_count, batch->run);
+        SR_PROBE_END(prepare_postponed_meshes);
+        batch->end_segment = list->segment_count;
+    }
+    batch->as_is = list == NULL || batch->end_segment == batch->first_segment;
+    backbuffer->scissor_x0 = x0;
+    backbuffer->scissor_y0 = y0;
+    backbuffer->scissor_x1 = x1;
+    backbuffer->scissor_y1 = y1;
+}
+
+// Draws a recorded batch in a band (an sr_draw_callback_t), prepared first if it was postponed,
+// emptying the list after the last batch's last row: the band's scissor is the one the batch was
+// drawn with, clipped to the band, so it reaches that row in the last band only.
 static void sr_3d_draw_mesh_prepared(sr_backbuffer_t* backbuffer, const void* data)
 {
     const sr_3d_draw_mesh_prepared_t* prepared = (const sr_3d_draw_mesh_prepared_t*)data;
-    sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list;
-    assert(list != NULL && prepared->end_segment <= list->segment_count && sr_3d_draw_mesh_pending > 0);
-    sr_3d_triangle_list_draw_rows(list, backbuffer, prepared->first_segment, prepared->end_segment, prepared->run);
-    if (backbuffer->scissor_y1 >= prepared->last_row) { assert(sr_3d_draw_mesh_recorded_batches > 0); --sr_3d_draw_mesh_recorded_batches; }
-    if (backbuffer->scissor_y1 >= prepared->last_row && --sr_3d_draw_mesh_pending == 0)
+    assert(prepared->batch < sr_3d_draw_mesh_batches.count && sr_3d_draw_mesh_pending > 0);
+    sr_3d_draw_mesh_batch_t* batch = &sr_3d_draw_mesh_batches.batches[prepared->batch];
+    if (batch->postponed) { sr_3d_draw_mesh_prepare_postponed(batch); }
+    if (batch->as_is)
     {
-        sr_3d_triangle_list_clear(list);
+        for (uint32_t i = 0; i < batch->instance_count; ++i)
+        {
+            const sr_3d_mesh_instance_t* instance = &sr_3d_draw_mesh_batches.instances[batch->first_instance + i];
+            sr_3d_draw_mesh_to(backbuffer, batch->z_buffer, &batch->camera, instance->lighting, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
+        }
     }
+    else
+    {
+        assert(sr_3d_draw_mesh_list != NULL && batch->end_segment <= sr_3d_draw_mesh_list->segment_count);
+        sr_3d_triangle_list_draw_rows(sr_3d_draw_mesh_list, backbuffer, batch->first_segment, batch->end_segment, batch->run);
+    }
+    if (backbuffer->scissor_y1 < prepared->last_row) { return; }
+    assert(sr_3d_draw_mesh_recorded_batches > 0);
+    --sr_3d_draw_mesh_recorded_batches;
+    if (--sr_3d_draw_mesh_pending == 0 && sr_3d_draw_mesh_list != NULL) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
 }
 
 // Whether sr_3d_draw_mesh prepares meshes into its list: not in the builds whose debug overlays
@@ -10975,11 +11170,28 @@ static sr_3d_triangle_list_t* sr_3d_draw_mesh_list_ready(sr_backbuffer_t* backbu
     return list;
 }
 
+static void* sr_3d_draw_mesh_queue_grow(void* items, size_t* capacity, size_t size, uint32_t used, uint32_t count, uint32_t minimum);
+
+// Makes room for count more batches in sr_3d_draw_mesh_batches, emptying it first if nothing
+// recorded is still to be drawn. Returns false if it can't.
+static bool sr_3d_draw_mesh_batches_room(sr_backbuffer_t* backbuffer, uint32_t count)
+{
+    sr_3d_draw_mesh_batches_t* kept = &sr_3d_draw_mesh_batches;
+    sr_3d_draw_mesh_pending_check();
+    if (sr_3d_draw_mesh_recorded_batches == 0) { kept->count = kept->instance_count = kept->lighting_count = 0; }
+    if (sr_3d_draw_mesh_queue.allocator.allocate == NULL) { sr_3d_draw_mesh_queue.allocator = backbuffer->display->allocator; }
+    void* batches = sr_3d_draw_mesh_queue_grow(kept->batches, &kept->capacity, sizeof(*kept->batches), kept->count, count, 4);
+    if (batches == NULL) { return false; }
+    kept->batches = (sr_3d_draw_mesh_batch_t*)batches;
+    return true;
+}
+
 // Prepares meshes into sr_3d_draw_mesh_list on run's threads (or the calling one, run NULL), in
 // one sr_3d_prepare_meshes run, after what it holds: from segment *first_segment on. Returns
 // false, having prepared nothing, if the list has no room for them.
 static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run, uint32_t* first_segment)
 {
+    if (sr_backbuffer_is_recording(backbuffer) && !sr_3d_draw_mesh_batches_room(backbuffer, 1)) { return false; }
     sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list_ready(backbuffer, z_buffer, run);
     if (list == NULL) { return false; }
     // A segment for each instance, which a big mesh on threads splits into parts, each a segment
@@ -10988,68 +11200,57 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
     SR_PROBE_BEGIN(prepare_meshes);
     sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, lighting, instances, count, run);
     SR_PROBE_END(prepare_meshes);
-    // What they were prepared from: every instance is whole words. One with materials of its own
-    // is its mesh and what they hold, wherever they were copied to.
-    bool copies = false;
-    uint32_t inputs[2] = { 0x811c9dc5u, 1 };
-    sr_3d_hash_words(inputs, &z_buffer, sizeof(z_buffer));
-    sr_3d_hash_words(inputs, &run, sizeof(run));
-    sr_3d_hash_words(inputs, camera, sizeof(*camera));
-    sr_3d_hash_lighting(inputs, lighting);
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        // Meshes in a row mostly share theirs.
-        if (instances[i].lighting != NULL && (i == 0 || instances[i].lighting != instances[i - 1].lighting)) { sr_3d_hash_lighting(inputs, instances[i].lighting); }
-    }
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        const sr_3d_draw_mesh_copy_t* copy = sr_3d_draw_mesh_copy_of(instances[i].mesh);
-        if (copy == NULL)
-        {
-            sr_3d_hash_words(inputs, &instances[i], sizeof(instances[i]));
-            continue;
-        }
-        copies = true;
-        sr_3d_mesh_instance_t instance = instances[i];
-        instance.mesh = copy->source;
-        sr_3d_hash_words(inputs, &instance, sizeof(instance));
-        for (uint32_t m = 0; m < copy->mesh.submeshes_count; ++m)
-        {
-            const sr_3d_material_t* material = sr_3d_draw_mesh_copy_material(copy, m);
-            if (material == NULL) { continue; }
-            sr_3d_hash_words(inputs, &m, sizeof(m));
-            sr_3d_hash_whole_material(inputs, material);
-        }
-    }
-    // And what drawing them reads by pointer.
-    uint32_t pointees[2] = { 0x811c9dc5u, 1 };
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        const sr_3d_mesh_t* mesh = instances[i].mesh;
-        if (instances[i].material != NULL) { sr_3d_hash_material(pointees, instances[i].material); continue; }
-        const uint32_t submeshes = instances[i].submeshes;
-        for (uint32_t m = 0; m < mesh->submeshes_count; ++m)
-        {
-            if (sr_3d_submesh_drawn(submeshes, m)) { sr_3d_hash_material(pointees, mesh->submeshes[m].material); }
-        }
-    }
-    for (uint32_t s = *first_segment; s < list->segment_count; ++s)
-    {
-        list->segments[s].inputs[0] = inputs[0];
-        list->segments[s].inputs[1] = inputs[1];
-        list->segments[s].copies = copies;
-        list->segments[s].pointees[0] = pointees[0];
-        list->segments[s].pointees[1] = pointees[1];
-    }
     return list->segment_count != *first_segment;
+}
+
+// The batch to fill in at the end of sr_3d_draw_mesh_batches, zeroed but not counted until
+// sr_3d_draw_mesh_record, or NULL if there is no room.
+static sr_3d_draw_mesh_batch_t* sr_3d_draw_mesh_batch_next(sr_backbuffer_t* backbuffer)
+{
+    if (!sr_3d_draw_mesh_batches_room(backbuffer, 1)) { return NULL; }
+    sr_3d_draw_mesh_batch_t* batch = &sr_3d_draw_mesh_batches.batches[sr_3d_draw_mesh_batches.count];
+    memset(batch, 0, sizeof(*batch));
+    return batch;
+}
+
+// Records drawing the batch that sr_3d_draw_mesh_batch_next returned, now filled in, in the rows it
+// reaches. first is the group that leads it, or NULL for none.
+static void sr_3d_draw_mesh_record(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_draw_mesh_group_t* first, int32_t first_row, int32_t last_row)
+{
+    // Zeroed, padding and all, so that the same batch records the same bytes.
+    sr_3d_draw_mesh_prepared_t prepared;
+    memset(&prepared, 0, sizeof(prepared));
+    prepared.batch = sr_3d_draw_mesh_batches.count;
+    prepared.last_row = last_row;
+    // Deferred into the backbuffer while it holds the batch, so that sr_3d_draw_mesh_hold hears
+    // when its recording goes. Its bands may be skipped only if it can hear.
+    const bool held = sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred);
+    if (first != NULL && first->claimed && held)
+    {
+        prepared.inputs[0] = first->inputs[0];
+        prepared.inputs[1] = first->inputs[1];
+    }
+    else { prepared.stamp = backbuffer->version != 0 ? backbuffer->version : 1u; }
+    if (z_buffer != NULL && z_buffer->source != NULL && !z_buffer->source_covered)
+    {
+        prepared.source_serial = z_buffer->source->serial;
+        prepared.source_version = z_buffer->source->version;
+    }
+    if (!sr_draw_callback(backbuffer, (int16_t)first_row, (int16_t)last_row, &sr_3d_draw_mesh_prepared, &prepared, sizeof(prepared))) { return; }
+    ++sr_3d_draw_mesh_batches.count;
+    ++sr_3d_draw_mesh_pending;
+    ++sr_3d_draw_mesh_recorded_batches;
+    sr_3d_draw_mesh_pending_backbuffer = backbuffer;
+    sr_3d_draw_mesh_pending_presents = backbuffer->display->presents;
+    sr_3d_z_buffer_note_recorded(z_buffer, backbuffer);
 }
 
 // Draws the segments of sr_3d_draw_mesh_list from first_segment to before end_segment on run's
 // threads (or the calling one, run NULL), or into a backbuffer that records, records drawing
 // them in the rows they reach. With a clear, clears the backbuffer within its scissor first:
 // drawn now in bands that cover the scissor, each band clears its rows on its thread. z_buffer is
-// the one they were prepared with, or NULL.
-static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, uint32_t first_segment, uint32_t end_segment, sr_run_parallel_t run, const sr_3d_clear_args_t* clear)
+// the one they were prepared with, or NULL. first is the group that leads them, or NULL for none.
+static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, uint32_t first_segment, uint32_t end_segment, sr_run_parallel_t run, const sr_3d_clear_args_t* clear, const sr_3d_draw_mesh_group_t* first)
 {
     sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list;
     assert(list != NULL && end_segment <= list->segment_count);
@@ -11075,8 +11276,8 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, sr_3d_z_buffer
     // one if a segment's aren't filed under bands (a list of one band) or it clears the z-buffer.
     bool drawn = false;
     bool every = false;
-    uint32_t first = UINT32_MAX;
-    uint32_t last = 0;
+    uint32_t first_band = UINT32_MAX;
+    uint32_t last_band = 0;
     for (uint32_t s = first_segment; s < end_segment; ++s)
     {
         const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
@@ -11086,23 +11287,24 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, sr_3d_z_buffer
         if (segment->entry_count == 0) { every = true; }
         for (size_t i = 0; i < segment->entry_count; ++i)
         {
-            if (segment->entries[i].first < first) { first = segment->entries[i].first; }
-            if (segment->entries[i].last > last) { last = segment->entries[i].last; }
+            if (segment->entries[i].first < first_band) { first_band = segment->entries[i].first; }
+            if (segment->entries[i].last > last_band) { last_band = segment->entries[i].last; }
         }
     }
-    if (!drawn) { return; }
-    int32_t top = backbuffer->scissor_y0;
-    int32_t bottom = backbuffer->scissor_y1;
-    if (!every)
+    int32_t top = drawn ? backbuffer->scissor_y0 : 0;
+    int32_t bottom = drawn ? backbuffer->scissor_y1 : -1;
+    if (drawn && !every)
     {
-        const int32_t band_top = sr_3d_triangle_list_band_top(list, first);
-        const int32_t band_bottom = sr_3d_triangle_list_band_top(list, last + 1u) - 1;
+        const int32_t band_top = sr_3d_triangle_list_band_top(list, first_band);
+        const int32_t band_bottom = sr_3d_triangle_list_band_top(list, last_band + 1u) - 1;
         if (band_top > top) { top = band_top; }
         if (band_bottom < bottom) { bottom = band_bottom; }
     }
+    const bool recording = sr_backbuffer_is_recording(backbuffer);
+    if (recording && first != NULL && first->claimed) { sr_3d_draw_mesh_frame_rows(backbuffer->display, first->inputs, top, bottom); }
     if (top > bottom) { return; }
 
-    if (!sr_backbuffer_is_recording(backbuffer))
+    if (!recording)
     {
         // Drawn now, then let go of unless a recording, or the queue, still has some of the list
         // to draw.
@@ -11110,35 +11312,13 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, sr_3d_z_buffer
         if (sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(list); }
         return;
     }
-    // Zeroed, padding and all, so that the same triangles record the same bytes.
-    sr_3d_draw_mesh_prepared_t prepared;
-    memset(&prepared, 0, sizeof(prepared));
-    prepared.first_segment = first_segment;
-    prepared.end_segment = end_segment;
-    prepared.run = run;
-    prepared.last_row = (int16_t)bottom;
-    uint32_t inputs[2] = { 0x811c9dc5u, end_segment - first_segment };
-    for (uint32_t s = first_segment; s < end_segment; ++s) { sr_3d_hash_words(inputs, list->segments[s].inputs, sizeof(inputs)); }
-    // And the depth the z-buffer was cleared to, which they are tested against.
-    if (z_buffer != NULL && z_buffer->source != NULL && !z_buffer->source_covered)
-    {
-        sr_3d_hash_words(inputs, &z_buffer->source, sizeof(z_buffer->source));
-        sr_3d_hash_words(inputs, &z_buffer->source->serial, sizeof(z_buffer->source->serial));
-        sr_3d_hash_words(inputs, &z_buffer->source->version, sizeof(z_buffer->source->version));
-    }
-    // Deferred into the backbuffer while it holds the batch, so that sr_3d_draw_mesh_hold hears
-    // when its recording goes. Hashed, so that its bands may be skipped, only if it can hear.
-    const bool held = sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred);
-    if (sr_3d_draw_mesh_inputs_still(backbuffer->display, inputs) && held) { sr_3d_triangle_list_hash(list, first_segment, end_segment, prepared.hash); }
-    else { prepared.stamp = backbuffer->version != 0 ? backbuffer->version : 1u; }
-    if (sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &sr_3d_draw_mesh_prepared, &prepared, sizeof(prepared)))
-    {
-        ++sr_3d_draw_mesh_pending;
-        ++sr_3d_draw_mesh_recorded_batches;
-        sr_3d_draw_mesh_pending_backbuffer = backbuffer;
-        sr_3d_draw_mesh_pending_presents = backbuffer->display->presents;
-        sr_3d_z_buffer_note_recorded(z_buffer, backbuffer);
-    }
+    sr_3d_draw_mesh_batch_t* batch = sr_3d_draw_mesh_batch_next(backbuffer);
+    assert(batch != NULL);
+    if (batch == NULL) { return; }
+    batch->first_segment = first_segment;
+    batch->end_segment = end_segment;
+    batch->run = run;
+    sr_3d_draw_mesh_record(backbuffer, z_buffer, first, top, bottom);
 }
 
 // Prepares meshes into sr_3d_draw_mesh_list, then draws them, or records drawing them. Returns
@@ -11148,7 +11328,7 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
 {
     uint32_t first_segment;
     if (!sr_3d_draw_mesh_add(backbuffer, z_buffer, camera, lighting, instances, count, run, &first_segment)) { return false; }
-    sr_3d_draw_mesh_segments(backbuffer, z_buffer, first_segment, sr_3d_draw_mesh_list->segment_count, run, NULL);
+    sr_3d_draw_mesh_segments(backbuffer, z_buffer, first_segment, sr_3d_draw_mesh_list->segment_count, run, NULL, NULL);
     return true;
 }
 
@@ -11157,32 +11337,13 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
 // them.
 static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, uint32_t count, const sr_3d_fog_t* fog, sr_run_parallel_t run, uint32_t* first_segment)
 {
+    if (sr_backbuffer_is_recording(backbuffer) && !sr_3d_draw_mesh_batches_room(backbuffer, 1)) { return false; }
     sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list_ready(backbuffer, z_buffer, run);
     if (list == NULL) { return false; }
     *first_segment = list->segment_count;
     sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, z_buffer, 1);
     if (segment == NULL) { return false; }
     sr_3d_emit_sprites(list, segment, backbuffer, z_buffer, camera, sprites, count, fog);
-    // What they were prepared from, field by field, as a sprite instance can hold padding.
-    uint32_t inputs[2] = { 0x811c9dc5u, 2 };
-    sr_3d_hash_words(inputs, &z_buffer, sizeof(z_buffer));
-    sr_3d_hash_words(inputs, &fog, sizeof(fog));
-    sr_3d_hash_words(inputs, camera, sizeof(*camera));
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        sr_3d_hash_words(inputs, &sprites[i].sprite, sizeof(sprites[i].sprite));
-        sr_3d_hash_words(inputs, sprites[i].position, sizeof(sprites[i].position));
-        const uint32_t frame_flags = sprites[i].frame | ((uint32_t)sprites[i].flags << 16) | ((uint32_t)sprites[i].fade << 24);
-        sr_3d_hash_words(inputs, &frame_flags, sizeof(frame_flags));
-        sr_3d_hash_words(inputs, sprites[i].scale, sizeof(sprites[i].scale));
-    }
-    // And what drawing them reads by pointer: their images' pixels.
-    uint32_t pointees[2] = { 0x811c9dc5u, 2 };
-    for (uint32_t i = 0; i < count; ++i) { sr_3d_hash_image(pointees, sprites[i].sprite->sheet->image); }
-    segment->inputs[0] = inputs[0];
-    segment->inputs[1] = inputs[1];
-    segment->pointees[0] = pointees[0];
-    segment->pointees[1] = pointees[1];
     return true;
 }
 
@@ -11272,12 +11433,7 @@ static void sr_3d_draw_mesh_swap_scissor(sr_backbuffer_t* backbuffer, sr_3d_draw
 // Points a group's meshes at their lights, now that the queue's lightings no longer move.
 static void sr_3d_draw_mesh_light_group(const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* group)
 {
-    uint32_t lighting = group->lighting;
-    for (uint32_t i = group->first; i < group->first + group->count; ++i)
-    {
-        while (lighting + 1 < queue->lighting_count && queue->lightings[lighting + 1].first_instance <= i) { ++lighting; }
-        queue->instances[i].lighting = &queue->lightings[lighting].lighting;
-    }
+    sr_3d_draw_mesh_light(queue->instances, group->first, group->count, queue->lightings, group->lighting, queue->lighting_count);
 }
 
 // Prepares a group of what is queued into sr_3d_draw_mesh_list (sr_3d_draw_mesh_add or
@@ -11299,6 +11455,225 @@ static bool sr_3d_draw_mesh_groups_alike(const sr_3d_draw_mesh_queue_t* queue, c
     if (a->lighting == b->lighting) { return true; }
     return a->lighting != SR_3D_DRAW_MESH_UNLIT && b->lighting != SR_3D_DRAW_MESH_UNLIT &&
         sr_3d_lighting_alike(&queue->lightings[a->lighting].lighting, &queue->lightings[b->lighting].lighting, false);
+}
+
+// The end of the batch that starts with the queue's group at first, of the groups before end: those
+// with its camera, ambient and directional lights, up to a clear of the z-buffer alone. A
+// recording takes each as a batch of its own, so that one that moves doesn't have the bands that
+// only the others reach drawn again.
+static uint32_t sr_3d_draw_mesh_batch_end(const sr_3d_draw_mesh_queue_t* queue, uint32_t first, uint32_t end)
+{
+    uint32_t g = first + 1u;
+    while (g < end && !queue->groups[g].clears_depth && sr_3d_draw_mesh_groups_alike(queue, &queue->groups[g - 1u], &queue->groups[g])) { ++g; }
+    return g;
+}
+
+// Adds what a group of sprites is prepared and drawn from to a hash, field by field, as their
+// structs can hold padding.
+static void sr_3d_draw_mesh_hash_sprites(uint32_t* hash, const sr_3d_sprite_instance_t* sprites, uint32_t count, const sr_3d_fog_t* fog)
+{
+    sr_3d_hash_fog(hash, fog);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const sr_3d_sprite_t* sprite = sprites[i].sprite;
+        const sr_sprite_sheet_t* sheet = sprite->sheet;
+        const sr_backbuffer_t* image = sheet->image;
+        const uint32_t words[9] = {
+            sprites[i].frame | ((uint32_t)sprites[i].flags << 16) | ((uint32_t)sprites[i].fade << 24),
+            (uint32_t)sprite->anchor | ((uint32_t)sprite->compositing << 8),
+            (uint32_t)sprite->color,
+            (uint32_t)(uint16_t)sheet->x | ((uint32_t)(uint16_t)sheet->y << 16),
+            (uint32_t)(uint16_t)sheet->w | ((uint32_t)(uint16_t)sheet->h << 16),
+            (uint32_t)(uint16_t)sheet->stride_x | ((uint32_t)(uint16_t)sheet->stride_y << 16),
+            (uint32_t)sheet->columns | ((uint32_t)sheet->count << 16),
+            // A sheet of one frame is the image's scissor rect.
+            (uint32_t)(uint16_t)image->scissor_x0 | ((uint32_t)(uint16_t)image->scissor_y0 << 16),
+            (uint32_t)(uint16_t)image->scissor_x1 | ((uint32_t)(uint16_t)image->scissor_y1 << 16),
+        };
+        sr_3d_hash_words(hash, words, sizeof(words));
+        sr_3d_hash_words(hash, sprites[i].position, sizeof(sprites[i].position));
+        sr_3d_hash_words(hash, sprites[i].scale, sizeof(sprites[i].scale));
+        sr_3d_hash_words(hash, sprite->size, sizeof(sprite->size));
+        sr_3d_hash_words(hash, &sheet->image, sizeof(sheet->image));
+        sr_3d_hash_image(hash, image);
+    }
+}
+
+// Adds what a group's meshes, pointed at their lights, are prepared and drawn from to a hash.
+static void sr_3d_draw_mesh_hash_meshes(uint32_t* hash, const sr_3d_mesh_instance_t* instances, uint32_t count)
+{
+    const sr_3d_lighting_t* lighting = NULL;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const sr_3d_mesh_instance_t* instance = &instances[i];
+        // Meshes in a row mostly share their lights, and often their mesh and materials.
+        const bool relit = instance->lighting != lighting;
+        const bool repeats = i > 0 && instance->mesh == instance[-1].mesh && instance->material == instance[-1].material &&
+            instance->submeshes == instance[-1].submeshes && instance->fog == instance[-1].fog;
+        const uint32_t words[3] = { (uint32_t)relit | ((uint32_t)repeats << 1), (uint32_t)instance->fade, instance->submeshes };
+        sr_3d_hash_words(hash, words, sizeof(words));
+        sr_3d_hash_words(hash, &instance->model, sizeof(instance->model));
+        sr_3d_hash_words(hash, &instance->pose, sizeof(instance->pose));
+        if (relit) { sr_3d_hash_lighting(hash, instance->lighting); }
+        lighting = instance->lighting;
+        if (repeats) { continue; }
+        sr_3d_hash_fog(hash, instance->fog);
+        // One with materials of its own is its mesh and what they hold, wherever it was copied to.
+        const sr_3d_draw_mesh_copy_t* copy = sr_3d_draw_mesh_copy_of(instance->mesh);
+        sr_3d_hash_mesh(hash, copy != NULL ? copy->source : instance->mesh);
+        if (instance->material != NULL)
+        {
+            sr_3d_hash_material(hash, instance->material);
+            continue;
+        }
+        for (uint32_t m = 0; m < instance->mesh->submeshes_count; ++m)
+        {
+            if (sr_3d_submesh_drawn(instance->submeshes, m)) { sr_3d_hash_material(hash, instance->mesh->submeshes[m].material); }
+        }
+    }
+}
+
+// Hashes all that a batch of the queue's groups, from first to before end, is prepared and drawn
+// from into its first, for a backbuffer that records, whose scissor is the queue's. If it is the
+// last frame's batch in its place, and has no sprites, which cost little to prepare, it is
+// postponed. Anything new that preparing or drawing a batch reads goes into the hash, or a
+// changed band is skipped.
+static void sr_3d_draw_mesh_claim(const sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_queue_t* queue, uint32_t first, uint32_t end)
+{
+    sr_3d_draw_mesh_group_t* leader = &queue->groups[first];
+    uint32_t inputs[2] = { 0x811c9dc5u, 0x9e3779b9u };
+    const uint32_t target[3] = {
+        (uint32_t)backbuffer->width | ((uint32_t)backbuffer->height << 16),
+        (uint32_t)(uint16_t)backbuffer->scissor_x0 | ((uint32_t)(uint16_t)backbuffer->scissor_y0 << 16),
+        (uint32_t)(uint16_t)backbuffer->scissor_x1 | ((uint32_t)(uint16_t)backbuffer->scissor_y1 << 16),
+    };
+    sr_3d_hash_words(inputs, target, sizeof(target));
+    sr_3d_hash_words(inputs, &queue->z_buffer, sizeof(queue->z_buffer));
+    sr_3d_hash_words(inputs, &queue->run, sizeof(queue->run));
+    sr_3d_hash_words(inputs, &leader->camera, sizeof(leader->camera));
+    bool sprites = false;
+    for (uint32_t g = first; g < end; ++g)
+    {
+        const sr_3d_draw_mesh_group_t* group = &queue->groups[g];
+        const uint32_t words[2] = { group->sprites, group->count };
+        sr_3d_hash_words(inputs, words, sizeof(words));
+        if (group->sprites)
+        {
+            sprites = true;
+            sr_3d_draw_mesh_hash_sprites(inputs, &queue->sprites[group->first], group->count, group->fog);
+            continue;
+        }
+        sr_3d_draw_mesh_light_group(queue, group);
+        sr_3d_draw_mesh_hash_meshes(inputs, &queue->instances[group->first], group->count);
+    }
+    leader->claimed = true;
+    leader->postponed = false;
+    leader->inputs[0] = inputs[0];
+    leader->inputs[1] = inputs[1];
+
+    const sr_3d_draw_mesh_frame_batch_t* last;
+    sr_3d_draw_mesh_frame_batch_t* batch = sr_3d_draw_mesh_frame_next(backbuffer->display, &last);
+    if (batch == NULL) { return; }
+    batch->inputs[0] = inputs[0];
+    batch->inputs[1] = inputs[1];
+    const bool still = last != NULL && last->inputs[0] == inputs[0] && last->inputs[1] == inputs[1];
+#ifndef NDEBUG
+    for (uint32_t g = first; g < end; ++g)
+    {
+        const sr_3d_draw_mesh_group_t* group = &queue->groups[g];
+        for (uint32_t i = group->first; !group->sprites && i < group->first + group->count; ++i)
+        {
+            if (i == group->first || queue->instances[i].mesh != queue->instances[i - 1].mesh) { sr_3d_hash_mesh_arrays(batch->arrays, queue->instances[i].mesh); }
+        }
+    }
+    // A mesh's arrays were changed without sr_3d_mesh_identify(), so its old pixels would stay.
+    assert(!still || (last->arrays[0] == batch->arrays[0] && last->arrays[1] == batch->arrays[1]));
+#endif
+    if (!still || !last->rows_known || sprites) { return; }
+    leader->postponed = true;
+    leader->first_row = batch->first_row = last->first_row;
+    leader->last_row = batch->last_row = last->last_row;
+    batch->rows_known = true;
+}
+
+// Records drawing a postponed batch of the queue's groups, from first to before end, in the rows it
+// was recorded in last frame, with copies of its meshes and lights to prepare it from. With a
+// clear, clears the backbuffer first. Returns false, having done nothing, if there is no room.
+static bool sr_3d_draw_mesh_postpone(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_queue_t* queue, uint32_t first, uint32_t end, const sr_3d_clear_args_t* clear)
+{
+    const sr_3d_draw_mesh_group_t* leader = &queue->groups[first];
+    if (leader->first_row > leader->last_row)
+    {
+        if (clear != NULL) { sr_3d_clear_backbuffer(backbuffer, clear); }
+        return true;
+    }
+    sr_3d_draw_mesh_batches_t* kept = &sr_3d_draw_mesh_batches;
+    sr_3d_draw_mesh_batch_t* batch = sr_3d_draw_mesh_batch_next(backbuffer);
+    if (batch == NULL) { return false; }
+    // Groups of meshes in a row have their meshes in a row, and their lights.
+    const uint32_t first_instance = leader->first;
+    const uint32_t end_instance = queue->groups[end - 1u].first + queue->groups[end - 1u].count;
+    uint32_t end_lighting = leader->lighting + 1u;
+    while (end_lighting < queue->lighting_count && queue->lightings[end_lighting].first_instance < end_instance) { ++end_lighting; }
+    const uint32_t instance_count = end_instance - first_instance;
+    const uint32_t lighting_count = end_lighting - leader->lighting;
+    void* instances = sr_3d_draw_mesh_queue_grow(kept->instances, &kept->instance_capacity, sizeof(*kept->instances), kept->instance_count, instance_count, 8);
+    if (instances == NULL) { return false; }
+    kept->instances = (sr_3d_mesh_instance_t*)instances;
+    void* lightings = sr_3d_draw_mesh_queue_grow(kept->lightings, &kept->lighting_capacity, sizeof(*kept->lightings), kept->lighting_count, lighting_count, 2);
+    if (lightings == NULL) { return false; }
+    kept->lightings = (sr_3d_draw_mesh_lighting_t*)lightings;
+    if (clear != NULL) { sr_3d_clear_backbuffer(backbuffer, clear); }
+
+    batch->run = queue->run;
+    batch->postponed = true;
+    batch->scissor_x0 = backbuffer->scissor_x0;
+    batch->scissor_y0 = backbuffer->scissor_y0;
+    batch->scissor_x1 = backbuffer->scissor_x1;
+    batch->scissor_y1 = backbuffer->scissor_y1;
+    batch->backbuffer = backbuffer;
+    batch->z_buffer = queue->z_buffer;
+    batch->camera = leader->camera;
+    batch->first_instance = kept->instance_count;
+    batch->instance_count = instance_count;
+    batch->lighting = kept->lighting_count;
+    memcpy(&kept->instances[kept->instance_count], &queue->instances[first_instance], sizeof(*kept->instances) * instance_count);
+    for (uint32_t i = 0; i < lighting_count; ++i)
+    {
+        sr_3d_draw_mesh_lighting_t* lighting = &kept->lightings[kept->lighting_count + i];
+        *lighting = queue->lightings[leader->lighting + i];
+        // The first may have lit meshes before the batch.
+        const uint32_t from = lighting->first_instance > first_instance ? lighting->first_instance - first_instance : 0;
+        lighting->first_instance = kept->instance_count + from;
+    }
+    kept->instance_count += instance_count;
+    kept->lighting_count += lighting_count;
+    sr_3d_draw_mesh_record(backbuffer, queue->z_buffer, leader, leader->first_row, leader->last_row);
+    return true;
+}
+
+// Draws one of the queue's groups that isn't prepared, or records drawing it: prepared now, or as
+// it is if the list has no room. With a clear, clears the backbuffer first.
+static void sr_3d_draw_mesh_draw_group(sr_backbuffer_t* backbuffer, const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* group, const sr_3d_clear_args_t* clear)
+{
+    uint32_t first_segment;
+    if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add_group(backbuffer, queue, group, &first_segment))
+    {
+        sr_3d_draw_mesh_segments(backbuffer, queue->z_buffer, first_segment, sr_3d_draw_mesh_list->segment_count, queue->run, clear, group);
+        return;
+    }
+    if (clear != NULL) { sr_3d_clear_backbuffer(backbuffer, clear); }
+    if (group->sprites)
+    {
+        sr_3d_draw_sprites_as_is(backbuffer, queue->z_buffer, &group->camera, &queue->sprites[group->first], group->count, group->fog);
+        return;
+    }
+    sr_3d_draw_mesh_light_group(queue, group);
+    for (uint32_t i = group->first; i < group->first + group->count; ++i)
+    {
+        const sr_3d_mesh_instance_t* instance = &queue->instances[i];
+        sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &group->camera, instance->lighting, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
+    }
 }
 
 // sr_3d_clear_depth into a backbuffer that records: what it records.
@@ -11382,17 +11757,36 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
         if (SR_3D_DRAW_MESH_LISTS && queue->prepared_groups == 0 && queue->group_count > 0)
         {
             sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
+            const bool recording = sr_backbuffer_is_recording(backbuffer);
             uint32_t prepared = 0;
-            for (uint32_t g = 0; g < queue->group_count; ++g)
+            // Room to record each as a batch, or they are prepared as they are drawn.
+            bool room = !recording || sr_3d_draw_mesh_batches_room(backbuffer, queue->group_count);
+            while (prepared < queue->group_count && room)
             {
-                sr_3d_draw_mesh_group_t* group = &queue->groups[g];
-                if (!sr_3d_draw_mesh_add_group(backbuffer, queue, group, &group->first_segment)) { break; }
-                // Kept until they are drawn or discarded, which also keeps the next group's add
-                // from emptying the list.
-                if (prepared++ == 0) { ++sr_3d_draw_mesh_pending; }
+                sr_3d_draw_mesh_group_t* first = &queue->groups[prepared];
+                const uint32_t end = recording ? sr_3d_draw_mesh_batch_end(queue, prepared, queue->group_count) : queue->group_count;
+                if (recording) { sr_3d_draw_mesh_claim(backbuffer, queue, prepared, end); }
+                if (first->postponed)
+                {
+                    prepared = end;
+                    continue;
+                }
+                while (prepared < end && room)
+                {
+                    sr_3d_draw_mesh_group_t* group = &queue->groups[prepared];
+                    room = sr_3d_draw_mesh_add_group(backbuffer, queue, group, &group->first_segment);
+                    if (!room) { break; }
+                    group->end_segment = sr_3d_draw_mesh_list->segment_count;
+                    // Kept until they are drawn or discarded, which also keeps the next group's
+                    // add from emptying the list. Not before the first add, which empties it.
+                    if (!queue->holds_list) { ++sr_3d_draw_mesh_pending; }
+                    queue->holds_list = true;
+                    ++prepared;
+                }
+                // Part of the batch reaches fewer rows than all of it would.
+                if (!room) { first->claimed = false; }
             }
             queue->prepared_groups = prepared;
-            if (prepared > 0) { queue->prepared_end_segment = sr_3d_draw_mesh_list->segment_count; }
             sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
         }
         return;
@@ -11401,14 +11795,15 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
     // The arrays stay as they are while they are drawn: nothing is queued meanwhile.
     const uint32_t group_count = queue->group_count;
     const uint32_t prepared_groups = queue->prepared_groups;
+    const bool holds_list = queue->holds_list;
     const bool clear = queue->clear;
     const bool clears_depth = queue->clears_depth;
     queue->backbuffer = NULL;
     queue->count = 0;
     queue->sprite_count = 0;
     queue->group_count = 0;
-    queue->lighting_count = 0;
     queue->prepared_groups = 0;
+    queue->holds_list = false;
     queue->clear = false;
     queue->clears_depth = false;
     if (mode == sr_deferred_mode_draw)
@@ -11436,37 +11831,34 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
         while (g < prepared_groups)
         {
             if (recording && queue->groups[g].clears_depth) { sr_3d_clear_depth(backbuffer, queue->z_buffer, NULL); }
-            const uint32_t first_segment = queue->groups[g++].first_segment;
-            while (g < prepared_groups && (!recording || (!queue->groups[g].clears_depth && sr_3d_draw_mesh_groups_alike(queue, &queue->groups[g - 1], &queue->groups[g])))) { ++g; }
-            const uint32_t end_segment = g < prepared_groups ? queue->groups[g].first_segment : queue->prepared_end_segment;
-            sr_3d_draw_mesh_segments(backbuffer, queue->z_buffer, first_segment, end_segment, queue->run, clear_args);
+            const sr_3d_draw_mesh_group_t* first = &queue->groups[g];
+            const uint32_t end = recording ? sr_3d_draw_mesh_batch_end(queue, g, prepared_groups) : prepared_groups;
+            if (!first->postponed)
+            {
+                sr_3d_draw_mesh_segments(backbuffer, queue->z_buffer, first->first_segment, queue->groups[end - 1].end_segment, queue->run, clear_args, first);
+            }
+            else if (!sr_3d_draw_mesh_postpone(backbuffer, queue, g, end, clear_args))
+            {
+                for (uint32_t i = g; i < end; ++i)
+                {
+                    queue->groups[i].claimed = false;
+                    sr_3d_draw_mesh_draw_group(backbuffer, queue, &queue->groups[i], i == g ? clear_args : NULL);
+                }
+            }
             clear_args = NULL;
+            g = end;
         }
         for (; g < group_count; ++g)
         {
-            const sr_3d_draw_mesh_group_t* group = &queue->groups[g];
+            sr_3d_draw_mesh_group_t* group = &queue->groups[g];
             // Those before it have been drawn, or recorded.
             if (group->clears_depth) { sr_3d_clear_depth(backbuffer, queue->z_buffer, NULL); }
-            uint32_t first_segment;
-            if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add_group(backbuffer, queue, group, &first_segment))
+            if (recording && SR_3D_DRAW_MESH_LISTS) { sr_3d_draw_mesh_claim(backbuffer, queue, g, g + 1u); }
+            if (!group->postponed || !sr_3d_draw_mesh_postpone(backbuffer, queue, g, g + 1u, clear_args))
             {
-                sr_3d_draw_mesh_segments(backbuffer, queue->z_buffer, first_segment, sr_3d_draw_mesh_list->segment_count, queue->run, clear_args);
-                clear_args = NULL;
-                continue;
+                sr_3d_draw_mesh_draw_group(backbuffer, queue, group, clear_args);
             }
-            if (clear_args != NULL) { sr_3d_clear_backbuffer(backbuffer, clear_args); }
             clear_args = NULL;
-            if (group->sprites)
-            {
-                sr_3d_draw_sprites_as_is(backbuffer, queue->z_buffer, &group->camera, &queue->sprites[group->first], group->count, group->fog);
-                continue;
-            }
-            sr_3d_draw_mesh_light_group(queue, group);
-            for (uint32_t i = group->first; i < group->first + group->count; ++i)
-            {
-                const sr_3d_mesh_instance_t* instance = &queue->instances[i];
-                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &group->camera, instance->lighting, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
-            }
         }
         // Nothing queued.
         if (clear_args != NULL) { sr_3d_clear_backbuffer(backbuffer, clear_args); }
@@ -11476,7 +11868,9 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
     }
     // The groups prepared let go of the list, which empties unless a recording still has some of
     // it to draw.
-    if (prepared_groups > 0 && --sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
+    if (holds_list && --sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
+    // Only now, as preparing the groups points their meshes at the lights.
+    queue->lighting_count = 0;
 }
 
 // What sr_3d.h defers into a display's backbuffer (an sr_deferred_draw_t): what is queued, and
@@ -11606,6 +12000,8 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
         if (!sprites) { group->lighting = queue->lighting_count - 1; }
         else { group->lighting = group != queue->groups ? group[-1].lighting : SR_3D_DRAW_MESH_UNLIT; }
         group->clears_depth = queue->clears_depth;
+        group->claimed = false;
+        group->postponed = false;
         queue->clears_depth = false;
     }
     return true;
@@ -11821,7 +12217,7 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
         uint32_t first_segment;
         if (sr_3d_draw_sprites_add(backbuffer, z_buffer, camera, sprites, args.count, args.fog, run, &first_segment))
         {
-            sr_3d_draw_mesh_segments(backbuffer, z_buffer, first_segment, sr_3d_draw_mesh_list->segment_count, run, NULL);
+            sr_3d_draw_mesh_segments(backbuffer, z_buffer, first_segment, sr_3d_draw_mesh_list->segment_count, run, NULL, NULL);
             return;
         }
     }

@@ -840,6 +840,267 @@ static void check_replaced_pack(sr_allocator_t a, const band_meshes_t* m)
     if (packs[1] != NULL) { a.free(a.data, packs[1]); }
 }
 
+// A quad facing the camera, two triangles, for the meshes that check_replaced_mesh changes.
+static const uint16_t quad_strip[4] = { 0, 1, 2, 3 };
+static const uint16_t quad_strip_length = 4;
+static const sr_3d_material_t quad_material = { .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT };
+static const sr_3d_submesh_t quad_submesh = { .strips = quad_strip, .strips_count = 4, .strip_lengths = &quad_strip_length, .strip_lengths_count = 1, .material = &quad_material };
+
+// Draws a frame with a mesh alone, at the origin: how many bands sending it took.
+static uint32_t lone_mesh_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh)
+{
+    sr_backbuffer_t* bb = m->display->backbuffer;
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &model);
+    sr_display_wait(m->display);
+    return present_counting_sends(m->display);
+}
+
+// A mesh is drawn again when what it points to changes: the caller's own once
+// sr_3d_mesh_identify or sr_3d_mesh_compute_extents has been called, another's fields in the same
+// struct without a call, and a pack's where the pack is replaced by another that differs in the
+// mesh's positions alone, its bytes and its structs at the same addresses.
+static void check_replaced_mesh(sr_allocator_t a, const band_meshes_t* m)
+{
+    static int16_t positions[2][12];
+    static uint8_t colors[2][4] = { { 255, 0, 0, 255 }, { 0, 255, 0, 255 } };
+    static const uint8_t vertex_colors[4] = { 0, 0, 0, 0 };
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        const int16_t half = (int16_t)(8000 << k);
+        const int16_t corners[12] = { (int16_t)-half, half, 0, (int16_t)-half, (int16_t)-half, 0, half, half, 0, half, (int16_t)-half, 0 };
+        memcpy(positions[k], corners, sizeof(corners));
+    }
+    int16_t moving[12];
+    uint8_t palette[4];
+    memcpy(moving, positions[0], sizeof(moving));
+    memcpy(palette, colors[0], sizeof(palette));
+    sr_3d_mesh_t mesh = { .positions = moving, .vertices_count = 4, .colors = palette, .colors_count = 1, .vertex_colors = vertex_colors,
+        .submeshes = &quad_submesh, .submeshes_count = 1 };
+    lone_mesh_frame(m, &mesh);
+    expect_sends("a mesh of the caller's own, the same frame", lone_mesh_frame(m, &mesh), 0);
+    memcpy(palette, colors[1], sizeof(palette));
+    sr_3d_mesh_identify(&mesh);
+    expect_any_sends("a mesh's colours changed", lone_mesh_frame(m, &mesh));
+    expect_sends("a mesh's colours changed, the same frame", lone_mesh_frame(m, &mesh), 0);
+    memcpy(moving, positions[1], sizeof(moving));
+    sr_3d_mesh_compute_extents(&mesh);
+    expect_any_sends("a mesh's positions changed", lone_mesh_frame(m, &mesh));
+    expect_sends("a mesh's positions changed, the same frame", lone_mesh_frame(m, &mesh), 0);
+    mesh.colors = colors[0];
+    expect_any_sends("a mesh's fields changed", lone_mesh_frame(m, &mesh));
+    expect_sends("a mesh's fields changed, the same frame", lone_mesh_frame(m, &mesh), 0);
+
+    static rewound_t rewound;
+    const sr_allocator_t r = { { &rewound }, &rewound_allocate, &rewound_free };
+    static uint32_t bytes[1024];
+    const void* meshes[2] = { NULL, NULL };
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        // Its box is the larger's in both.
+        sr_3d_mesh_t packed = mesh;
+        packed.positions = positions[k];
+        const sr_assets_entry_t entry = { SR_ASSETS_TYPE_MESH, "mesh", &packed };
+        void* pack = NULL;
+        uint32_t size = 0;
+        sr_assets_write(&entry, 1, a, &pack, &size);
+        if (pack == NULL || size > sizeof(bytes))
+        {
+            fprintf(stderr, "a pack's mesh where another was: no pack\n");
+            check.failed = true;
+        }
+        else
+        {
+            memcpy(bytes, pack, size);
+            rewound.used = 0;
+            sr_assets_t* assets = sr_assets_load(bytes, size, r);
+            meshes[k] = sr_assets_get(assets, SR_ASSETS_TYPE_MESH, sr_assets_hash("mesh"));
+            const uint32_t sends = lone_mesh_frame(m, (const sr_3d_mesh_t*)meshes[k]);
+            if (k == 1) { expect_any_sends("a pack's mesh where another's was", sends); }
+            expect_sends("a pack's mesh, the same frame", lone_mesh_frame(m, (const sr_3d_mesh_t*)meshes[k]), 0);
+            sr_assets_unload(assets);
+        }
+        if (pack != NULL) { a.free(a.data, pack); }
+    }
+    if (meshes[0] == NULL || meshes[0] != meshes[1])
+    {
+        fprintf(stderr, "a pack's mesh where another was: not at its address\n");
+        check.failed = true;
+    }
+}
+
+// Draws a frame with a quad in a material and fog, or with a sprite in the fog: how many bands
+// sending it took.
+static uint32_t inputs_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, const sr_3d_material_t* material, const sr_3d_sprite_t* sprite, const sr_3d_fog_t* fog)
+{
+    sr_backbuffer_t* bb = m->display->backbuffer;
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    if (sprite != NULL)
+    {
+        const sr_3d_sprite_instance_t instance = { .sprite = sprite };
+        sr_3d_draw_sprites(bb, m->z_buffer, &m->camera, &instance, 1, .fog = fog);
+    }
+    else { sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &model, .material = material, .fog = fog); }
+    sr_display_wait(m->display);
+    return present_counting_sends(m->display);
+}
+
+// Everything that a draw reaches by pointer and reads as the frame is prepared or drawn, changed
+// in place, has its bands drawn again, once: a still mesh isn't prepared, so what it was
+// recorded with is all that tells. Each field of a material, of fog, of a sprite and of its sheet.
+static void check_changed_inputs(sr_allocator_t a, const band_meshes_t* m)
+{
+    static const int16_t positions[12] = { -16000, 16000, 0, -16000, -16000, 0, 16000, 16000, 0, 16000, -16000, 0 };
+    static const uint16_t texcoords[8] = { 0, 0, 0, 65535, 65535, 0, 65535, 65535 };
+    const sr_3d_mesh_t mesh = { .positions = positions, .vertices_count = 4, .texcoords0 = texcoords, .color = { 255, 255, 255, 255 },
+        .submeshes = &quad_submesh, .submeshes_count = 1 };
+    sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, a, a);
+    sr_clear(image, SR_PIXEL_RED);
+    sr_3d_material_t material = { .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 }, .shading = SR_3D_SHADE_FLAT };
+    sr_3d_fog_t fog = { { 10, 20, 30 }, SR_FIXED_1, SR_INT32_TO_FIXED(20) };
+    sr_sprite_sheet_t sheet = { .image = image, .w = 4, .h = 4, .columns = 2, .count = 2 };
+    sr_3d_sprite_t sprite = { .sheet = &sheet };
+    static const char* const names[] =
+    {
+        "emissive", "diffuse", "specular", "shininess", "transparency", "diffuse_map", "compositing", "texture_blend", "texture_wrap", "culling", "perspective",
+        "depth_offset_factor", "depth_offset_units", "texcoord_scale", "texcoord_offset", "fog color", "fog near_distance", "fog far_distance",
+        "sheet x", "sheet y", "sheet w", "sheet h", "sheet stride_x", "sheet stride_y", "sheet columns", "sheet count", "sprite size", "sprite anchor", "sprite compositing", "sprite fog",
+    };
+    const int32_t count = (int32_t)(sizeof(names) / sizeof(*names));
+    const int32_t first_of_sprite = 18;
+    for (int32_t i = 0; i < count; ++i)
+    {
+        const sr_3d_sprite_t* drawn = i >= first_of_sprite ? &sprite : NULL;
+        inputs_frame(m, &mesh, &material, drawn, &fog);
+        char what[80];
+        snprintf(what, sizeof(what), "before %s changes, the same frame", names[i]);
+        expect_sends(what, inputs_frame(m, &mesh, &material, drawn, &fog), 0);
+        switch (i)
+        {
+            case 0: material.emissive.g = SR_FIXED_1; break;
+            case 1: material.diffuse.b = SR_FIXED_1; break;
+            case 2: material.specular.r = SR_FIXED_1; break;
+            case 3: material.shininess = SR_INT32_TO_FIXED(8); break;
+            case 4: material.transparency = SR_FIXED_1 / 2; break;
+            case 5: material.diffuse_map = image; break;
+            case 6: material.compositing = SR_3D_DEPTH_WRITE_OFF; break;
+            case 7: material.texture_blend = SR_3D_TEXTURE_REPLACE; break;
+            case 8: material.texture_wrap = SR_3D_TEXTURE_REPEAT_U; break;
+            case 9: material.culling = SR_3D_CULL_NONE; break;
+            case 10: material.perspective = SR_3D_PERSPECTIVE_AFFINE; break;
+            case 11: material.depth_offset_factor = -SR_FIXED_1; break;
+            case 12: material.depth_offset_units = -SR_FIXED_1; break;
+            case 13: material.texcoord_scale[1] = SR_FIXED_1 / 2; break;
+            case 14: material.texcoord_offset[0] = SR_FIXED_1 / 4; break;
+            case 15: fog.color[2] = 200; break;
+            case 16: fog.near_distance = SR_FIXED_1 * 2; break;
+            case 17: fog.far_distance = SR_INT32_TO_FIXED(10); break;
+            case 18: sheet.x = 1; break;
+            case 19: sheet.y = 1; break;
+            case 20: sheet.w = 3; break;
+            case 21: sheet.h = 3; break;
+            case 22: sheet.stride_x = 4; break;
+            case 23: sheet.stride_y = 4; break;
+            case 24: sheet.columns = 1; break;
+            case 25: sheet.count = 1; break;
+            case 26: sprite.size[0] = sprite.size[1] = SR_FIXED_1; break;
+            case 27: sprite.anchor = SR_3D_SPRITE_BOTTOM; break;
+            case 28: sprite.compositing = SR_3D_DEPTH_WRITE_OFF; break;
+            default: fog.color[0] = 200; break;
+        }
+        snprintf(what, sizeof(what), "%s changed", names[i]);
+        expect_any_sends(what, inputs_frame(m, &mesh, &material, drawn, &fog));
+    }
+    sr_backbuffer_destroy(image);
+}
+
+#define BANDED_WIDTH 64
+#define BANDED_HEIGHT 48
+
+// Frame f of check_banded_meshes: still batches with lights that differ from mesh to mesh, materials
+// of the draw's own, fog and a scissor, and what changes over and between them.
+static void banded_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const band_meshes_t* m, int32_t f, bool late_wait)
+{
+    sr_3d_camera_t cameras[2] = { m->camera, m->camera };
+    // Two frames still after each move.
+    sr_3d_transform_translate(&cameras[1].transform, SR_FIXED_1 / 8 * (f / 3), 0, 0);
+    sr_3d_lighting_t lit = m->lighting;
+    lit.lights[1].type = SR_3D_LIGHT_OMNI;
+    lit.lights[1].color.r = SR_FIXED_1;
+    lit.lights[1].attenuation[0] = SR_FIXED_1;
+    sr_3d_transform_identity(&lit.lights[1].transform);
+    sr_3d_transform_translate(&lit.lights[1].transform, SR_FIXED_1, SR_FIXED_1, SR_INT32_TO_FIXED(3));
+    // Read until the frame is presented.
+    static sr_3d_fog_t fog;
+    fog = (sr_3d_fog_t){ { 40, 80, 160 }, SR_INT32_TO_FIXED(3), SR_INT32_TO_FIXED(f < 14 ? 9 : 7) };
+    sr_3d_material_t own = { .emissive = { SR_FIXED_1 / 4, 0, 0 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, 0 } };
+    if (f >= 17) { own.emissive.b = SR_FIXED_1; }
+    const sr_3d_material_t* materials[SR_3D_MESH_MAX_SUBMESHES] = { &own };
+    sr_3d_transform_t models[4];
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        sr_3d_placement_t place = { { SR_FLOAT_TO_FIXED(0.9f) * (i * 2 - 3), SR_FLOAT_TO_FIXED(0.5f) * (i % 3 - 1), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 * i), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&models[i], &place);
+    }
+    sr_display_t* display = bb->display;
+    if (late_wait && display != NULL) { sr_display_wait(display); }
+    sr_3d_clear(bb, z_buffer, SR_PIXEL_BLUE);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &m->lighting, &cube_mesh, NULL, &models[0]);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &lit, &utah_teapot_mesh, NULL, &models[1], .fog = &fog);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &m->lighting, &cube_mesh, NULL, &models[2], .materials = materials);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[1], &lit, &cube_mesh, NULL, &models[3]);
+    if (!late_wait && display != NULL) { sr_display_wait(display); }
+    // Over the first batches, in a band that moves down.
+    sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 4, (int16_t)(f * 2), 50, 3, SR_PIXEL_GREEN);
+    // Another queue in the same frame, after the first was recorded.
+    sr_scissor(bb, 8, 6, 48, 30);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &lit, &cube_mesh, NULL, &models[1]);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &m->lighting, &cube_mesh, NULL, &models[2], .fog = &fog);
+    sr_scissor_reset(bb);
+    sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, (int16_t)f, 40, 4, 4, SR_PIXEL_RED);
+}
+
+// Meshes on a banded display draw the pixels they do on a whole pixmap, prepared at the wait or as
+// they are drawn, whatever changes over them, between them and in some of them.
+static void check_banded_meshes(sr_allocator_t a, const band_meshes_t* m)
+{
+    sr_backbuffer_t* reference = sr_pixmap_create(BANDED_WIDTH, BANDED_HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* reference_depth = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
+    for (int32_t late_wait = 0; late_wait < 2; ++late_wait)
+    {
+        for (int32_t threads = 0; threads < 2; ++threads)
+        {
+            sr_display_t* display = sr_display_create(BANDED_WIDTH, BANDED_HEIGHT, 8, a, NULL, &send, NULL, a);
+            if (threads != 0) { display->run = &platform_run_parallel; display->run_threads = 4; }
+            sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
+            for (int32_t f = 0; f < 22; ++f)
+            {
+                banded_frame(reference, reference_depth, m, f, false);
+                banded_frame(display->backbuffer, z_buffer, m, f, late_wait != 0);
+                // Every band, whatever changed.
+                if (f == 11) { sr_display_invalidate(display); }
+                sr_display_present(display);
+                for (int32_t y = 0; y < BANDED_HEIGHT; ++y)
+                {
+                    if (memcmp(sr_backbuffer_row(reference, (int16_t)y), &screen[y * CAPTURE_MAX_WIDTH], sizeof(sr_pixel_t) * BANDED_WIDTH) == 0) { continue; }
+                    fprintf(stderr, "banded meshes, frame %d%s%s: row %d isn't as on a whole pixmap\n", (int)f, late_wait != 0 ? ", waited first" : "", threads != 0 ? ", on threads" : "", (int)y);
+                    check.failed = true;
+                    break;
+                }
+            }
+            sr_3d_z_buffer_destroy(z_buffer);
+            sr_display_destroy(display);
+        }
+    }
+    sr_3d_z_buffer_destroy(reference_depth);
+    sr_backbuffer_destroy(reference);
+}
+
 // How the glyphs of check_replaced_font's fonts are stored, and the text drawn in them, which is
 // recorded as its glyphs or, past SR_RECORD_TEXT_GLYPHS of them, as its lines.
 static const sr_font_data_format_t replaced_font_formats[] = { sr_font_pixmap, sr_font_concat_bitmaps };
@@ -999,7 +1260,7 @@ static void check_band_skipping(sr_allocator_t a)
     sr_backbuffer_destroy(image);
     sr_display_destroy(display);
 
-    // A mesh that stands still: its bands are skipped once its triangles are the last frame's.
+    // A mesh that stands still: its bands are skipped once what it is drawn from is the last frame's.
     band_meshes_t m;
     m.depth = NULL;
     m.display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
@@ -1012,10 +1273,7 @@ static void check_band_skipping(sr_allocator_t a)
     memset(&m.lighting, 0, sizeof(m.lighting));
     m.lighting.lights[0].color.r = m.lighting.lights[0].color.g = m.lighting.lights[0].color.b = SR_FIXED_1;
     sr_3d_transform_identity(&m.lighting.lights[0].transform);
-    // Its triangles are hashed once what it was drawn from is the last frame's, so a mesh that
-    // stops is skipped from its third frame: the second hashes, the first was stamped.
     expect_sends("a mesh, the first frame", mesh_frame(&m, 0, NULL, NULL), 3);
-    mesh_frame(&m, 0, NULL, NULL);
     expect_sends("a mesh, the same frame", mesh_frame(&m, 0, NULL, NULL), 0);
     const uint32_t turned = mesh_frame(&m, 10, NULL, NULL);
     if (turned == 0)
@@ -1023,7 +1281,6 @@ static void check_band_skipping(sr_allocator_t a)
         fprintf(stderr, "band skipping, a mesh turned: no bands sent\n");
         check.failed = true;
     }
-    mesh_frame(&m, 10, NULL, NULL);
     expect_sends("a mesh, the same frame again", mesh_frame(&m, 10, NULL, NULL), 0);
 
     // A still mesh whose texture is drawn into: its bands are drawn again, as an image's are.
@@ -1033,7 +1290,6 @@ static void check_band_skipping(sr_allocator_t a)
     memset(&textured, 0, sizeof(textured));
     textured.emissive.r = textured.emissive.g = textured.emissive.b = SR_FIXED_1;
     textured.diffuse_map = texture;
-    mesh_frame(&m, 0, &textured, NULL);
     mesh_frame(&m, 0, &textured, NULL);
     expect_sends("a textured mesh, the same frame", mesh_frame(&m, 0, &textured, NULL), 0);
     sr_fill_rect(texture, SR_CLIP_CHECKED_NONE, 0, 0, 8, 8, SR_PIXEL_GREEN);
@@ -1073,9 +1329,12 @@ static void check_band_skipping(sr_allocator_t a)
     check_replaced_own(&m);
     check_replaced_pack(a, &m);
     check_replaced_font(a, m.display);
+    check_replaced_mesh(a, &m);
+    check_changed_inputs(a, &m);
+    check_banded_meshes(a, &m);
     sr_display_destroy(m.display);
 
-    // A display created where one that presented a frame was destroyed: its third frame the same is
+    // A display created where one that presented a frame was destroyed: its second frame the same is
     // skipped as any display's, whatever the other drew.
     static rewound_t rewound;
     const sr_allocator_t r = { { &rewound }, &rewound_allocate, &rewound_free };
@@ -1091,7 +1350,6 @@ static void check_band_skipping(sr_allocator_t a)
         check.failed = true;
     }
     expect_sends("a display where another was, the first frame", mesh_frame(&m, 0, NULL, NULL), 3);
-    mesh_frame(&m, 0, NULL, NULL);
     expect_sends("a display where another was, the same frame", mesh_frame(&m, 0, NULL, NULL), 0);
     sr_display_destroy(m.display);
     sr_3d_z_buffer_destroy(m.z_buffer);

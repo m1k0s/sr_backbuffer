@@ -11,7 +11,7 @@ frame 3d 1d80bbc6547d9043
 frame 3d_shading cfe519db27581404
 frame 3d_materials d7ebc93f3dbb2149
 frame 3d_depth_offset 5a87bd8fc4ff56aa
-frame 3d_lights 956ce6d58424178d
+frame 3d_lights 678d78a884f6543f
 frame 3d_orthographic c561d03ef6e81abb
 frame image_scaling d55f7b601edf07c5
 frame image_bilinear bc3465441d8ba725
@@ -85,7 +85,7 @@ scissors 3d 1e0060d43771e25a
 scissors 3d_shading e715f54dcad05436
 scissors 3d_materials fb0172db2feb1c07
 scissors 3d_depth_offset 2d7634a27b82f40d
-scissors 3d_lights 014e3b33b9bfca63
+scissors 3d_lights 93045f6711a6b930
 scissors 3d_orthographic cb44e39b485a6925
 scissors image_scaling 64f43346e42f8e65
 scissors image_bilinear bc867aafd60c4ff5
@@ -159,7 +159,7 @@ banded32 3d faa0fe0d920c8663
 banded32 3d_shading f962666e93659788
 banded32 3d_materials c8207987a9c39c14
 banded32 3d_depth_offset b112c6e231dce5c3
-banded32 3d_lights 25d1f5c228969ef9
+banded32 3d_lights e675e993df69d877
 banded32 3d_orthographic a1003bf1d2c52c51
 banded32 image_scaling 14bd99640b356565
 banded32 image_bilinear f9dd3bd3bb171c65
@@ -214,7 +214,7 @@ banded7 3d 270c5350a2d0ab8e
 banded7 3d_shading 3de74731bba067d7
 banded7 3d_materials b9ab6efe34ac6192
 banded7 3d_depth_offset fc18af3563cc5546
-banded7 3d_lights 222ba2510ddb4f44
+banded7 3d_lights f8fb38510b0034ae
 banded7 3d_orthographic 38d0039301c9cca1
 banded7 image_scaling a956aff4f03d7ee5
 banded7 image_bilinear f9f1ae2efda04925
@@ -269,7 +269,7 @@ resized 3d 6650098ce0f3ea44
 resized 3d_shading b0cdca9679c724fd
 resized 3d_materials d9956558f612ba11
 resized 3d_depth_offset 97d39c80eee1926f
-resized 3d_lights ba6386d544321775
+resized 3d_lights 7eef17b5fe1e1b1d
 resized 3d_orthographic fb460e5a46a964f0
 resized image_scaling 0254fd65395002dd
 resized image_bilinear 2bc046e8a5cd9f05
@@ -343,7 +343,7 @@ resized_banded32 3d 2fac3769c719cb91
 resized_banded32 3d_shading 769113043824ba5e
 resized_banded32 3d_materials ff2f2874e165bc17
 resized_banded32 3d_depth_offset 6947ba0854bafcb5
-resized_banded32 3d_lights 8a15164f2f7a4ea9
+resized_banded32 3d_lights fdbc0d0a18cf2791
 resized_banded32 3d_orthographic c068f47ee53502aa
 resized_banded32 image_scaling 1bec46164e1d101d
 resized_banded32 image_bilinear ef38e8cbf4c805e5
