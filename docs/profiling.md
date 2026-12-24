@@ -170,10 +170,51 @@ The sizes come from the heap and can be slightly larger than the size that the c
 allocations don't appear at all:
 
 - Memory from an allocator that the app provides, unless that allocator gets its memory from the
-  default one.
+  default one. See [Using your own allocator](#using-your-own-allocator).
 - Memory allocated with `malloc()` or `new`, or by the system and its drivers.
 - The pixels of a board's bands. The display allocates these separately when the app starts.
 - Allocations that failed.
+
+### Using your own allocator
+
+If your app has its own allocator, you can still see its memory in Tracy and in a board's trace. To
+do this, get the memory from the platform's default allocator, which is in `config->allocator` when
+the platform calls `app_configure()`. Keep a copy of it before you replace it with your own:
+
+```c
+static sr_allocator_t platform_allocator;
+
+static void* app_allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    SR_PROBE_BEGIN(app_allocate);
+    void* block = platform_allocator.allocate(platform_allocator.data, size);
+    SR_PROBE_END(app_allocate);
+    return block;
+}
+
+void app_configure(app_config_t* config)
+{
+    platform_allocator = config->allocator;
+    config->allocator.allocate = &app_allocate;
+}
+```
+
+This example only replaces `allocate`, so the platform's own functions still free the memory and
+report how much is in use. If your allocator returns anything other than the platform's own blocks,
+you need to replace `free` and `usage` as well.
+
+How much you can see depends on what your allocator does:
+
+| What your allocator does | What you see |
+|---|---|
+| It passes each request on to the platform's allocator, as in the example. | Every block. |
+| It allocates a large block and divides it into smaller pieces, like an arena or a pool. | Only the large blocks. The smaller pieces don't appear. |
+| It gets its memory from somewhere else, such as `malloc()` or a static array. | Nothing. |
+
+The probe in the example is optional. It shows you when your allocator runs and how long it takes.
+This is especially useful for an arena or a pool, because it is the only sign of the smaller
+allocations. If your allocator runs very often, the probe can fill a board's trace quickly.
 
 ## Counting
 
