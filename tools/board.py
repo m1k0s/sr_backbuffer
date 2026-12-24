@@ -530,9 +530,9 @@ class Snapshot:
 
 
 def write_trace(path, mhz, probes, cores, events, allocated):
-    # The cores' events, in turn, as Chrome's trace format: a thread for each core, and a counter
-    # of the bytes allocated, from those at the start. Returns how many blocks were allocated and
-    # freed.
+    # The cores' events, in turn, as Chrome's trace format: a thread for each core, and two
+    # counters: the bytes allocated, and their change since the start, as a few KB don't show on a
+    # graph of the total. Returns how many blocks were allocated and freed.
     out = []
     blocks = [(0, 0)]   # (ticks, bytes allocated, or freed if negative)
     at = 0
@@ -555,10 +555,12 @@ def write_trace(path, mhz, probes, cores, events, allocated):
             out.append(event)
         at += count * 8
     # Both cores' in the order they happened: Tracy's importer shows a name in _bytes as a size.
+    change = 0
     for ticks, size in sorted(blocks, key=lambda block: block[0]):
-        allocated += size
-        out.append({'ph': 'C', 'name': 'allocated', 'pid': 1, 'tid': 0, 'ts': round(ticks / mhz, 3),
-                    'args': {'allocated_bytes': allocated}})
+        change += size
+        for name, value in (('allocated', allocated + change), ('allocated_change', change)):
+            out.append({'ph': 'C', 'name': name, 'pid': 1, 'tid': 0, 'ts': round(ticks / mhz, 3),
+                        'args': {f'{name}_bytes': value}})
     with open(path, 'w') as f:
         f.write('{"displayTimeUnit": "ns", "traceEvents": [\n' + ',\n'.join(map(json.dumps, out)) + '\n]}\n')
     return sum(size > 0 for _, size in blocks), sum(size < 0 for _, size in blocks)
