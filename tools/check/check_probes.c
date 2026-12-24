@@ -136,7 +136,7 @@ bool check_probes(void)
     return ok;
 }
 
-bool check_probes_end(void)
+bool check_probes_ran(void)
 {
     // What the scenes and the Nuklear demo run on every platform.
     static const char* const names[] =
@@ -154,6 +154,12 @@ bool check_probes_end(void)
             ok = false;
         }
     }
+    return ok;
+}
+
+bool check_probes_end(void)
+{
+    bool ok = true;
     if (depth != 0 || begun != ended)
     {
         fprintf(stderr, "probes: %u runs began and %u ended\n", (unsigned)begun, (unsigned)ended);
@@ -165,6 +171,7 @@ bool check_probes_end(void)
 #else
 
 bool check_probes(void) { return true; }
+bool check_probes_ran(void) { return true; }
 bool check_probes_end(void) { return true; }
 
 #endif

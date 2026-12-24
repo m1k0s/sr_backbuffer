@@ -4511,6 +4511,8 @@ int main(int argc, char** argv)
     }
     test_nuklear_teardown();
 
+    if (!check_probes_ran()) { check.failed = true; }
+
     // The perf suite, for coverage alone: what it draws isn't checked. Then on a banded display,
     // as the ESP32's are, in the app's scissor.
     if (coverage)
