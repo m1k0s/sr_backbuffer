@@ -806,8 +806,10 @@ static void xinput_init(void)
         return;
     }
     unsigned char bits[XIMaskLen(XI_LASTEVENT)] = { 0 };
+    // The server refuses the three of a pinch unless they are asked for together.
     XISetMask(bits, XI_GesturePinchBegin);
     XISetMask(bits, XI_GesturePinchUpdate);
+    XISetMask(bits, XI_GesturePinchEnd);
     XIEventMask mask = { .deviceid = XIAllMasterDevices, .mask_len = (int)sizeof(bits), .mask = bits };
     XISelectEvents(x.display, x.window, &mask, 1);
     x.xinput_opcode = opcode;
@@ -1751,6 +1753,7 @@ int main(int argc, char* argv[])
         platform_log(line);
     }
     desktop_snapshot(display, argc, (const char* const*)argv);
+    desktop_trace(argc, (const char* const*)argv);
     app_init(display);
 
     const uint64_t period = 1000000u / LINUX_REFRESH_HZ;
@@ -1804,6 +1807,7 @@ int main(int argc, char* argv[])
         desktop_frame_end();
     }
 
+    desktop_loop_end();
     app_cleanup();
     sr_display_destroy(display);
     if (x.input_context != NULL) { XDestroyIC(x.input_context); }

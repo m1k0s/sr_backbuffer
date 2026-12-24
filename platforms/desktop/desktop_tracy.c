@@ -6,7 +6,7 @@
 //     git clone https://github.com/wolfpld/tracy ../tracy
 //     platforms/macos/run.sh --tracy ../tracy
 //
-// docs/profiling.md is the whole guide.
+// docs/live_profiling.md is the whole guide.
 //
 // The viewer (tracy-profiler) and the command line's tracy-capture must speak the client's
 // version of the protocol: build them with CMake from the same checkout (its profiler/ and
@@ -82,7 +82,7 @@ void sr_probe_hook_end(sr_probe_scope_t* scope)
     ___tracy_emit_zone_end(context);
 }
 
-void desktop_tracy_frame(void)
+void desktop_profiler_frame(void)
 {
     // Tracy hears only of the blocks allocated while it is connected: this has them all.
     static const char plot[] = "allocated";
@@ -98,17 +98,18 @@ void desktop_tracy_frame(void)
     TracyCFrameMark;
 }
 
-void desktop_tracy_allocated(const void* block, size_t size)
+void desktop_profiler_allocated(const void* block, size_t size)
 {
     TracyCAlloc(block, size);
 }
 
-void desktop_tracy_freed(const void* block)
+void desktop_profiler_freed(const void* block, size_t size)
 {
+    SR_UNUSED(size);
     TracyCFree(block);
 }
 
-void desktop_tracy_thread(uint32_t thread)
+void desktop_profiler_thread(uint32_t thread)
 {
     char name[24] = "app";
     if (thread != 0) { snprintf(name, sizeof(name), "worker %u", (unsigned)thread); }

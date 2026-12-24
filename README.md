@@ -173,9 +173,10 @@ the docs from `lib/backbuffer/backbuffer.dox`:
 ### Profiling
 
 The libraries and platforms have probes around the stages of a frame, and an app can add its own.
-A build can count them, an ESP32 board can record a few seconds of them as a timeline of both cores,
-and a desktop app can show them live in [Tracy](https://github.com/wolfpld/tracy).
-[docs/profiling.md](docs/profiling.md) says how to do each.
+A board or a desktop app can record a few seconds of them as a timeline of every thread, which opens
+in [Perfetto](https://ui.perfetto.dev), and a build can count them:
+[docs/profiling.md](docs/profiling.md) says how. A desktop app can also show them live in
+[Tracy](https://github.com/wolfpld/tracy) ([docs/live_profiling.md](docs/live_profiling.md)).
 
 ### Scripting
 

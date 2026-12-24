@@ -285,15 +285,24 @@ for something that stays on the screen, such as a menu.
 
 ### Profiling a particular moment
 
-You can use a script and [record a trace](profiling.md#recording-a-trace-on-a-board) at the same
-time. The `--trace-after` option sets when the recording starts. It is measured from the same moment
-as the start of the script, so you can work out the right time from your `wait` commands.
+You can use a script and [record a trace](profiling.md) at the same time, on a board or a desktop.
+The `--trace-after` option sets when the recording starts. It is measured from the same moment as
+the start of the script, so you can work out the right time from your `wait` commands.
 
 In this example, the recording starts after 5 seconds, just before the character jumps:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace jump.json --trace-after 5 \
   --input "wait 3000; button1 100; wait 2500; button1 100"
+```
+
+On a desktop, build the app with `--trace`, which turns scripting on as well. Then start it with
+both options. Here, `jump.txt` is the script from the [quick start](#quick-start):
+
+```bash
+platforms/macos/build.sh ruin_dash --trace
+platforms/macos/build/release/ruin_dash.app/Contents/MacOS/ruin_dash --script jump.txt \
+  --trace jump.json --trace-after 5
 ```
 
 ### Reproducing a bug

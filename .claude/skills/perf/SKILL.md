@@ -60,7 +60,7 @@ the run takes. After it, compare what was measured with the estimate.
 
 ## A frame on a timeline
 
-`docs/profiling.md` has what each probe covers, how to read a trace and how to set Tracy up.
+`docs/profiling.md` has what each probe covers and how to record and read a trace.
 
 A timeline shows what runs when, on which core or thread, where one waits for another, and which
 frame of many is slow: `SR_PROBES=1` gives sums, which hide all three.
@@ -71,8 +71,9 @@ frame of many is slow: `SR_PROBES=1` gives sums, which hide all three.
   opens FILE in https://ui.perfetto.dev; a session reads its JSON (`B` and `E` events, `ts` in us,
   a `tid` for each core; `i` events `allocate` and `free`, and `C` for the counters `allocated` and
   `allocated_change`) with a script.
-- **On a desktop**, live: build with `--tracy DIR` (a checkout of Tracy).
-  `platforms/desktop/desktop_tracy.c`'s top says how to get a viewer. The order and overlap of the
+- **On a desktop**: build with `build.sh APP --trace`, then run the app with `--trace FILE.json`
+  (`--trace-after`, `--trace-seconds`, and `--script` for a run that repeats). The JSON is the same,
+  with a `tid` for each thread. Live: `--tracy DIR` (`docs/live_profiling.md`). The order and overlap of the
   stages are the board's, but for its bands; their times are the desktop's.
 
 On the ESP32 a run of a probe costs 0.3 us in a `--trace` build that isn't recording and 0.8 us in

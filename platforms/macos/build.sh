@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds a macOS app:
-#   platforms/macos/build.sh [debug|release] [app] [-j N] [--tracy DIR] [compiler flags...]   (-h: usage)
+#   platforms/macos/build.sh [debug|release] [app] [-j N] [--trace | --tracy DIR] [compiler flags...]   (-h: usage)
 # (release by default) into platforms/macos/build/<configuration>/<app>.app, e.g.
 # build.sh debug -DTEST_NUKLEAR=1. The app is a folder in apps/, the test app (demo, whose app
 # is backbuffer.app) by default. tools/build/build.c does the work (its top says how): it needs

@@ -26,6 +26,10 @@ void desktop_app_name(const char* path, char* name, uint32_t size);
 // desktop_clock_fix doesn't stop. The operating system's file gives it, with platform.h's clock.
 uint64_t desktop_clock_us(void);
 
+// The same kind of clock in nanoseconds, for timing (desktop_trace.c). Its zero may differ from
+// desktop_clock_us's.
+uint64_t desktop_clock_ns(void);
+
 // Stops the app's clock (platform_millis, platform_micros, platform_micros64) at us
 // microseconds until the next call, for a recording (desktop_snapshot); DESKTOP_CLOCK_FREE lets
 // it run with desktop_clock_us again. Call it on the app's thread.
@@ -232,32 +236,65 @@ void desktop_snapshot_size(app_config_t* config, int argc, const char* const arg
 // and changes of focus stop here.
 void desktop_event(const app_event_t* event);
 
-// Call after every app_frame. Marks the frame's end for Tracy (desktop_tracy_frame). Makes the reports built in (REPORT_FPS, REPORT_MEMORY,
-// REPORT_STACK) that are due. With --snap or --record (desktop_snapshot) it makes a banded
+// Call after every app_frame. Marks the frame's end for the profiler built in
+// (desktop_profiler_frame). Makes the reports built in (REPORT_FPS, REPORT_MEMORY, REPORT_STACK)
+// that are due. With --snap or --record (desktop_snapshot) it makes a banded
 // display's next frame send every band, as one that skips the bands it leaves unchanged
 // (sr_display_present) would leave them out of the file.
 void desktop_frame_end(void);
 
-// 1 in builds with build.sh's --tracy, which defines it: desktop_tracy.c then sends the probes to
-// Tracy, and the default allocator its blocks. The calls below do nothing in other builds.
+// 1 in builds with build.sh's --trace, which defines it: desktop_trace.c then records the probes
+// and the default allocator's blocks (desktop_trace).
+#ifndef DESKTOP_TRACE
+#define DESKTOP_TRACE 0
+#endif
+// 1 in builds with build.sh's --tracy, which defines it: desktop_tracy.c then sends the probes and
+// the default allocator's blocks to Tracy.
 #ifndef DESKTOP_TRACY
 #define DESKTOP_TRACY 0
 #endif
-#if DESKTOP_TRACY
-// Marks the end of a frame on Tracy's timeline, and plots the bytes the default allocator holds.
-void desktop_tracy_frame(void);
-// Names the calling thread on Tracy's timeline: 0 for the app's, then the pool's workers, as
+#if DESKTOP_TRACE && DESKTOP_TRACY
+#error "DESKTOP_TRACE and DESKTOP_TRACY both define the probes' hooks: build with one"
+#endif
+
+// Records a timeline of the probes (SR_PROBE_BEGIN) on every thread and of the default allocator's
+// blocks, from the command line, as tools/board.py's --trace does on a board:
+//
+//     --trace FILE        write a recording to FILE, as JSON that https://ui.perfetto.dev opens,
+//                         then quit (platform_quit)
+//     --trace-after N     the seconds from the first frame to the recording (2 by default)
+//     --trace-seconds N   the longest it can be (2 by default)
+//
+// The recording has whole frames only, and stops early once a thread has TRACE_EVENTS events. The
+// seconds are the app's clock's (platform_micros64), which a script, a snapshot or a video fixes
+// (desktop_snapshot): a scripted run then records the same frames every time. The times in the file
+// are real ones. With --script, --snap or --record, those quit the app and the trace doesn't. An app
+// that quits earlier writes the whole frames recorded so far.
+//
+// Call straight after desktop_snapshot. Without --trace it changes nothing. A build without
+// DESKTOP_TRACE, or options that are wrong, log so and quit.
+void desktop_trace(int argc, const char* const argv[]);
+
+// Call once the main loop ends, before app_cleanup: writes a trace still being recorded.
+void desktop_loop_end(void);
+
+// What the platforms tell the profiler built in, desktop_trace.c or desktop_tracy.c. The calls do
+// nothing in builds with neither.
+#if DESKTOP_TRACE || DESKTOP_TRACY
+// Marks the end of a frame. Call it on the app's thread, outside every probe.
+void desktop_profiler_frame(void);
+// Says which thread the calling one is: 0 for the app's, then the pool's workers, as
 // platform_stack numbers them.
-void desktop_tracy_thread(uint32_t thread);
-// Tell Tracy of a block of the default allocator's: once it is allocated, with its size in bytes,
-// and before it is freed, as another thread could be given the same address straight after.
-void desktop_tracy_allocated(const void* block, size_t size);
-void desktop_tracy_freed(const void* block);
+void desktop_profiler_thread(uint32_t thread);
+// Tell of a block of the default allocator's, with its size in bytes: once it is allocated, and
+// before it is freed, as another thread could be given the same address straight after.
+void desktop_profiler_allocated(const void* block, size_t size);
+void desktop_profiler_freed(const void* block, size_t size);
 #else
-static inline void desktop_tracy_frame(void) {}
-static inline void desktop_tracy_thread(uint32_t thread) { SR_UNUSED(thread); }
-static inline void desktop_tracy_allocated(const void* block, size_t size) { SR_UNUSED(block); SR_UNUSED(size); }
-static inline void desktop_tracy_freed(const void* block) { SR_UNUSED(block); }
+static inline void desktop_profiler_frame(void) {}
+static inline void desktop_profiler_thread(uint32_t thread) { SR_UNUSED(thread); }
+static inline void desktop_profiler_allocated(const void* block, size_t size) { SR_UNUSED(block); SR_UNUSED(size); }
+static inline void desktop_profiler_freed(const void* block, size_t size) { SR_UNUSED(block); SR_UNUSED(size); }
 #endif
 
 #ifdef __cplusplus

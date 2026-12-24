@@ -85,6 +85,8 @@ set "examples=release"
 if /i "%~1"=="cl" set "examples=debug"
 call "%repo%\platforms\windows\build.bat" debug demo || exit /b 1
 call "%repo%\platforms\windows\build.bat" release demo || exit /b 1
+rem The recorder of the probes, which cl can't build, before the loop builds the app without it.
+if /i not "%~1"=="cl" call "%repo%\platforms\windows\build.bat" release ruin_dash --trace || exit /b 1
 for %%a in (%apps%) do if not "%%a"=="demo" (
     call "%repo%\platforms\windows\build.bat" %examples% %%a || exit /b 1
 )
