@@ -1,6 +1,6 @@
 // The parts of platform.h that don't need the window, as platforms/posix/platform_posix.c
 // gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
-// platform_micros64, and desktop_clock_us and desktop_clock_fix), on the performance counter,
+// platform_micros64, and desktop_clock_us, _ns and _fix), on the performance counter,
 // and the thread pool (platform_thread_count, platform_run_parallel, platform_stack), a worker
 // per logical processor after the first, started on first use, and the memory
 // (platform_memory); the default allocator (desktop_allocator); and the file system calls
@@ -54,6 +54,11 @@ static uint64_t clock_fixed_us = DESKTOP_CLOCK_FREE;
 uint64_t desktop_clock_us(void)
 {
     return counter_time(1000000u);
+}
+
+uint64_t desktop_clock_ns(void)
+{
+    return counter_time(1000000000u);
 }
 
 void desktop_clock_fix(uint64_t us)
@@ -119,7 +124,7 @@ static void pool_work(void)
 static DWORD WINAPI pool_worker(LPVOID data)
 {
     thread_stack_record((uint32_t)(uintptr_t)data);
-    desktop_tracy_thread((uint32_t)(uintptr_t)data);
+    desktop_profiler_thread((uint32_t)(uintptr_t)data);
     ReleaseSemaphore(pool.done, 1, NULL);
     for (;;)
     {
@@ -135,7 +140,7 @@ static void pool_start(void)
     pool.start = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
     pool.done = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
     thread_stack_record(0);
-    desktop_tracy_thread(0);
+    desktop_profiler_thread(0);
     int32_t workers = (int32_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) - 1;
     if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
     for (pool.workers = 0; pool.workers < workers; ++pool.workers)
@@ -216,7 +221,7 @@ static void* allocator_allocate(sr_handle_t data, size_t size)
             if (seen == peak) { break; }
             peak = seen;
         }
-        desktop_tracy_allocated(block, (size_t)bytes);
+        desktop_profiler_allocated(block, (size_t)bytes);
     }
     return block;
 }
@@ -225,8 +230,9 @@ static void allocator_free(sr_handle_t data, void* block)
 {
     SR_UNUSED(data);
     if (block == NULL) { return; }
-    InterlockedExchangeAdd64(&allocator_used, -(LONG64)_msize(block));
-    desktop_tracy_freed(block);
+    const size_t bytes = _msize(block);
+    InterlockedExchangeAdd64(&allocator_used, -(LONG64)bytes);
+    desktop_profiler_freed(block, bytes);
     free(block);
 }
 

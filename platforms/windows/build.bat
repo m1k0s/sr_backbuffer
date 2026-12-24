@@ -1,6 +1,6 @@
 @echo off
 rem Builds a Windows app:
-rem   platforms\windows\build.bat [debug^|release] [app] [-j N] [--tracy DIR] [compiler flags...]   (/?: usage)
+rem   platforms\windows\build.bat [debug^|release] [app] [-j N] [--trace ^| --tracy DIR] [compiler flags...]   (/?: usage)
 rem (release by default) makes platforms\windows\build\<configuration>\<app>.exe, or
 rem %BUILD_DIR%\<configuration>\<app>.exe if BUILD_DIR is set (a folder on a local disk when the
 rem repository is on a network or shared drive), e.g. build.bat debug -DTEST_NUKLEAR=1. The app

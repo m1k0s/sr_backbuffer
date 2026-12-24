@@ -2,7 +2,7 @@
 // number of compiles at a time, then links and packages it.
 //
 //   tools/build/bin/build-<system>-<machine> macos|linux|windows [debug|release] [app] [-j N]
-//                                            [--run] [--tracy DIR] [compiler flags...]
+//                                            [--run] [--trace | --tracy DIR] [compiler flags...]
 //
 // (bin/build.exe on Windows; <system> and <machine> are uname's -s and -m, so a tree shared by
 // a Mac and Linux keeps a program for each). The platform scripts (platforms/<name>/build.sh,
@@ -19,6 +19,10 @@
 // PATH and SR_CCACHE isn't 0. Jobs: -j N, else SR_JOBS, else every core on a CI runner (CI
 // set) and the cores less two elsewhere; on Apple silicon only the performance cores count. It
 // prints each command on a CI runner, and otherwise only errors and its last line.
+//
+// --trace builds in the recorder of the app's probes (SR_PROBE_BEGIN), platforms/desktop's
+// desktop_trace.c: the app then takes --trace FILE too. It builds in snapshots and scripts
+// (REPORT_SNAPSHOT) as well, to trace a scripted run. Not with cl, nor with --tracy.
 //
 // --tracy DIR sends the app's probes (SR_PROBE_BEGIN) to Tracy, a profiler with a viewer of its
 // own, live: DIR is a checkout of Tracy, whose client is compiled into the app without our
@@ -1181,6 +1185,7 @@ typedef struct
     const char *app;
     const char *jobs;
     bool run;
+    bool trace;             // with desktop_trace.c's recorder
     const char *tracy;      // Tracy's checkout, or NULL to build without it
     list_t flags;
 } options_t;
@@ -1372,6 +1377,14 @@ static bool add_compile(const compile_t *compile, const char *ccache, const char
     return cpp;
 }
 
+// Adds the recorder of the probes (desktop_trace.c) to the flags every source takes.
+static void add_trace(list_t *common)
+{
+    const char *const switches[] = {"-DDESKTOP_TRACE=1", "-DSR_PROBE_HOOKS=1",
+                                    "-DREPORT_SNAPSHOT=1", NULL};
+    list_add_many(common, switches);
+}
+
 // Adds Tracy to the app's compile. The client's compile already has its compiler and flags; it
 // gets Tracy's switches, those among the flags given too, and none of the app's flags. The app's
 // sources find Tracy's headers through system_include, the compiler's flag for a folder whose
@@ -1501,6 +1514,10 @@ static char *build_macos(const options_t *options)
     list_add_many(common, code_flags);
     list_add_many(common, clang_warnings);
     add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/macos/src", false, common);
+    if (options->trace)
+    {
+        add_trace(common);
+    }
     compile_t tracy = {0};
     if (options->tracy != NULL)
     {
@@ -1671,6 +1688,10 @@ static char *build_linux(const options_t *options)
     list_add(common, render ? "-DLINUX_XRENDER=1" : "-DLINUX_XRENDER=0");
     list_add(common, xinput ? "-DLINUX_XINPUT=1" : "-DLINUX_XINPUT=0");
     add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/linux/src", false, common);
+    if (options->trace)
+    {
+        add_trace(common);
+    }
     compile_t tracy = {0};
     if (options->tracy != NULL)
     {
@@ -1780,6 +1801,14 @@ static char *build_windows(const options_t *options, const char *build_dir)
     }
     list_add(common, "/D_CRT_SECURE_NO_WARNINGS");
     add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/windows/src", !clang, common);
+    if (options->trace)
+    {
+        if (!clang)
+        {
+            fail("--trace needs clang-cl: cl can't build SR_PROBE_HOOKS");
+        }
+        add_trace(common);
+    }
     compile_t tracy = {0};
     if (options->tracy != NULL)
     {
@@ -2348,7 +2377,7 @@ static void print_usage(FILE *file, const char *platform)
                                   : "CC, CXX, CFLAGS, SR_JOBS, SR_CCACHE=0, LINUX_XRENDER=0";
 #endif
     fprintf(file,
-            "usage: %s [debug|release] [app] [-j N] [--tracy DIR] [compiler flags...]\n"
+            "usage: %s [debug|release] [app] [-j N] [--trace | --tracy DIR] [compiler flags...]\n"
             "  %s takes the same arguments, builds, then starts the app.\n"
             "  debug|release   the configuration, release by default\n"
             "  app             a folder in apps/, demo (the test app) by default:\n"
@@ -2376,6 +2405,7 @@ static void print_usage(FILE *file, const char *platform)
     fprintf(file,
             "\n"
             "  -j N            compiles at once, SR_JOBS by default, else the cores less two\n"
+            "  --trace         the app can record its probes: run it with --trace FILE.json\n"
             "  --tracy DIR     sends the probes to Tracy, from its checkout DIR\n"
             "  compiler flags  given to every compile, e.g. -DTEST_NUKLEAR=1; a pixel format\n"
             "                  (-DSR_PIXEL_XRGB8888) replaces SR_PIXEL_RGB565\n"
@@ -2464,7 +2494,7 @@ int main(int argc, char **argv)
     const char *ci = getenv("CI");
     on_ci = ci != NULL && *ci != '\0';
 
-    options_t options = {false, NULL, NULL, NULL, false, NULL, {0}};
+    options_t options = {false, NULL, NULL, NULL, false, false, NULL, {0}};
     const char *platform = argc > 1 ? argv[1] : NULL;
     for (int32_t i = 1; i < argc; i++)
     {
@@ -2606,6 +2636,10 @@ int main(int argc, char **argv)
         {
             options.jobs = argument + 2;
         }
+        else if (strcmp(argument, "--trace") == 0)
+        {
+            options.trace = true;
+        }
         else if (strcmp(argument, "--tracy") == 0)
         {
             if (i + 1 >= argc)
@@ -2650,6 +2684,10 @@ int main(int argc, char **argv)
         else
         {
             options.app = argument;
+        }
+        if (error == NULL && options.trace && options.tracy != NULL)
+        {
+            error = "--trace or --tracy, not both";
         }
         if (error != NULL)
         {

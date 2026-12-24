@@ -1,5 +1,5 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
-// platform_micros, platform_micros64, and desktop_clock_us and desktop_clock_fix), the thread
+// platform_micros, platform_micros64, and desktop_clock_us, _ns and _fix), the thread
 // pool (platform_thread_count, platform_run_parallel, platform_stack), a worker per CPU core
 // after the first on pthreads, started on first use, and the memory (platform_memory); the
 // default allocator (desktop_allocator); and the file system calls platform_files.c makes
@@ -60,6 +60,18 @@ uint64_t desktop_clock_us(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+uint64_t desktop_clock_ns(void)
+{
+#if defined(__APPLE__)
+    // CLOCK_MONOTONIC counts whole microseconds there.
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+#endif
 }
 
 void desktop_clock_fix(uint64_t us)
@@ -147,7 +159,7 @@ static void pool_work(void)
 static void* pool_worker(void* data)
 {
     thread_stack_record((uint32_t)(uintptr_t)data);
-    desktop_tracy_thread((uint32_t)(uintptr_t)data);
+    desktop_profiler_thread((uint32_t)(uintptr_t)data);
     pool_semaphore_post(&pool.done);
     for (;;)
     {
@@ -164,7 +176,7 @@ static void pool_start(void)
     pool_semaphore_init(&pool.start);
     pool_semaphore_init(&pool.done);
     thread_stack_record(0);
-    desktop_tracy_thread(0);
+    desktop_profiler_thread(0);
     int32_t workers = (int32_t)sysconf(_SC_NPROCESSORS_ONLN) - 1;
     if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
     for (pool.workers = 0; pool.workers < workers; ++pool.workers)
@@ -272,7 +284,7 @@ static void* allocator_allocate(sr_handle_t data, size_t size)
         const size_t used = __atomic_add_fetch(&allocator_used, bytes, __ATOMIC_RELAXED);
         size_t peak = __atomic_load_n(&allocator_peak, __ATOMIC_RELAXED);
         while (used > peak && !__atomic_compare_exchange_n(&allocator_peak, &peak, used, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-        desktop_tracy_allocated(block, bytes);
+        desktop_profiler_allocated(block, bytes);
     }
     return block;
 }
@@ -281,8 +293,9 @@ static void allocator_free(sr_handle_t data, void* block)
 {
     SR_UNUSED(data);
     if (block == NULL) { return; }
-    __atomic_sub_fetch(&allocator_used, ALLOCATOR_BLOCK_SIZE(block), __ATOMIC_RELAXED);
-    desktop_tracy_freed(block);
+    const size_t bytes = ALLOCATOR_BLOCK_SIZE(block);
+    __atomic_sub_fetch(&allocator_used, bytes, __ATOMIC_RELAXED);
+    desktop_profiler_freed(block, bytes);
     free(block);
 }
 

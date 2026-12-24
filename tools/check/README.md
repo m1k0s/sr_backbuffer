@@ -16,6 +16,7 @@ build it and use those hashes:
 | `regression.bat` | The same check on Windows, with clang-cl or cl. |
 | `coverage.sh` | Measures how much of `sr_backbuffer.h` and `sr_3d.h` the frames, and the perf suite, run. |
 | `codegen.py` | Checks the ESP32 build's pixel loops against `codegen.txt` (any platform, after `pio run`). |
+| `check_trace.py` | Checks a file that an app's `--trace` wrote (`docs/profiling.md`): that the probes nest on every thread and the counters add up. |
 | `arduino.sh` | Checks that no code uses Arduino's APIs, so the ESP32 platform builds on plain ESP-IDF (macOS, Linux). |
 
 Each builds the driver in several configurations (`configurations.txt`): the pixel formats,

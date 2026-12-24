@@ -117,6 +117,7 @@ jobs:
       - run: platforms/macos/build.sh release pack_viewer
       - run: platforms/macos/build.sh release power_test
       - run: platforms/macos/build.sh debug demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
+      - run: platforms/macos/build.sh release ruin_dash --trace
       - name: ccache's hits
         if: ${{ !cancelled() }}
         run: if command -v ccache > /dev/null; then ccache --show-log-stats; else echo 'no ccache on this runner'; fi
@@ -133,8 +134,8 @@ jobs:
         run: if [ -d /usr/lib/ccache ]; then echo /usr/lib/ccache >> "$GITHUB_PATH"; fi
       # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
       - run: |
-          dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm >/dev/null 2>&1 ||
-            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm)
+          dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm xvfb xauth >/dev/null 2>&1 ||
+            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm xvfb xauth)
       - run: tools/check/arduino.sh
       - run: python3 -I tools/assets/check_m3g.py
       - run: python3 -I tools/assets/check_make_pack.py
@@ -154,6 +155,13 @@ jobs:
       - run: platforms/linux/build.sh release pack_viewer
       - run: platforms/linux/build.sh release power_test
       - run: platforms/linux/build.sh release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
+      # A recording of the probes (docs/profiling.md), on a virtual X server: a game starts and jumps.
+      - run: platforms/linux/build.sh release ruin_dash --trace
+      - run: |
+          printf 'wait 3000\nbutton1 100\nwait 2500\nbutton1 100\nwait 200\n' |
+            timeout 120 xvfb-run -a -s '-screen 0 1280x1024x24' platforms/linux/build/release/ruin_dash \
+              --script - --trace trace.json --trace-after 4 --trace-seconds 1
+          python3 -I tools/check/check_trace.py trace.json --frames 60
       - run: platforms/linux/build.sh debug demo -DLINUX_PRESENT=0
       - run: tools/check/regression.sh
       - name: ccache's hits
@@ -285,6 +293,10 @@ jobs:
         run: platforms\windows\build.bat ${{ matrix.examples }} power_test
         shell: cmd
       - run: platforms\windows\build.bat release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
+        shell: cmd
+      # cl can't build the probes' hooks.
+      - if: matrix.cc == 'clang-cl'
+        run: platforms\windows\build.bat release ruin_dash --trace
         shell: cmd
       - run: tools\check\regression.bat
         shell: cmd

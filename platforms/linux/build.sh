@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds a Linux app:
-#   platforms/linux/build.sh [debug|release] [app] [-j N] [--tracy DIR] [compiler flags...]   (-h: usage)
+#   platforms/linux/build.sh [debug|release] [app] [-j N] [--trace | --tracy DIR] [compiler flags...]   (-h: usage)
 # (release by default) into platforms/linux/build/<configuration>/<app>, e.g.
 # build.sh debug -DTEST_NUKLEAR=1. The app is a folder in apps/, the test app (demo, whose
 # executable is backbuffer) by default; its resources/ go beside it as <app>_resources.
