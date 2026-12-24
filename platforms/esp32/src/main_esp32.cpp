@@ -1465,6 +1465,7 @@ static void esp32_start(void)
     }
     // 3D drawn into the display shares its work between the cores.
     display->run = &platform_run_parallel;
+    display->run_threads = platform_thread_count();
 #if HAS_TOUCH
     // After the display, whose pixels need the largest block of internal RAM there
     // is, and before a CST816 has been left untouched long enough to fall asleep.

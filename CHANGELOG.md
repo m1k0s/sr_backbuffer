@@ -630,8 +630,8 @@ to the pixels drawn is listed under Changed.
 - Threads for 3D on the backbuffer: `sr_backbuffer_t::run`, set once by the platform (all four
   set it), is what `sr_3d_draw_mesh()`, `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()`
   share their work on. `sr_3d_draw_mesh()` on threads prepares a mesh as `sr_3d_prepare_meshes()`
-  does and draws each band's rows on them (`SR_3D_DRAW_MESH_BANDS`): `animation_viewer` drawing
-  with it on the Waveshare ESP32-S3-Touch-AMOLED-1.8 runs at 39-44 fps, as with a triangle list,
+  does and draws each band's rows on them (`SR_3D_DRAW_MESH_BANDS_PER_THREAD`): `animation_viewer`
+  drawing with it on the Waveshare ESP32-S3-Touch-AMOLED-1.8 runs at 39-44 fps, as with a triangle list,
   against 26-30 on one thread. `sr_run_serial()` runs jobs in turn on the calling thread.
 - Optional arguments by name (`SR_ARGS`): `sr_3d_draw_mesh()`,
   `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()` are macros over `_with_args()`
@@ -704,6 +704,12 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_draw_mesh()` and `sr_3d_draw_sprites()` split their rows into bands to suit the number of
+  threads, which a platform says beside `sr_display_t::run`: `display->run_threads =
+  platform_thread_count();`. `SR_3D_DRAW_MESH_BANDS_PER_THREAD` (2) replaces
+  `SR_3D_DRAW_MESH_BANDS` (4 in all). The ESP32 still has 4 bands. On a Mac with 12 threads, where
+  most had nothing to draw, the demo's 3D scene drawn a mesh at a time takes 0.40 ms a frame rather
+  than 0.68. The pixels are the same.
 - `SR_3D_PLAY_IN_STEP` is renamed `SR_3D_PLAY_SYNCED`, and works as before: replace the name where you
   use it.
 - The light argument of `sr_3d_draw_mesh()`, `sr_3d_prepare_mesh()` and `sr_3d_prepare_meshes()` is

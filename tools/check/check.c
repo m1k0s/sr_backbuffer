@@ -2276,7 +2276,8 @@ static void check_staged_clear(sr_allocator_t a)
     {
         const char* what = way == 0 ? "a pixmap" : way == 1 ? "a display on one thread" : way == 2 ? "a display on threads" : "a banded display";
         sr_display_t* display = way == 0 ? NULL : sr_display_create(WIDTH, HEIGHT, band_rows[way], a, NULL, &send, NULL, a);
-        if (way == 2) { display->run = &platform_run_parallel; }
+        // As if on 12 threads: meshes are split into bands for as many, whatever runs them.
+        if (way == 2) { display->run = &platform_run_parallel; display->run_threads = 12; }
         sr_backbuffer_t* backbuffer = way == 0 ? pixmap : display->backbuffer;
         sr_scissor(backbuffer, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
         uint32_t still_sends[2] = { 0, 0 };
@@ -2513,7 +2514,8 @@ static void check_submeshes(sr_allocator_t a)
                 if (ways[w].display)
                 {
                     sr_display_t* display = sr_display_create(WIDTH, HEIGHT, ways[w].band_rows, a, NULL, &send, NULL, a);
-                    if (ways[w].threads) { display->run = &platform_run_parallel; }
+                    // Bands for more threads than there are rows.
+                    if (ways[w].threads) { display->run = &platform_run_parallel; display->run_threads = 100; }
                     sr_display_t* other = NULL;
                     sr_3d_z_buffer_t* other_depth = NULL;
                     if (ways[w].as_is)
@@ -3647,7 +3649,8 @@ static void check_depth_clears(const meshes_t* meshes, sr_allocator_t a)
     {
         const bool banded = i >= 2;
         sr_display_t* display = sr_display_create(64, 48, banded ? 16 : 0, a, NULL, &send, &count_wait, a);
-        if ((i & 1) != 0) { display->run = &platform_run_parallel; }
+        // How many threads isn't known, then one.
+        if ((i & 1) != 0) { display->run = &platform_run_parallel; display->run_threads = i == 3 ? 1 : 0; }
         // A staged depth only has to last until its frames are presented: the background's, after
         // them, clear to far without it.
         sr_3d_z_buffer_t* staged = sr_3d_z_buffer_create(64, 48, a);

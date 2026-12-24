@@ -232,12 +232,15 @@ extern "C" {
 #endif
 
 /**
- *  How many bands sr_3d_draw_mesh() splits each display band's rows into to draw a mesh on
- *  threads, 4 by default: twice the threads of a two-core ESP32, which evens out the load as
- *  rows don't cost the same. A triangle that crosses bands sets its edges up in each.
+ *  How many bands for each thread sr_3d_draw_mesh() and sr_3d_draw_sprites() split each display
+ *  band's rows into to draw on threads, at least 1 and 2 by default. More than one evens out the
+ *  load, as rows don't cost the same, but a triangle that crosses bands sets its edges up in each.
+ *  The number of threads is the display's (sr_display_t::run_threads), or 2 where it isn't known:
+ *  for a pixmap, or a call given other threads than the display's. One thread draws in one band,
+ *  and there are never more bands than rows.
  */
-#ifndef SR_3D_DRAW_MESH_BANDS
-#define SR_3D_DRAW_MESH_BANDS 4
+#ifndef SR_3D_DRAW_MESH_BANDS_PER_THREAD
+#define SR_3D_DRAW_MESH_BANDS_PER_THREAD 2
 #endif
 
 /**
@@ -10949,7 +10952,20 @@ static sr_3d_triangle_list_t* sr_3d_draw_mesh_list_ready(sr_backbuffer_t* backbu
     if (sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(list); }
     // A list being started is banded for the threads it has, if any; a mesh drawn on other
     // threads after it draws in its bands all the same.
-    if (list->segment_count == 0) { list->bands = run != NULL ? SR_3D_DRAW_MESH_BANDS : 1; }
+    if (list->segment_count == 0)
+    {
+        uint32_t threads = 1;
+        if (run != NULL)
+        {
+            const sr_display_t* display = backbuffer->display;
+            threads = display != NULL && display->run == run && display->run_threads > 0 ? display->run_threads : 2;
+        }
+        // No more than a region has rows: the rest would be empty, and regions of few rows are many.
+        const uint32_t rows = (uint32_t)sr_backbuffer_band_rows(backbuffer);
+        uint32_t bands = threads > 1 ? threads * SR_3D_DRAW_MESH_BANDS_PER_THREAD : 1;
+        if (bands > rows) { bands = rows; }
+        list->bands = (uint16_t)(bands > 0 ? bands : 1);
+    }
     // The list is banded over the rows of the backbuffer it was started with. Another banded
     // display's of another size, while this one's are still to be drawn, records its meshes
     // as they are.

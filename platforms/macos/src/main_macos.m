@@ -736,6 +736,7 @@ static sr_display_t* create_display(const app_config_t* config)
     assert(display != NULL);
     // 3D drawn into the display shares its work between the pool's threads.
     display->run = &platform_run_parallel;
+    display->run_threads = platform_thread_count();
     display->data.ptr = (__bridge_retained void*)view;
     display->rotation = config->rotation;
     app_display = display;

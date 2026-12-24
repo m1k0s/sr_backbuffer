@@ -2931,6 +2931,7 @@ struct sr_display_t
     sr_display_wait_t wait;         ///< Waits for what send started, or NULL if send returns once its pixels have been sent.
 
     sr_run_parallel_t run;          ///< The threads that work drawn into the backbuffer can share, such as sr_3d.h's meshes: set it once, as the platform makes the display. NULL, the default, for the calling thread alone.
+    uint32_t run_threads;           ///< How many threads run runs jobs on, the calling one included: set it with run. The work is split to suit that many. 0, the default, if the number isn't known, which counts as 2.
 
     sr_backbuffer_t* bands[2];      ///< Internal: a banded display's band pixmaps, drawn into in turn.
     uint8_t next_band;              ///< Internal: the band pixmap the next band is drawn into.
@@ -11403,6 +11404,7 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
     display->send = send;
     display->wait = wait;
     display->run = NULL;
+    display->run_threads = 0;
     display->bands[0] = NULL;
     display->bands[1] = NULL;
     display->next_band = 0;
