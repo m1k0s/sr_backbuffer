@@ -1,4 +1,4 @@
-# pack_viewer's input for examples.c: --script's commands (platforms/desktop/platform_desktop.h).
+# pack_viewer's input for examples.c: --script's commands (docs/scripting.md).
 # Positions are pixels of its 1024x720 backbuffer, with anim_test.srpack loaded.
 wait 500
 

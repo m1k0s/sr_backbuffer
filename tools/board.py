@@ -78,9 +78,12 @@
 #
 # --input SCRIPT presses the board's keys and touches its screen, through the same build's
 # commands (command_key and command_touch in main_esp32.cpp), so that a session can reproduce
-# what a hand on the board does. Its steps, separated by semicolons, start once the board
-# prints its first line or 3 s into the read, whichever is first (an app may print nothing), so
-# begin with "wait 2000" or so for the app to start:
+# what a hand on the board does. SCRIPT is the steps themselves, or @FILE for a file of them
+# (docs/scripting.md). They are separated by semicolons or line ends, and blank lines and those
+# that start with # are skipped, so that a file with only these steps, one a line, is also a
+# script for the desktops' --script. They start once the board prints its first line or 3 s into
+# the read, whichever is first (an app may print nothing), so begin with "wait 2000" or so for
+# the app to start:
 # "wait MS"; "KEY MS", KEY held for MS milliseconds (button1 to button4,
 # space, enter, escape, left, right, up, down); "touch X Y MS", a finger held at X, Y in
 # backbuffer pixels; "drag X0 Y0 X1 Y1 MS", a finger moved from one to the other. Each command
@@ -181,7 +184,7 @@ parser.add_argument('--trace', metavar='FILE', help='record the probes and alloc
 parser.add_argument('--trace-after', metavar='SECONDS', type=float, default=2, help="when to start --trace's recording, "
                     "after the board's first line (2)")
 parser.add_argument('--input', metavar='SCRIPT', help='press keys and touch the screen once the board starts, e.g. '
-                    '"wait 2000; right 5000; touch 100 120 800" (see the top of this file)')
+                    '"wait 2000; right 5000; touch 100 120 800", or @FILE to read the steps from FILE (docs/scripting.md)')
 parser.add_argument('-v', '--verbose', action='store_true', help="PlatformIO's output as it builds and flashes, on stderr")
 parser.add_argument('--args-from-head', action='store_true', help="add the HEAD commit's Board-Args trailer (tools/ci.py)")
 parser.add_argument('--check-args', action='store_true', help='check the arguments and exit, without pyserial (tools/ci.py)')
@@ -253,10 +256,19 @@ stepped = max(len(function_pads), len(function_pads_against)) > 1
 
 
 def input_schedule(script):
-    # The commands of an --input script, as (seconds from its start, command), in order.
+    # The commands of an --input script, or of the file that @FILE names, as (seconds from its
+    # start, command), in order.
+    if script.startswith('@'):
+        try:
+            # utf-8-sig: Windows' editors may start a file with a byte order mark.
+            with open(script[1:], encoding='utf-8-sig') as file:
+                script = file.read()
+        except (OSError, UnicodeDecodeError) as error:
+            parser.error(f"--input: can't read {script[1:]}: {error}")
+    lines = [line for line in script.splitlines() if not line.lstrip().startswith('#')]
     keys = ('button1', 'button2', 'button3', 'button4', 'space', 'enter', 'escape', 'left', 'right', 'up', 'down')
     at, schedule = 0.0, []
-    for step in filter(None, (step.strip() for step in script.split(';'))):
+    for step in filter(None, (step.strip() for line in lines for step in line.split(';'))):
         words = step.split()
         try:
             numbers = [int(word) for word in words[1:]]

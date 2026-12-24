@@ -78,10 +78,10 @@ Start with the hello worlds: each is one short file that shows the least an app 
 ![Ruin Dash playing itself at the Waveshare ESP32-S3-Touch-AMOLED-1.8's 368x448: a jump over
 water, a slide under a beam and relics picked up on a winding path](docs/ruin_dash.webp)
 
-An app built with `-DREPORT_SNAPSHOT=1` records itself on a desktop with `--record FILE
-[--record-seconds N]`, at 60 frames a second of its own time, and says how to make a video of it
-with ffmpeg (`platforms/desktop/platform_desktop.h`). That clip is Ruin Dash's, built with
-`-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SHOW_FPS=0`.
+You can record a clip like this one on a desktop. Build an app with `-DREPORT_SNAPSHOT=1` and start
+it with `--record FILE`, as described in
+[docs/scripting.md](docs/scripting.md#screenshots-and-videos-without-a-script). For the clip above,
+Ruin Dash was built with `-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SHOW_FPS=0` as well.
 
 ### ESP32 boards
 
@@ -176,6 +176,13 @@ The libraries and platforms have probes around the stages of a frame, and an app
 A build can count them, an ESP32 board can record a few seconds of them as a timeline of both cores,
 and a desktop app can show them live in [Tracy](https://github.com/wolfpld/tracy).
 [docs/profiling.md](docs/profiling.md) says how to do each.
+
+### Scripting
+
+You can write a script that presses keys, touches the screen or moves the mouse in an app, on a
+desktop or on a board. Use one to take a screenshot at a particular moment, to repeat the steps that
+cause a bug, or to reach the part of an app that you want to profile. See
+[docs/scripting.md](docs/scripting.md) for the commands.
 
 ### Writing an app
 
