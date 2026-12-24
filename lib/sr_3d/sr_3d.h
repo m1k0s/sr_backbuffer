@@ -865,11 +865,17 @@ typedef struct
  *  sr_3d_transform_translate(&model, x, y, z);    // then moves it
  *  sr_3d_transform_rotate_y(&model, sina, cosa);  // turns the mesh first
  *  @endcode
+ *  The columns of m are the transform's own x, y and z axes in the space it transforms to, each as
+ *  long as the scale along it, and t is its position there. Cameras look and lights shine along
+ *  their own -z axis, so the third column points back towards the viewer or the light:
+ *  @code
+ *  const sr_fixed_t towards_light[3] = { light.transform.m[0][2], light.transform.m[1][2], light.transform.m[2][2] };
+ *  @endcode
  */
 typedef struct
 {
-    sr_fixed_t m[3][3]; ///< The linear part, rotation and scale, as m[row][column].
-    sr_fixed_t t[3];    ///< The translation.
+    sr_fixed_t m[3][3]; ///< The linear part, rotation and scale, as m[row][column]. Its columns are the x, y and z axes.
+    sr_fixed_t t[3];    ///< The translation: the transform's position.
 } sr_3d_transform_t;
 
 /** @} */
