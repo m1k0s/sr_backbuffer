@@ -139,8 +139,9 @@ few frames and then keep their memory, so a block in a later one is worth a look
 
 - **In a board's trace**, `allocate` and `free` are marks on the track of the core that did it,
   inside the probe that was running, with the block's size in `bytes`. The `allocated` counter is
-  the total held, including what was allocated before the recording. `board.py` says how many blocks
-  were allocated and freed.
+  the total held, including what was allocated before the recording. `allocated_change` starts at 0
+  with the recording, so that it shows changes too small to see in the total. `board.py` says how
+  many blocks were allocated and freed.
 - **In Tracy**, the `allocated` plot is the total held at the end of each frame. The Memory window
   lists the blocks, but only those allocated since the viewer connected, so its own total is lower.
 
