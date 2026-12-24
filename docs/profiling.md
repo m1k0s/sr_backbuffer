@@ -104,7 +104,7 @@ draw whole frames by default and have `send`. `wait` appears only on a board bui
 | `transform_mesh_job` | in `prepare_meshes` | One job that transforms a part of a large mesh split between threads. |
 | `prepare_mesh_job` | in `prepare_meshes` | One job that makes the triangles of a mesh, or of a part of a split one. |
 | `draw_triangles` | `sr_3d.h` | Drawing prepared triangles. On a banded display it runs in each `band_draw` that has any. |
-| `sort_triangles` | in `draw_triangles` | Sorting the triangles into bands, once for each batch prepared. |
+| `sort_triangles` | in `draw_triangles`, or just before it on whole-frame displays | Sorting the triangles into bands, once for each batch prepared. |
 | `draw_band_job` | in `draw_triangles` | One job that draws the triangles of one band of rows. These are `sr_3d.h`'s own bands, which divide the drawing between threads. They are smaller than the display's. |
 | `world_advance` | `sr_3d_world_advance()` | Advancing a scene graph's animations. |
 | `world_draw` | `sr_3d_world_draw()` | Placing, sorting, lighting and submitting a world's nodes. The drawing itself mostly comes later, under `present`. |
@@ -300,6 +300,15 @@ Probes that ran inside others are drawn under them. Zoom with `W` and `S`, and m
 `D`. Click a run for its duration and its function, file and line. Drag across the tracks to select
 a stretch of time and get each probe's total in it.
 
+This is one frame of Ruin Dash on a T-Display-S3-AMOLED-touch, 46.4 ms long:
+
+![Perfetto showing one frame of Ruin Dash on a board. On the app core, two runs of prepare_meshes and
+then present, which holds a band_draw for each band; on the worker core, pool_work under the same
+stretches](profiling_perfetto.webp)
+
+The two cores work together wherever both have a `pool_work`. The thin runs between one `band_draw`
+and the next are `band_send`.
+
 ### In Tracy
 
 Tracy's viewer can show a board's trace as well. Its `tracy-import-chrome`, which is
@@ -411,10 +420,19 @@ On Windows this needs clang-cl, which is the default: `cl` can't build it.
 its list of clients: click it to connect. If it isn't there, type `127.0.0.1` as the address.
 
 **3. Look at a frame.** The strip along the top has a bar for each frame, so slow ones stand out.
-Click one to go to it. Below, each thread has its own track: `app` runs `app_frame()`, and
+Click one to go to it. Below, each thread has its own track: `Main thread` runs `app_frame()`, and
 `worker 1`, `worker 2` and so on are the thread pool's. The Statistics window lists every probe's
 total and mean, and Find zone shows how one probe's times are spread. You can save the recording to
 a file.
+
+This is one frame of Ruin Dash on a Mac with 12 threads:
+
+![Tracy showing one frame of Ruin Dash on a Mac. The main thread runs prepare_meshes, draw_triangles
+and present, and eleven workers run pool_work under them](profiling_tracy.webp)
+
+The view is zoomed in to the 0.4 ms in which the app works. The rest of the frame's 8.34 ms, to the
+left, is the wait for the screen. The display isn't banded here, so `draw_triangles` comes before
+`present`, not in it.
 
 The app records only while a viewer is connected, so it can run for as long as you like before that.
 
