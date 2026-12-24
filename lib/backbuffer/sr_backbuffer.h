@@ -1428,7 +1428,9 @@ typedef struct
 } sr_glyph_t;
 
 /**
- *  A bitmap font: a glyph for each character code from first to last.
+ *  A bitmap font: a glyph for each character code from first to last. To define your own, set its
+ *  fields from data through format and leave serial zero. If its memory can have held another
+ *  font, call sr_font_identify() too.
  */
 typedef struct
 {
@@ -1439,6 +1441,7 @@ typedef struct
     uint16_t y_advance;             ///< How far apart lines are.
     uint16_t baseline;              ///< How far the baseline is below the top of a line.
     sr_font_data_format_t format;   ///< How the images are stored.
+    uint32_t serial;                ///< Internal: a number no other font has, so that a font is told from another that was at its address. 0 for a font of your own until sr_font_identify().
 } sr_font_t;
 
 /** @} */
@@ -1655,6 +1658,32 @@ void sr_probes_reset(void);
  *  @ingroup sr_text
  */
 void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, int16_t* w, int16_t* h);
+
+/**
+ *  Gives a font that you define yourself an identity: a serial number that no other font has.
+ *  Without an identity, a font in memory that held another font can be mistaken for the other one.
+ *  A banded display then leaves text in the other font on the screen, and nk_backbuffer_changed()
+ *  reports no change.
+ *
+ *  Call this function once for each font, after setting its other fields and before drawing with
+ *  it. Call it again after changing the font's glyphs or their images, which the library does not
+ *  notice otherwise. Do not call it every frame, because each call makes a banded display redraw
+ *  the bands that show text in the font. A copy of the struct keeps the identity of the original:
+ *  call this function for the copy if its glyphs or their images will differ.
+ *
+ *  Fonts from sr_assets_load() already have an identity. Constant fonts, such as generated ones
+ *  in program memory, do not need one. Threads may call this function at the same time for
+ *  different fonts.
+ *  @code
+ *  // A level's font, in memory that may have held the last level's.
+ *  level->font = (sr_font_t){ .data = bits, .glyphs = glyphs, .first = ' ', .last = '~',
+ *      .y_advance = 13, .baseline = 9, .format = sr_font_concat_bitmaps };
+ *  sr_font_identify(&level->font);
+ *  @endcode
+ *  @param font     the font.
+ *  @ingroup sr_text
+ */
+void sr_font_identify(sr_font_t* font);
 
 /** @} */
 
@@ -4127,6 +4156,7 @@ typedef struct
 typedef struct
 {
     const sr_font_t* font;
+    uint32_t font_serial;               // Tells the font from another that was at its address.
     uint16_t count;
     sr_pixel_t color;
 } sr_record_text_glyphs_t;
@@ -4141,6 +4171,7 @@ typedef struct
 typedef struct
 {
     const sr_font_t* font;
+    uint32_t font_serial;               // As sr_record_text_glyphs_t's.
     uint32_t length;
     uint16_t line_count;
     int16_t x;                          // Where each line starts.
@@ -4603,6 +4634,7 @@ static void sr_record_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32
         if (p == NULL) { return; }
         sr_record_text_glyphs_t* call = (sr_record_text_glyphs_t*)p;
         call->font = font;
+        call->font_serial = font->serial;
         call->count = (uint16_t)glyph_count;
         call->color = color;
         memcpy(p + SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)), placed, sizeof(sr_record_glyph_t) * glyph_count);
@@ -4616,6 +4648,7 @@ static void sr_record_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32
     if (p == NULL) { return; }
     sr_record_text_lines_t* call = (sr_record_text_lines_t*)p;
     call->font = font;
+    call->font_serial = font->serial;
     call->length = length;
     call->line_count = (uint16_t)line_count;
     call->x = x;
@@ -11346,6 +11379,15 @@ static void sr_recording_replay(sr_backbuffer_t* recording, sr_backbuffer_t* tar
     }
 
     sr_scissor_reset(target);
+}
+
+// The last serial sr_font_identify gave. Atomic, as threads may load packs at once.
+static uint32_t sr_font_serials = 0;
+
+void sr_font_identify(sr_font_t* font)
+{
+    assert(font != NULL);
+    font->serial = SR_ATOMIC_INCREMENT32(&sr_font_serials);
 }
 
 void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, int16_t* w, int16_t* h)

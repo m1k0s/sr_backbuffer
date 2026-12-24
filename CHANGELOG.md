@@ -12,7 +12,8 @@ to the pixels drawn is listed under Changed.
 
 - `sr_backbuffer_identify()` tells an `sr_backbuffer_t` that an app defines itself, such as an alpha
   pixmap, from another image that was in its memory before, so that a banded display and
-  `nk_backbuffer_changed()` don't take it for that one.
+  `nk_backbuffer_changed()` don't take it for that one. `sr_font_identify()` does the same for an
+  `sr_font_t` that an app defines itself, and is called again after changing a font's glyphs.
 - `sr_3d_mesh_identify()` tells an `sr_3d_mesh_t` whose arrays an app has changed in place, or put
   in memory that held another mesh's, from the mesh as it was: a banded display otherwise leaves
   the old one on the screen, which builds with assertions check. `sr_3d_mesh_compute_extents()`
@@ -621,7 +622,8 @@ to the pixels drawn is listed under Changed.
   draw into a display skip their bands too once they stand still: from the second frame drawn
   from the same camera, light, meshes, poses, placements, materials, fog and textures' versions.
   Meshes that stand still aren't prepared either, unless something else changes in a band they
-  reach. An app that changes a mesh's arrays in place calls `sr_3d_mesh_identify()`. Triangle lists an app prepares itself still draw every frame.
+  reach. An app that changes a mesh's arrays in place calls `sr_3d_mesh_identify()`. Triangle
+  lists an app prepares itself still draw every frame.
 - `nk_backbuffer_changed()` tells whether a Nuklear frame draws anything other than the last
   (its commands, zeroed with `NK_ZERO_COMMAND_MEMORY`, and its images' versions), so that an app
   can skip drawing and presenting it. The test app does with `-DTEST_NUKLEAR_ALONE=1`: the
@@ -1081,6 +1083,10 @@ to the pixels drawn is listed under Changed.
 - Meshes drawn in a row whose omni and spot lights differ, into a display's backbuffer, are each lit
   by their own when they are drawn after `sr_display_wait()`, or without it, rather than all by the
   first one's.
+- Text in a font of an asset pack loaded where an unloaded pack was in memory is drawn again on a
+  banded display, which could keep the old font's glyphs. `nk_backbuffer_changed()` notices such a
+  font too, and an `nk_user_font` given another font. `sr_font_t` has a `serial` at its end for
+  it, internal.
 - A banded display created where a destroyed one was in memory skips the bands of meshes that stand
   still from their second frame, as any other does, rather than sometimes from their fourth.
 - A desktop snapshot or recording of an app that draws only when something changes, such as

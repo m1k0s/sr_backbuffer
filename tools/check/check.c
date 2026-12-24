@@ -1101,6 +1101,142 @@ static void check_banded_meshes(sr_allocator_t a, const band_meshes_t* m)
     sr_backbuffer_destroy(reference);
 }
 
+// How the glyphs of check_replaced_font's fonts are stored, and the text drawn in them, which is
+// recorded as its glyphs or, past SR_RECORD_TEXT_GLYPHS of them, as its lines.
+static const sr_font_data_format_t replaced_font_formats[] = { sr_font_pixmap, sr_font_concat_bitmaps };
+static const char* const replaced_font_texts[] = { "short", "text of\nmore than\nthe glyphs\nrecorded\none by one" };
+
+// Defines a font whose glyphs are all one 5 by 8 image, in the pixmap given or, if it is NULL, in
+// the bits: fonts made so differ in their images alone.
+static sr_font_t block_font(sr_glyph_t* glyphs, sr_backbuffer_t* image, uint8_t* bits)
+{
+    for (int32_t i = 0; i <= '~' - ' '; ++i)
+    {
+        glyphs[i] = (sr_glyph_t){ .width = 5, .height = 8, .x_advance = 6, .y_offset = -7 };
+    }
+    return (sr_font_t){ .data = image != NULL ? (void*)image : (void*)bits, .glyphs = glyphs, .first = ' ', .last = '~', .y_advance = 9, .baseline = 7,
+        .format = image != NULL ? sr_font_pixmap : sr_font_concat_bitmaps };
+}
+
+// Draws a frame of text: how many bands sending it took.
+static uint32_t text_frame(sr_display_t* display, const sr_font_t* font, const char* text)
+{
+    sr_clear(display->backbuffer, SR_PIXEL_BLACK);
+    sr_draw_text(display->backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(text), text, 0, 7, 0, 0, font, SR_PIXEL_WHITE);
+    return present_counting_sends(display);
+}
+
+// Builds a frame of a label in Nuklear: whether it draws anything other than the last.
+static bool label_changed(struct nk_context* context, struct nk_buffer* last)
+{
+    if (nk_begin(context, "label", nk_rect(0, 0, 60, 40), NK_WINDOW_NO_SCROLLBAR))
+    {
+        nk_layout_row_dynamic(context, 16, 1);
+        nk_label(context, "text", NK_TEXT_LEFT);
+    }
+    nk_end(context);
+    const bool changed = nk_backbuffer_changed(context, last);
+    nk_clear(context);
+    return changed;
+}
+
+static void expect_label(const char* what, bool changed, bool expected)
+{
+    if (changed == expected) { return; }
+    fprintf(stderr, "nk_backbuffer_changed, %s: %s\n", what, changed ? "changed" : "didn't change");
+    check.failed = true;
+}
+
+// Text is drawn again when its font is replaced by another at its address that differs in its
+// images alone: a pack's font, its bytes and its structs at the same addresses, and one of the
+// caller's own; and in Nuklear's commands, also when its nk_user_font is given another font.
+static void check_replaced_font(sr_allocator_t a, sr_display_t* display)
+{
+    static rewound_t rewound;
+    const sr_allocator_t r = { { &rewound }, &rewound_allocate, &rewound_free };
+    static uint32_t bytes[1024];
+    static sr_glyph_t glyphs['~' - ' ' + 1];
+    static uint8_t bits[2][5] = { { 0xff, 0xff, 0xff, 0xff, 0xff }, { 0xaa, 0xaa, 0xaa, 0xaa, 0xaa } };
+    const sr_pixel_t colors[2] = { SR_PIXEL_RED, SR_PIXEL_GREEN };
+
+    for (uint32_t f = 0; f < sizeof(replaced_font_formats) / sizeof(*replaced_font_formats); ++f)
+    {
+        void* packs[2] = { NULL, NULL };
+        uint32_t sizes[2] = { 0, 0 };
+        for (int32_t i = 0; i < 2; ++i)
+        {
+            sr_backbuffer_t* image = sr_pixmap_create(5, 8, NULL, a, a);
+            sr_clear(image, colors[i]);
+            const sr_font_t font = block_font(glyphs, replaced_font_formats[f] == sr_font_pixmap ? image : NULL, bits[i]);
+            const sr_assets_entry_t entry = { SR_ASSETS_TYPE_FONT, "font", &font };
+            sr_assets_write(&entry, 1, a, &packs[i], &sizes[i]);
+            sr_backbuffer_destroy(image);
+        }
+        if (packs[0] == NULL || packs[1] == NULL || sizes[0] != sizes[1] || sizes[0] > sizeof(bytes))
+        {
+            fprintf(stderr, "a pack's font where another was: not two packs of one size\n");
+            check.failed = true;
+        }
+        else
+        {
+            for (uint32_t t = 0; t < sizeof(replaced_font_texts) / sizeof(*replaced_font_texts); ++t)
+            {
+                const char* text = replaced_font_texts[t];
+                const void* loaded[2] = { NULL, NULL };
+                for (int32_t i = 0; i < 2; ++i)
+                {
+                    memcpy(bytes, packs[i], sizes[i]);
+                    rewound.used = 0;
+                    sr_assets_t* assets = sr_assets_load(bytes, sizes[i], r);
+                    loaded[i] = sr_assets_get(assets, SR_ASSETS_TYPE_FONT, sr_assets_hash("font"));
+                    const uint32_t sends = text_frame(display, (const sr_font_t*)loaded[i], text);
+                    if (i == 1) { expect_any_sends("text in a pack's font where another's was", sends); }
+                    expect_sends("text in a pack's font, the same frame", text_frame(display, (const sr_font_t*)loaded[i], text), 0);
+                    sr_assets_unload(assets);
+                }
+                if (loaded[0] == NULL || loaded[0] != loaded[1])
+                {
+                    fprintf(stderr, "a pack's font where another was: not at its address\n");
+                    check.failed = true;
+                }
+            }
+        }
+        if (packs[0] != NULL) { a.free(a.data, packs[0]); }
+        if (packs[1] != NULL) { a.free(a.data, packs[1]); }
+    }
+
+    static struct nk_context context;
+    struct nk_user_font user_font;
+    struct nk_buffer last;
+    static sr_font_t font;
+    font = block_font(glyphs, NULL, bits[0]);
+    nk_backbuffer_font(&user_font, &font);
+    nk_init_default(&context, &user_font);
+    nk_buffer_init_default(&last);
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        font = block_font(glyphs, NULL, bits[i]);
+        sr_font_identify(&font);
+        const uint32_t sends = text_frame(display, &font, replaced_font_texts[0]);
+        if (i == 1) { expect_any_sends("text in a font of the caller's own where another was", sends); }
+        expect_sends("text in a font of the caller's own, the same frame", text_frame(display, &font, replaced_font_texts[0]), 0);
+        // Nuklear's first frames differ while its window is laid out.
+        if (i == 0) { for (int32_t frame = 0; frame < 3; ++frame) { label_changed(&context, &last); } }
+        else { expect_label("a font where another was", label_changed(&context, &last), true); }
+        expect_label("the same font", label_changed(&context, &last), false);
+    }
+    // Neither has a serial, as generated fonts don't: their addresses differ.
+    const sr_font_t constants[2] = { block_font(glyphs, NULL, bits[0]), block_font(glyphs, NULL, bits[1]) };
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        nk_backbuffer_font(&user_font, &constants[i]);
+        expect_label("the nk_user_font given another font", label_changed(&context, &last), true);
+        expect_label("the nk_user_font's font the same", label_changed(&context, &last), false);
+    }
+    nk_buffer_free(&last);
+    nk_free(&context);
+}
+
 // A banded display sends only the bands whose calls changed: none for a frame the same as the
 // last, all of them after sr_display_invalidate, and where an image whose version changed is.
 static void check_band_skipping(sr_allocator_t a)
@@ -1192,6 +1328,7 @@ static void check_band_skipping(sr_allocator_t a)
     check_replaced(a, &m);
     check_replaced_own(&m);
     check_replaced_pack(a, &m);
+    check_replaced_font(a, m.display);
     check_replaced_mesh(a, &m);
     check_changed_inputs(a, &m);
     check_banded_meshes(a, &m);
