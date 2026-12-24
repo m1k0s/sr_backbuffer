@@ -622,8 +622,9 @@ to the pixels drawn is listed under Changed.
   draw into a display skip their bands too once they stand still: from the second frame drawn
   from the same camera, light, meshes, poses, placements, materials, fog and textures' versions.
   Meshes that stand still aren't prepared either, unless something else changes in a band they
-  reach. An app that changes a mesh's arrays in place calls `sr_3d_mesh_identify()`. Triangle
-  lists an app prepares itself still draw every frame.
+  reach. An app that changes a mesh's arrays in place calls `sr_3d_mesh_identify()`. On the
+  T-Display-S3-AMOLED touch, `orbit_camera` at rest takes 0.3 ms a frame rather than 26.2.
+  Triangle lists an app prepares itself still draw every frame.
 - `nk_backbuffer_changed()` tells whether a Nuklear frame draws anything other than the last
   (its commands, zeroed with `NK_ZERO_COMMAND_MEMORY`, and its images' versions), so that an app
   can skip drawing and presenting it. The test app does with `-DTEST_NUKLEAR_ALONE=1`: the
