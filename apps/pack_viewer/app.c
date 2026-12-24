@@ -149,6 +149,14 @@ static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_z_buffer_t* outline_z_buffer;
 static sr_3d_depth_t* outline_depths;   // read from it
 static uint32_t* outline;
+
+// The meshes to draw into that z-buffer, prepared together so that the threads share them all: up to
+// OUTLINE_MESHES_MAX at a time, each with the place of a material of its own if it needs one.
+#define OUTLINE_MESHES_MAX 64
+static sr_3d_triangle_list_t* outline_list;
+static sr_3d_mesh_instance_t outline_meshes[OUTLINE_MESHES_MAX];
+static sr_3d_material_t outline_materials[OUTLINE_MESHES_MAX];
+static uint32_t outline_meshes_count;
 static uint32_t last_ms;
 
 // The frames still to draw: none once nothing on the screen would change. What an input changes can
@@ -578,19 +586,54 @@ static void apply_turn(int32_t ms)
 // ---------------------------------------------------------------------------------------------
 // The outline
 
-// Draws the depth of a mesh node's mesh into the outline's z-buffer. Each submesh has its material's
-// culling and what its texture cuts out, but writes depth even if the material doesn't.
+// Draws the depth of the meshes added since the last call into the outline's z-buffer.
+static void outline_draw_meshes(void)
+{
+    if (outline_meshes_count == 0) { return; }
+    sr_3d_prepare_meshes(outline_list, NULL, outline_z_buffer, &world->drawn_camera, NULL, outline_meshes, outline_meshes_count, .run = display->run);
+    sr_3d_draw_triangle_list(outline_list, NULL, .run = display->run);
+    outline_meshes_count = 0;
+}
+
+// Adds submeshes of a mesh node's mesh, a bit each, to those that outline_draw_meshes() draws: with
+// a material in place of their own, which is copied, or NULL.
+static void outline_add(const sr_3d_world_node_t* node, uint32_t submeshes, const sr_3d_material_t* material)
+{
+    if (outline_meshes_count == OUTLINE_MESHES_MAX) { outline_draw_meshes(); }
+    const uint32_t index = outline_meshes_count++;
+    sr_3d_mesh_instance_t* instance = &outline_meshes[index];
+    memset(instance, 0, sizeof(*instance));
+    instance->mesh = (const sr_3d_mesh_t*)node->object;
+    instance->model = node->world;
+    if (instance->mesh->skin != NULL) { instance->pose = node->pose; }
+    instance->submeshes = submeshes;
+    if (material != NULL)
+    {
+        outline_materials[index] = *material;
+        instance->material = &outline_materials[index];
+    }
+}
+
+// Adds a mesh node's mesh. Each submesh has its material's culling and what its texture cuts out,
+// but writes depth even if the material doesn't or is invisible: such a one is added by itself with a
+// material that does, and the others together, so that their vertices are transformed once.
 static void outline_mesh(const sr_3d_world_node_t* node)
 {
     const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+    uint32_t together = 0;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
         if (mesh->submeshes[i].material == NULL) { continue; }
+        if (mesh->submeshes[i].material->compositing == 0 && mesh->submeshes[i].material->transparency == 0)
+        {
+            together |= 1u << i;
+            continue;
+        }
         sr_3d_material_t material = *mesh->submeshes[i].material;
         material.compositing = SR_3D_COLOR_WRITE_OFF;
-        sr_3d_draw_mesh(NULL, outline_z_buffer, &world->drawn_camera, NULL, mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world,
-            .run = display->run, .material = &material, .submeshes = 1u << i);
+        outline_add(node, 1u << i, &material);
     }
+    if (together != 0) { outline_add(node, together, NULL); }
 }
 
 // Draws the depth of the selected node and those under it that show, as the last draw of the world
@@ -623,6 +666,7 @@ static bool outline_selected(void)
         else { continue; }
         drawn = true;
     }
+    outline_draw_meshes();
     return drawn;
 }
 
@@ -632,21 +676,30 @@ static int32_t outline_stride(int32_t width)
     return (width + 31) / 32 + 2;
 }
 
-// Outlines what is selected: colours the pixels that it doesn't cover within OUTLINE_WIDTH of one
-// that it does, a disc about each. So the line is as wide whatever its shape and distance, which a
-// larger copy of the mesh behind it wouldn't give one that isn't convex and round its origin.
-static void draw_outline(sr_backbuffer_t* backbuffer)
+// The rows are shared between the threads in OUTLINE_JOBS runs, each of which finds the first and
+// last of its rows that the selection covers any of: none if the last is before the first.
+#define OUTLINE_JOBS 16
+typedef struct
 {
-    if (!outline_selected()) { return; }
-    const int32_t width = backbuffer->width;
-    const int32_t height = backbuffer->height;
+    int32_t width;
+    int32_t height;
+    int32_t first_row[OUTLINE_JOBS];
+    int32_t last_row[OUTLINE_JOBS];
+} outline_cover_t;
+
+// Sets the outline's bits from its depths in one run of rows: a job for sr_run_parallel_t.
+static void outline_cover(void* data, uint32_t index)
+{
+    outline_cover_t* cover = (outline_cover_t*)data;
+    const int32_t width = cover->width;
     const int32_t stride = outline_stride(width);
     const int32_t words = stride - 2;
-    sr_3d_z_buffer_read(outline_z_buffer, 0, 0, width, height, outline_depths);
-    int32_t first_row = height;
+    const int32_t top = cover->height * (int32_t)index / OUTLINE_JOBS;
+    const int32_t bottom = cover->height * ((int32_t)index + 1) / OUTLINE_JOBS;
+    int32_t first_row = cover->height;
     int32_t last_row = -1;
-    const sr_3d_depth_t* depths = outline_depths;
-    for (int32_t y = 0; y < height; ++y)
+    const sr_3d_depth_t* depths = outline_depths + (size_t)width * (size_t)top;
+    for (int32_t y = top; y < bottom; ++y)
     {
         uint32_t* covered = outline + (y + OUTLINE_WIDTH) * stride + 1;
         uint32_t any = 0;
@@ -667,6 +720,31 @@ static void draw_outline(sr_backbuffer_t* backbuffer)
         if (any == 0) { continue; }
         if (first_row > y) { first_row = y; }
         last_row = y;
+    }
+    cover->first_row[index] = first_row;
+    cover->last_row[index] = last_row;
+}
+
+// Outlines what is selected: colours the pixels that it doesn't cover within OUTLINE_WIDTH of one
+// that it does, a disc about each. So the line is as wide whatever its shape and distance, which a
+// larger copy of the mesh behind it wouldn't give one that isn't convex and round its origin.
+static void draw_outline(sr_backbuffer_t* backbuffer)
+{
+    if (!outline_selected()) { return; }
+    const int32_t width = backbuffer->width;
+    const int32_t height = backbuffer->height;
+    const int32_t stride = outline_stride(width);
+    const int32_t words = stride - 2;
+    sr_3d_z_buffer_read(outline_z_buffer, 0, 0, width, height, outline_depths);
+    outline_cover_t cover = { .width = width, .height = height };
+    const sr_run_parallel_t run = display->run != NULL ? display->run : &sr_run_serial;
+    run(&outline_cover, &cover, OUTLINE_JOBS);
+    int32_t first_row = height;
+    int32_t last_row = -1;
+    for (int32_t i = 0; i < OUTLINE_JOBS; ++i)
+    {
+        if (first_row > cover.first_row[i]) { first_row = cover.first_row[i]; }
+        if (last_row < cover.last_row[i]) { last_row = cover.last_row[i]; }
     }
     if (last_row < 0) { return; }
     first_row = first_row > OUTLINE_WIDTH ? first_row - OUTLINE_WIDTH : 0;
@@ -3159,6 +3237,10 @@ void app_init(sr_display_t* app_display)
     nk_backbuffer_font(&nk_font, font);
     nk_init_default(&nk, &nk_font);
     resize(display->backbuffer);
+    // Two bands for each thread even out the load. An unknown number of threads counts as 2.
+    const uint32_t threads = display->run == NULL ? 1 : display->run_threads > 0 ? display->run_threads : 2;
+    outline_list = sr_3d_triangle_list_create(display->allocator, (uint16_t)(threads > 1 ? 2 * threads : 1));
+    assert(outline_list != NULL);
     init_gizmos();
     for (int32_t i = 0; i < WINDOWS_COUNT; ++i) { window_needs[i] = 200; }     // until they are drawn
     find_packs();
@@ -3249,6 +3331,8 @@ void app_cleanup(void)
 {
     unload_pack();
     nk_free(&nk);
+    sr_3d_triangle_list_destroy(outline_list);
+    outline_list = NULL;
     free_buffers();
 }
 
