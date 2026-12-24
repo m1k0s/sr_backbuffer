@@ -44,7 +44,7 @@ APP_INTRODUCTION = ("An app in this repository's `apps/` implements [`app.h`](ap
                     "within the repository's build.")
 # Pages written by hand, in the order Home and the sidebar list them, under a heading. A guide's
 # first line is its title, and its first paragraph's first sentence lists it.
-GUIDES = ["docs/profiling.md", "docs/scripting.md"]
+GUIDES = ["docs/profiling.md", "docs/live_profiling.md", "docs/scripting.md"]
 GUIDES_HEADING = "Guides"
 # The folders the headers are in.
 HEADER_FOLDERS = ["lib/backbuffer", "lib/sr_3d", "lib/sr_3d_scene", "lib/sr_assets", "lib/nuklear", "platforms/common"]
