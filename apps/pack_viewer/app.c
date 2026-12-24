@@ -115,6 +115,7 @@ static sr_fixed_t target[3];
 static bool isometric;              // without perspective
 #define PITCH_MAX SR_INT32_TO_FIXED(90)
 #define FOVY SR_INT32_TO_FIXED(50)
+#define SEEN_HEIGHT_THOUSANDTHS 933     // the height seen at a distance, in thousandths of it: 2 tan(FOVY / 2)
 
 // Where the camera starts: in front, a little to the side, as models face -z, and a little above.
 #define YAW_START SR_INT32_TO_FIXED(-150)
@@ -533,10 +534,10 @@ static void zoom(sr_fixed_t scale)
     if (distance > radius * 64) { distance = radius * 64; }
 }
 
-// The height that the orbit camera sees at its target: 2 tan 25 degrees of its distance.
+// The height that the orbit camera sees at its target.
 static sr_fixed_t seen_height(void)
 {
-    return (sr_fixed_t)((int64_t)distance * 933 / 1000);
+    return (sr_fixed_t)((int64_t)distance * SEEN_HEIGHT_THOUSANDTHS / 1000);
 }
 
 // The orbit camera's axes in the world: its right, its up, which it has looking straight down too, and
@@ -615,8 +616,9 @@ static void frame_selected(void)
     if (half_height < reach[2] / 4) { half_height = reach[2] / 4; }
     if (half_height < RADIUS_MIN) { half_height = RADIUS_MIN; }
     half_height += half_height / 8;
-    // The inverse of seen_height(). Without perspective, how near the box's side is makes no difference.
-    const int64_t away = half_height * 2 * 1000 / 933 + (isometric ? 0 : reach[2]);
+    // The distance that sees that height, from the box's nearest side: without perspective, how near
+    // that is makes no difference.
+    const int64_t away = half_height * 2 * 1000 / SEEN_HEIGHT_THOUSANDTHS + (isometric ? 0 : reach[2]);
     const int64_t furthest = (int64_t)radius * 64;
     distance = (sr_fixed_t)(away < furthest ? away : furthest);
 }
