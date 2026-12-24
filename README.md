@@ -80,8 +80,8 @@ water, a slide under a beam and relics picked up on a winding path](docs/ruin_da
 
 An app built with `-DREPORT_SNAPSHOT=1` records itself on a desktop with `--record FILE
 [--record-seconds N]`, at 60 frames a second of its own time, and says how to make a video of it
-with ffmpeg (`platforms/desktop/platform_desktop.h`). That clip is Ruin Dash's, built with
-`-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SHOW_FPS=0`.
+with ffmpeg ([docs/scripting.md](docs/scripting.md#without-a-script)). That clip is Ruin Dash's, built
+with `-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SHOW_FPS=0`.
 
 ### ESP32 boards
 
@@ -176,6 +176,12 @@ The libraries and platforms have probes around the stages of a frame, and an app
 A build can count them, an ESP32 board can record a few seconds of them as a timeline of both cores,
 and a desktop app can show them live in [Tracy](https://github.com/wolfpld/tracy).
 [docs/profiling.md](docs/profiling.md) says how to do each.
+
+### Scripting
+
+A script can press an app's keys, touch its screen and move its mouse, on a desktop or on a board,
+to take a screenshot of a particular moment, reproduce a bug or reach the part to profile.
+[docs/scripting.md](docs/scripting.md) lists the commands.
 
 ### Writing an app
 

@@ -45,7 +45,7 @@ same shared code behind a thin platform layer:
   and the check driver share; `platforms/desktop/` what the three desktops share
   (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
 - `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
-- `docs/`: guides (`profiling.md`), also wiki pages; their images and the README's;
+- `docs/`: guides (`profiling.md`, `scripting.md`), also wiki pages; their images and the README's;
   `issue_numbers.json` (old issue numbers to GitHub's) and `commit_map.txt` (commit hashes from
   before the history rewrite to today's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c`
@@ -105,8 +105,7 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out
   in floats. Run the app too when a change affects rendering, and see it with
   `--snap FILE.png`, motion with `--record FILE`, or what clicks, drags and keys do with
-  `--script FILE` (each platform's notes; the commands are in `platform_desktop.h`), never a screen
-  capture or a temporary hook in the app. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it
+  `--script FILE` (`docs/scripting.md`), never a screen capture or a temporary hook in the app. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it
   (`-c H W --cropOffset 1 1` for the top left: `0 0` crops the centre). The Mac has no `timeout`.
 - The Mac's Pythons (Apple's `python3` and MacPorts') have PyYAML: read YAML such as
   `build.yml` with `python3` and `import yaml`, not Ruby. The repo's tools stay on the standard

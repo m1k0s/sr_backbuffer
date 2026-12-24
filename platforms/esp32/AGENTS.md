@@ -44,7 +44,7 @@ probes and frame rates.
 `--grep`, `--seconds`): `-DREPORT_STACK=1` prints both threads' stack use every 2 seconds (read
 20 s or more: the 3D scene's worker peaked after 14). `--snap shot.png` saves a frame as a PNG.
 `--input "wait 2000; right 5000; touch 100 80 600"` presses keys and touches the screen
-(`board.py`'s header): reproduce an input bug with it, and check a fix the same way, before
+(`docs/scripting.md`): reproduce an input bug with it, and check a fix the same way, before
 asking the user to press anything. `-DREPORT_INPUT=1` prints every event the app is given
 (`input: ...`, `report_input.h`), on the desktops too. `--trace frames.json` records the probes
 of a few seconds' frames as a timeline of both cores (`/perf`).

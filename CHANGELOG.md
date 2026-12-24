@@ -44,7 +44,7 @@ to the pixels drawn is listed under Changed.
   stdin): a command a line gives it clicks, drags, the wheel, touches and keys, lets frames run and
   writes PNGs, as many as wanted in one run. The app's clock moves on a 60th of a second a frame and
   the window's own input is ignored, so that a script makes the same frames every run
-  (`platforms/desktop/platform_desktop.h` lists the commands).
+  (`docs/scripting.md` lists the commands).
 - `tools/board.py --input @FILE` reads a board's input from a file, and `--input` takes a step a line
   and comments (`#`) as well as steps separated by semicolons, so that one file of waits, keys,
   touches and drags works both on a board and with a desktop's `--script`.

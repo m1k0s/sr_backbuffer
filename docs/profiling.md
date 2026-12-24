@@ -277,6 +277,8 @@ tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace jump.json --tra
   --input "wait 3000; button1 100; wait 2500; button1 100"
 ```
 
+[Scripting an app](scripting.md) lists the commands, and how to keep them in a file.
+
 To play by hand, or to record several times, leave the recording build on the board with `--keep`.
 Each `--read --trace` then records the board as it is, without flashing:
 

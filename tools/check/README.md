@@ -168,7 +168,7 @@ example that should be checked goes into `examples.txt`, then `--update examples
 hashes. Left out are the apps whose frames depend on the machine (`hello_platform`) or on a
 board (`power_test`).
 
-A script has the commands of the desktops' `--script` (`platform_desktop.h`), so
+A script has the commands of the desktops' `--script` (`docs/scripting.md`), so
 `platforms/macos/run.sh release <example> -DREPORT_SNAPSHOT=1` can try one out. Leave `snap` out
 of it: it logs a line, which fails the check, and `--dump` writes the frames. Positions are
 pixels at the size the app asks for (536x240 if none), so a click can miss without an error once

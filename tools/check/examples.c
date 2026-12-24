@@ -8,7 +8,7 @@
 // the build put beside it, as a desktop build does, with their manifest.txt.
 //
 // The input is the example's script, scripts/<example>.txt, which the build copies beside the
-// executable as script.txt: the desktops' --script commands (platform_desktop.h), and the run
+// executable as script.txt: the desktops' --script commands (docs/scripting.md), and the run
 // ends where the script does. An example without one runs for EXAMPLE_FRAMES with fixed keys
 // (press_keys).
 //
