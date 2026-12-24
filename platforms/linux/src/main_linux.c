@@ -806,8 +806,10 @@ static void xinput_init(void)
         return;
     }
     unsigned char bits[XIMaskLen(XI_LASTEVENT)] = { 0 };
+    // The server refuses the three of a pinch unless they are asked for together.
     XISetMask(bits, XI_GesturePinchBegin);
     XISetMask(bits, XI_GesturePinchUpdate);
+    XISetMask(bits, XI_GesturePinchEnd);
     XIEventMask mask = { .deviceid = XIAllMasterDevices, .mask_len = (int)sizeof(bits), .mask = bits };
     XISelectEvents(x.display, x.window, &mask, 1);
     x.xinput_opcode = opcode;

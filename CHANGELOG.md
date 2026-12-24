@@ -1035,6 +1035,8 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- Linux: an app built with `libxi-dev` installed quit as it started, with an X error, on X servers with
+  XInput 2.4, whose trackpad pinches it asked for in a way that they refuse.
 - What an animation holds rather than blends (visibility, picking, sprites' frames and stepped
   channels) no longer jumps to the next key frame as `sr_3d_world_node_play()` starts a blend past half
   way to it: it stays as it was until the blend ends. `sr_3d_animator_t::stepped_frame` is the key
