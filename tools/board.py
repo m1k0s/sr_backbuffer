@@ -67,13 +67,14 @@
 # --read, the board as it is, which must be running such a build (one left there by --keep).
 #
 # --trace FILE records the probes (SR_PROBE_BEGIN) of the frames from --trace-after seconds (2)
-# after the board's first line on, and writes them to FILE as a timeline of both cores: Chrome's
-# trace format, which https://ui.perfetto.dev opens (the file stays in the browser) and Tracy's
-# tracy-import-chrome converts for its viewer. It ends the read, with exit status 1 if none came
-# in time. The board records until TRACE_EVENTS (8192 for each core, two a run of a probe) or 10
-# seconds, and sends the whole frames afterwards (trace in main_esp32.cpp). It flashes a build
-# with -DREPORT_TRACE=1 -DSR_PROBE_HOOKS=1 -DREPORT_SNAPSHOT=1, or with --read asks the board as
-# it is. With --input, the script starts at the same first line: --trace-after says how far into it.
+# after the board's first line on, and what the default allocator allocates and frees, and writes
+# them to FILE as a timeline of both cores: Chrome's trace format, which https://ui.perfetto.dev
+# opens (the file stays in the browser) and Tracy's tracy-import-chrome converts for its viewer.
+# It ends the read, with exit status 1 if none came in time. The board records until TRACE_EVENTS
+# (8192 for each core, two a run of a probe and one a block allocated or freed) or 10 seconds, and
+# sends the whole frames afterwards (trace in main_esp32.cpp). It flashes a build with
+# -DREPORT_TRACE=1 -DSR_PROBE_HOOKS=1 -DREPORT_SNAPSHOT=1, or with --read asks the board as it is.
+# With --input, the script starts at the same first line: --trace-after says how far into it.
 #
 # --input SCRIPT presses the board's keys and touches its screen, through the same build's
 # commands (command_key and command_touch in main_esp32.cpp), so that a session can reproduce
@@ -175,8 +176,8 @@ parser.add_argument('--grep', metavar='REGEX', help='output only the lines match
 parser.add_argument('--seconds', type=float, help='read for at most this long (30; 600 with --perf)')
 parser.add_argument('--output', metavar='FILE', help='write the output to FILE too')
 parser.add_argument('--snap', metavar='FILE', help='write the next frame the board shows to FILE, a PNG')
-parser.add_argument('--trace', metavar='FILE', help="record the probes of some frames and write them to FILE, Chrome's "
-                    'trace format (Perfetto opens it)')
+parser.add_argument('--trace', metavar='FILE', help='record the probes and allocations of some frames and '
+                    "write them to FILE, Chrome's trace format (Perfetto opens it)")
 parser.add_argument('--trace-after', metavar='SECONDS', type=float, default=2, help="when to start --trace's recording, "
                     "after the board's first line (2)")
 parser.add_argument('--input', metavar='SCRIPT', help='press keys and touch the screen once the board starts, e.g. '
@@ -528,15 +529,24 @@ class Snapshot:
         return False
 
 
-def write_trace(path, mhz, probes, cores, events):
-    # The cores' events, in turn, as Chrome's trace format: a thread for each core.
+def write_trace(path, mhz, probes, cores, events, allocated):
+    # The cores' events, in turn, as Chrome's trace format: a thread for each core, and two
+    # counters: the bytes allocated, and their change since the start, as a few KB don't show on a
+    # graph of the total. Returns how many blocks were allocated and freed.
     out = []
+    blocks = [(0, 0)]   # (ticks, bytes allocated, or freed if negative)
     at = 0
     for thread, (count, name) in enumerate(cores):
         out.append({'ph': 'M', 'name': 'thread_name', 'pid': 1, 'tid': thread, 'args': {'name': name}})
-        for ticks, probe in struct.iter_unpack('<II', events[at:at + count * 8]):
-            ends = probe >> 31
-            name, function, file, line = probes[probe & 0x7fffffff]
+        for ticks, what in struct.iter_unpack('<II', events[at:at + count * 8]):
+            ends = what >> 31
+            if what & 0x40000000:
+                size = what & 0x3fffffff
+                blocks.append((ticks, -size if ends else size))
+                out.append({'ph': 'i', 's': 't', 'name': 'free' if ends else 'allocate', 'pid': 1, 'tid': thread,
+                            'ts': round(ticks / mhz, 3), 'args': {'bytes': size}})
+                continue
+            name, function, file, line = probes[what & 0x7fffffff]
             event = {'ph': 'E' if ends else 'B', 'name': name, 'pid': 1, 'tid': thread, 'ts': round(ticks / mhz, 3)}
             if not ends:
                 # Perfetto shows args; loc is where Tracy's importer reads the source line.
@@ -544,8 +554,16 @@ def write_trace(path, mhz, probes, cores, events):
                 event['args'] = {'function': function, 'file': f'{file}:{line}'}
             out.append(event)
         at += count * 8
+    # Both cores' in the order they happened: Tracy's importer shows a name in _bytes as a size.
+    change = 0
+    for ticks, size in sorted(blocks, key=lambda block: block[0]):
+        change += size
+        for name, value in (('allocated', allocated + change), ('allocated_change', change)):
+            out.append({'ph': 'C', 'name': name, 'pid': 1, 'tid': 0, 'ts': round(ticks / mhz, 3),
+                        'args': {f'{name}_bytes': value}})
     with open(path, 'w') as f:
         f.write('{"displayTimeUnit": "ns", "traceEvents": [\n' + ',\n'.join(map(json.dumps, out)) + '\n]}\n')
+    return sum(size > 0 for _, size in blocks), sum(size < 0 for _, size in blocks)
 
 
 class Trace:
@@ -596,18 +614,18 @@ class Trace:
         return False
 
     def end(self, size, crc):
-        mhz, frames, micros, ticks, round_trip, drift = self.begin
+        mhz, frames, micros, ticks, round_trip, drift, allocated = self.begin
         self.begin = None
         events = base64.b64decode(''.join(self.digits))
         if len(events) != size or size != sum(count for count, _ in self.cores) * 8 or zlib.crc32(events) != crc:
             progress(f'trace: {len(events)} bytes failed their size or crc, asking again')
             self.wait_until = None
             return
-        write_trace(args.trace, mhz, self.probes, self.cores, events)
+        allocations, frees = write_trace(args.trace, mhz, self.probes, self.cores, events, allocated)
         what = f'{frames} frames' if frames else 'part of a frame, too long for TRACE_EVENTS or 10 seconds,'
         progress(f'trace: wrote {args.trace}, {what} in {micros / 1e6:.2f} s, '
                  + ', '.join(f'{count} events on the {name}\'s core' for count, name in self.cores)
-                 + f'; the cores\' clocks agree to {round_trip / 2 / mhz:.2f} us')
+                 + f', {allocations} blocks allocated and {frees} freed; the cores\' clocks agree to {round_trip / 2 / mhz:.2f} us')
         # A microsecond apart by the end, or the cycles counted not what the clock says.
         if abs(drift) > mhz or abs(ticks / mhz - micros) > 100 + micros / 1000:
             progress(f'trace: its times are wrong: the cores\' counters drifted by {drift / mhz:.1f} us, and counted '

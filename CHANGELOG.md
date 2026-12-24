@@ -22,6 +22,8 @@ to the pixels drawn is listed under Changed.
 - An ESP32 board can record the probes of a few seconds' frames, on both cores, and
   `tools/board.py ENV --trace FILE.json` writes them as a timeline that Perfetto opens, and that
   Tracy's `tracy-import-chrome` converts for its viewer. `-DREPORT_TRACE=1` builds do it.
+- Both timelines, Tracy's and a board's, show what the platform's default allocator allocates and
+  frees, and the bytes it holds.
 - `sr_3d_z_buffer_read()` copies the depths of a rectangle of a z-buffer into the caller's memory, to
   find which pixels a mesh drawn into it covers, or how far away they are, without its internal
   fields. `pack_viewer`'s outline uses it.

@@ -1,6 +1,7 @@
-// Sends the probes (SR_PROBE_BEGIN) to Tracy, a profiler that shows them on a timeline, in builds
-// with build.sh's --tracy (DESKTOP_TRACY). The build program compiles Tracy's client from the
-// checkout given, with TRACY_ON_DEMAND: it records only while a viewer is connected.
+// Sends the probes (SR_PROBE_BEGIN) and the default allocator's blocks to Tracy, a profiler that
+// shows them on a timeline, in builds with build.sh's --tracy (DESKTOP_TRACY). The build program
+// compiles Tracy's client from the checkout given, with TRACY_ON_DEMAND: it records only while a
+// viewer is connected.
 //
 //     git clone https://github.com/wolfpld/tracy ../tracy
 //     platforms/macos/run.sh --tracy ../tracy
@@ -83,7 +84,28 @@ void sr_probe_hook_end(sr_probe_scope_t* scope)
 
 void desktop_tracy_frame(void)
 {
+    // Tracy hears only of the blocks allocated while it is connected: this has them all.
+    static const char plot[] = "allocated";
+    static bool configured = false;
+    if (!configured)
+    {
+        TracyCPlotConfig(plot, TracyPlotFormatMemory, 1, 1, 0);
+        configured = true;
+    }
+    const sr_allocator_t allocator = desktop_allocator();
+    sr_allocator_usage_t usage;
+    if (sr_allocator_usage(&allocator, &usage)) { TracyCPlotI(plot, (int64_t)usage.used); }
     TracyCFrameMark;
+}
+
+void desktop_tracy_allocated(const void* block, size_t size)
+{
+    TracyCAlloc(block, size);
+}
+
+void desktop_tracy_freed(const void* block)
+{
+    TracyCFree(block);
 }
 
 void desktop_tracy_thread(uint32_t thread)

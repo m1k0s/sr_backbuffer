@@ -69,7 +69,8 @@ frame of many is slow: `SR_PROBES=1` gives sums, which hide all three.
   `--flags` and `--input`, and `--trace-after SECONDS` to reach the part to record. It records up
   to 8192 events a core or 10 seconds, whole frames only; `-DTRACE_EVENTS=N` holds more. The user
   opens FILE in https://ui.perfetto.dev; a session reads its JSON (`B` and `E` events, `ts` in us,
-  a `tid` for each core) with a script.
+  a `tid` for each core; `i` events `allocate` and `free`, and `C` for the counters `allocated` and
+  `allocated_change`) with a script.
 - **On a desktop**, live: build with `--tracy DIR` (a checkout of Tracy).
   `platforms/desktop/desktop_tracy.c`'s top says how to get a viewer. The order and overlap of the
   stages are the board's, but for its bands; their times are the desktop's.
