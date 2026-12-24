@@ -840,6 +840,87 @@ static void check_replaced_pack(sr_allocator_t a, const band_meshes_t* m)
     if (packs[1] != NULL) { a.free(a.data, packs[1]); }
 }
 
+#define BANDED_WIDTH 64
+#define BANDED_HEIGHT 48
+
+// Frame f of check_banded_meshes: still batches with lights that differ from mesh to mesh, materials
+// of the draw's own, fog and a scissor, and what changes over and between them.
+static void banded_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const band_meshes_t* m, int32_t f, bool late_wait)
+{
+    sr_3d_camera_t cameras[2] = { m->camera, m->camera };
+    // Two frames still after each move.
+    sr_3d_transform_translate(&cameras[1].transform, SR_FIXED_1 / 8 * (f / 3), 0, 0);
+    sr_3d_lighting_t lit = m->lighting;
+    lit.lights[1].type = SR_3D_LIGHT_OMNI;
+    lit.lights[1].color.r = SR_FIXED_1;
+    lit.lights[1].attenuation[0] = SR_FIXED_1;
+    sr_3d_transform_identity(&lit.lights[1].transform);
+    sr_3d_transform_translate(&lit.lights[1].transform, SR_FIXED_1, SR_FIXED_1, SR_INT32_TO_FIXED(3));
+    const sr_3d_fog_t fog = { { 40, 80, 160 }, SR_INT32_TO_FIXED(3), SR_INT32_TO_FIXED(f < 14 ? 9 : 7) };
+    sr_3d_material_t own = { .emissive = { SR_FIXED_1 / 4, 0, 0 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, 0 } };
+    if (f >= 17) { own.emissive.b = SR_FIXED_1; }
+    const sr_3d_material_t* materials[SR_3D_MESH_MAX_SUBMESHES] = { &own };
+    sr_3d_transform_t models[4];
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        sr_3d_placement_t place = { { SR_FLOAT_TO_FIXED(0.9f) * (i * 2 - 3), SR_FLOAT_TO_FIXED(0.5f) * (i % 3 - 1), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 * i), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&models[i], &place);
+    }
+    sr_display_t* display = bb->display;
+    if (late_wait && display != NULL) { sr_display_wait(display); }
+    sr_3d_clear(bb, z_buffer, SR_PIXEL_BLUE);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &m->lighting, &cube_mesh, NULL, &models[0]);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &lit, &utah_teapot_mesh, NULL, &models[1], .fog = &fog);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &m->lighting, &cube_mesh, NULL, &models[2], .materials = materials);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[1], &lit, &cube_mesh, NULL, &models[3]);
+    if (!late_wait && display != NULL) { sr_display_wait(display); }
+    // Over the first batches, in a band that moves down.
+    sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 4, (int16_t)(f * 2), 50, 3, SR_PIXEL_GREEN);
+    // Another queue in the same frame, after the first was recorded.
+    sr_scissor(bb, 8, 6, 48, 30);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &lit, &cube_mesh, NULL, &models[1]);
+    sr_3d_draw_mesh(bb, z_buffer, &cameras[0], &m->lighting, &cube_mesh, NULL, &models[2], .fog = &fog);
+    sr_scissor_reset(bb);
+    sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, (int16_t)f, 40, 4, 4, SR_PIXEL_RED);
+}
+
+// Meshes on a banded display draw the pixels they do on a whole pixmap, prepared at the wait or as
+// they are drawn, whatever changes over them, between them and in some of them.
+static void check_banded_meshes(sr_allocator_t a, const band_meshes_t* m)
+{
+    sr_backbuffer_t* reference = sr_pixmap_create(BANDED_WIDTH, BANDED_HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* reference_depth = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
+    for (int32_t late_wait = 0; late_wait < 2; ++late_wait)
+    {
+        for (int32_t threads = 0; threads < 2; ++threads)
+        {
+            sr_display_t* display = sr_display_create(BANDED_WIDTH, BANDED_HEIGHT, 8, a, NULL, &send, NULL, a);
+            if (threads != 0) { display->run = &platform_run_parallel; display->run_threads = 4; }
+            sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
+            for (int32_t f = 0; f < 22; ++f)
+            {
+                banded_frame(reference, reference_depth, m, f, false);
+                banded_frame(display->backbuffer, z_buffer, m, f, late_wait != 0);
+                // Every band, whatever changed.
+                if (f == 11) { sr_display_invalidate(display); }
+                sr_display_present(display);
+                for (int32_t y = 0; y < BANDED_HEIGHT; ++y)
+                {
+                    if (memcmp(sr_backbuffer_row(reference, (int16_t)y), &screen[y * CAPTURE_MAX_WIDTH], sizeof(sr_pixel_t) * BANDED_WIDTH) == 0) { continue; }
+                    fprintf(stderr, "banded meshes, frame %d%s%s: row %d isn't as on a whole pixmap\n", (int)f, late_wait != 0 ? ", waited first" : "", threads != 0 ? ", on threads" : "", (int)y);
+                    check.failed = true;
+                    break;
+                }
+            }
+            sr_3d_z_buffer_destroy(z_buffer);
+            sr_display_destroy(display);
+        }
+    }
+    sr_3d_z_buffer_destroy(reference_depth);
+    sr_backbuffer_destroy(reference);
+}
+
 // A banded display sends only the bands whose calls changed: none for a frame the same as the
 // last, all of them after sr_display_invalidate, and where an image whose version changed is.
 static void check_band_skipping(sr_allocator_t a)
@@ -936,6 +1017,7 @@ static void check_band_skipping(sr_allocator_t a)
     check_replaced(a, &m);
     check_replaced_own(&m);
     check_replaced_pack(a, &m);
+    check_banded_meshes(a, &m);
     sr_display_destroy(m.display);
 
     // A display created where one that presented a frame was destroyed: its third frame the same is

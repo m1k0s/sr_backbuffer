@@ -1074,6 +1074,9 @@ to the pixels drawn is listed under Changed.
   changed. `sr_backbuffer_t` and `sr_3d_z_buffer_t` have a `serial` at their end for it, internal.
 - A texture of an asset pack loaded where an unloaded pack was in memory, as between levels, is no
   longer taken for the old pack's, which left the old pixels on a banded display.
+- Meshes drawn in a row whose omni and spot lights differ, into a display's backbuffer, are each lit
+  by their own when they are drawn after `sr_display_wait()`, or without it, rather than all by the
+  first one's.
 - A banded display created where a destroyed one was in memory skips the bands of meshes that stand
   still from their third frame, as any other does, rather than sometimes from their fourth.
 - A desktop snapshot or recording of an app that draws only when something changes, such as

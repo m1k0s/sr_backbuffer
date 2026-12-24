@@ -11407,7 +11407,6 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
     queue->count = 0;
     queue->sprite_count = 0;
     queue->group_count = 0;
-    queue->lighting_count = 0;
     queue->prepared_groups = 0;
     queue->clear = false;
     queue->clears_depth = false;
@@ -11477,6 +11476,8 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
     // The groups prepared let go of the list, which empties unless a recording still has some of
     // it to draw.
     if (prepared_groups > 0 && --sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
+    // Only now, as preparing the groups points their meshes at the lights.
+    queue->lighting_count = 0;
 }
 
 // What sr_3d.h defers into a display's backbuffer (an sr_deferred_draw_t): what is queued, and
