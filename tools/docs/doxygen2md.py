@@ -17,8 +17,9 @@ writes to OUT_DIR, a checkout of the repository's wiki:
 Pages that an earlier run wrote and this one doesn't are deleted. Other files are left alone.
 Fails on Doxygen's warnings, on a header that mixes grouped and ungrouped declarations and on a
 guide's link to a file or a heading that doesn't exist.
-Links to the source name the commit checked out (--source-link, with {commit}, {path} and
-{line}). Standard library only.
+Links to the source, and the guides' images, name the commit checked out on the host that
+OUT_DIR's origin is on, or on GitHub when OUT_DIR isn't a clone of a wiki (--source-link gives
+another link, with {commit}, {path} and {line}). Standard library only.
 """
 
 import argparse
@@ -49,7 +50,8 @@ GUIDES_HEADING = "Guides"
 HEADER_FOLDERS = ["lib/backbuffer", "lib/sr_3d", "lib/sr_3d_scene", "lib/sr_assets", "lib/nuklear", "platforms/common"]
 # The prefixes of the symbols the text links where Doxygen didn't.
 LINKED_PREFIXES = ("sr_", "nk_", "app_", "platform_")
-DEFAULT_SOURCE_LINK = "https://github.com/m1k0s/sr_backbuffer/blob/{commit}/{path}#L{line}"
+GITHUB_SOURCE_LINK = "https://github.com/m1k0s/sr_backbuffer/blob/{commit}/{path}#L{line}"
+GITEA_SOURCE_LINK = "{host}/src/commit/{{commit}}/{{path}}#L{{line}}"
 # Doxygen settings over backbuffer.dox's: XML only, into a folder of the script's.
 OVERRIDES = ["GENERATE_XML=YES", "GENERATE_HTML=NO", "HAVE_DOT=NO", "QUIET=YES", "XML_OUTPUT=xml",
              "WARN_LOGFILE="]
@@ -791,18 +793,32 @@ def head_commit():
     return commit
 
 
+def wiki_source_link(out):
+    """The link to a line of the source on the host of the wiki that out is a clone of."""
+    # Fails when out doesn't exist or has no origin; a folder within the repository has its origin.
+    url = subprocess.run(["git", "-C", out, "remote", "get-url", "origin"], capture_output=True,
+                         text=True).stdout.strip()
+    # ssh://git@host:2222/owner/name.wiki.git or git@host:owner/name.wiki.git: the local Gitea's
+    # web UI is on port 3000 (tools/ci). An https:// URL is the web UI's own.
+    m = re.match(r"(?:[a-z]+://)?(?:[^@/]+@)?([^:/]+)(?::\d+)?[:/](.+)\.wiki(?:\.git)?$", url)
+    if not m or m.group(1) == "github.com":
+        return GITHUB_SOURCE_LINK
+    host = f"https://{m.group(1)}" if url.startswith("https://") else f"http://{m.group(1)}:3000"
+    return GITEA_SOURCE_LINK.format(host=f"{host}/{m.group(2)}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out", help="the folder to write the pages to: a checkout of the wiki")
     ap.add_argument("--xml", help="Doxygen's XML, already generated, instead of running Doxygen")
-    ap.add_argument("--source-link", default=DEFAULT_SOURCE_LINK,
+    ap.add_argument("--source-link",
                     help="a link to a line of a header, with {commit}, {path} and {line} "
-                         "(default: %(default)s)")
+                         "(default: on the host of the wiki that OUT_DIR is a clone of, or GitHub)")
     a = ap.parse_args()
     commit = head_commit()
     with tempfile.TemporaryDirectory() as folder:
         xml_dir = a.xml or run_doxygen(folder)
-        c = Converter(xml_dir, a.source_link, commit)
+        c = Converter(xml_dir, a.source_link or wiki_source_link(a.out), commit)
         c.read()
         pages, removed = c.write(a.out)
     print(f"{pages} pages -> {a.out}" + (f", removed {', '.join(removed)}" if removed else ""))

@@ -27,8 +27,6 @@ DOXYGEN2MD = os.path.join("tools", "docs", "doxygen2md.py")
 # The folders whose changes alter the pages: doxygen2md.py's HEADER_FOLDERS and GUIDES', the tool
 # and its config.
 SOURCES = ["lib", "platforms/common", "docs", "tools/docs"]
-# The source link for a host other than GitHub, whose link is doxygen2md.py's default.
-GITEA_SOURCE_LINK = "{host}/src/commit/{{commit}}/{{path}}#L{{line}}"
 # A commit as the pages name it: in full in links, its first 8 digits in text.
 COMMIT = re.compile(r"\b[0-9a-f]{8}(?:[0-9a-f]{32})?\b")
 
@@ -45,19 +43,6 @@ def repo_url(wiki_url):
     if not re.search(r"\.wiki(\.git)?$", wiki_url):
         sys.exit(f"{wiki_url}: not a wiki's URL (name.wiki.git)")
     return re.sub(r"\.wiki(\.git)?$", ".git", wiki_url)
-
-
-def source_link(url):
-    """doxygen2md.py's --source-link for the host url is on, or None for its default (GitHub)."""
-    if "github.com" in url:
-        return None
-    # ssh://git@host:2222/owner/name.git or git@host:owner/name.git: the local Gitea's web UI is
-    # on port 3000 (tools/ci). An https:// URL is the web UI's own.
-    m = re.match(r"(?:[a-z]+://)?(?:[^@/]+@)?([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?$", url)
-    if not m:
-        sys.exit(f"{url}: can't tell the host's web address")
-    host = f"https://{m.group(1)}" if url.startswith("https://") else f"http://{m.group(1)}:3000"
-    return GITEA_SOURCE_LINK.format(host=f"{host}/{m.group(2)}")
 
 
 def shown(url):
@@ -102,11 +87,7 @@ def main():
 
     print(f"pulling {wiki}")
     git("pull", "--ff-only", "--quiet", cwd=wiki)
-    command = [sys.executable, "-I", os.path.join(REPO, DOXYGEN2MD), wiki]
-    link = source_link(url)
-    if link:
-        command += ["--source-link", link]
-    if subprocess.run(command, cwd=REPO).returncode != 0:
+    if subprocess.run([sys.executable, "-I", os.path.join(REPO, DOXYGEN2MD), wiki], cwd=REPO).returncode != 0:
         sys.exit("doxygen2md.py failed: the wiki is left as it made it (git -C WIKI checkout . to undo)")
 
     git("add", "-A", cwd=wiki)
