@@ -106,7 +106,7 @@ draw whole frames by default and have `send`. `wait` appears only on a board bui
 | `transform_mesh_job` | in `prepare_meshes` | One job that transforms a part of a large mesh split between threads. |
 | `prepare_mesh_job` | in `prepare_meshes` | One job that makes the triangles of a mesh, or of a part of a split one. |
 | `draw_triangles` | `sr_3d.h` | Drawing prepared triangles. On a banded display it runs in each `band_draw` that has any. |
-| `sort_triangles` | in `draw_triangles` | Sorting the triangles into bands, once for each batch prepared. |
+| `sort_triangles` | in `draw_triangles`, or just before it on whole-frame displays | Sorting the triangles into bands, once for each batch prepared. |
 | `draw_band_job` | in `draw_triangles` | One job that draws the triangles of one band of rows. These are `sr_3d.h`'s own bands, which divide the drawing between threads. They are smaller than the display's. |
 | `world_advance` | `sr_3d_world_advance()` | Advancing a scene graph's animations. |
 | `world_draw` | `sr_3d_world_draw()` | Placing, sorting, lighting and submitting a world's nodes. The drawing itself mostly comes later, under `present`. |
@@ -142,8 +142,9 @@ few frames and then keep their memory, so a block in a later one is worth a look
   the total held, including what was allocated before the recording. `allocated_change` starts at 0
   with the recording, so that it shows changes too small to see in the total. `board.py` says how
   many blocks were allocated and freed.
-- **In Tracy**, the `allocated` plot is the total held at the end of each frame. The Memory window
-  lists the blocks, but only those allocated since the viewer connected, so its own total is lower.
+- **In Tracy**, the `allocated` plot is the total held at the end of each frame. The `Memory usage`
+  plot changes at each block, and the Memory window lists them, but both know only the blocks
+  allocated since the viewer connected, so their totals can be lower.
 
 Sizes are the heap's, which can be a little more than what was asked for. The following are left out:
 
@@ -260,7 +261,7 @@ tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace ruin_dash.json 
 It ends with a line such as this one:
 
 ```
-board.py: trace: wrote ruin_dash.json, 56 frames in 2.65 s, 4794 events on the worker's core, 8162 events on the app's core; the cores' clocks agree to 0.06 us
+board.py: trace: wrote ruin_dash.json, 56 frames in 2.66 s, 4768 events on the worker's core, 8192 events on the app's core, 4 blocks allocated and 4 freed; the cores' clocks agree to 0.06 us
 ```
 
 You don't have to add the recorder's own flags: `--trace` does. An app needs no changes either, as
@@ -323,6 +324,17 @@ Probes that ran inside others are drawn under them. Zoom with `W` and `S`, and m
 `D`. Click a run for its duration and its function, file and line. Drag across the tracks to select
 a stretch of time and get each probe's total in it.
 
+This is one frame of Ruin Dash on a T-Display-S3-AMOLED-touch, 47.4 ms long:
+
+![Perfetto showing one frame of Ruin Dash on a board. On the app core, two runs of prepare_meshes and
+then present, which holds a band_draw for each band; on the worker core, pool_work under the same
+stretches; below them, the allocated and allocated_change counters](profiling_perfetto.webp)
+
+The two cores work together wherever both have a `pool_work`. The thin runs between one `band_draw`
+and the next are `band_send`. The small arrow in the first `band_draw` marks a
+[buffer that grew](#allocations): `sort_triangles` allocated 2,100 bytes and freed the 1,044 that
+they replace. `allocated_change` steps up there, but `allocated` is too large to show it.
+
 ### In Tracy
 
 Tracy's viewer can show a board's trace as well. Its `tracy-import-chrome`, which is
@@ -340,16 +352,16 @@ T-Display-S3-AMOLED-touch, as means for one frame:
 
 | Probe | `app` core | `worker` core |
 |---|---|---|
-| `frame` | 46.5 ms | |
-| `prepare_meshes` | 10.5 ms, in 2 runs | |
-| `present` | 33.1 ms | |
+| `frame` | 46.7 ms | |
+| `prepare_meshes` | 10.6 ms, in 2 runs | |
+| `present` | 33.2 ms | |
 | `band_draw` | 30.9 ms, in 9 runs | |
-| `band_send` | 2.0 ms, in 9 runs | |
+| `band_send` | 2.2 ms, in 9 runs | |
 | `sort_triangles` | 0.4 ms | |
-| `pool_work` | 36.0 ms, in 13 runs | 36.7 ms, in 13 runs |
+| `pool_work` | 36.0 ms, in 13 runs | 36.6 ms, in 13 runs |
 
 - **Drawing is the largest part.** `band_draw` is two thirds of the frame, and nearly all of it is
-  `draw_triangles` (30.0 ms). That is the place to look first, before the vertex work in
+  `draw_triangles` (29.9 ms). That is the place to look first, before the vertex work in
   `prepare_meshes`.
 - **The screen isn't the limit.** `band_send` waits little, so the panel takes the bands about as
   fast as they are drawn.
@@ -434,10 +446,21 @@ On Windows this needs clang-cl, which is the default: `cl` can't build it.
 its list of clients: click it to connect. If it isn't there, type `127.0.0.1` as the address.
 
 **3. Look at a frame.** The strip along the top has a bar for each frame, so slow ones stand out.
-Click one to go to it. Below, each thread has its own track: `app` runs `app_frame()`, and
+Click one to go to it. Below, each thread has its own track: `Main thread` runs `app_frame()`, and
 `worker 1`, `worker 2` and so on are the thread pool's. The Statistics window lists every probe's
 total and mean, and Find zone shows how one probe's times are spread. You can save the recording to
 a file.
+
+This is one frame of Ruin Dash on a Mac with 12 threads:
+
+![Tracy showing one frame of Ruin Dash on a Mac. The main thread runs prepare_meshes, draw_triangles
+and present, and eleven workers run pool_work at the same time; below them, the Memory usage, CPU
+usage and allocated plots](profiling_tracy.webp)
+
+The view is zoomed in to the 0.9 ms in which the app works. The rest of the frame's 8.47 ms, to the
+left, is the wait for the screen. The display isn't banded here, so `draw_triangles` comes before
+`present`, not in it. Some buffers grow in this frame: `Memory usage` steps up at each block, during
+the second `prepare_meshes` and the sort, and `allocated` once, at the end of the frame.
 
 The app records only while a viewer is connected, so it can run for as long as you like before that.
 

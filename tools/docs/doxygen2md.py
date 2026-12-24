@@ -11,8 +11,8 @@ writes to OUT_DIR, a checkout of the repository's wiki:
   <group title>.md       A Doxygen group (@defgroup): its introduction, a summary and every
                          declaration in source order.
   <guide title>.md       A guide (GUIDES), Markdown in docs/, with its links to files in the
-                         repository made links to the source, and to a header's group
-                         (sr_3d.h#Picking) links to the group's page.
+                         repository made links to the source, its images shown from there, and
+                         links to a header's group (sr_3d.h#Picking) to the group's page.
   Index.md, _Sidebar.md  Every symbol A to Z, and the navigation.
 Pages that an earlier run wrote and this one doesn't are deleted. Other files are left alone.
 Fails on Doxygen's warnings, on a header that mixes grouped and ungrouped declarations and on a
@@ -311,6 +311,11 @@ class Converter:
     def file_url(self, path):
         """A link to a file of the repository, rather than to a line of it."""
         return self.source_link.format(commit=self.commit, path=path, line=1).partition("#")[0]
+
+    def image_url(self, path):
+        """An image of the repository itself, rather than the page that shows it."""
+        # GitHub's pages are at /blob/COMMIT/ and Gitea's at /src/commit/COMMIT/.
+        return re.sub(r"/(?:blob|src(?=/commit))/", "/raw/", self.file_url(path), count=1)
 
     def link(self, entry, text):
         if entry is self.entry:
@@ -654,7 +659,7 @@ class Converter:
         groups = {h["path"]: {g.file for g in h["groups"]} for h in self.headers.values()}
 
         def link(m):
-            target = m.group(1)
+            image, target = m.groups()
             if re.match(r"[a-z]+:", target):
                 return m.group(0)
             path, _, anchor = target.partition("#")
@@ -665,13 +670,15 @@ class Converter:
             path = os.path.normpath(os.path.join(os.path.dirname(guide.path), path))
             if not os.path.exists(os.path.join(REPO, path)):
                 sys.exit(f"{guide.path}: links to {path}, which doesn't exist")
+            if image:
+                return f"{image}]({self.image_url(path)})"
             if anchor and path in groups:
                 if anchor not in groups[path]:
                     sys.exit(f"{guide.path}: {path} has no group whose page is {anchor}")
                 return f"]({anchor})"
             return f"]({self.file_url(path)}{'#' + anchor if anchor else ''})"
 
-        blocks[0::2] = [re.sub(r"\]\(([^)\s]+)\)", link, block) for block in blocks[0::2]]
+        blocks[0::2] = [re.sub(r"(!\[[^\]]*)?\]\(([^)\s]+)\)", link, block) for block in blocks[0::2]]
         note = (f"> Generated from [`{guide.path}`]({self.file_url(guide.path)}) at `{self.commit[:8]}` by "
                 f"`{TOOL}`. [sr_backbuffer](Home)")
         return f"# {guide.title}\n\n{note}\n\n" + "".join(blocks).strip() + "\n"
