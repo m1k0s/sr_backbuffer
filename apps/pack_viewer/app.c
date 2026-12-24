@@ -12,7 +12,9 @@
 //   its own: a scene as it is, a prefab in an empty world, a mesh as a prefab of one node so that
 //   a skin plays its clips, with that node selected. Prefabs and meshes have the viewer's own
 //   light when they have none.
-// - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world.
+// - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world. A double
+//   click, on either, also frames it: the orbit camera moves to have it in the middle, as large as fits
+//   between the windows, and looks the way that it or the scene's camera did. It ticks Orbit.
 // - Inspector: the node selected, what it holds, a light's colour, and its placement, editable: type
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
 //   A mesh lists its materials at the bottom: a click on one opens it below the list, editable, and
@@ -100,17 +102,20 @@ static sr_3d_node_light_t viewer_light_objects[2];
 static sr_3d_prefab_t shown_prefab;
 static sr_3d_world_node_handle_t shown_instance;       // its instance in the world
 
-// The orbit camera: degrees round and up, how far from its target, and how large what it frames
-// is, which sets how near and far it can go.
+// The orbit camera: degrees round and up, how far from its target, how large the world is, which sets
+// how far it can go and see, and how large what it frames is, which sets how near it can go.
 static sr_3d_camera_t camera;
 static sr_fixed_t yaw;
 static sr_fixed_t pitch;
 static sr_fixed_t distance;
 static sr_fixed_t radius;
+static sr_fixed_t framed_radius;
+#define RADIUS_MIN (SR_FIXED_1 / 16)
 static sr_fixed_t target[3];
 static bool isometric;              // without perspective
 #define PITCH_MAX SR_INT32_TO_FIXED(90)
 #define FOVY SR_INT32_TO_FIXED(50)
+#define SEEN_HEIGHT_THOUSANDTHS 933     // the height seen at a distance, in thousandths of it: 2 tan(FOVY / 2)
 
 // Where the camera starts: in front, a little to the side, as models face -z, and a little above.
 #define YAW_START SR_INT32_TO_FIXED(-150)
@@ -236,6 +241,7 @@ static int32_t drag_dx, drag_dy;
 static int32_t drag_travel;
 static bool double_down;                // NK_BUTTON_DOUBLE is down
 static bool pick_pending;
+static bool pick_double;                // by a double click, which frames what it picks
 static int32_t pick_x, pick_y;
 #define PICK_TRAVEL_MAX 4
 
@@ -442,27 +448,46 @@ static void rotation_from_angles(sr_3d_quaternion_t* q, const sr_fixed_t degrees
 // ---------------------------------------------------------------------------------------------
 // The camera
 
-// Points the orbit camera at the world's meshes from a little above and to the side.
-static void frame_world(void)
+// The box, along the world's axes, round the meshes and sprites of a node and those under it, without
+// what is hidden under it if visible_only. Returns false if there are none.
+static bool node_bounds(sr_3d_world_node_handle_t within, bool visible_only, sr_fixed_t low[3], sr_fixed_t high[3])
 {
-    sr_fixed_t low[3] = { SR_FIXED_MAX, SR_FIXED_MAX, SR_FIXED_MAX };
-    sr_fixed_t high[3] = { -SR_FIXED_MAX, -SR_FIXED_MAX, -SR_FIXED_MAX };
     bool any = false;
-    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
+    bool skip = false;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        low[k] = SR_FIXED_MAX;
+        high[k] = -SR_FIXED_MAX;
+    }
+    for (sr_3d_world_node_handle_t n = within; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, within, n, skip))
     {
         const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
-        if (node->kind != SR_3D_NODE_KIND_MESH) { continue; }
-        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+        skip = visible_only && n != within && !node->visible;
+        if (skip) { continue; }
+        sr_fixed_t center[3] = { 0, 0, 0 };
+        sr_fixed_t extents[3];
+        if (node->kind == SR_3D_NODE_KIND_MESH)
+        {
+            const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+            memcpy(center, mesh->positions_center, sizeof(center));
+            memcpy(extents, mesh->positions_extents, sizeof(extents));
+        }
+        else if (node->kind == SR_3D_NODE_KIND_SPRITE)
+        {
+            // As wide every way, as it faces the camera wherever that is.
+            const sr_3d_sprite_t* sprite = (const sr_3d_sprite_t*)node->object;
+            const sr_fixed_t half = (sprite->size[0] > sprite->size[1] ? sprite->size[0] : sprite->size[1]) / 2;
+            for (int32_t k = 0; k < 3; ++k) { extents[k] = half; }
+            if (sprite->anchor == SR_3D_SPRITE_BOTTOM) { center[1] = sprite->size[1] / 2; }
+        }
+        else { continue; }
         sr_3d_transform_t transform;
         sr_3d_world_node_transform(world, n, &transform);
         for (int32_t corner = 0; corner < 8; ++corner)
         {
             sr_fixed_t point[3];
             sr_fixed_t placed[3];
-            for (int32_t k = 0; k < 3; ++k)
-            {
-                point[k] = mesh->positions_center[k] + ((corner >> k) & 1 ? mesh->positions_extents[k] : -mesh->positions_extents[k]);
-            }
+            for (int32_t k = 0; k < 3; ++k) { point[k] = center[k] + ((corner >> k) & 1 ? extents[k] : -extents[k]); }
             sr_3d_transform_point(placed, &transform, point);
             for (int32_t k = 0; k < 3; ++k)
             {
@@ -472,6 +497,14 @@ static void frame_world(void)
         }
         any = true;
     }
+    return any;
+}
+
+// Points the orbit camera at the world's meshes and sprites from a little above and to the side.
+static void frame_world(void)
+{
+    sr_fixed_t low[3], high[3];
+    const bool any = node_bounds(world->root, false, low, high);
     radius = SR_FIXED_1;
     memset(target, 0, sizeof(target));
     if (any)
@@ -484,8 +517,9 @@ static void frame_world(void)
             if (high[k] / 2 - low[k] / 2 > half) { half = high[k] / 2 - low[k] / 2; }
         }
         radius = half + half / 2;
-        if (radius < SR_FIXED_1 / 16) { radius = SR_FIXED_1 / 16; }
+        if (radius < RADIUS_MIN) { radius = RADIUS_MIN; }
     }
+    framed_radius = radius;
     distance = radius * 3;
     turn_ms = 0;
     yaw = YAW_START;
@@ -496,14 +530,97 @@ static void frame_world(void)
 static void zoom(sr_fixed_t scale)
 {
     distance = SR_FIXED_MUL(distance, scale);
-    if (distance < radius / 8) { distance = radius / 8; }
+    if (distance < framed_radius / 8) { distance = framed_radius / 8; }
     if (distance > radius * 64) { distance = radius * 64; }
 }
 
-// The height that the orbit camera sees at its target: 2 tan 25 degrees of its distance.
+// The height that the orbit camera sees at its target.
 static sr_fixed_t seen_height(void)
 {
-    return (sr_fixed_t)((int64_t)distance * 933 / 1000);
+    return (sr_fixed_t)((int64_t)distance * SEEN_HEIGHT_THOUSANDTHS / 1000);
+}
+
+// The orbit camera's axes in the world: its right, its up, which it has looking straight down too, and
+// its back, from its target to it.
+static void orbit_axes(sr_fixed_t right[3], sr_fixed_t up[3], sr_fixed_t back[3])
+{
+    sr_fixed_t sin_yaw, cos_yaw, sin_pitch, cos_pitch;
+    sr_maths_trig(yaw < 0 ? yaw + SR_FIXED_360 : yaw, &sin_yaw, &cos_yaw);
+    sr_maths_trig(pitch < 0 ? pitch + SR_FIXED_360 : pitch, &sin_pitch, &cos_pitch);
+    right[0] = cos_yaw;
+    right[1] = 0;
+    right[2] = -sin_yaw;
+    up[0] = -SR_FIXED_MUL(sin_pitch, sin_yaw);
+    up[1] = cos_pitch;
+    up[2] = -SR_FIXED_MUL(sin_pitch, cos_yaw);
+    back[0] = SR_FIXED_MUL(cos_pitch, sin_yaw);
+    back[1] = sin_pitch;
+    back[2] = SR_FIXED_MUL(cos_pitch, cos_yaw);
+}
+
+// Turns the orbit camera to look the way that the last draw's camera did, but upright.
+static void look_as_drawn(void)
+{
+    const sr_3d_transform_t* view = &world->drawn_camera.transform;
+    const int64_t to_unit = (1 << 30) / SR_FIXED_1;
+    const int64_t x = view->m[0][2] * to_unit, y = view->m[1][2] * to_unit, z = view->m[2][2] * to_unit;
+    int64_t level = 0;
+    if (x != 0 || z != 0) { yaw = angle_of(x, z, &level); }
+    pitch = angle_of(y, level * (1 << 30) / ANGLE_GAIN, NULL);
+    if (pitch > PITCH_MAX) { pitch = PITCH_MAX; } else if (pitch < -PITCH_MAX) { pitch = -PITCH_MAX; }
+    turn_ms = 0;
+}
+
+// Points the orbit camera at the selected node and those under it, from the way that the world is seen
+// already, and as near as has them all between the windows at the sides. A node with nothing to see,
+// such as a light, goes in the middle with the camera as far away as it was.
+static void frame_selected(void)
+{
+    if (world == NULL || sr_3d_world_node(world, selected) == NULL) { return; }
+    if (scene_camera && !orbit) { look_as_drawn(); }
+    orbit = nk_true;
+    sr_fixed_t low[3], high[3];
+    if (!node_bounds(selected, true, low, high))
+    {
+        sr_3d_transform_t transform;
+        sr_3d_world_node_transform(world, selected, &transform);
+        memcpy(target, transform.t, sizeof(target));
+        return;
+    }
+
+    // How far the box reaches from its middle along the camera's right, up and back.
+    sr_fixed_t axes[3][3];
+    orbit_axes(axes[0], axes[1], axes[2]);
+    int64_t reach[3] = { 0, 0, 0 };
+    framed_radius = RADIUS_MIN;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        const sr_fixed_t half = high[k] / 2 - low[k] / 2;
+        target[k] = low[k] / 2 + high[k] / 2;
+        if (half > framed_radius) { framed_radius = half; }
+        for (int32_t axis = 0; axis < 3; ++axis)
+        {
+            reach[axis] += (int64_t)(axes[axis][k] < 0 ? -axes[axis][k] : axes[axis][k]) * half / SR_FIXED_1;
+        }
+    }
+
+    // Half the height to see at the box's nearest side: its own or, if it is wide, what makes the width
+    // between the middle and the windows its own. Some for a box that is seen end on, and an eighth
+    // more to have room round it.
+    const int32_t width = display->backbuffer->width;
+    const int32_t height = display->backbuffer->height;
+    int32_t room = width / 2 - RIGHT_WIDTH - 2 * WINDOW_GAP;
+    if (room < width / 8) { room = width / 8; }
+    int64_t half_height = reach[0] * (height / 2) / room;
+    if (half_height < reach[1]) { half_height = reach[1]; }
+    if (half_height < reach[2] / 4) { half_height = reach[2] / 4; }
+    if (half_height < RADIUS_MIN) { half_height = RADIUS_MIN; }
+    half_height += half_height / 8;
+    // The distance that sees that height, from the box's nearest side: without perspective, how near
+    // that is makes no difference.
+    const int64_t away = half_height * 2 * 1000 / SEEN_HEIGHT_THOUSANDTHS + (isometric ? 0 : reach[2]);
+    const int64_t furthest = (int64_t)radius * 64;
+    distance = (sr_fixed_t)(away < furthest ? away : furthest);
 }
 
 // The orbit camera on a sphere round its target, looking at it, for the backbuffer's size.
@@ -555,11 +672,8 @@ static void apply_drag(const sr_backbuffer_t* backbuffer)
     else if (drag == DRAG_PAN)
     {
         const sr_fixed_t pixel = seen_height() / backbuffer->height;    // at the target's distance
-        sr_fixed_t sin_yaw, cos_yaw, sin_pitch, cos_pitch;
-        sr_maths_trig(yaw < 0 ? yaw + SR_FIXED_360 : yaw, &sin_yaw, &cos_yaw);
-        sr_maths_trig(pitch < 0 ? pitch + SR_FIXED_360 : pitch, &sin_pitch, &cos_pitch);
-        const sr_fixed_t right[3] = { cos_yaw, 0, -sin_yaw };
-        const sr_fixed_t up[3] = { -SR_FIXED_MUL(sin_pitch, sin_yaw), cos_pitch, -SR_FIXED_MUL(sin_pitch, cos_yaw) };
+        sr_fixed_t right[3], up[3], back[3];
+        orbit_axes(right, up, back);
         for (int32_t k = 0; k < 3; ++k)
         {
             target[k] += SR_FIXED_MUL(pixel, up[k] * drag_dy - right[k] * drag_dx);
@@ -1589,13 +1703,14 @@ static void pack_window(void)
 }
 
 // A node and, if it is open, those under it. A click selects it before they are gone through, as one
-// of them may be what was clicked.
+// of them may be what was clicked, and a double click frames it.
 static void hierarchy_node(sr_3d_world_node_handle_t handle, bool top)
 {
     const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
     char text[96];
     node_text(handle, text, sizeof(text));
-    nk_bool chosen = handle == selected;
+    const nk_bool was_chosen = handle == selected;
+    nk_bool chosen = was_chosen;
     bool open = false;
     if (node->first_child != SR_3D_WORLD_NODE_NONE)
     {
@@ -1609,7 +1724,12 @@ static void hierarchy_node(sr_3d_world_node_handle_t handle, bool top)
         nk_layout_row_dynamic(&nk, ROW, 1);
         nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen);
     }
-    if (chosen) { selected = handle; }
+    // A click turns chosen over, whether it was or not.
+    if (chosen != was_chosen)
+    {
+        selected = handle;
+        if (nk_input_is_mouse_pressed(&nk.input, NK_BUTTON_DOUBLE)) { frame_selected(); }
+    }
     if (!open) { return; }
     for (sr_3d_world_node_handle_t child = node->first_child; child != SR_3D_WORLD_NODE_NONE; child = sr_3d_world_node(world, child)->next_sibling)
     {
@@ -3136,9 +3256,10 @@ static void input_begin(void)
 }
 
 // Picks what is under a point of the world, before the next frame is drawn.
-static void pick(int32_t x, int32_t y)
+static void pick(int32_t x, int32_t y, bool double_click)
 {
     pick_pending = true;
+    pick_double = double_click;
     pick_x = x;
     pick_y = y;
 }
@@ -3167,7 +3288,7 @@ static void pointer_move(int32_t x, int32_t y)
 // A finger's release: one that hardly moved picks what is under it.
 static void touch_up(int32_t x, int32_t y)
 {
-    if (drag == DRAG_ORBIT && drag_travel <= PICK_TRAVEL_MAX) { pick(x, y); }
+    if (drag == DRAG_ORBIT && drag_travel <= PICK_TRAVEL_MAX) { pick(x, y, false); }
     drag = DRAG_NONE;
 }
 
@@ -3286,13 +3407,19 @@ void app_frame(void)
     if (gizmo_part != GIZMO_NONE) { gizmo_click(gizmo_part); }
     else if (handle != GIZMO_NONE)
     {
-        // A tap that has already ended moves nothing, but doesn't select what is behind the handle.
-        if (drag == DRAG_MOVE) { move_begin(handle, pick_x, pick_y); }
+        // A tap that has already ended moves nothing, but doesn't select what is behind the handle. A
+        // double click's first may have selected the node and put its handle there.
+        if (pick_double) { frame_selected(); }
+        else if (drag == DRAG_MOVE) { move_begin(handle, pick_x, pick_y); }
     }
     else if (pick_pending && world != NULL)
     {
         const sr_3d_world_node_handle_t picked = sr_3d_world_pick(world, SR_3D_NODE_SCOPE_ALL, SR_INT32_TO_FIXED(pick_x), SR_INT32_TO_FIXED(pick_y), NULL);
-        if (picked != SR_3D_WORLD_NODE_NONE) { selected = picked; }
+        if (picked != SR_3D_WORLD_NODE_NONE)
+        {
+            selected = picked;
+            if (pick_double) { frame_selected(); }
+        }
     }
     pick_pending = false;
     apply_drag(backbuffer);
@@ -3367,7 +3494,7 @@ void app_event(const app_event_t* event)
         input_button(button, b->x, b->y, down);
         if (button == NK_BUTTON_LEFT)
         {
-            if (down && !nk_window_is_any_hovered(&nk)) { pick(b->x, b->y); }
+            if (down && !nk_window_is_any_hovered(&nk)) { pick(b->x, b->y, b->clicks == 2); }
             // Until the pick finds a handle under it, the drag moves nothing.
             if (down && drag == DRAG_NONE)
             {

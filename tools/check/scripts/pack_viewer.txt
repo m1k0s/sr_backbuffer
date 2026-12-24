@@ -57,3 +57,16 @@ wait 200
 # A finger turns the camera.
 drag 400 640 480 600 300
 wait 200
+
+# Back to the scene, seen from its camera: a double click on the middle figure frames it, then one on
+# group #1 in the hierarchy.
+click 60 124
+wait 250
+click 515 400
+wait 60
+click 515 400
+wait 500
+click 70 415
+wait 60
+click 70 415
+wait 800
