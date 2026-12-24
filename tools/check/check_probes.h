@@ -7,7 +7,12 @@
 // false, saying why on stderr, if any goes wrong. It resets their counts.
 bool check_probes(void);
 
-// Checks, once everything is drawn, that the library's probes ran and nested on every thread.
+// Checks that the scenes and the Nuklear demo ran the library's probes: once they are drawn, and
+// before the perf suite, which resets the counts.
+bool check_probes_ran(void);
+
+// Checks, once everything is drawn, the perf suite too, that the probes' runs nested and ended on
+// every thread.
 bool check_probes_end(void);
 
 #endif
