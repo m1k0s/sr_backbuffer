@@ -272,6 +272,7 @@ static void* allocator_allocate(sr_handle_t data, size_t size)
         const size_t used = __atomic_add_fetch(&allocator_used, bytes, __ATOMIC_RELAXED);
         size_t peak = __atomic_load_n(&allocator_peak, __ATOMIC_RELAXED);
         while (used > peak && !__atomic_compare_exchange_n(&allocator_peak, &peak, used, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        desktop_tracy_allocated(block, bytes);
     }
     return block;
 }
@@ -281,6 +282,7 @@ static void allocator_free(sr_handle_t data, void* block)
     SR_UNUSED(data);
     if (block == NULL) { return; }
     __atomic_sub_fetch(&allocator_used, ALLOCATOR_BLOCK_SIZE(block), __ATOMIC_RELAXED);
+    desktop_tracy_freed(block);
     free(block);
 }
 

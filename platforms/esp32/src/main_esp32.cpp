@@ -79,9 +79,10 @@
 #define REPORT_SNAPSHOT 0
 #endif
 
-// 1 to record the probes (SR_PROBE_BEGIN) of a few frames when the host asks, and send them to it
-// as a timeline of both cores (see trace): tools/board.py ENV --trace FILE.json builds with it,
-// and with the two switches it needs, SR_PROBE_HOOKS and REPORT_SNAPSHOT (for poll_commands).
+// 1 to record the probes (SR_PROBE_BEGIN) of a few frames, and what the default allocator
+// allocates and frees in them, when the host asks, and send them to it as a timeline of both
+// cores (see trace): tools/board.py ENV --trace FILE.json builds with it, and with the two
+// switches it needs, SR_PROBE_HOOKS and REPORT_SNAPSHOT (for poll_commands).
 #ifndef REPORT_TRACE
 #define REPORT_TRACE 0
 #endif
@@ -89,8 +90,8 @@
 #error "REPORT_TRACE needs SR_PROBE_HOOKS=1 and REPORT_SNAPSHOT=1"
 #endif
 
-// The most events a trace holds for each core, 8 bytes each, in PSRAM: a run of a probe is two.
-// A trace ends with the last whole frame that fits.
+// The most events a trace holds for each core, 8 bytes each, in PSRAM: a run of a probe is two,
+// a block allocated or freed one. A trace ends with the last whole frame that fits.
 #ifndef TRACE_EVENTS
 #define TRACE_EVENTS 8192
 #endif
@@ -431,6 +432,13 @@ const char* platform_clipboard_get(uint32_t* length)
 static size_t default_used = 0;
 static size_t default_peak = 0;
 
+// Records a block allocated or freed, of the size the heap gives it (see trace).
+#if REPORT_TRACE
+static void trace_block(size_t bytes, bool freed);
+#else
+static inline void trace_block(size_t bytes, bool freed) { SR_UNUSED(bytes); SR_UNUSED(freed); }
+#endif
+
 // The display's allocator unless the app gives one. Small blocks go to internal RAM, as malloc
 // gives them (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), while that leaves INTERNAL_RAM_RESERVE free:
 // the full-screen 3D scene ran 4% slower with its small blocks in PSRAM. The rest go to PSRAM.
@@ -448,9 +456,11 @@ static void* default_allocate(sr_handle_t data, size_t size)
     }
     if (block != NULL)
     {
-        const size_t used = __atomic_add_fetch(&default_used, heap_caps_get_allocated_size(block), __ATOMIC_RELAXED);
+        const size_t bytes = heap_caps_get_allocated_size(block);
+        const size_t used = __atomic_add_fetch(&default_used, bytes, __ATOMIC_RELAXED);
         size_t peak = __atomic_load_n(&default_peak, __ATOMIC_RELAXED);
         while (used > peak && !__atomic_compare_exchange_n(&default_peak, &peak, used, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        trace_block(bytes, false);
     }
     return block;
 }
@@ -459,7 +469,9 @@ static void default_free(sr_handle_t data, void* p)
 {
     SR_UNUSED(data);
     if (p == NULL) { return; }
-    __atomic_sub_fetch(&default_used, heap_caps_get_allocated_size(p), __ATOMIC_RELAXED);
+    const size_t bytes = heap_caps_get_allocated_size(p);
+    __atomic_sub_fetch(&default_used, bytes, __ATOMIC_RELAXED);
+    trace_block(bytes, true);
     free(p);
 }
 
@@ -1006,18 +1018,20 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
 
 #if REPORT_TRACE
 // Traces: the host sends "trace" (tools/board.py --trace), and the runs of the probes from then on
-// are recorded (sr_probe_hook_begin and sr_probe_hook_end) until a core's buffer is full or
-// trace_seconds have passed. Those of the whole frames then go to the host, between two frames:
+// are recorded (sr_probe_hook_begin and sr_probe_hook_end), with the blocks that the default
+// allocator allocates and frees (trace_block), until a core's buffer is full or trace_seconds
+// have passed. Those of the whole frames then go to the host, between two frames:
 //
 //     @@trace recording                               at once, in answer
-//     @@trace begin <CPU MHz> <frames> <recorded us> <recorded ticks> <round trip> <drift>
+//     @@trace begin <CPU MHz> <frames> <recorded us> <recorded ticks> <round trip> <drift> <allocated>
 //     @@trace probe <index> <line> <name> <function> <file>        for each probe
 //     @@trace core <events> <app or worker>                        for each core
 //     <the cores' events in turn (trace_event_t), 64 base64 digits a line>
 //     @@trace end <bytes> <crc32 of the bytes, in hex>
 //
-// No whole frame (0 frames) sends what there is of the first one. On each core runs nest, and
-// each that began has its end.
+// allocated is the default allocator's bytes as the recording started, which the blocks' events
+// add to and take from. No whole frame (0 frames) sends what there is of the first one. On each
+// core runs nest, and each that began has its end.
 //
 // The events' times are CCOUNT's, a counter of each core's own. Both count the same clock, so
 // they stay a fixed number of ticks apart, which trace_clock_measure finds: before the recording,
@@ -1025,16 +1039,17 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
 typedef struct
 {
     uint32_t ticks;             // since the recording started
-    uint32_t probe;             // the probe's index, with trace_event_end if its run ended
+    uint32_t what;              // the probe's index, or a block's bytes with trace_event_block
 } trace_event_t;
 
-static const uint32_t trace_event_end = 0x80000000u;
+static const uint32_t trace_event_end = 0x80000000u;    // the probe's run ended, or the block was freed
+static const uint32_t trace_event_block = 0x40000000u;
 
 // CCOUNT wraps after 17.9 seconds at 240 MHz, which leaves the runs open at the limit time to end.
 static const uint32_t trace_seconds = 10;
 
 // A core's events. Only the core itself writes them while recording: each has one task that runs
-// probes, the app's or the pool's worker.
+// probes and allocates, the app's or the pool's worker.
 typedef struct
 {
     trace_event_t* events;      // TRACE_EVENTS of them
@@ -1052,6 +1067,7 @@ static struct
     uint32_t frames;
     uint32_t ticks_max;         // trace_seconds
     uint32_t offset;            // the worker's CCOUNT less the app's
+    size_t allocated;           // default_used when the recording started
     uint64_t start_us;
 } trace;
 
@@ -1069,7 +1085,7 @@ void sr_probe_hook_begin(sr_probe_scope_t* scope)
     scope->hook[0] = 1;
     ++core->open;
     trace_event_t* event = &core->events[core->count++];
-    event->probe = probe;
+    event->what = probe;
     event->ticks = SR_PROBE_TICKS() - core->start;
 }
 
@@ -1080,8 +1096,24 @@ void sr_probe_hook_end(sr_probe_scope_t* scope)
     trace_core_t* core = &trace.cores[xPortGetCoreID()];
     --core->open;
     trace_event_t* event = &core->events[core->count++];
-    event->probe = scope->probe->index | trace_event_end;
+    event->what = scope->probe->index | trace_event_end;
     event->ticks = ticks - core->start;
+}
+
+static void trace_block(size_t bytes, bool freed)
+{
+    if (!trace.recording || __atomic_load_n(&trace.full, __ATOMIC_RELAXED)) { return; }
+    trace_core_t* core = &trace.cores[xPortGetCoreID()];
+    const uint32_t ticks = SR_PROBE_TICKS() - core->start;
+    // Room for this event and for the ends of the runs it is in.
+    if (core->count + core->open + 1 > TRACE_EVENTS || ticks > trace.ticks_max)
+    {
+        __atomic_store_n(&trace.full, true, __ATOMIC_RELAXED);
+        return;
+    }
+    trace_event_t* event = &core->events[core->count++];
+    event->what = (uint32_t)bytes | trace_event_block | (freed ? trace_event_end : 0);
+    event->ticks = ticks;
 }
 
 // The app's core asks and the worker's answers with its CCOUNT, trace_clock_rounds times. The
@@ -1147,8 +1179,8 @@ static void trace_start(void)
     for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i)
     {
         trace_core_t* core = &trace.cores[i];
-        // Kept for the next recording.
-        if (core->events == NULL) { core->events = (trace_event_t*)default_allocate({ NULL }, TRACE_EVENTS * sizeof(trace_event_t)); }
+        // Kept for the next recording, and not from the default allocator, whose blocks are the app's.
+        if (core->events == NULL) { core->events = (trace_event_t*)heap_caps_malloc_prefer(TRACE_EVENTS * sizeof(trace_event_t), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
         if (core->events == NULL)
         {
             platform_log("trace: no memory for TRACE_EVENTS\n");
@@ -1166,6 +1198,7 @@ static void trace_start(void)
     trace.ticks_max = trace_seconds * esp_rom_get_cpu_ticks_per_us() * 1000000u;
     trace_clock_measure();
     trace.offset = trace_clock.offset;
+    trace.allocated = __atomic_load_n(&default_used, __ATOMIC_RELAXED);
     trace.start_us = platform_micros64();
     const uint32_t start = SR_PROBE_TICKS();
     for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i)
@@ -1182,8 +1215,8 @@ static void trace_send(uint32_t ticks, uint32_t micros)
     trace_clock_measure();
     char line[128];
     host_begin();
-    int length = snprintf(line, sizeof(line), "\n@@trace begin %u %u %u %u %u %d\n", (unsigned)esp_rom_get_cpu_ticks_per_us(), (unsigned)trace.frames,
-        (unsigned)micros, (unsigned)ticks, (unsigned)trace_clock.round_trip, (int)(int32_t)(trace_clock.offset - trace.offset));
+    int length = snprintf(line, sizeof(line), "\n@@trace begin %u %u %u %u %u %d %u\n", (unsigned)esp_rom_get_cpu_ticks_per_us(), (unsigned)trace.frames,
+        (unsigned)micros, (unsigned)ticks, (unsigned)trace_clock.round_trip, (int)(int32_t)(trace_clock.offset - trace.offset), (unsigned)trace.allocated);
     host_write(line, (uint32_t)length);
     const sr_probe_t* probe;
     for (uint32_t i = 0; (probe = sr_probe(i)) != NULL; ++i)

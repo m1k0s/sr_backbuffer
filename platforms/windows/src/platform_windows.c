@@ -216,6 +216,7 @@ static void* allocator_allocate(sr_handle_t data, size_t size)
             if (seen == peak) { break; }
             peak = seen;
         }
+        desktop_tracy_allocated(block, (size_t)bytes);
     }
     return block;
 }
@@ -225,6 +226,7 @@ static void allocator_free(sr_handle_t data, void* block)
     SR_UNUSED(data);
     if (block == NULL) { return; }
     InterlockedExchangeAdd64(&allocator_used, -(LONG64)_msize(block));
+    desktop_tracy_freed(block);
     free(block);
 }
 
