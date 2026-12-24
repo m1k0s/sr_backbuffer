@@ -904,6 +904,8 @@ static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t*
     }
     *font = (sr_font_t){ .data = image != NULL ? (void*)image : (void*)bits, .glyphs = (sr_glyph_t*)glyph, .first = (uint16_t)first,
         .last = (uint16_t)last, .y_advance = record->y_advance, .baseline = record->baseline, .format = (sr_font_data_format_t)record->format };
+    // Told from the font of an unloaded pack that was at its address.
+    sr_font_identify(font);
     return true;
 }
 
