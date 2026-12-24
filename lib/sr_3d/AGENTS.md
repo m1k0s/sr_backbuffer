@@ -45,6 +45,10 @@ Its Doxygen describes the pipeline. What a change can break:
   dereferences it.
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
+- Instances that differ only in `.submeshes` share a geometry on threads
+  (`sr_3d_prepare_meshes_share`), so `sr_3d_begin` may not depend on which are drawn, and a new
+  field of `sr_3d_mesh_instance_t` that it reads goes into `sr_3d_prepare_meshes_alike`. Drawn with
+  `.materials`, each has a mesh of its own (a copy), and shares nothing.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
 - A zero `.run` means the display's threads (none for other pixmaps), not one thread: code
   that must stay on the calling thread (the perf suite's serial timings, `check.c`'s `bands1`
