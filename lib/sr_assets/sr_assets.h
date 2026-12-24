@@ -791,6 +791,8 @@ static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets
     texture->scissor_y1 = (int16_t)(height - 1u);
     texture->type = type;
     texture->key = sr_assets_pixel(record->key);
+    // Told from the texture of an unloaded pack that was at its address.
+    sr_backbuffer_identify(texture);
 #if !defined(SR_PIXEL_RGB565_SWAPPED)
     // Other builds read their own pixels, converted into the block.
     if (record->kind == SR_ASSETS_TEXTURE_PIXMAP)

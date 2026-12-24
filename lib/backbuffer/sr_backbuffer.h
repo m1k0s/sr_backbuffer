@@ -1711,7 +1711,8 @@ typedef void (*sr_deferred_draw_t)(struct sr_backbuffer_t* backbuffer, sr_deferr
  *  sr_pixmap_create() or sr_bitmap_create(), or define your own sr_backbuffer_t for data such as
  *  an image in program memory or pixels on the stack. Set its fields from buffer through key and
  *  leave the remaining fields zero. Before drawing into it, initialise its scissor with
- *  sr_scissor_reset(). Do not call sr_backbuffer_destroy() on this caller-defined struct.
+ *  sr_scissor_reset(). If its memory can have held another image, call sr_backbuffer_identify()
+ *  too. Do not call sr_backbuffer_destroy() on this caller-defined struct.
  */
 typedef struct sr_backbuffer_t
 {
@@ -1733,9 +1734,9 @@ typedef struct sr_backbuffer_t
     int16_t band_first_row;                 ///< Internal: a band pixmap's first row. 0 otherwise.
     uint16_t band_row_count;                ///< Internal: how many rows a band pixmap holds. 0 otherwise.
 
-    uint32_t version;                       ///< Changes when the library creates the backbuffer and each time something is drawn into it. Increment it after changing pixels by other means. A banded display redraws an image only if its version or drawing parameters change; nk_backbuffer_changed() uses the same rule. Set to 0 for a backbuffer you define yourself.
+    uint32_t version;                       ///< Changes when the library creates the backbuffer and each time something is drawn into it. Increment it after changing pixels by other means. A banded display redraws an image only if its version or drawing parameters change; nk_backbuffer_changed() uses the same rule. Set to 0 for a backbuffer you define yourself, or by sr_backbuffer_identify().
     sr_display_t* display;                  ///< The display whose backbuffer it is, or NULL.
-    uint32_t serial;                        ///< Internal: a number no other created backbuffer has, so that one created at a destroyed one's address is told from it whatever their versions. 0 for a backbuffer of your own.
+    uint32_t serial;                        ///< Internal: a number no other backbuffer has, so that one created at a destroyed one's address is told from it whatever their versions. 0 for a backbuffer of your own until sr_backbuffer_identify().
 } sr_backbuffer_t;
 
 /**
@@ -1848,6 +1849,35 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *  leaves nothing allocated.
  */
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
+
+/**
+ *  Gives a backbuffer that you define yourself an identity: a serial number that no other
+ *  backbuffer has, and a new version. Without an identity, an image in memory that held another
+ *  image can be mistaken for the other one. A banded display then leaves the other image's
+ *  pixels on the screen, and nk_backbuffer_changed() reports no change.
+ *
+ *  Call this function once for each image, after setting its other fields and before drawing
+ *  from it. Do not call it every frame, because each call makes a banded display redraw the bands
+ *  that show the image. After changing the pixels of the same image, increment its version
+ *  instead (sr_backbuffer_t::version). A copy of the struct keeps the identity of the original:
+ *  call this function for the copy if its pixels will differ.
+ *
+ *  Backbuffers from sr_pixmap_create() and sr_bitmap_create(), and textures from
+ *  sr_assets_load(), already have an identity. Constant images, such as fonts and icons in
+ *  program memory, do not need one. Threads may call this function at the same time for different
+ *  backbuffers.
+ *  @code
+ *  // An alpha pixmap and its texels in one block, which may be where the last icon was.
+ *  icon_t* icon = (icon_t*)allocator.allocate(allocator.data, sizeof(icon_t));
+ *  fill_texels(icon->texels);
+ *  icon->image = (sr_backbuffer_t){ .buffer = (uint8_t*)icon->texels, .width = 32, .height = 32,
+ *      .pitch = 32 * sizeof(sr_alpha_texel_t), .scissor_x1 = 31, .scissor_y1 = 31,
+ *      .type = sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external };
+ *  sr_backbuffer_identify(&icon->image);
+ *  @endcode
+ *  @param backbuffer   the backbuffer.
+ */
+void sr_backbuffer_identify(sr_backbuffer_t* backbuffer);
 
 /**
  *  Returns the number of rows drawn at a time: a banded display's band_rows, or the full height
@@ -3835,11 +3865,19 @@ bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* u
     return allocator->usage != NULL && allocator->usage(allocator->data, usage);
 }
 
-// The last created backbuffer's serial, which its version starts at too. Drawing into a backbuffer
-// adds 1 to its version alone, so another's can reach the same: the serial tells them apart.
+// The last serial sr_backbuffer_identify gave, which the version starts at too. Drawing into a
+// backbuffer adds 1 to its version alone, so another's can reach the same: the serial tells them
+// apart.
 // Atomic, as threads may create backbuffers at once: two given the same serial would let banded
 // replay take one image for the other and skip a band it should redraw.
 static uint32_t sr_backbuffer_serials = 0;
+
+void sr_backbuffer_identify(sr_backbuffer_t* backbuffer)
+{
+    assert(backbuffer != NULL);
+    backbuffer->serial = SR_ATOMIC_INCREMENT32(&sr_backbuffer_serials);
+    backbuffer->version = backbuffer->serial;
+}
 
 // Runs what a library deferred into a backbuffer. To draw or discard, it forgets it first, so that
 // its drawing doesn't run it again; to prepare, it keeps it. Kept out of line: the draw functions
@@ -3905,9 +3943,8 @@ static sr_backbuffer_t* sr_backbuffer_allocate(uint16_t w, uint16_t h, sr_backbu
     backbuffer->key = SR_PIXEL_MAGENTA;
     backbuffer->band_first_row = 0;
     backbuffer->band_row_count = 0;
-    backbuffer->serial = SR_ATOMIC_INCREMENT32(&sr_backbuffer_serials);
-    backbuffer->version = backbuffer->serial;
     backbuffer->display = NULL;
+    sr_backbuffer_identify(backbuffer);
     return backbuffer;
 }
 

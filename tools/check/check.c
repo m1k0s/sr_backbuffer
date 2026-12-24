@@ -739,6 +739,106 @@ static void check_replaced(sr_allocator_t a, band_meshes_t* m)
     nk_free(&context);
 }
 
+// An alpha pixmap of the caller's own, defined again in the same memory with other texels: drawn
+// again once sr_backbuffer_identify has told it from the last, and then skipped.
+static void check_replaced_own(const band_meshes_t* m)
+{
+    static sr_alpha_texel_t texels[8 * 8];
+    static sr_backbuffer_t image;
+    const sr_alpha_texel_t colors[2] = { sr_alpha_texel(255, 0, 0, 255), sr_alpha_texel(0, 255, 0, 255) };
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        for (int32_t k = 0; k < 8 * 8; ++k) { texels[k] = colors[i]; }
+        image = (sr_backbuffer_t){ .buffer = (uint8_t*)texels, .width = 8, .height = 8, .pitch = 8 * sizeof(sr_alpha_texel_t),
+            .scissor_x1 = 7, .scissor_y1 = 7,
+            .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
+        sr_backbuffer_identify(&image);
+        const uint32_t sends = rect_and_image_frame(m->display, &image, 2);
+        if (i == 1) { expect_sends("an image of the caller's own where another was", sends, 1); }
+        expect_sends("an image of the caller's own, the same frame", rect_and_image_frame(m->display, &image, 2), 0);
+    }
+}
+
+// Draws a frame with one of the assets of a pack of check_replaced_pack: its image, a mesh with its
+// material or its sprite. How many bands sending it took.
+static uint32_t pack_frame(const band_meshes_t* m, const sr_assets_t* assets, sr_assets_type_t type)
+{
+    const void* asset = sr_assets_get(assets, type, sr_assets_hash("asset"));
+    if (type == SR_ASSETS_TYPE_TEXTURE) { return rect_and_image_frame(m->display, (sr_backbuffer_t*)asset, 2); }
+    if (type == SR_ASSETS_TYPE_MATERIAL) { return mesh_frame(m, 0, (const sr_3d_material_t*)asset, NULL); }
+    return mesh_frame(m, 0, NULL, (const sr_3d_sprite_t*)asset);
+}
+
+// What a pack's texture is drawn by, drawn again where the pack is replaced by another that differs
+// in the texture's pixels alone, its bytes and its structs at the same addresses.
+static void check_replaced_pack(sr_allocator_t a, const band_meshes_t* m)
+{
+    static rewound_t rewound;
+    const sr_allocator_t r = { { &rewound }, &rewound_allocate, &rewound_free };
+    static uint32_t bytes[1024];
+    const sr_pixel_t colors[2] = { SR_PIXEL_RED, SR_PIXEL_GREEN };
+    void* packs[2] = { NULL, NULL };
+    uint32_t sizes[2] = { 0, 0 };
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, a, a);
+        sr_clear(image, colors[i]);
+        const sr_sprite_sheet_t sheet = { .image = image };
+        const sr_3d_sprite_t sprite = { .sheet = &sheet };
+        const sr_3d_material_t material = { .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .diffuse_map = image };
+        const sr_assets_entry_t entries[] =
+        {
+            { SR_ASSETS_TYPE_TEXTURE, "asset", image },
+            { SR_ASSETS_TYPE_SPRITE, "asset", &sprite },
+            { SR_ASSETS_TYPE_MATERIAL, "asset", &material },
+        };
+        sr_assets_write(entries, sizeof(entries) / sizeof(*entries), a, &packs[i], &sizes[i]);
+        sr_backbuffer_destroy(image);
+    }
+
+    if (packs[0] == NULL || packs[1] == NULL || sizes[0] != sizes[1] || sizes[0] > sizeof(bytes))
+    {
+        fprintf(stderr, "a pack where another was: not two packs of one size\n");
+        check.failed = true;
+    }
+    else
+    {
+        static const struct
+        {
+            sr_assets_type_t type;
+            const char* same;
+            const char* replaced;
+        } cases[] =
+        {
+            { SR_ASSETS_TYPE_TEXTURE, "a pack's image, the same frame", "a pack's image where another's was" },
+            { SR_ASSETS_TYPE_MATERIAL, "a pack's texture, the same frame", "a pack's texture where another's was" },
+            { SR_ASSETS_TYPE_SPRITE, "a pack's sprite, the same frame", "a pack's sprite where another's was" },
+        };
+        for (uint32_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+        {
+            memcpy(bytes, packs[0], sizes[0]);
+            rewound.used = 0;
+            sr_assets_t* first = sr_assets_load(bytes, sizes[0], r);
+            for (int32_t frame = 0; frame < 3; ++frame) { pack_frame(m, first, cases[i].type); }
+            expect_sends(cases[i].same, pack_frame(m, first, cases[i].type), 0);
+            sr_assets_unload(first);
+
+            memcpy(bytes, packs[1], sizes[1]);
+            rewound.used = 0;
+            sr_assets_t* second = sr_assets_load(bytes, sizes[1], r);
+            if (second == NULL || second != first)
+            {
+                fprintf(stderr, "a pack where another was: not at its address\n");
+                check.failed = true;
+            }
+            expect_any_sends(cases[i].replaced, pack_frame(m, second, cases[i].type));
+            sr_assets_unload(second);
+        }
+    }
+    if (packs[0] != NULL) { a.free(a.data, packs[0]); }
+    if (packs[1] != NULL) { a.free(a.data, packs[1]); }
+}
+
 // A banded display sends only the bands whose calls changed: none for a frame the same as the
 // last, all of them after sr_display_invalidate, and where an image whose version changed is.
 static void check_band_skipping(sr_allocator_t a)
@@ -833,6 +933,8 @@ static void check_band_skipping(sr_allocator_t a)
         expect_sends(i < 2 ? "two cameras, one moved" : "two lights, one changed", two_cameras_frame(&m, cameras, lightings), 1);
     }
     check_replaced(a, &m);
+    check_replaced_own(&m);
+    check_replaced_pack(a, &m);
     sr_display_destroy(m.display);
 
     // A display created where one that presented a frame was destroyed: its third frame the same is
