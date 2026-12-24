@@ -13,12 +13,14 @@ The same probes can be looked at in three ways:
 | A live timeline of every thread | [Tracy](#tracy-on-the-desktops), `build.sh --tracy DIR` | macOS, Linux, Windows |
 
 A timeline shows what totals hide: what runs at the same time, where one core waits for the other,
-and which frame of many is slow. Times that matter come from a board. A desktop runs the stages in
-much the same order, but its times say nothing about the ESP32's.
+and which frame of many is slow. It also shows [what is allocated and freed](#allocations), and
+when. Times that matter come from a board. A desktop runs the stages in much the same order, but its
+times say nothing about the ESP32's.
 
 - [Quick start](#quick-start)
 - [Adding a probe](#adding-a-probe)
 - [What the existing probes cover](#what-the-existing-probes-cover)
+- [Allocations](#allocations)
 - [Counting](#counting)
 - [Recording a trace on a board](#recording-a-trace-on-a-board)
 - [Reading a trace](#reading-a-trace)
@@ -128,6 +130,26 @@ draw whole frames by default and have `send`. `wait` appears only on a board bui
 - Preparing sprites with `sr_3d_draw_sprites()` has none.
 - No probe is per triangle or per row. For the 3D pipeline's inner costs, `-DSR_3D_PROFILE=1` builds
   count them (see [Profiling](../lib/sr_3d/sr_3d.h#Profiling) in `sr_3d.h`).
+
+## Allocations
+
+A board's trace and Tracy also record each block that the platform's default allocator allocates or
+frees, with no probe needed. Nothing should be allocated in every frame: buffers grow for the first
+few frames and then keep their memory, so a block in a later one is worth a look.
+
+- **In a board's trace**, `allocate` and `free` are marks on the track of the core that did it,
+  inside the probe that was running, with the block's size in `bytes`. The `allocated` counter is
+  the total held, including what was allocated before the recording. `board.py` says how many blocks
+  were allocated and freed.
+- **In Tracy**, the `allocated` plot is the total held at the end of each frame. The Memory window
+  lists the blocks, but only those allocated since the viewer connected, so its own total is lower.
+
+Sizes are the heap's, which can be a little more than what was asked for. The following are left out:
+
+- An allocator of the app's own, unless it takes its memory from the default one.
+- Memory taken with `malloc()` or `new`, or by the system and its drivers.
+- A board's band pixels, which come from an allocator of the display's own as the app starts.
+- Allocations that failed.
 
 ## Counting
 
@@ -265,10 +287,10 @@ The recording build stays on until something else is flashed.
 
 ### How much it records
 
-A recording ends when either core has 8,192 events, two for each run of a probe, or after 10
-seconds. Only whole frames are kept. That was 56 frames of Ruin Dash, and is more in an app with
-fewer meshes. `-DTRACE_EVENTS=N` in `--flags` makes room for more, at 8 bytes an event for each of
-the two cores, in PSRAM.
+A recording ends when either core has 8,192 events, or after 10 seconds. A run of a probe is two
+events, and a block allocated or freed is one. Only whole frames are kept. That was 56 frames of
+Ruin Dash, and is more in an app with fewer meshes. `-DTRACE_EVENTS=N` in `--flags` makes room for
+more, at 8 bytes an event for each of the two cores, in PSRAM.
 
 `board.py` reads the board for 30 seconds at most, so a late `--trace-after` needs `--seconds` too:
 allow another 20 for the recording and the transfer. A board turns its panel off after 5 minutes
