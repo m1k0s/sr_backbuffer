@@ -727,7 +727,9 @@ to the pixels drawn is listed under Changed.
   submeshes, has its vertices transformed once rather than for each part: `sr_3d_draw_mesh()`,
   deferred, and `sr_3d_prepare_meshes()` find the instances that differ in `.submeshes` alone. On the
   ESP32 a world of 112 crates with a glass half each takes 58.0 ms a frame rather than 77.9. Parts
-  drawn with `.materials` are still prepared one by one. The pixels are the same.
+  drawn with `.materials`, as a scene graph's node with materials of its own is, share that work too:
+  with a material of its own for each crate, that world takes 59.9 ms rather than 74.3. The pixels are
+  the same.
 - `sr_3d_draw_mesh()` and `sr_3d_draw_sprites()` split their rows into bands to suit the number of
   threads, which a platform says beside `sr_display_t::run`: `display->run_threads =
   platform_thread_count();`. `SR_3D_DRAW_MESH_BANDS_PER_THREAD` (2) replaces

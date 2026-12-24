@@ -1976,6 +1976,10 @@ static void perf_graph_suite(sr_backbuffer_t* backbuffer)
         }
         snprintf(name, sizeof(name), "scene graph %u nodes %u own materials", nodes, (unsigned)copies);
         perf_run(backbuffer, name, &perf_op_graph, 1);
+        // Half of each crate glass: two parts, the opaque one with the crate's own copy.
+        perf_graph_submeshes[1].material = &perf_graph_glass;
+        snprintf(name, sizeof(name), "scene graph %u nodes %u own materials blended", nodes, (unsigned)copies);
+        perf_run(backbuffer, name, &perf_op_graph, 1);
         perf_graph_destroy(allocator);
     }
 }

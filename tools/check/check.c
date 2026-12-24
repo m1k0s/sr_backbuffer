@@ -3243,6 +3243,146 @@ static bool same_pixels(const sr_backbuffer_t* pixmap, const sr_pixel_t* expecte
     return same;
 }
 
+// Parts of meshes drawn with materials of their own (sr_3d_draw_mesh_args_t::materials) share a
+// geometry on threads, and draw what each does alone. The meshes' own materials are flat and
+// without highlights, so that the parts need more of the geometry than those do, and each something
+// else: normals, highlights, both or neither.
+static void check_shared_materials(sr_allocator_t a)
+{
+    enum { WIDTH = 96, HEIGHT = 64, DRAWS = 24, FRAMES = 48, MATERIALS = 8 };
+    static const sr_3d_material_t flat = { .diffuse = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 }, .shading = SR_3D_SHADE_FLAT };
+    static const sr_3d_material_t materials[MATERIALS] = {
+        { .diffuse = { SR_FIXED_1 / 4, SR_FIXED_1, SR_FIXED_1 / 2 } },
+        { .diffuse = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 }, .specular = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shininess = SR_INT32_TO_FIXED(9) },
+        { .diffuse = { SR_FIXED_1, 0, 0 }, .specular = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shininess = SR_INT32_TO_FIXED(5), .shading = SR_3D_SHADE_FLAT },
+        { .diffuse = { SR_FIXED_1, SR_FIXED_1, 0 }, .transparency = SR_FIXED_1 / 2 },
+        { .diffuse = { 0, SR_FIXED_1, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT, .depth_offset_units = SR_INT32_TO_FIXED(-400) },
+        { .diffuse = { SR_FIXED_1, 0, SR_FIXED_1 }, .culling = SR_3D_CULL_NONE },
+        { .compositing = SR_3D_COLOR_WRITE_OFF },
+        { .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1, 0 }, .shading = SR_3D_SHADE_FLAT },
+    };
+    typedef struct
+    {
+        sr_3d_mesh_instance_t instance;
+        const sr_3d_material_t* materials[PARTED_SUBMESHES];
+    } draw_t;
+    static draw_t draws[DRAWS];
+    static sr_pixel_t expected[HEIGHT * WIDTH];
+
+    static sr_3d_submesh_t teapot_submeshes[PARTED_SUBMESHES];
+    sr_3d_mesh_t teapot;
+    part_mesh(&teapot, teapot_submeshes);
+    for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i) { teapot_submeshes[i].material = &flat; }
+    sr_3d_submesh_t character_submesh = test_character_mesh.submeshes[0];
+    assert(test_character_mesh.submeshes_count == 1);
+    character_submesh.material = &flat;
+    sr_3d_mesh_t character = test_character_mesh;
+    character.submeshes = &character_submesh;
+    // The cube's faces, three to a submesh.
+    sr_3d_submesh_t cube_submeshes[2] = { cube_mesh.submeshes[0], cube_mesh.submeshes[0] };
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        cube_submeshes[i].strips += i * 12;
+        cube_submeshes[i].strips_count = 12;
+        cube_submeshes[i].strip_lengths += i * 3;
+        cube_submeshes[i].strip_lengths_count = 3;
+        cube_submeshes[i].material = &flat;
+    }
+    sr_3d_mesh_t cube = cube_mesh;
+    cube.submeshes = cube_submeshes;
+    cube.submeshes_count = 2;
+    const sr_3d_mesh_t* const meshes[3] = { &cube, &teapot, &character };
+
+    // One directional light, then a lamp.
+    sr_3d_lighting_t lightings[2];
+    memset(lightings, 0, sizeof(lightings));
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        sr_3d_transform_identity(&lightings[i].lights[0].transform);
+        lightings[i].lights[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    }
+    lightings[1].lights[0].type = SR_3D_LIGHT_OMNI;
+    sr_3d_transform_translate(&lightings[1].lights[0].transform, SR_FIXED_1, SR_FIXED_1, SR_INT32_TO_FIXED(3));
+
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_display_t* displays[2];
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        displays[i] = sr_display_create(WIDTH, HEIGHT, i == 0 ? 0 : 8, a, NULL, &send, NULL, a);
+        displays[i]->run = &platform_run_parallel;
+    }
+    sr_3d_camera_t camera;
+    camera.half_width = SR_INT32_TO_FIXED(WIDTH / 2);
+    camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+
+    uint32_t seed = 419;
+#define SHARED_RANDOM(n) ((seed = seed * 1664525u + 1013904223u) >> 16) % (n)
+    for (uint32_t f = 0; f < FRAMES; ++f)
+    {
+        if ((f & 1) != 0) { sr_3d_orthographic_init(&camera.projection, SR_INT32_TO_FIXED(6), SR_INT32_TO_FIXED(4), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50)); }
+        else { sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(50), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50)); }
+        const uint32_t count = 2 + SHARED_RANDOM(DRAWS - 1);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            draw_t* draw = &draws[i];
+            sr_3d_mesh_instance_t* instance = &draw->instance;
+            // Two in three are parts of a mesh drawn before.
+            const uint32_t like = i > 0 ? SHARED_RANDOM(3) : 0;
+            if (like != 0)
+            {
+                const uint32_t other = SHARED_RANDOM(i);
+                *instance = draws[other].instance;
+            }
+            else
+            {
+                memset(instance, 0, sizeof(*instance));
+                const uint32_t mesh = SHARED_RANDOM(3);
+                const int32_t x = (int32_t)SHARED_RANDOM(9) - 4;
+                const int32_t y = (int32_t)SHARED_RANDOM(7) - 3;
+                const int32_t z = (int32_t)SHARED_RANDOM(5);
+                place_mesh(instance, meshes[mesh], NULL, SR_FIXED_1 / 2 * x, SR_FIXED_1 / 2 * y, SR_FIXED_1 / 2 * z, SR_FIXED_1);
+                const uint32_t lights = SHARED_RANDOM(2);
+                instance->lighting = &lightings[lights];
+            }
+            const uint32_t submeshes = SHARED_RANDOM(0xffff);
+            instance->submeshes = instance->mesh == &teapot ? submeshes * 0x10001u : instance->mesh == &cube ? 1 + submeshes % 3 : 1;
+            // One material for the part, or the mesh's own for some or all of it.
+            const uint32_t material = SHARED_RANDOM(MATERIALS + 1);
+            const uint32_t every = 1 + SHARED_RANDOM(2);
+            for (uint32_t s = 0; s < PARTED_SUBMESHES; ++s) { draw->materials[s] = material < MATERIALS && s % every == 0 ? &materials[material] : NULL; }
+        }
+        for (uint32_t way = 0; way < 3; ++way)
+        {
+            sr_backbuffer_t* backbuffer = way == 0 ? pixmap : displays[way - 1]->backbuffer;
+            sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const sr_3d_mesh_instance_t* instance = &draws[i].instance;
+                sr_3d_draw_mesh(backbuffer, z_buffer, &camera, instance->lighting, instance->mesh, &instance->pose, &instance->model, .run = way == 0 ? &sr_run_serial : 0,
+                    .materials = draws[i].materials, .submeshes = instance->submeshes);
+            }
+            if (way == 0)
+            {
+                for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(expected + row * WIDTH, sr_backbuffer_row(pixmap, row), sizeof(sr_pixel_t) * WIDTH); }
+                continue;
+            }
+            sr_display_present(displays[way - 1]);
+            if (!same_pixels(NULL, expected, WIDTH, HEIGHT))
+            {
+                fprintf(stderr, "shared geometry with materials, frame %u, %s: other pixels than drawn one by one\n", (unsigned)f, way == 1 ? "a display" : "a display of 8 bands");
+                check.failed = true;
+            }
+        }
+    }
+#undef SHARED_RANDOM
+    for (uint32_t i = 0; i < 2; ++i) { sr_display_destroy(displays[i]); }
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(pixmap);
+}
+
 // sr_3d_draw_mesh_args_t::materials draws what a mesh whose submeshes have those materials does,
 // however it is drawn, and the materials can change once the call returns. A submesh without a
 // material stays undrawn, and .material wins. A banded display skips its bands while what they
@@ -5021,6 +5161,7 @@ int main(int argc, char** argv)
     check_submeshes(a);
     check_shared_geometry(a);
     check_materials(a);
+    check_shared_materials(a);
     check_asset_submeshes(a);
     check_material_blends();
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
