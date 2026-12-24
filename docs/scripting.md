@@ -1,51 +1,57 @@
 # Scripting an app
 
-A script gives an app input without a hand on it: it presses keys, touches the screen, moves the
-mouse, and waits in between. Use one to take a screenshot of a particular moment, to reproduce a
-bug the same way every time, or to reach the part of a game that you want to
-[profile](profiling.md). The app needs no changes, as the platform sends it the same events that
-real input does.
+You can write a script that plays input into an app: it presses keys, touches the screen and moves
+the mouse at the times you choose. This is useful for taking a screenshot at a particular moment,
+for repeating the exact steps that cause a bug, and for reaching the part of a game that you want
+to [profile](profiling.md).
 
-| You want | Use | Where |
+You don't have to change the app. It receives the same events from a script as it does from a real
+keyboard, mouse or touch screen.
+
+| What you want to do | What to use | Where it works |
 |---|---|---|
-| Input, and screenshots at any point in it | [`--script FILE`](#on-a-desktop) | macOS, Linux, Windows |
-| Input on a real board | [`tools/board.py ENV --input SCRIPT`](#on-a-board) | ESP32-S3 |
-| One screenshot or a video, with no input | [`--snap` or `--record`](#without-a-script) | `--snap` anywhere, `--record` on the desktops |
+| Send input to an app on your computer, and take screenshots along the way | [`--script FILE`](#running-a-script-on-a-desktop) | macOS, Linux, Windows |
+| Send input to an app on a board | [`tools/board.py ENV --input SCRIPT`](#running-a-script-on-a-board) | ESP32-S3 |
+| Take a screenshot without sending any input | [`--snap FILE`](#screenshots-and-videos-without-a-script) | All platforms |
+| Record a video without sending any input | [`--record FILE`](#screenshots-and-videos-without-a-script) | macOS, Linux, Windows |
 
 - [Quick start](#quick-start)
 - [Commands](#commands)
-- [On a desktop](#on-a-desktop)
-- [On a board](#on-a-board)
+- [Running a script on a desktop](#running-a-script-on-a-desktop)
+- [Running a script on a board](#running-a-script-on-a-board)
 - [Finding positions and checking input](#finding-positions-and-checking-input)
-- [Recipes](#recipes)
-- [Without a script](#without-a-script)
-- [When it doesn't work](#when-it-doesnt-work)
+- [Examples](#examples)
+- [Screenshots and videos without a script](#screenshots-and-videos-without-a-script)
+- [Troubleshooting](#troubleshooting)
 
 ## Quick start
 
-This script starts a run of Ruin Dash, then jumps. Save it as `jump.txt`:
+This script starts a game of Ruin Dash and then makes the character jump. Save it as `jump.txt`:
 
 ```
-# Start a run once the title screen is up.
+# Wait for the title screen, then press a button to start the game.
 wait 3000
 button1 100
 
-# Jump.
+# Run for a while, then jump.
 wait 2500
 button1 100
 wait 200
 ```
 
-On a Mac, build the app with scripts in it, then run the program inside the bundle:
+To run it on a Mac, build Ruin Dash with scripting turned on. Then start the app from the terminal
+and give it the script:
 
 ```bash
 platforms/macos/build.sh ruin_dash -DREPORT_SNAPSHOT=1
 platforms/macos/build/release/ruin_dash.app/Contents/MacOS/ruin_dash --script jump.txt
 ```
 
-To see the jump, add the line `snap jump.png` at the end. The app writes that frame as it quits.
+The app quits when it reaches the end of the script. If you would like a picture of the jump, add
+the line `snap jump.png` to the end of the file.
 
-On a board, the same file (without `snap`, which only the desktops have) goes to `--input`:
+You can run the same script on a board. Take the `snap` line out first if you added it, because
+boards don't support that command:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --input @jump.txt
@@ -53,52 +59,65 @@ tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --input @jump.txt
 
 ## Commands
 
-A script has one command on each line. Blank lines and lines that start with `#` are skipped. A
-comment can't follow a command on its line.
+Write one command on each line. Blank lines are ignored, and so are lines that start with `#`, which
+you can use for comments. A comment needs a line of its own: you can't add one after a command.
 
-These work everywhere, so a file with only these runs on a desktop and on a board:
-
-| Command | What it does |
-|---|---|
-| `wait MS` | Lets the app run for `MS` milliseconds. |
-| `KEY MS` | Holds a key down for `MS` milliseconds, such as `button1 100` or `left 2000`. |
-| `touch X Y MS` | Holds a finger at `X`, `Y` for `MS` milliseconds. |
-| `drag X0 Y0 X1 Y1 MS` | Moves a finger from the first point to the second in `MS` milliseconds. |
-
-These work only on the desktops:
+The following commands work on desktops and on boards. If a script uses only these, you can run it
+on either.
 
 | Command | What it does |
 |---|---|
-| `move X Y` | Moves the mouse, with no button down. |
-| `click X Y [BUTTON]` | Moves the mouse there and clicks. `BUTTON` is `left` (the default), `middle` or `right`. A second click in the same place within 0.4 seconds is a double click. |
-| `press X Y [BUTTON]` | Moves the mouse there and presses the button, without letting go. |
-| `release X Y [BUTTON]` | Moves the mouse there and lets go of the button. |
-| `drag X0 Y0 X1 Y1 MS BUTTON` | With a button's name at the end, drags with the mouse instead of a finger. |
-| `scroll DX DY` | Turns the mouse wheel by a number of lines, such as `scroll 0 -1.5`. |
-| `frames N` | Lets the app run for `N` frames. |
-| `snap FILE` | Writes the last frame that the app drew to `FILE`, as a PNG. The name is the rest of the line, spaces included. |
-| `quit` | Ends the script here and quits the app. The end of the script does the same. |
+| `wait MS` | Waits for `MS` milliseconds while the app runs. |
+| `KEY MS` | Holds a key down for `MS` milliseconds. For example, `left 2000` holds the left arrow key for two seconds. |
+| `touch X Y MS` | Touches the screen at `X`, `Y` and holds for `MS` milliseconds. |
+| `drag X0 Y0 X1 Y1 MS` | Drags a finger from the first position to the second. The drag takes `MS` milliseconds. |
 
-Commands run one after another, so a script can't hold two keys at once.
+The following commands work only on desktops:
 
-**Positions** are pixels of the app's backbuffer, from 0, 0 at the top left. They aren't the
-window's points, which can differ on a scaled display.
-
-**Keys** have these names:
-
-| Where | Keys |
+| Command | What it does |
 |---|---|
-| Everywhere | `button1` to `button4`, `space`, `enter`, `escape`, `left`, `right`, `up`, `down` |
+| `move X Y` | Moves the mouse to `X`, `Y`. |
+| `click X Y [BUTTON]` | Moves the mouse to `X`, `Y` and clicks. `BUTTON` can be `left`, `middle` or `right`, and is `left` if you leave it out. To double-click, click twice in the same place within 0.4 seconds. |
+| `press X Y [BUTTON]` | Moves the mouse to `X`, `Y`, then presses a mouse button and keeps it down. |
+| `release X Y [BUTTON]` | Moves the mouse to `X`, `Y`, then releases a mouse button. |
+| `drag X0 Y0 X1 Y1 MS BUTTON` | Drags with the mouse, holding down `BUTTON`. Without a button, `drag` uses a finger. |
+| `scroll DX DY` | Scrolls the mouse wheel. The distances are in lines and can be fractions, such as `scroll 0 -1.5`. |
+| `frames N` | Waits for `N` frames instead of a length of time. |
+| `snap FILE` | Saves the most recent frame to `FILE` as a PNG. The file name can contain spaces. |
+| `quit` | Quits the app. You don't need this at the end of a script, where the app quits anyway. |
+
+Each command finishes before the next one starts, so a script can't hold down two keys at the same
+time.
+
+### Positions
+
+Positions are in pixels of the app's backbuffer, and 0, 0 is the top left corner. On a high-DPI
+screen, these can be different from the coordinates that your operating system uses for the window.
+
+### Key names
+
+| Where they work | Names |
+|---|---|
+| Desktops and boards | `button1` to `button4`, `space`, `enter`, `escape`, `left`, `right`, `up`, `down` |
 | Desktops only | `a` to `z`, `0` to `9`, `f1` to `f12`, `shift`, `control`, `alt`, `tab`, `backspace`, `delete`, `home`, `end`, `pageup`, `pagedown` |
 
-`button1` to `button4` are a board's own buttons. A script can press them on a desktop too, and can
-press keys on a board that has no such button. A key sends its key events only: it types no text.
+The names `button1` to `button4` stand for the physical buttons on a board. You can use any of the
+names in the first row on any board or desktop, even if it doesn't have that button or key.
 
-## On a desktop
+A script can press keys, but it can't type text. Pressing `a` sends the app a key event and doesn't
+enter the letter "a" into a text field.
 
-Scripts are left out of normal builds. Build with `-DREPORT_SNAPSHOT=1`, then start the program
-itself with `--script`, as `run.sh` and `run.bat` pass their arguments to the compiler and not to
-the app:
+## Running a script on a desktop
+
+Normal builds don't include scripting, so build the app with `-DREPORT_SNAPSHOT=1`:
+
+```bash
+platforms/macos/build.sh ruin_dash -DREPORT_SNAPSHOT=1
+```
+
+Then start the program that the build made, and pass it `--script`. You can't use `run.sh` or
+`run.bat` for this, because they pass their options to the compiler and not to the app. The program
+is in one of these places, where `APP` is the app's name:
 
 | Platform | Program |
 |---|---|
@@ -106,77 +125,107 @@ the app:
 | Linux | `platforms/linux/build/release/APP` |
 | Windows | `platforms\windows\build\release\APP.exe` |
 
-The test app is called `backbuffer`. `--script -` reads the script from standard input, which saves
-making a file:
+The test app in `apps/demo` is an exception: its program is called `backbuffer`.
+
+For a short script, you may not want to make a file. Use `--script -` to read the script from
+standard input instead:
 
 ```bash
 printf 'wait 500\nclick 515 400\nwait 250\nsnap selected.png\n' |
-  platforms/macos/build/release/pack_viewer.app/Contents/MacOS/pack_viewer --script - --snap-size 1024x720
+  platforms/macos/build/release/pack_viewer.app/Contents/MacOS/pack_viewer \
+  --script - --snap-size 1024x720
 ```
 
-**A script makes the same frames every run.** The app's clock moves on by a 60th of a second with
-each frame, however long the frame really took, and the window's real mouse, keys and touches are
-ignored. `wait MS` runs as many frames as take that long at 60 a second. An app whose frames depend
-on something else, such as the date or the machine's memory, can still differ.
+The app reads the whole script before it starts. If there is a mistake in the script, the app prints
+the number of the line and quits without running any of the commands.
 
-**Give the size when positions or pictures matter.** `--snap-size WxH` fixes the backbuffer's size.
-Without it, the size of an app that follows its window depends on the screen, so a click could land
-somewhere else on another machine. An app that is always upright takes `536x240` as 240 by 536.
+### Getting the same result every time
 
-**Let the app draw before a `snap`.** Input doesn't draw anything by itself. After a click or a key,
-`wait` for a frame or more, or the picture shows the app as it was before.
+A script on a desktop draws the same frames each time you run it. While the script is running, the
+app's clock moves forward by exactly 1/60 of a second for each frame, even if the frame took longer
+to draw. The app also ignores your real mouse and keyboard, so you can keep using your computer.
 
-**In PowerShell, add `| Out-Host`** after the command. PowerShell doesn't wait for a windowed
-program otherwise, so the pictures may not be there yet when the next command runs.
+There are two things to watch for:
 
-The whole script is read before the app's first frame. If a line is wrong, the app says which and
-quits without running any of it.
+- **The size of the window.** Some apps change their size to suit the screen, so a position that is
+  right on one computer can be wrong on another. Add `--snap-size WxH` to choose the size yourself,
+  for example `--snap-size 1024x720`. If an app only works in portrait, the width and height are
+  swapped when they need to be.
+- **Anything else that changes between runs.** An app that shows the date or the amount of free
+  memory, for example, will still look different each time.
 
-## On a board
+### Taking screenshots
 
-`tools/board.py` builds the app, flashes it, and sends it the script over USB while it prints what
-the board says. Then it flashes the normal build back. It adds the build flag by itself. The board
-has to be [set up](profiling.md#setting-up) first.
+The `snap` command saves the last frame that the app drew. When you send some input, the app needs
+time to draw the result, so put a `wait` between the input and the `snap`. Otherwise, the
+screenshot shows the app as it was before the input.
 
-`--input` takes the script itself, or `@` and the name of a file. In the command line, semicolons
-can separate the commands instead of new lines:
+If you use PowerShell on Windows, add `| Out-Host` to the end of the command that starts the app.
+Without it, PowerShell carries on before the app has finished, and the screenshots may not have been
+saved yet.
+
+## Running a script on a board
+
+Use `tools/board.py` to run a script on a board. It builds the app with scripting turned on, flashes
+it to the board, and sends the script over USB. While the script runs, it shows you what the board
+prints. When it has finished, it flashes the normal build of the test app back to the board.
+
+If you haven't used `tools/board.py` before, [set up your board](profiling.md#setting-up) first.
+
+You can write the script directly in the command. Use semicolons to separate the commands:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash \
   --input "wait 3000; button1 100; wait 2500; button1 100"
 ```
 
-A desktop's script takes no semicolons, so use lines in a file meant for both.
+To use a script from a file, put `@` before the name of the file:
 
-A board differs from a desktop in a few ways:
+```bash
+tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --input @jump.txt
+```
 
-- **Time is real time.** The script starts at the first line that the board prints, or after 3
-  seconds if it prints nothing. Begin with a `wait` of 2 or 3 seconds, for the app to start. Two
-  runs don't make exactly the same frames.
-- **Hold keys and touches for 50 ms or more.** A shorter press can start and end within one frame,
-  and the app might miss it.
-- **The end of the script doesn't end the run.** `board.py` goes on reading for 30 seconds in all.
-  Change that with `--seconds N`, or stop at a line that the app prints with `--until REGEX`. A
-  script longer than that is cut off, so raise `--seconds` for it.
-- **Touches work without a touch screen.** The app gets the events all the same.
+Semicolons work only with `tools/board.py`. If you also want to run a file on a desktop, put each
+command on its own line.
 
-`board.py` prints a `board.py: input ...` line for each press, move and release, so that you can see
-what the board was sent between the lines that it printed.
+### Timing on a board
 
-To try several scripts without flashing each time, leave the build on the board with `--keep`, and
-then use `--read`:
+A board runs a script in real time, so two runs won't draw exactly the same frames. Keep the
+following in mind when you write a script for a board:
+
+- **Give the app time to start.** The script begins when the board prints its first line of output,
+  or after 3 seconds if the board hasn't printed anything. The app may still be loading at that
+  point, so start your script with a `wait` of 2 or 3 seconds.
+- **Hold each key or touch for at least 50 milliseconds.** If a press is too short, it can begin and
+  end during a single frame, and some apps won't notice it.
+- **Allow enough time for a long script.** `tools/board.py` stops after 30 seconds, even if the
+  script hasn't finished. Use `--seconds` to give it longer.
+
+`tools/board.py` also keeps reading after the script has finished, until its 30 seconds are over. To
+stop sooner, use a smaller number of `--seconds`. You can also use `--until REGEX` to stop when the
+board prints a line that matches a regular expression.
+
+You can send touches to any board, including one without a touch screen.
+
+### Running several scripts
+
+Flashing the board takes a while. If you want to try several scripts, add `--keep` to the first
+command so that your app stays on the board. You can then use `--read` to send more input without
+flashing again:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --input @jump.txt --seconds 10 --keep
 tools/board.py T-Display-S3-AMOLED-touch --read --input "button1 100" --seconds 5
 ```
 
-`--read` doesn't restart the app: it goes on from where the last run left it.
+The app doesn't restart between these commands. The second script carries on from wherever the first
+one left the app.
 
 ## Finding positions and checking input
 
-A build with `-DREPORT_INPUT=1` prints every event that the app is given, on a board and on the
-desktops. Run one by hand, click or touch where you want the script to, and read the positions:
+If you build an app with `-DREPORT_INPUT=1`, it prints every input event that it receives. This
+helps you find the positions to use in a script. Run the app, click or touch the places you are
+interested in, and copy the positions from the output:
 
 ```
 input: mouse move 515 400
@@ -184,7 +233,8 @@ input: mouse down left 515 400 clicks 1
 input: mouse up left 515 400 clicks 1
 ```
 
-It also shows whether a script's input arrives. On a board, `--grep` leaves the other lines out:
+You can also use it to check that the input from a script reaches the app. This command runs a
+script on a board, and uses `--grep` to show only the lines about input:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --input @jump.txt --seconds 12 \
@@ -198,14 +248,17 @@ board.py: input key button1 up
 input: key up button1
 ```
 
-An event that arrives and does nothing is one that the app doesn't use. Ruin Dash takes a click, a
-touch and several keys, but many apps take only some of these.
+The lines that start with `board.py:` show what was sent to the board. The lines that start with
+`input:` show what the app received.
 
-## Recipes
+If the app receives an event but nothing happens, the app probably doesn't use that kind of input.
+For example, an app that was written for touch may ignore the mouse.
 
-### Pictures before and after
+## Examples
 
-Use as many `snap` commands as you like in one run:
+### Taking screenshots before and after a click
+
+A script can take as many screenshots as you like:
 
 ```
 wait 500
@@ -215,10 +268,11 @@ wait 250
 snap after.png
 ```
 
-### A screenshot from a board, after some input
+### Taking a screenshot on a board
 
-`board.py --snap` takes one of the first frames that it can, so it can't wait for a script in the
-same run. Run the script first and keep the build, then take the picture of what the board shows:
+Boards don't support the `snap` command, but `tools/board.py` has a `--snap` option. It takes the
+screenshot as soon as it can and doesn't wait for a script, so you need two commands. The first one
+runs the script and leaves the app on the board. The second one takes the screenshot:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --input "wait 3000; button1 100" \
@@ -226,58 +280,68 @@ tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --input "wait 3000; but
 tools/board.py T-Display-S3-AMOLED-touch --read --snap running.png
 ```
 
-The app keeps running between the two, so this suits a screen that stays, such as a menu.
+The app keeps running between the two commands, so you can't choose the exact frame. This works best
+for something that stays on the screen, such as a menu.
 
-### Recording a trace of one moment
+### Profiling a particular moment
 
-`--trace-after` counts from the same moment as the script, so the two can be lined up. This records
-from 5 seconds in, just before the second press:
+You can use a script and [record a trace](profiling.md#recording-a-trace-on-a-board) at the same
+time. The `--trace-after` option sets when the recording starts. It is measured from the same moment
+as the start of the script, so you can work out the right time from your `wait` commands.
+
+In this example, the recording starts after 5 seconds, just before the character jumps:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace jump.json --trace-after 5 \
   --input "wait 3000; button1 100; wait 2500; button1 100"
 ```
 
-[Profiling with probes](profiling.md) says how to read the result.
-
 ### Reproducing a bug
 
-Find the positions with `-DREPORT_INPUT=1`, write the steps as a script, and end it with a `snap`.
-On a desktop, the script then shows the same thing before and after a fix. If the app uses random
-numbers, fix its seed as well, such as with Ruin Dash's `-DRUIN_DASH_SEED=1`.
+1. Build the app with `-DREPORT_INPUT=1`, and use it to find the positions you need.
+2. Write a script that repeats the steps that cause the bug, and add a `snap` at the end.
+3. Run the script before and after you fix the bug, and compare the two screenshots.
 
-## Without a script
+If the app uses random numbers, make sure that it uses the same ones each time. Ruin Dash, for
+example, has a build flag for this: `-DRUIN_DASH_SEED=1`.
 
-The same desktop builds (`-DREPORT_SNAPSHOT=1`) can write a frame or a video with no input. Only one
-of `--snap`, `--record` and `--script` can be used at a time, and each quits the app when it is
-done.
+## Screenshots and videos without a script
+
+If you don't need to send any input, you can take a screenshot or record a video without writing a
+script. On a desktop, build the app with `-DREPORT_SNAPSHOT=1` and start it with one of these
+options:
 
 | Option | What it does |
 |---|---|
-| `--snap FILE` | Writes the first frame to `FILE`, as a PNG. |
-| `--snap-frame N` | Makes `--snap` write the `N`th frame instead. |
-| `--record FILE` | Writes every frame to `FILE` as raw video, at 60 frames a second of the app's own time. It then prints the `ffmpeg` command that makes a normal video of the file. |
-| `--record-seconds N` | Records for `N` seconds. The default is 10. |
-| `--snap-size WxH` | Fixes the backbuffer's size, also for a script. |
+| `--snap FILE` | Saves the first frame to `FILE` as a PNG, then quits. |
+| `--snap-frame N` | Used with `--snap` to save frame number `N` instead of the first one. |
+| `--record FILE` | Records a video to `FILE`, then quits. The video isn't compressed, so the app prints an `ffmpeg` command that you can use to convert it. |
+| `--record-seconds N` | Used with `--record` to set the length of the video. The default is 10 seconds. |
+| `--snap-size WxH` | Sets the size of the picture or the video. You can also use this with `--script`. |
 
-On a board, `tools/board.py ENV --snap FILE` writes a frame.
+You can use only one of `--snap`, `--record` and `--script` at a time.
 
-## When it doesn't work
+To take a screenshot of an app on a board, use `tools/board.py ENV --app APP --snap FILE`.
 
-| What happens | What to do |
+## Troubleshooting
+
+### On a desktop
+
+| Problem | What to do |
 |---|---|
-| `--script needs a build with -DREPORT_SNAPSHOT=1` | Build the app again with that flag. `run.sh` without it replaces the build. |
-| `script: line N: ...` | That line has a mistake. The message says what was expected. Check for a semicolon, or for a comment after a command. |
-| `a touch outside the backbuffer` | The position is off the screen, whose size the message gives. Set the size with `--snap-size`. |
-| `no step "..."` from `board.py` | The command is wrong, or is one that only the desktops have. |
-| A click does nothing | The app may not use the mouse, or its size is different from the one the position was found at. See [finding positions](#finding-positions-and-checking-input). |
-| The first key does nothing on a board | The app was still starting. Make the first `wait` longer. |
-| The script stops early on a board | The read ended first. Raise `--seconds`. |
-| No picture, on a Mac | An app started with `open` has `/` as its working folder. Start the program directly, or give `snap` a full path. |
+| The app prints `--script needs a build with -DREPORT_SNAPSHOT=1`. | Build the app again with that flag. If you have used `run.sh` or `build.sh` without the flag since then, it will have replaced your build. |
+| The app prints `script: line N: ...`. | There is a mistake on that line, and the rest of the message explains what the app expected. Two common causes are a semicolon between commands and a comment after a command. |
+| The app prints `a touch outside the backbuffer`. | The position is outside the screen. The message includes the size of the screen, which you can change with `--snap-size`. |
+| A click has no effect. | The app may not use the mouse, or it may be running at a different size from the one you used to find the position. See [Finding positions and checking input](#finding-positions-and-checking-input). |
+| The screenshot is missing on a Mac. | If you started the app with `open`, it doesn't run in your current folder. Start the program directly, or use a full path for the screenshot. |
 
-On a desktop, look for these messages rather than at the exit status, which is 0 after a mistake in
-a script too.
+If you run the app from a shell script or a test, check its output for these messages. You can't
+rely on the exit status, because it is 0 even when there is a mistake in the script.
 
-The commands are read by `script_compile_line()` in
-[`platform_desktop.c`](../platforms/desktop/platform_desktop.c) and `input_schedule()` in
-[`board.py`](../tools/board.py).
+### On a board
+
+| Problem | What to do |
+|---|---|
+| `board.py` prints `no step "..."`. | Check the spelling of the command, and check that it is one that [works on boards](#commands). |
+| The first key press has no effect. | The app was probably still starting. Use a longer `wait` at the beginning of the script. |
+| The script stops before the end. | `board.py` ran out of time. Use `--seconds` to give it longer. |

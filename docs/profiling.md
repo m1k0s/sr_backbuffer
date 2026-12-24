@@ -2,20 +2,24 @@
 
 A probe marks a part of the code, such as drawing a band or preparing the meshes, so that you can
 see how long it takes. The libraries, the platforms and the test app already have probes around the
-stages of a frame, and you can add your own. Normal builds leave them all out, at no cost.
+stages of a frame, and you can add your own. Normal builds don't include the probes, so they cost
+nothing until you turn them on.
 
-The same probes can be looked at in three ways:
+There are three ways to see the results:
 
-| You want | Use | Where |
+| What you want to see | What to use | Where it works |
 |---|---|---|
-| Totals: how often each part ran and its mean time | [Counts](#counting), `-DSR_PROBES=1` | any platform |
-| A timeline of a few seconds on a board, both cores | [A board trace](#recording-a-trace-on-a-board), `tools/board.py ENV --trace FILE.json` | ESP32-S3 |
+| How often each part ran, and how long it took on average | [Counts](#counting), `-DSR_PROBES=1` | All platforms |
+| A timeline of a few seconds on a board, with both cores | [A board trace](#recording-a-trace-on-a-board), `tools/board.py ENV --trace FILE.json` | ESP32-S3 |
 | A live timeline of every thread | [Tracy](#tracy-on-the-desktops), `build.sh --tracy DIR` | macOS, Linux, Windows |
 
-A timeline shows what totals hide: what runs at the same time, where one core waits for the other,
-and which frame of many is slow. It also shows [what is allocated and freed](#allocations), and
-when. Times that matter come from a board. A desktop runs the stages in much the same order, but its
-times say nothing about the ESP32's.
+Averages are a good place to start, but a timeline shows you more. You can see which parts run at
+the same time, where one core waits for the other, and which frames are slower than the rest. It
+also shows you when [memory is allocated and freed](#allocations).
+
+If you want to know how fast something is on an ESP32, measure it on a board. A desktop goes through
+much the same stages in each frame, but the time it takes tells you nothing about the time a board
+would take.
 
 - [Quick start](#quick-start)
 - [Adding a probe](#adding-a-probe)
@@ -26,20 +30,22 @@ times say nothing about the ESP32's.
 - [Reading a trace](#reading-a-trace)
 - [Tracy on the desktops](#tracy-on-the-desktops)
 - [What probes cost](#what-probes-cost)
-- [Sending probes somewhere else](#sending-probes-somewhere-else)
+- [Using another profiler](#using-another-profiler)
 
 ## Quick start
 
-Ruin Dash on a board, playing itself, recorded from 10 seconds in. Open the file it writes in
-<https://ui.perfetto.dev>:
+To try this on a board, record a trace of Ruin Dash. These flags make the game play by itself, and
+the recording starts after 10 seconds:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace ruin_dash.json \
   --trace-after 10 --flags "-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SEED=1"
 ```
 
-Ruin Dash on a Mac, live in Tracy's viewer, once you have
-[a checkout and a viewer](#setting-tracy-up):
+When it has finished, open `ruin_dash.json` in <https://ui.perfetto.dev>.
+
+To try it on a Mac, [set up Tracy](#setting-tracy-up) and then run Ruin Dash with it. You can watch
+the timeline in Tracy's viewer while you play:
 
 ```bash
 platforms/macos/run.sh ruin_dash --tracy ../tracy
@@ -47,8 +53,9 @@ platforms/macos/run.sh ruin_dash --tracy ../tracy
 
 ## Adding a probe
 
-Put `SR_PROBE_BEGIN(name)` and `SR_PROBE_END(name)` around the part to time, in the same block. The
-name is a plain identifier, without quotes. This times Ruin Dash's animation, in `app_frame()`:
+Put `SR_PROBE_BEGIN(name)` and `SR_PROBE_END(name)` around the code that you want to time. Both must
+be in the same block. The name is a plain identifier, without quotes. For example, this times the
+animation in Ruin Dash's `app_frame()`:
 
 ```c
 SR_PROBE_BEGIN(animate);
@@ -57,130 +64,150 @@ archers_animate(seconds);
 SR_PROBE_END(animate);
 ```
 
-Nothing has to be registered. The probe appears in the counts, in a board's trace and in Tracy the
-first time it runs. It comes from `sr_backbuffer.h`, which every app here already includes.
+You don't have to register the probe anywhere. It appears in the results the first time that it
+runs. The macros are in `sr_backbuffer.h`, which every app in this repository already includes.
 
-- **Probes nest.** A probe inside another shows under it on a timeline. The outer one's time
-  includes the inner one's.
-- **Leaving early is safe.** A `return` or `break` between the two calls ends the probe there. The
-  exception is MSVC's `cl`, which then doesn't count that run.
-- **Threads are safe.** Several threads can run one probe at once, and no counts are lost.
-- **A name used in two places makes two probes**, which are counted apart. A timeline gives the
-  function, file and line of each.
+- **You can put one probe inside another.** The inner probe appears below the outer one on a
+  timeline, and the outer probe's time includes the inner probe's.
+- **You can leave the block early.** If there is a `return` or a `break` between the two macros, the
+  probe ends there. If you build with MSVC's `cl`, a probe that ends this way isn't counted.
+- **You can use probes on any thread.** Several threads can run the same probe at the same time.
+- **Each place in the code is a separate probe**, even if two of them have the same name. A timeline
+  shows the function, file and line of each one, so that you can tell them apart.
 - **Don't use probes in an interrupt handler.**
-- **At most 64 are listed** (`SR_PROBES_MAX`). The counts and a board's trace leave out any probe
-  that first runs after that.
-- **Time stages, not pixels.** A probe around each triangle or row mostly measures itself, and
-  fills a board's trace in a few frames. See [what probes cost](#what-probes-cost).
+- **Don't use more than 64 probes in one app.** After the first 64, any others are missing from the
+  counts and from a board's trace. You can change the limit with `SR_PROBES_MAX`.
+- **Don't time very small pieces of code**, such as drawing one triangle or one row. The probe
+  itself would take up much of the time that you measure, and a board's trace would be full after a
+  few frames. See [What probes cost](#what-probes-cost).
 
-A probe added to investigate something goes when the investigation ends. One that stays should be
-a stage of the frame.
+If you add probes to investigate a problem, remove them when you have finished. The probes that stay
+in the code should each time a whole stage of the frame.
 
 The API is documented under [Probes](../lib/backbuffer/sr_backbuffer.h#Probes) in
 `sr_backbuffer.h`.
 
 ## What the existing probes cover
 
-`git grep SR_PROBE_BEGIN` lists them all.
+The tables below describe the main ones. To list every probe, run `git grep SR_PROBE_BEGIN`.
 
 ### The frame and its display
 
 | Probe | Where | What it times |
 |---|---|---|
-| `frame` | each platform's main file | One call of `app_frame()`: everything the app does in a frame. It leaves out what the platform does between frames, such as reading input and waiting for vsync. |
-| `present` | `sr_display_present()` | Drawing what was put off until now, and sending the frame. On a banded display, that is every band. |
-| `band_draw` | in `present`, banded displays | Drawing one band's recorded calls into its pixels. A band that hasn't changed since the last frame is skipped and has no run. |
-| `band_send` | in `present`, banded displays | Handing one band to the screen. On a board this includes waiting for the previous band to finish sending, so a long one means that the panel's bus is the limit. |
-| `send` | in `present`, whole-frame displays | Handing the whole frame to the screen. On a desktop this includes converting its pixels. |
-| `wait` | `sr_display_wait()`, whole-frame displays with a wait function | Waiting for the last frame to finish sending. |
+| `frame` | each platform's main file | One call of `app_frame()`, which is everything that the app does in a frame. This doesn't include what the platform does between frames, such as reading input and waiting for vsync. |
+| `present` | `sr_display_present()` | Finishing the frame and sending it to the screen. On a banded display, this includes drawing every band. |
+| `band_draw` | in `present`, banded displays | Drawing the pixels of one band. If a band hasn't changed since the last frame, it isn't drawn again and the probe doesn't run. |
+| `band_send` | in `present`, banded displays | Handing one band to the screen. On a board, this includes waiting until the previous band has been sent. If this probe takes a long time, the connection to the panel is what limits your frame rate. |
+| `send` | in `present`, whole-frame displays | Handing the whole frame to the screen. On a desktop, this includes converting the pixels to the format of the window. |
+| `wait` | `sr_display_wait()`, whole-frame displays with a wait function | Waiting until the previous frame has been sent. |
 
-Every board here is banded by default, so its traces have `band_draw` and `band_send`. The desktops
-draw whole frames by default and have `send`. `wait` appears only on a board built with
-`-DLCD_BAND_ROWS=0`.
+Which of these you see depends on how the display is set up. The boards draw in bands by default, so
+their traces contain `band_draw` and `band_send`. The desktops draw whole frames by default, so they
+have `send` instead. You only see `wait` on a board, in an app built with `-DLCD_BAND_ROWS=0`.
 
 ### 3D
 
 | Probe | Where | What it times |
 |---|---|---|
-| `prepare_meshes` | `sr_3d.h` | Preparing a batch of meshes: transforming, lighting, culling and clipping them into triangles. `sr_3d_draw_mesh()` gathers meshes into batches, so a frame has fewer runs than meshes. |
-| `transform_mesh_job` | in `prepare_meshes` | One job that transforms a part of a large mesh split between threads. |
-| `prepare_mesh_job` | in `prepare_meshes` | One job that makes the triangles of a mesh, or of a part of a split one. |
-| `draw_triangles` | `sr_3d.h` | Drawing prepared triangles. On a banded display it runs in each `band_draw` that has any. |
+| `prepare_meshes` | `sr_3d.h` | Preparing a batch of meshes: transforming, lighting, culling and clipping them into triangles. `sr_3d_draw_mesh()` collects meshes into batches, so this probe runs fewer times than there are meshes. |
+| `transform_mesh_job` | in `prepare_meshes` | One job that transforms part of a large mesh. Large meshes are split between threads. |
+| `prepare_mesh_job` | in `prepare_meshes` | One job that makes the triangles of a mesh, or of part of a large mesh. |
+| `draw_triangles` | `sr_3d.h` | Drawing prepared triangles. On a banded display, this runs inside `band_draw`, for each band that contains triangles. |
 | `sort_triangles` | in `draw_triangles`, or just before it on whole-frame displays | Sorting the triangles into bands, once for each batch prepared. |
-| `draw_band_job` | in `draw_triangles` | One job that draws the triangles of one band of rows. These are `sr_3d.h`'s own bands, which divide the drawing between threads. They are smaller than the display's. |
+| `draw_band_job` | in `draw_triangles` | One job that draws the triangles of one band of rows. These are `sr_3d.h`'s own bands, which divide the drawing between threads. They are smaller than the bands of the display. |
 | `world_advance` | `sr_3d_world_advance()` | Advancing a scene graph's animations. |
-| `world_draw` | `sr_3d_world_draw()` | Placing, sorting, lighting and submitting a world's nodes. The drawing itself mostly comes later, under `present`. |
+| `world_draw` | `sr_3d_world_draw()` | Placing, sorting and lighting the nodes of a world, and submitting them for drawing. Most of the drawing happens later, in `present`. |
 
 ### Threads, Nuklear and the rest
 
 | Probe | Where | What it times |
 |---|---|---|
-| `pool_work` | each platform's thread pool | One thread's share of a parallel run, from its first job to its last. The gaps between them on a worker are time it had nothing to do. |
-| `convert_job` | the desktops, in `send` | Converting some of the frame's rows to the window's pixel format. |
+| `pool_work` | each platform's thread pool | The time that one thread spends on a set of parallel jobs, from its first job to its last. If there are gaps between these on a worker thread, the thread had nothing to do. |
+| `convert_job` | the desktops, in `send` | Converting some rows of the frame to the pixel format of the window. |
 | `nk_build` | the test app with `-DTEST_NUKLEAR=1` | Building the Nuklear demo's interface. |
-| `nk_render` | `nk_backbuffer_render()` | Drawing Nuklear's commands. On a banded display this only records them, and `band_draw` does the drawing. |
-| `perf_op` | the perf suite | Each call of an entry. On a banded display it leaves out the `present` that follows. |
+| `nk_render` | `nk_backbuffer_render()` | Drawing Nuklear's commands. On a banded display, this only records the commands, and the drawing happens in `band_draw`. |
+| `perf_op` | the perf suite | One call of the code that a perf suite entry measures. On a banded display, this doesn't include the `present` that follows. |
 
-### What they don't cover
+### What the existing probes don't cover
 
-- An app's own work, such as its game logic, animation and layout, has no probes. It shows as time
-  in `frame` with nothing under it.
-- 2D drawing has none of its own. On a banded display it is in `band_draw`, less any
-  `draw_triangles` there. On a whole-frame display it is in `frame`.
-- Preparing sprites with `sr_3d_draw_sprites()` has none.
-- No probe is per triangle or per row. For the 3D pipeline's inner costs, `-DSR_3D_PROFILE=1` builds
-  count them (see [Profiling](../lib/sr_3d/sr_3d.h#Profiling) in `sr_3d.h`).
+- **Your app's own code.** Game logic, animation and layout have no probes unless you add them. The
+  time they take appears as part of `frame`, with nothing below it.
+- **2D drawing.** There is no separate probe for this. On a banded display, 2D drawing is the part
+  of `band_draw` that isn't in `draw_triangles`. On a display that draws whole frames, it is part of
+  `frame`.
+- **Preparing sprites** with `sr_3d_draw_sprites()`.
+- **Individual triangles and rows.** If you need this much detail for 3D drawing, build with
+  `-DSR_3D_PROFILE=1`, which counts the time spent inside the 3D pipeline (see
+  [Profiling](../lib/sr_3d/sr_3d.h#Profiling) in `sr_3d.h`).
 
 ## Allocations
 
-A board's trace and Tracy also record each block that the platform's default allocator allocates or
-frees, with no probe needed. Nothing should be allocated in every frame: buffers grow for the first
-few frames and then keep their memory, so a block in a later one is worth a look.
+Tracy and a board's trace also show you when memory is allocated and freed. You don't need to add
+any probes for this. Both record every block that comes from the platform's default allocator.
 
-- **In a board's trace**, `allocate` and `free` are marks on the track of the core that did it,
-  inside the probe that was running, with the block's size in `bytes`. The `allocated` counter is
-  the total held, including what was allocated before the recording. `allocated_change` starts at 0
-  with the recording, so that it shows changes too small to see in the total. `board.py` says how
-  many blocks were allocated and freed.
-- **In Tracy**, the `allocated` plot is the total held at the end of each frame. The `Memory usage`
-  plot changes at each block, and the Memory window lists them, but both know only the blocks
-  allocated since the viewer connected, so their totals can be lower.
+An app shouldn't allocate memory in every frame. Buffers usually grow during the first few frames
+and then stay the same size, so if you see an allocation later than that, find out what caused it.
 
-Sizes are the heap's, which can be a little more than what was asked for. The following are left out:
+**In a board's trace**, each allocation appears as an `allocate` or a `free` mark on the timeline,
+inside the probe that was running at the time. Click a mark to see the size of the block in `bytes`.
+There are also two counters:
 
-- An allocator of the app's own, unless it takes its memory from the default one.
-- Memory taken with `malloc()` or `new`, or by the system and its drivers.
-- A board's band pixels, which come from an allocator of the display's own as the app starts.
+- `allocated` is the total amount of memory in use, including any that was allocated before the
+  recording started.
+- `allocated_change` is how much that total has changed since the recording started. Use this one to
+  see small changes, which are hard to make out in the total.
+
+When the recording has finished, `board.py` prints the number of blocks that were allocated and
+freed.
+
+**In Tracy**, the `allocated` plot shows the total amount of memory in use at the end of each frame.
+The `Memory usage` plot changes with every allocation, and the Memory window lists the blocks. These
+two only include memory that was allocated after the viewer connected, so they can show less than
+the `allocated` plot.
+
+The sizes come from the heap and can be slightly larger than the size that the code asked for. These
+allocations don't appear at all:
+
+- Memory from an allocator that the app provides, unless that allocator gets its memory from the
+  default one.
+- Memory allocated with `malloc()` or `new`, or by the system and its drivers.
+- The pixels of a board's bands. The display allocates these separately when the app starts.
 - Allocations that failed.
 
 ## Counting
 
-A build with `-DSR_PROBES=1` adds up each probe's runs and time. The time is in ticks of
-`SR_PROBE_TICKS()`, whose rate depends on the processor:
+If you build with `-DSR_PROBES=1`, the app counts how many times each probe runs and adds up the
+time it takes. Times are measured in ticks, and the length of a tick depends on the processor:
 
 | Processor | Ticks |
 |---|---|
-| ESP32-S3 | CPU cycles, 240 to a microsecond at 240 MHz |
-| x86 | the time stamp counter, close to the processor's base frequency |
-| 64-bit ARM | the virtual counter, such as 24 to a microsecond on an Apple silicon Mac |
+| ESP32-S3 | CPU cycles. There are 240 in a microsecond at 240 MHz. |
+| x86 | The time stamp counter, which runs at close to the processor's base frequency. |
+| 64-bit ARM | The virtual counter. There are 24 ticks in a microsecond on a Mac with Apple silicon. |
 
 ### In the perf suite
 
-The perf suite prints the counts by itself. This runs the entries whose names contain `teapot`:
+The perf suite prints the counts for you. This command runs the entries that have `teapot` in their
+names:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --perf --flags "-DSR_PROBES=1 -DPERF_ONLY=teapot"
 ```
 
-Under each entry comes a line for every probe that ran in it, `perf: probe NAME: N calls, M ticks
-each`. `perf_op` is each call of the entry, for the others to be read against. On a board, whose
-display is banded, that call only records what it draws: the drawing is in `present`, after it. Take
-the entry's own time from a build without probes.
+Below each entry, there is a line for every probe that ran, in the form
+`perf: probe NAME: N calls, M ticks each`. The `perf_op` probe times the whole call that the entry
+measures, so you can compare the other probes with it. Boards draw in bands, so on a board `perf_op`
+only includes the time taken to record the drawing calls. The drawing itself happens afterwards, in
+`present`.
+
+Probes make the code slightly slower. When you want the time of the entry itself, use a build
+without them.
 
 ### In an app
 
-Nothing prints the counts of other apps, so add a function that does. This one logs them every 100
-frames and starts again:
+Other apps don't print the counts, so you need to add a function that does. This one prints them
+every 100 frames and then sets them back to zero:
 
 ```c
 static void log_probes(void)
@@ -201,9 +228,11 @@ static void log_probes(void)
 }
 ```
 
-Call it first in `app_frame()`, outside your own probes and while no jobs run on the thread pool.
-`frame` has already begun there, so that one run is counted in the next report instead. Then read
-the lines from a board:
+Call the function at the start of `app_frame()`. It must be outside your own probes, and no jobs may
+be running on the thread pool. The `frame` probe is still running at this point, so the current
+frame is counted in the next report.
+
+You can then read the results from a board:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --grep '^probe:' \
@@ -218,20 +247,25 @@ probe: pool_work: 2576 calls, 488093 ticks each
 ...
 ```
 
-So a frame took 8,530,908 / 240 = 35.5 ms, and the `animate` probe from above 37 µs of it. A probe
-that runs on both cores, such as `pool_work`, adds up the time of both, so its total can be more
-than the frame's.
+A board has 240 ticks in a microsecond, so in this example a frame took 8,530,908 / 240 = 35,545 µs,
+or about 35.5 ms. The `animate` probe that we added earlier took 37 µs of that.
+
+Some probes, such as `pool_work`, run on both cores at the same time. Their times are added
+together, so the total can be longer than the frame.
 
 ## Recording a trace on a board
 
-`tools/board.py` builds an app with the recorder, flashes it, records a few seconds' frames,
-fetches them over USB and writes them to a file. Then it flashes the normal build back.
+Use `tools/board.py` to record a timeline of a few seconds on a board. It builds your app with
+recording turned on, flashes it to the board, makes the recording and saves it to a file on your
+computer. When it has finished, it flashes the normal build of the test app back to the board.
 
 ### Setting up
 
-You need [PlatformIO](https://platformio.org) and a board from the README's table. Tell
-`board.py` which port the board is on, in a file `platformio_local.ini` at the root of the
-repository (it isn't committed):
+You need [PlatformIO](https://platformio.org) and one of the boards listed in the README.
+
+`board.py` also needs to know which USB port the board is connected to. Create a file called
+`platformio_local.ini` in the root of the repository, with a section for your board. Git ignores
+this file, so it won't be committed:
 
 ```ini
 [env:T-Display-S3-AMOLED-touch]
@@ -239,9 +273,9 @@ upload_port = hwgrep://SER=98:XX:XX:XX:XX:XX
 monitor_port = hwgrep://SER=98:XX:XX:XX:XX:XX
 ```
 
-`SER=` is the board's USB serial number, which `~/.platformio/penv/bin/pio device list` prints. A
-port's own name, such as `/dev/ttyACM0`, works too, but can change when the board is plugged in
-again.
+Replace the value after `SER=` with the USB serial number of your board. To find it, run
+`~/.platformio/penv/bin/pio device list`. You can use the name of the port instead, such as
+`/dev/ttyACM0`, but the name can change when you plug the board in again.
 
 ### Recording
 
@@ -250,97 +284,117 @@ tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace ruin_dash.json 
   --trace-after 10 --flags "-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SEED=1"
 ```
 
-- The first argument is the board's env in `platformio.ini`.
-- `--app` is a folder in `apps/`. Without it, you get the test app.
-- `--trace` is the file to write.
-- `--trace-after` is when to start, in seconds from the board's first output (2 by default). Use it
-  to get past a title screen or to the busy part.
-- `--flags` are the app's build flags. Ruin Dash's `AUTOPLAY` makes it play by itself, and `SEED`
-  gives the same track every time, so that two traces can be compared.
+- The first argument is the name of the board's environment in `platformio.ini`.
+- `--app` is the name of the app's folder in `apps/`. If you leave it out, you get the test app.
+- `--trace` is the name of the file to save the recording to.
+- `--trace-after` sets how many seconds to wait before the recording starts, counted from the first
+  line that the board prints. The default is 2. Use a larger number to skip a title screen, or to
+  reach a part of the app that you want to look at.
+- `--flags` are extra build flags for the app. In this example, `RUIN_DASH_AUTOPLAY` makes Ruin Dash
+  play by itself. `RUIN_DASH_SEED` gives you the same track every time, so that you can compare one
+  recording with another.
 
-It ends with a line such as this one:
+When the recording has finished, you see a line like this one:
 
 ```
 board.py: trace: wrote ruin_dash.json, 56 frames in 2.66 s, 4768 events on the worker's core, 8192 events on the app's core, 4 blocks allocated and 4 freed; the cores' clocks agree to 0.06 us
 ```
 
-You don't have to add the recorder's own flags: `--trace` does. An app needs no changes either, as
-the platform does the recording.
+You don't have to change the app. The platform makes the recording, and `--trace` adds the build
+flags that it needs.
 
 ### Getting to the part you want
 
-An app that doesn't play by itself can be given input. The script starts when the board does, and
-`--trace-after` counts from the same moment. This one starts Ruin Dash, then jumps while it records:
+Most apps can't play by themselves, but you can use `--input` to press buttons or touch the screen
+for you. The input starts when the board prints its first line, which is also the moment that
+`--trace-after` counts from. This example starts a game of Ruin Dash, and makes the character jump
+during the recording:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace jump.json --trace-after 5 \
   --input "wait 3000; button1 100; wait 2500; button1 100"
 ```
 
-[Scripting an app](scripting.md) lists the commands, and how to keep them in a file.
+See [Scripting an app](scripting.md) for the full list of commands, and for how to save them in a
+file.
 
-To play by hand, or to record several times, leave the recording build on the board with `--keep`.
-Each `--read --trace` then records the board as it is, without flashing:
+If you would rather control the app yourself, or make several recordings, add `--keep` to leave the
+app on the board. You can then use `--read --trace` to make each new recording without flashing the
+board again:
 
 ```bash
 tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace first.json --keep
 tools/board.py T-Display-S3-AMOLED-touch --read --trace second.json --trace-after 0
 ```
 
-The recording build stays on until something else is flashed.
+The app stays on the board until you flash something else.
 
 ### How much it records
 
-A recording ends when either core has 8,192 events, or after 10 seconds. A run of a probe is two
-events, and a block allocated or freed is one. Only whole frames are kept. That was 56 frames of
-Ruin Dash, and is more in an app with fewer meshes. `-DTRACE_EVENTS=N` in `--flags` makes room for
-more, at 8 bytes an event for each of the two cores, in PSRAM.
+A recording can last for up to 10 seconds, but it stops sooner if it runs out of space. There is
+room for 8,192 events on each core. Each time a probe runs, it uses two events, and each block of
+memory that is allocated or freed uses one. If the recording stops in the middle of a frame, that
+frame is left out.
 
-`board.py` reads the board for 30 seconds at most, so a late `--trace-after` needs `--seconds` too:
-allow another 20 for the recording and the transfer. A board turns its panel off after 5 minutes
-without input and draws no more frames, so to record later than that, add `-DIDLE_SECONDS=0` to the
-flags.
+For Ruin Dash, this is enough for 56 frames. Simpler apps use fewer events in each frame, so you can
+record more of them. To make more space, add `-DTRACE_EVENTS=N` to `--flags`, where `N` is the
+number of events for each core. Each event uses 8 bytes of PSRAM on each core.
 
-### When it doesn't work
+If you want to start the recording later, there are two time limits to know about:
+
+- `board.py` stops after 30 seconds. If you use a large value for `--trace-after`, add `--seconds`
+  as well. Set it to at least 20 seconds more than `--trace-after`, to leave time for making the
+  recording and copying it to your computer.
+- A board turns its screen off and stops drawing after 5 minutes without any input. To record later
+  than that, add `-DIDLE_SECONDS=0` to `--flags`.
+
+### Troubleshooting a recording
 
 | Message | What to do |
 |---|---|
-| `no ports for ENV in platformio_local.ini` | Add the board's ports, as [above](#setting-up). |
-| `no USB device matches ...` | The board isn't plugged in, or its serial number is wrong. |
-| `no trace came` | With `--read`, the board isn't running a build that `--trace --keep` left. Otherwise the time ran out: raise `--seconds`. |
-| `trace: no memory for TRACE_EVENTS` | The app leaves too little PSRAM. Lower `-DTRACE_EVENTS`. |
-| `part of a frame, too long for TRACE_EVENTS or 10 seconds` | Not one frame fitted. Raise `-DTRACE_EVENTS`, or take out a probe that runs too often. |
-| `trace: its times are wrong` | The cores' clocks didn't keep in step. Record again. |
+| `no ports for ENV in platformio_local.ini` | Add the board to that file, as described in [Setting up](#setting-up). |
+| `no USB device matches ...` | Check that the board is plugged in, and that its serial number is right in `platformio_local.ini`. |
+| `no trace came` | If you used `--read`, the app on the board can't make recordings. Run `board.py` with `--trace` and `--keep` first. Otherwise, there wasn't enough time, so use a larger value for `--seconds`. |
+| `trace: no memory for TRACE_EVENTS` | The app doesn't leave enough PSRAM for the recording. Use a smaller value for `-DTRACE_EVENTS`. |
+| `part of a frame, too long for TRACE_EVENTS or 10 seconds` | There wasn't enough space to record a whole frame. Use a larger value for `-DTRACE_EVENTS`, or remove any probes that run very often. |
+| `trace: its times are wrong` | The clocks of the two cores didn't match. Make the recording again. |
 
-The top of [`tools/board.py`](../tools/board.py) describes all of its options.
+For a description of every option, see the comment at the top of
+[`tools/board.py`](../tools/board.py).
 
 ## Reading a trace
 
 ### In Perfetto
 
-Open <https://ui.perfetto.dev> and drop the file on it. The page reads the file in your browser and
-doesn't upload it.
+Open <https://ui.perfetto.dev> and drag your file onto the page. The file isn't uploaded: it stays
+in your browser.
 
-There is a track for each core: `app` runs `app_frame()`, and `worker` helps with parallel jobs.
-Probes that ran inside others are drawn under them. Zoom with `W` and `S`, and move with `A` and
-`D`. Click a run for its duration and its function, file and line. Drag across the tracks to select
-a stretch of time and get each probe's total in it.
+There is a track for each core. The `app` core runs `app_frame()`, and the `worker` core helps with
+work that can be done in parallel. When one probe runs inside another, it appears below it.
 
-This is one frame of Ruin Dash on a T-Display-S3-AMOLED-touch, 47.4 ms long:
+- Press `W` and `S` to zoom in and out, and `A` and `D` to move left and right.
+- Click a probe to see how long it took, and which function, file and line it is in.
+- Drag across the tracks to select a period of time, and see the total for each probe in that
+  period.
+
+This is one frame of Ruin Dash on a T-Display-S3-AMOLED-touch. The frame took 47.4 ms:
 
 ![Perfetto showing one frame of Ruin Dash on a board. On the app core, two runs of prepare_meshes and
 then present, which holds a band_draw for each band; on the worker core, pool_work under the same
 stretches; below them, the allocated and allocated_change counters](profiling_perfetto.webp)
 
-The two cores work together wherever both have a `pool_work`. The thin runs between one `band_draw`
-and the next are `band_send`. The small arrow in the first `band_draw` marks a
-[buffer that grew](#allocations): `sort_triangles` allocated 2,100 bytes and freed the 1,044 that
-they replace. `allocated_change` steps up there, but `allocated` is too large to show it.
+Both cores are busy wherever you see `pool_work` on both tracks. The thin bars between one
+`band_draw` and the next are `band_send`.
+
+The small arrow in the first `band_draw` shows that a [buffer grew](#allocations) there. The
+`sort_triangles` probe was running, and the code allocated 2,100 bytes to replace a buffer of 1,044
+bytes. You can see the change as a step in `allocated_change`. It is too small to see in
+`allocated`.
 
 ### In Tracy
 
-Tracy's viewer can show a board's trace as well. Its `tracy-import-chrome`, which is
-[built from the checkout](#setting-tracy-up), converts the file:
+You can also look at a board's trace in Tracy's viewer. First convert the file with
+`tracy-import-chrome`, one of the tools that you can [build with Tracy](#setting-tracy-up):
 
 ```bash
 ../tracy/import/build/tracy-import-chrome ruin_dash.json ruin_dash.tracy
@@ -349,35 +403,39 @@ Tracy's viewer can show a board's trace as well. Its `tracy-import-chrome`, whic
 
 ### An example
 
-These are the main parts of the 56 frames of Ruin Dash recorded above on a
-T-Display-S3-AMOLED-touch, as means for one frame:
+This table shows the main probes from a recording of 56 frames of Ruin Dash on a
+T-Display-S3-AMOLED-touch. The times are the average for one frame:
 
 | Probe | `app` core | `worker` core |
 |---|---|---|
 | `frame` | 46.7 ms | |
-| `prepare_meshes` | 10.6 ms, in 2 runs | |
+| `prepare_meshes` | 10.6 ms (runs 2 times) | |
 | `present` | 33.2 ms | |
-| `band_draw` | 30.9 ms, in 9 runs | |
-| `band_send` | 2.2 ms, in 9 runs | |
+| `band_draw` | 30.9 ms (runs 9 times) | |
+| `band_send` | 2.2 ms (runs 9 times) | |
 | `sort_triangles` | 0.4 ms | |
-| `pool_work` | 36.0 ms, in 13 runs | 36.6 ms, in 13 runs |
+| `pool_work` | 36.0 ms (runs 13 times) | 36.6 ms (runs 13 times) |
 
-- **Drawing is the largest part.** `band_draw` is two thirds of the frame, and nearly all of it is
-  `draw_triangles` (29.9 ms). That is the place to look first, before the vertex work in
-  `prepare_meshes`.
-- **The screen isn't the limit.** `band_send` waits little, so the panel takes the bands about as
-  fast as they are drawn.
-- **The cores share the work evenly**, but the worker is idle for the 10 ms of each frame outside
-  `pool_work`. That time is what only one core does: `band_send`, sorting, the game, and
-  recording the frame's calls.
-- **The app's own code is small.** `frame` less `prepare_meshes` and `present` leaves 2.9 ms for the
-  game, its animation and everything else without a probe.
+Here is what you can learn from these numbers:
 
-### With a script
+- **Drawing takes the most time.** `band_draw` is two thirds of the frame, and nearly all of that is
+  `draw_triangles` (29.9 ms). If you wanted to make the game faster, you would start there, and look
+  at `prepare_meshes` afterwards.
+- **Sending pixels to the screen isn't the problem.** `band_send` takes very little time, which
+  means that the panel accepts the bands about as fast as the board can draw them.
+- **The two cores share the work evenly, but the worker isn't always busy.** It has nothing to do
+  for about 10 ms of each frame. During that time, the `app` core does the work that can't be split,
+  such as sending bands, sorting triangles, running the game and recording the drawing calls.
+- **The game's own code takes very little time.** If you subtract `prepare_meshes` and `present`
+  from `frame`, 2.9 ms are left. That includes the game logic, the animation and everything else
+  that has no probe.
 
-The file is Chrome's trace format, which is JSON. Each run is a `B` event and an `E` event, with a
-time `ts` in microseconds and a thread `tid`, and runs on a thread nest. This prints the time of
-each probe on each core:
+### In a program of your own
+
+The recording is a JSON file in Chrome's trace format, so you can also read it with a program. Each
+time a probe runs, there is a `B` event where it begins and an `E` event where it ends. In each
+event, `ts` is the time in microseconds and `tid` is the thread. This Python program prints the
+total time of each probe on each core:
 
 ```python
 import collections, json, sys
@@ -398,26 +456,30 @@ for (thread, name), us in total.most_common():
 ## Tracy on the desktops
 
 [Tracy](https://github.com/wolfpld/tracy) is a profiler with a viewer that shows an app's timeline
-while it runs. A build with `--tracy DIR` compiles Tracy's client into the app and sends it every
-probe. Nothing of Tracy is in this repository, and builds without `--tracy` don't change.
+while it runs. To use it, build your app with `--tracy DIR`, where `DIR` is the folder that contains
+Tracy's source code. The build adds Tracy's client to the app, which sends every probe to the
+viewer. This repository doesn't include Tracy, so you need to download it yourself.
 
 ### Setting Tracy up
 
-**1. Get the source**, which the build takes the client from. Beside this repository is a good
-place:
+**1. Download the source code.** The build needs it for Tracy's client. We suggest that you put it
+next to this repository:
 
 ```bash
 git clone --branch v0.15.1 https://github.com/wolfpld/tracy ../tracy
 ```
 
-**2. Get the viewer, of the same version.** The client and the viewer must speak the same version of
-Tracy's protocol, or they won't connect. Either:
+**2. Get the viewer.** It must be the same version as the source code, or the app and the viewer
+won't be able to connect. There are two ways to get it:
 
-- Download it from [Tracy's releases](https://github.com/wolfpld/tracy/releases), which have
-  one for macOS, Linux and Windows. Take the release whose tag you cloned.
-- Or build it from the checkout, with [CMake](https://cmake.org) and a C++ compiler. It downloads
-  some of its dependencies as it configures. On Linux it needs a few system packages, listed in the
-  manual that comes with each release (`tracy.pdf`).
+- Download it from [Tracy's releases](https://github.com/wolfpld/tracy/releases). There are versions
+  for macOS, Linux and Windows. Choose the release with the same version number as the source code,
+  which is `v0.15.1` in the command above.
+- Build it from the source code. You need [CMake](https://cmake.org), a C++ compiler and an internet
+  connection, because the build downloads some other libraries. On Linux, you also need a few system
+  packages, which are listed in the manual that comes with each release (`tracy.pdf`).
+
+These commands build the viewer:
 
 ```bash
 cd ../tracy
@@ -425,16 +487,22 @@ cmake -B profiler/build -S profiler -DCMAKE_BUILD_TYPE=Release
 cmake --build profiler/build --config Release --parallel
 ```
 
-The command line tools build the same way, each from its own folder: `capture` (`tracy-capture`
-records without the viewer), `import` (`tracy-import-chrome` converts a board's trace) and
-`csvexport` (`tracy-csvexport` prints a recording's totals).
+Tracy also has some command line tools. You can build each one in the same way, by replacing
+`profiler` with the name of its folder:
 
-To move to another version, check out its tag and replace the viewer too.
+| Folder | Tool | What it does |
+|---|---|---|
+| `capture` | `tracy-capture` | Makes a recording without the viewer. |
+| `import` | `tracy-import-chrome` | Converts a board's trace, so that you can open it in the viewer. |
+| `csvexport` | `tracy-csvexport` | Prints the totals from a recording. |
+
+If you change to another version of Tracy later, remember to update both the source code and the
+viewer.
 
 ### Running
 
-**1. Build and start the app** with the path of the checkout. It works for any app, in debug or
-release, with the app's flags as usual:
+**1. Build and start the app.** After `--tracy`, give the path to Tracy's source code. You can use
+this with any app, in debug or release, together with your usual flags:
 
 ```bash
 platforms/macos/run.sh ruin_dash --tracy ../tracy -DRUIN_DASH_AUTOPLAY=1
@@ -442,16 +510,19 @@ platforms/linux/run.sh ruin_dash --tracy ../tracy -DRUIN_DASH_AUTOPLAY=1
 platforms\windows\run.bat ruin_dash --tracy ..\tracy -DRUIN_DASH_AUTOPLAY=1
 ```
 
-On Windows this needs clang-cl, which is the default: `cl` can't build it.
+On Windows, use `clang-cl`, which is the default compiler. Tracy's client doesn't build with `cl`.
 
-**2. Start the viewer** (`../tracy/profiler/build/tracy-profiler` if you built it). The app is in
-its list of clients: click it to connect. If it isn't there, type `127.0.0.1` as the address.
+**2. Start the viewer.** If you built it yourself, it is `../tracy/profiler/build/tracy-profiler`.
+Your app should appear in the list of clients, and you can click it to connect. If the app isn't in
+the list, enter `127.0.0.1` as the address.
 
-**3. Look at a frame.** The strip along the top has a bar for each frame, so slow ones stand out.
-Click one to go to it. Below, each thread has its own track: `Main thread` runs `app_frame()`, and
-`worker 1`, `worker 2` and so on are the thread pool's. The Statistics window lists every probe's
-total and mean, and Find zone shows how one probe's times are spread. You can save the recording to
-a file.
+**3. Look at a frame.** The strip along the top has a bar for each frame, which makes it easy to
+spot the slow ones. Click a bar to go to that frame. Below the strip, each thread has its own track.
+`Main thread` runs `app_frame()`, and `worker 1`, `worker 2` and so on are the threads of the thread
+pool.
+
+Two other windows are useful here. Statistics lists the total and average time of every probe. Find
+zone shows how the times of a single probe vary. You can also save the recording to a file.
 
 This is one frame of Ruin Dash on a Mac with 12 threads:
 
@@ -459,58 +530,69 @@ This is one frame of Ruin Dash on a Mac with 12 threads:
 and present, and eleven workers run pool_work at the same time; below them, the Memory usage, CPU
 usage and allocated plots](profiling_tracy.webp)
 
-The view is zoomed in to the 0.9 ms in which the app works. The rest of the frame's 8.47 ms, to the
-left, is the wait for the screen. The display isn't banded here, so `draw_triangles` comes before
-`present`, not in it. Some buffers grow in this frame: `Memory usage` steps up at each block, during
-the second `prepare_meshes` and the sort, and `allocated` once, at the end of the frame.
+The whole frame is 8.47 ms long, but the app is only busy for 0.9 ms of it, which is the part shown
+here. The rest of the frame is to the left, where the app waits for the screen. This display draws
+whole frames, so `draw_triangles` comes before `present` instead of inside it.
 
-The app records only while a viewer is connected, so it can run for as long as you like before that.
+Some buffers grow in this frame. The `Memory usage` plot goes up with each allocation, during the
+second `prepare_meshes` and while the triangles are sorted. The `allocated` plot goes up once, at
+the end of the frame.
+
+The app only records while a viewer is connected. You can leave it running for as long as you like
+before you connect.
 
 ### Without the viewer
 
-`tracy-capture` records to a file, for the viewer to open later. This takes 5 seconds of an app that
-is running, and prints the totals:
+You can use `tracy-capture` to save a recording to a file, and open it in the viewer later. Start
+your app first. These commands record it for 5 seconds and then print the totals:
 
 ```bash
 ../tracy/capture/build/tracy-capture -a 127.0.0.1 -s 5 -o ruin_dash.tracy
 ../tracy/csvexport/build/tracy-csvexport ruin_dash.tracy
 ```
 
-### When Tracy doesn't work
+### Troubleshooting Tracy
 
-- **The app isn't in the list, or won't connect.** Check that the viewer and the checkout are the
-  same version, and rebuild the app after changing the checkout.
-- **Two apps with Tracy run at once.** Give one another port with `TRACY_PORT=8099` in its
-  environment, and give that port to the viewer or to `tracy-capture` (`-p 8099`).
-- **A firewall asks about the app, or you are on a network you don't trust.** The client announces
-  itself on the local network and accepts connections from it. Build with `-DTRACY_ONLY_LOCALHOST`
-  to keep it to your machine. Flags that start with `-DTRACY_` reach Tracy's client too.
-- **The app exits as it starts, in a virtual machine.** Tracy needs a kind of processor clock that
-  some virtual machines don't have. On Windows, build with `-DTRACY_TIMER_QPC`.
+- **The app isn't in the list, or the viewer can't connect to it.** Check that the viewer and the
+  source code are the same version. If you have changed the version of the source code, build the
+  app again.
+- **You want to run two apps with Tracy at the same time.** Each one needs its own port. Set the
+  environment variable `TRACY_PORT=8099` for one of the apps, then use the same port number in the
+  viewer, or with `tracy-capture -p 8099`.
+- **Your firewall asks about the app, or you don't trust the network that you are on.** Tracy's
+  client announces itself on the local network and accepts connections from other computers. Build
+  the app with `-DTRACY_ONLY_LOCALHOST` to accept connections only from your own computer. Any flag
+  that starts with `-DTRACY_` is passed on to Tracy's client.
+- **The app quits as soon as it starts in a virtual machine.** Tracy needs a processor clock that
+  some virtual machines don't provide. On Windows, you can build with `-DTRACY_TIMER_QPC` to use a
+  different clock.
 
 ## What probes cost
 
-| Build | One run of a probe |
+| Build | Time added each time a probe runs |
 |---|---|
-| Normal | nothing: the probes aren't compiled |
+| Normal | None, because the probes aren't compiled |
 | `--trace` on an ESP32-S3, not recording | 0.3 µs |
 | `--trace` on an ESP32-S3, recording | 0.8 µs |
 | `--tracy` on an Apple silicon Mac, viewer connected | about 45 ns |
 
-The existing probes run some 60 times a core in a 3D scene's frame, which on a board adds up to
-about 0.2% of it. The cost is small, but there are two things to keep in mind:
+In a typical 3D scene, the existing probes run about 60 times on each core in every frame. On a
+board, this adds about 0.2% to the time of the frame. That is a small cost, but there are two things
+to keep in mind:
 
-- **Compare like with like.** Probes also move code in flash, which changes the speed of some of it.
-  Use a trace to find where the time goes, and measure whether a change helped in builds without
-  probes: with the perf suite, or an app's frame rate (`-DREPORT_FPS=1`).
-- **A probe's time includes the cost of those inside it**, so many tiny probes make the one around
-  them look slow.
+- **Use builds without probes to check whether a change made your app faster.** Adding probes moves
+  other code to different places in flash memory, which can make some of it faster or slower. Use a
+  trace to find out where the time goes. To compare two versions, use the perf suite, or build with
+  `-DREPORT_FPS=1` to print the frame rate.
+- **The time of a probe includes the cost of any probes inside it.** If you put a lot of small
+  probes inside a larger one, the larger one looks slower than it really is.
 
-## Sending probes somewhere else
+## Using another profiler
 
-A build with `-DSR_PROBE_HOOKS=1` calls two functions of yours at each run of a probe, which is how
-both the board's recorder and Tracy are connected. Define them to use another profiler, or in a
-project of your own that has only the headers:
+You can also send the probes to a different profiler. This is useful if you have a favourite one, or
+if you use only the library headers in your own project. Build with `-DSR_PROBE_HOOKS=1` and define
+two functions. The library calls the first one each time a probe begins, and the second one each
+time a probe ends:
 
 ```c
 void sr_probe_hook_begin(sr_probe_scope_t* scope)
@@ -524,15 +606,21 @@ void sr_probe_hook_end(sr_probe_scope_t* scope)
 }
 ```
 
-- Both are called on the thread that runs the probe, and runs nest on each thread.
-- `scope->hook` keeps two 64-bit values of yours from one call to the other.
-- `scope->probe` has the name, function, file and line, which stay valid while the program runs.
-- The hooks must not run probes themselves.
-- It works with `-DSR_PROBES=1` or without. MSVC's `cl` can't build it.
-- `--tracy` and `--trace` builds define the two functions already, so define yours only in other
+- Both functions are called on the thread that runs the probe. If one probe is inside another, the
+  inner one ends before the outer one.
+- `scope->hook` has room for two 64-bit values. Use it to save anything in the first function that
+  you need in the second.
+- `scope->probe` contains the name, function, file and line of the probe. These stay valid for as
+  long as the program is running.
+- Don't use probes inside these functions.
+- You can use `-DSR_PROBE_HOOKS=1` on its own, or together with `-DSR_PROBES=1`. It doesn't work
+  with MSVC's `cl`.
+- Builds with `--tracy` or `--trace` already define these functions, so leave yours out of those
   builds.
 
-Give the switches to every file that includes the headers, not only the one with the
-implementation. The two in this repository are examples:
-[`desktop_tracy.c`](../platforms/desktop/desktop_tracy.c), and `trace` in
+Use the same flags for every file that includes the headers, and not only for the file that contains
+the implementation.
+
+The recorder for boards and the connection to Tracy both work this way, so you can use them as
+examples. See [`desktop_tracy.c`](../platforms/desktop/desktop_tracy.c), and `trace` in
 [`main_esp32.cpp`](../platforms/esp32/src/main_esp32.cpp).
