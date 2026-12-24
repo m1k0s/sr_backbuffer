@@ -39,6 +39,7 @@
 #include "minogram_6x10.h"
 #include "cube.h"
 #include "utah_teapot.h"
+#include "meshes/test_character.h"
 #include "noto_sans_regular_8pt_7b.h"
 #include "noto_sans_regular_13pt_7b.h"
 #include "noto_serif_regular_12pt_7b.h"
@@ -2683,6 +2684,138 @@ static void check_submeshes(sr_allocator_t a)
     sr_backbuffer_destroy(pixmap);
 }
 
+// Instances that draw submeshes of the same meshes, small, split across threads and skinned, many
+// of them parts of one mesh in one place, whose geometry sr_3d_prepare_meshes works out once on
+// threads, and many alike but for one thing: its transform, material, fade, fog, pose or lights.
+// They draw what they do prepared one by one, in a perspective and an orthographic projection,
+// and when allocations fail nothing leaks.
+static void check_shared_geometry(sr_allocator_t a)
+{
+    enum { WIDTH = 96, HEIGHT = 64, INSTANCES = 40, FRAMES = 48 };
+    static sr_3d_submesh_t teapot_submeshes[PARTED_SUBMESHES];
+    static sr_3d_mesh_instance_t instances[INSTANCES];
+    static sr_pixel_t expected[HEIGHT][WIDTH];
+    sr_3d_mesh_t teapot;
+    part_mesh(&teapot, teapot_submeshes);
+    // The cube's faces, three to a submesh.
+    sr_3d_submesh_t cube_submeshes[2] = { cube_mesh.submeshes[0], cube_mesh.submeshes[0] };
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        cube_submeshes[i].strips += i * 12;
+        cube_submeshes[i].strips_count = 12;
+        cube_submeshes[i].strip_lengths += i * 3;
+        cube_submeshes[i].strip_lengths_count = 3;
+    }
+    cube_submeshes[1].material = &parted_materials[1];
+    sr_3d_mesh_t cube = cube_mesh;
+    cube.submeshes = cube_submeshes;
+    cube.submeshes_count = 2;
+    const sr_3d_mesh_t* const meshes[4] = { &cube, &cube, &teapot, &test_character_mesh };
+
+    sr_3d_lighting_t lightings[3];
+    memset(lightings, 0, sizeof(lightings));
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        sr_3d_transform_identity(&lightings[i].lights[0].transform);
+        lightings[i].lights[0].color = (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 };
+    }
+    // The second lights as the first does, and the third is a lamp.
+    lightings[2].lights[0].type = SR_3D_LIGHT_OMNI;
+    sr_3d_transform_translate(&lightings[2].lights[0].transform, SR_FIXED_1, SR_FIXED_1, SR_FIXED_1);
+    const sr_3d_fog_t fog = { .color = { 80, 90, 100 }, .near_distance = SR_FIXED_1, .far_distance = SR_INT32_TO_FIXED(9) };
+
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 3);
+    sr_3d_camera_t camera;
+    camera.half_width = SR_INT32_TO_FIXED(WIDTH / 2);
+    camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+    const sr_fixed_t aspect = SR_FIXED_DIV(camera.half_width, camera.half_height);
+
+    uint32_t seed = 366;
+#define SHARED_RANDOM(n) ((seed = seed * 1664525u + 1013904223u) >> 16) % (n)
+    for (uint32_t f = 0; f < FRAMES; ++f)
+    {
+        if ((f & 1) != 0) { sr_3d_orthographic_init(&camera.projection, SR_INT32_TO_FIXED(6), SR_INT32_TO_FIXED(4), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50)); }
+        else { sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(50), aspect, SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50)); }
+        const uint32_t count = 1 + SHARED_RANDOM(INSTANCES);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            sr_3d_mesh_instance_t* instance = &instances[i];
+            const uint32_t like = i > 0 ? SHARED_RANDOM(4) : 0;
+            if (like != 0)
+            {
+                // Another part of a mesh before it, or, a third of the time, not quite.
+                const uint32_t other = SHARED_RANDOM(i);
+                *instance = instances[other];
+                if (like == 3)
+                {
+                    const uint32_t change = SHARED_RANDOM(6);
+                    if (change == 0) { instance->model.t[1] += SR_FIXED_1 / 4; }
+                    else if (change == 1) { instance->material = instance->material == NULL ? &parted_materials[0] : NULL; }
+                    else if (change == 2) { instance->fade = instance->fade == 0 ? SR_FIXED_1 / 2 : 0; }
+                    else if (change == 3) { instance->fog = instance->fog == NULL ? &fog : NULL; }
+                    else if (change == 4) { instance->pose.frame = instance->pose.next_frame = (uint16_t)(instance->pose.frame ^ 5); }
+                    else { instance->lighting = &lightings[SHARED_RANDOM(3)]; }
+                }
+            }
+            else
+            {
+                memset(instance, 0, sizeof(*instance));
+                const uint32_t mesh = SHARED_RANDOM(4);
+                const int32_t x = (int32_t)SHARED_RANDOM(9) - 4;
+                const int32_t y = (int32_t)SHARED_RANDOM(7) - 3;
+                const int32_t z = (int32_t)SHARED_RANDOM(9) - 4;
+                place_mesh(instance, meshes[mesh], NULL, SR_FIXED_1 / 2 * x, SR_FIXED_1 / 2 * y, SR_FIXED_1 / 2 * z, SR_FIXED_1 / 2);
+                const uint32_t lights = SHARED_RANDOM(4);
+                instance->lighting = lights == 3 ? NULL : &lightings[lights];
+            }
+            const uint32_t submeshes = SHARED_RANDOM(0xffff);
+            // Every one of the mesh's now and then.
+            instance->submeshes = instance->mesh == &teapot ? submeshes * 0x10001u : instance->mesh == &cube ? submeshes % 4 : submeshes % 2;
+        }
+        for (uint32_t way = 0; way < 2; ++way)
+        {
+            const sr_run_parallel_t run = way == 0 ? &sr_run_serial : &platform_run_parallel;
+            sr_3d_clear(pixmap, z_buffer, SR_PIXEL_BLACK);
+            sr_3d_triangle_list_clear(list);
+            sr_3d_prepare_meshes(list, pixmap, z_buffer, &camera, &lightings[0], instances, count, .run = run);
+            sr_3d_draw_triangle_list(list, pixmap, .run = &sr_run_serial);
+            for (int32_t row = 0; row < HEIGHT; ++row)
+            {
+                if (way == 0) { memcpy(expected[row], sr_backbuffer_row(pixmap, row), sizeof(expected[row])); }
+                else if (memcmp(expected[row], sr_backbuffer_row(pixmap, row), sizeof(expected[row])) != 0)
+                {
+                    fprintf(stderr, "shared geometry, frame %u: other pixels than prepared one by one\n", (unsigned)f);
+                    check.failed = true;
+                    break;
+                }
+            }
+        }
+    }
+#undef SHARED_RANDOM
+    // The last frame's again, with each allocation failing in turn.
+    for (int32_t allocation = 0;; ++allocation)
+    {
+        failing.countdown = INT32_MAX;
+        failing.live = 0;
+        sr_3d_triangle_list_t* short_list = sr_3d_triangle_list_create(failing_allocator, 2);
+        failing.countdown = allocation;
+        sr_3d_prepare_meshes(short_list, pixmap, z_buffer, &camera, &lightings[0], instances, 6, .run = &platform_run_parallel);
+        sr_3d_draw_triangle_list(short_list, pixmap, .run = &sr_run_serial);
+        const bool failed = allocation_failed();
+        sr_3d_triangle_list_destroy(short_list);
+        if (failing.live != 0) { fail("sr_3d_prepare_meshes of parts", allocation); }
+        if (!failed) { break; }
+    }
+    failing.countdown = INT32_MAX;
+    sr_3d_triangle_list_destroy(list);
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(pixmap);
+}
+
 // What check_materials gives some of the submeshes: scrolled, blended, offset in depth, flat with
 // a highlight, and drawn from behind.
 enum { REPLACEMENTS = 5 };
@@ -4491,6 +4624,7 @@ int main(int argc, char** argv)
     check_staged_clear(a);
     check_clear_image(a);
     check_submeshes(a);
+    check_shared_geometry(a);
     check_materials(a);
     check_asset_submeshes(a);
     check_material_blends();

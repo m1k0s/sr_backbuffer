@@ -1932,8 +1932,10 @@ typedef struct
  *  (sr_display_t::run) or the threads provided. Each mesh gets its own list segment, preserving
  *  the order in which meshes are drawn. A large mesh (see SR_3D_SPLIT_COST) is split into parts
  *  that can be prepared in parallel, so one mesh does not keep a thread busy while the others
- *  wait. Its triangles remain unchanged and in the same order. Profiling builds prepare on the
- *  calling thread.
+ *  wait. Its triangles remain unchanged and in the same order. On threads, instances that draw
+ *  different submeshes of one mesh (sr_3d_mesh_instance_t::submeshes), and are otherwise the same,
+ *  share the work of transforming its vertices, wherever they are in the order. Profiling builds
+ *  prepare on the calling thread.
  *  @param list         the list to add to.
  *  @param backbuffer   the target: only its scissor, allocator and threads are used here.
  *                      Or NULL, with a z-buffer, for depth alone: the list is then drawn into
@@ -7181,7 +7183,7 @@ struct sr_3d_triangle_list_t
     sr_3d_triangle_list_segment_t* segments;  // The prepared meshes, in order.
     uint32_t segment_count;
     uint32_t segment_capacity;          // In segments.
-    uint8_t* jobs;                      // sr_3d_prepare_meshes' jobs: their order, and the meshes it splits.
+    uint8_t* jobs;                      // sr_3d_prepare_meshes' jobs: their order, and the geometries that several use.
     size_t jobs_capacity;               // In bytes.
     uint16_t bands;                     // How many bands each region's rows are split into (sr_3d_triangle_list_create's bands).
     uint16_t band_count;                // How many bands there are in all: bands for each region.
@@ -11924,19 +11926,30 @@ void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer
 #error SR_3D_SPLIT_PARTS must be at least 2 (set SR_3D_SPLIT_COST to 0 not to split meshes)
 #endif
 
-// A mesh sr_3d_prepare_meshes splits into parts, so that the threads share it: its geometry, which
-// the parts share, worked out in two runs of jobs. The first transforms its positions (and
-// normals) a range at a time, giving each range's bounds; the second emits its strips a
-// range at a time, each into a segment of its own, in order, so that the triangles are drawn
-// in the order they would be if it were prepared whole.
+// A geometry that several of sr_3d_prepare_meshes' jobs use, those of a mesh it splits into parts
+// or of instances that draw different submeshes of one mesh (sr_3d_prepare_meshes_share), worked
+// out before any of them runs, in a run of jobs of its own. That transforms its positions (and
+// normals): a range at a time, giving each range's bounds, or all of them in one job, which then
+// starts the geometry too, as a scene can have many small ones.
 typedef struct
 {
     sr_3d_geometry_t geometry;
-    uint32_t segment;                   // Its first part's segment, from the first sr_3d_prepare_meshes added.
-    uint32_t parts;
+    uint32_t instance;                  // The instance it is worked out from, the first of those that share it,
+    uint32_t segment;                   // and that one's first segment, which has its scratch.
+    uint32_t parts;                     // How many jobs transform it.
     bool visible;                       // Whether its triangles can reach the scissor (after the first run).
+    sr_3d_bounds_t bounds[SR_3D_SPLIT_PARTS]; // Each part's positions' bounds.
+} sr_3d_prepare_meshes_geometry_t;
+
+// An instance whose geometry is worked out apart, as a sr_3d_prepare_meshes_geometry_t: its
+// strips are emitted in a second run of jobs, a range at a time, each into a segment of its own,
+// in order, so that the triangles are drawn in the order they would be if it were prepared whole.
+typedef struct
+{
+    uint32_t geometry;                  // Its geometry's index.
+    uint32_t submeshes;                 // The submeshes it draws, which its geometry's other instances don't share.
+    uint32_t segment;                   // Its first part's segment, from the first sr_3d_prepare_meshes added.
     sr_3d_strip_cursor_t cuts[SR_3D_SPLIT_PARTS + 1]; // Where each part's strips start, then the end.
-    sr_3d_bounds_t bounds[SR_3D_SPLIT_PARTS];         // Each part's positions' bounds.
 } sr_3d_prepare_meshes_split_t;
 
 typedef struct
@@ -11951,8 +11964,9 @@ typedef struct
     uint32_t count;                     // How many instances there are.
     const uint32_t* order;              // What each job prepares (see sr_3d_prepare_meshes_job), or NULL for job i, instance i.
     const uint32_t* segment_of;         // Each instance's (first) segment, or NULL for instance i, segment i.
-    const uint32_t* transforms;         // What each transforming job transforms: split * SR_3D_SPLIT_PARTS + part.
-    sr_3d_prepare_meshes_split_t* splits;
+    const uint32_t* transforms;         // What each transforming job transforms: geometry * SR_3D_SPLIT_PARTS + part.
+    sr_3d_prepare_meshes_geometry_t* geometries;
+    const sr_3d_prepare_meshes_split_t* splits;
 } sr_3d_prepare_meshes_t;
 
 // How many vertices the strips of a mesh's submesh that are drawn have: 0 if it isn't.
@@ -12018,29 +12032,80 @@ static void sr_3d_prepare_meshes_cut(const sr_3d_mesh_t* mesh, uint32_t submeshe
     for (; part <= parts; ++part) { cuts[part] = sr_3d_strips_end(mesh); }
 }
 
-// sr_3d_begin under an orthographic projection, out of line, for a split mesh.
-static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
+// sr_3d_begin for one of sr_3d_prepare_meshes' geometries, out of line: a copy for each projection.
+static SR_NOINLINE bool sr_3d_prepare_meshes_begin_perspective(const sr_3d_prepare_meshes_t* prepare, sr_3d_prepare_meshes_geometry_t* shared, const sr_3d_view_t* view)
 {
-    return sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, true);
+    const sr_3d_mesh_instance_t* instance = &prepare->instances[shared->instance];
+    return sr_3d_begin(&shared->geometry, prepare->list, &prepare->segments[shared->segment], prepare->backbuffer, prepare->z_buffer, prepare->camera, view,
+        instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes, false);
+}
+static SR_NOINLINE bool sr_3d_prepare_meshes_begin_orthographic(const sr_3d_prepare_meshes_t* prepare, sr_3d_prepare_meshes_geometry_t* shared, const sr_3d_view_t* view)
+{
+    const sr_3d_mesh_instance_t* instance = &prepare->instances[shared->instance];
+    return sr_3d_begin(&shared->geometry, prepare->list, &prepare->segments[shared->segment], prepare->backbuffer, prepare->z_buffer, prepare->camera, view,
+        instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes, true);
+}
+static bool sr_3d_prepare_meshes_begin(const sr_3d_prepare_meshes_t* prepare, sr_3d_prepare_meshes_geometry_t* shared)
+{
+    sr_3d_view_t own;
+    const sr_3d_view_t* view = sr_3d_view_of(prepare->view, &prepare->instances[shared->instance], &own);
+    return sr_3d_camera_orthographic(prepare->camera) ? sr_3d_prepare_meshes_begin_orthographic(prepare, shared, view) : sr_3d_prepare_meshes_begin_perspective(prepare, shared, view);
 }
 
-// Transforms one range of a split mesh's positions and normals (an sr_job_t, the first run).
+// Transforms one range of a geometry's positions and normals, or starts it and transforms them all
+// (an sr_job_t, the first run).
 static void sr_3d_prepare_meshes_transform_job(void* data, uint32_t job)
 {
     SR_PROBE_BEGIN(transform_mesh_job);
     const sr_3d_prepare_meshes_t* prepare = (const sr_3d_prepare_meshes_t*)data;
     const uint32_t code = prepare->transforms[job];
-    sr_3d_prepare_meshes_split_t* split = &prepare->splits[code / SR_3D_SPLIT_PARTS];
+    sr_3d_prepare_meshes_geometry_t* shared = &prepare->geometries[code / SR_3D_SPLIT_PARTS];
     const uint32_t part = code % SR_3D_SPLIT_PARTS;
-    const sr_3d_geometry_t* geometry = &split->geometry;
-    const uint32_t positions = geometry->position_entries / SR_3D_POSITION_SIZE;
-    const uint32_t normals = geometry->normal_entries / SR_3D_NORMAL_SIZE;
-    const uint32_t first = positions * part / split->parts * SR_3D_POSITION_SIZE;
-    const uint32_t end = positions * (part + 1) / split->parts * SR_3D_POSITION_SIZE;
-    if (sr_3d_camera_orthographic(prepare->camera)) { sr_3d_transform_positions(geometry, prepare->camera, first, end, &split->bounds[part], true); }
-    else { sr_3d_transform_positions(geometry, prepare->camera, first, end, &split->bounds[part], false); }
-    sr_3d_transform_normals(geometry, normals * part / split->parts * SR_3D_NORMAL_SIZE, normals * (part + 1) / split->parts * SR_3D_NORMAL_SIZE);
+    const sr_3d_geometry_t* geometry = &shared->geometry;
+    const bool whole = shared->parts == 1;
+    bool visible = !whole || sr_3d_prepare_meshes_begin(prepare, shared);
+    if (visible)
+    {
+        const uint32_t positions = geometry->position_entries / SR_3D_POSITION_SIZE;
+        const uint32_t first = positions * part / shared->parts * SR_3D_POSITION_SIZE;
+        const uint32_t end = positions * (part + 1) / shared->parts * SR_3D_POSITION_SIZE;
+        if (sr_3d_camera_orthographic(prepare->camera)) { sr_3d_transform_positions(geometry, prepare->camera, first, end, &shared->bounds[part], true); }
+        else { sr_3d_transform_positions(geometry, prepare->camera, first, end, &shared->bounds[part], false); }
+        if (whole) { visible = sr_3d_bound(&shared->geometry, prepare->backbuffer, &shared->bounds[0]); }
+    }
+    if (visible)
+    {
+        const uint32_t normals = geometry->normal_entries / SR_3D_NORMAL_SIZE;
+        sr_3d_transform_normals(geometry, normals * part / shared->parts * SR_3D_NORMAL_SIZE, normals * (part + 1) / shared->parts * SR_3D_NORMAL_SIZE);
+    }
+    if (whole) { shared->visible = visible; }
     SR_PROBE_END(transform_mesh_job);
+}
+
+// Emits one part of an instance whose geometry was worked out apart, into the part's segment.
+static void sr_3d_prepare_meshes_emit_part(const sr_3d_prepare_meshes_t* prepare, const sr_3d_prepare_meshes_split_t* split, uint32_t part)
+{
+    const sr_3d_prepare_meshes_geometry_t* shared = &prepare->geometries[split->geometry];
+    if (!shared->visible) { return; }
+    const sr_3d_geometry_t* geometry = &shared->geometry;
+    sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
+    const size_t first = segment->size;
+    if (split->submeshes != 0)
+    {
+        // A copy, as the instances that share the geometry each draw submeshes of their own.
+        sr_3d_geometry_t own = *geometry;
+        own.submeshes = split->submeshes;
+        sr_3d_emit_submeshes(&own, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
+    }
+    else if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_emits_apart(prepare->backbuffer, prepare->z_buffer, geometry, 0))
+    {
+        sr_3d_emit_apart(geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
+    }
+    else
+    {
+        sr_3d_prepare_mesh_emit(geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
+    }
+    if (sr_3d_offsets_depth(prepare->z_buffer, geometry->mesh, geometry->material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
 }
 
 // Prepares an instance whole into its own segment, or one part of a split one into its part's
@@ -12060,33 +12125,60 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     }
     else
     {
-        const sr_3d_prepare_meshes_split_t* split = &prepare->splits[(code - prepare->count) / SR_3D_SPLIT_PARTS];
-        const uint32_t part = (code - prepare->count) % SR_3D_SPLIT_PARTS;
-        if (!split->visible)
-        {
-            SR_PROBE_END(prepare_mesh_job);
-            return;
-        }
-        sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
-        const size_t first = segment->size;
-        if (split->geometry.submeshes != 0)
-        {
-            sr_3d_emit_submeshes(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
-        }
-        else if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_emits_apart(prepare->backbuffer, prepare->z_buffer, &split->geometry, 0))
-        {
-            sr_3d_emit_apart(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
-        }
-        else
-        {
-            sr_3d_prepare_mesh_emit(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
-        }
-        if (sr_3d_offsets_depth(prepare->z_buffer, split->geometry.mesh, split->geometry.material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
+        const uint32_t part = code - prepare->count;
+        sr_3d_prepare_meshes_emit_part(prepare, &prepare->splits[part / SR_3D_SPLIT_PARTS], part % SR_3D_SPLIT_PARTS);
     }
     SR_PROBE_END(prepare_mesh_job);
 }
 
-// sr_3d_prepare_meshes on run's threads, or the calling thread's alone (run NULL).
+// An instance in no group of sr_3d_prepare_meshes_share's.
+#define SR_3D_UNSHARED UINT32_MAX
+
+// Whether two instances, each drawing some of a mesh's submeshes, have the same geometry: all but
+// which submeshes they are. lighting is the one of those without lights of their own.
+static bool sr_3d_prepare_meshes_alike(const sr_3d_mesh_instance_t* a, const sr_3d_mesh_instance_t* b, const sr_3d_lighting_t* lighting)
+{
+    if (a->mesh != b->mesh || a->material != b->material || a->fog != b->fog || a->fade != b->fade) { return false; }
+    if (memcmp(&a->model, &b->model, sizeof(a->model)) != 0) { return false; }
+    if (a->mesh->skin != NULL && (a->pose.frame != b->pose.frame || a->pose.next_frame != b->pose.next_frame || a->pose.blend != b->pose.blend)) { return false; }
+    const sr_3d_lighting_t* lit_a = a->lighting != NULL ? a->lighting : lighting;
+    const sr_3d_lighting_t* lit_b = b->lighting != NULL ? b->lighting : lighting;
+    return lit_a == lit_b || (lit_a != NULL && lit_b != NULL && sr_3d_lighting_alike(lit_a, lit_b, true));
+}
+
+// Finds the instances that draw different submeshes of one mesh in one place, as a scene graph
+// draws a mesh with an opaque and a blended part, so that its geometry is worked out once. Sets
+// first_of for each instance to the first of its group's, itself for that one, or SR_3D_UNSHARED.
+// table is a hash table of slots, a power of two and at least
+// twice the number of instances with submeshes set.
+static void sr_3d_prepare_meshes_share(const sr_3d_mesh_instance_t* instances, uint32_t count, const sr_3d_lighting_t* lighting, uint32_t* first_of, uint32_t* table, uint32_t slots)
+{
+    for (uint32_t i = 0; i < slots; ++i) { table[i] = SR_3D_UNSHARED; }
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        first_of[i] = SR_3D_UNSHARED;
+        const sr_3d_mesh_instance_t* instance = &instances[i];
+        if (instance->submeshes == 0) { continue; }
+        // The mesh and where it is tell most apart.
+        uint32_t mixed = (uint32_t)((uintptr_t)instance->mesh >> 2);
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            mixed = (mixed ^ (uint32_t)instance->model.t[k]) * 0x9E3779B1u;
+            mixed ^= mixed >> 15;
+        }
+        uint32_t slot = mixed & (slots - 1);
+        while (table[slot] != SR_3D_UNSHARED && !sr_3d_prepare_meshes_alike(&instances[table[slot]], instance, lighting)) { slot = (slot + 1) & (slots - 1); }
+        if (table[slot] == SR_3D_UNSHARED) { table[slot] = i; }
+        else
+        {
+            first_of[i] = table[slot];
+            first_of[table[slot]] = table[slot];
+        }
+    }
+}
+
+// sr_3d_prepare_meshes on run's threads, or the calling thread's alone (run NULL), which works out
+// the geometry of every instance, shared or not.
 static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
 {
     assert(list != NULL);
@@ -12101,11 +12193,11 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     // What the camera and lights give every instance, worked out once, and those of an instance with
     // lights of its own.
     sr_3d_view_t view;
-    sr_3d_view_t own;
     sr_3d_view_init(&view, camera, lighting);
 
     if (run == NULL)
     {
+        sr_3d_view_t own;
         // One after another, each into its own segment, added before any of them is prepared
         // (so that adding them can't move the others), in the instances' order.
         sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, z_buffer, count);
@@ -12119,8 +12211,10 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     // The parts and the jobs are counted in 64 bits, so that neither can wrap.
     uint32_t split_count = 0;
     uint64_t split_parts = 0;
+    uint32_t some_count = 0;            // Those that draw some of their submeshes, which may share a geometry.
     for (uint32_t i = 0; i < count; ++i)
     {
+        some_count += instances[i].submeshes != 0 ? 1u : 0u;
         const uint32_t mesh_cost = sr_3d_prepare_meshes_cost(&instances[i]);
         const uint32_t parts = sr_3d_prepare_meshes_parts(mesh_cost);
         if (parts > 1)
@@ -12131,18 +12225,29 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     }
     const uint64_t all_jobs = (uint64_t)count - split_count + split_parts;
     const uint32_t jobs = (uint32_t)all_jobs;
+    // At most, as which share is only found once there is memory: a group has two instances or more.
+    const bool shares = some_count >= 2 && some_count <= UINT32_MAX / 8;
+    const uint32_t groups_most = shares ? some_count / 2 : 0;
+    const uint64_t splits_most = (uint64_t)split_count + (shares ? some_count : 0);
+    uint32_t slots = 0;
+    if (shares) { for (slots = 4; slots < 2 * some_count; slots *= 2) {} }
 
-    // The jobs' memory: their order and costs, each instance's segment, the transforming jobs
-    // and the split meshes. None if there are more jobs than a uint32_t counts (then there are
-    // no more split parts either) or their bytes don't fit a size_t.
+    // The jobs' memory: their order and costs, each instance's segment, the transforming jobs,
+    // which instances share a geometry, the geometries and the instances that use them. None if
+    // there are more jobs than a uint32_t counts (then there are no more split parts either) or
+    // their bytes don't fit a size_t.
     size_t words = 0;
     size_t order_bytes = 0;
+    size_t geometry_bytes = 0;
     size_t split_bytes = 0;
     size_t bytes = 0;
     const bool sized = all_jobs <= UINT32_MAX && sr_3d_size_mul(jobs, 2, &words) && sr_3d_size_add(words, count, &words) &&
-        sr_3d_size_add(words, (size_t)split_parts, &words) && sr_3d_size_mul(sizeof(uint32_t), words, &order_bytes) &&
-        sr_3d_size_align(order_bytes, &order_bytes) && sr_3d_size_mul(sizeof(sr_3d_prepare_meshes_split_t), split_count, &split_bytes) &&
-        sr_3d_size_add(order_bytes, split_bytes, &bytes);
+        sr_3d_size_add(words, (size_t)split_parts, &words) && sr_3d_size_add(words, groups_most, &words) &&
+        (!shares || (sr_3d_size_add(words, count, &words) && sr_3d_size_add(words, slots, &words))) && sr_3d_size_mul(sizeof(uint32_t), words, &order_bytes) &&
+        sr_3d_size_align(order_bytes, &order_bytes) && sr_3d_size_mul(sizeof(sr_3d_prepare_meshes_geometry_t), (size_t)split_count + groups_most, &geometry_bytes) &&
+        sr_3d_size_align(geometry_bytes, &geometry_bytes) && count + splits_most * SR_3D_SPLIT_PARTS <= UINT32_MAX &&
+        sr_3d_size_mul(sizeof(sr_3d_prepare_meshes_split_t), (size_t)splits_most, &split_bytes) &&
+        sr_3d_size_add(order_bytes, geometry_bytes, &bytes) && sr_3d_size_add(bytes, split_bytes, &bytes);
     uint8_t* memory = sized ? (uint8_t*)sr_3d_triangle_list_grow(list->allocator, list->jobs, 0, &list->jobs_capacity, bytes, 512) : NULL;
     // Kept now: growing it freed the old block, and the list frees it even if nothing below
     // gets to use it.
@@ -12153,7 +12258,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     // no room to order or split them, the instances whole, in the order given.
     sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, z_buffer, memory != NULL ? jobs : count);
     if (segments == NULL) { return; }
-    sr_3d_prepare_meshes_t prepare = { list, segments, backbuffer, z_buffer, camera, &view, instances, count, NULL, NULL, NULL, NULL };
+    sr_3d_prepare_meshes_t prepare = { list, segments, backbuffer, z_buffer, camera, &view, instances, count, NULL, NULL, NULL, NULL, NULL };
     if (memory == NULL)
     {
         run(&sr_3d_prepare_meshes_job, &prepare, count);
@@ -12163,11 +12268,15 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     uint32_t* cost = order + jobs;
     uint32_t* segment_of = cost + jobs;
     uint32_t* transforms = segment_of + count;
-    sr_3d_prepare_meshes_split_t* splits = (sr_3d_prepare_meshes_split_t*)(memory + order_bytes);
+    uint32_t* first_of = shares ? transforms + split_parts + groups_most : NULL;
+    sr_3d_prepare_meshes_geometry_t* geometries = (sr_3d_prepare_meshes_geometry_t*)(memory + order_bytes);
+    sr_3d_prepare_meshes_split_t* splits = (sr_3d_prepare_meshes_split_t*)(memory + order_bytes + geometry_bytes);
     prepare.order = order;
     prepare.segment_of = segment_of;
     prepare.transforms = transforms;
+    prepare.geometries = geometries;
     prepare.splits = splits;
+    if (shares) { sr_3d_prepare_meshes_share(instances, count, lighting, first_of, first_of + count, slots); }
 
     // Biggest first, so that the threads finish together rather than one of them taking a big
     // job last. The order the jobs run in doesn't matter otherwise, as each has a segment of
@@ -12179,6 +12288,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     uint32_t job = 0;
     uint32_t segment = 0;
     uint32_t split_index = 0;
+    uint32_t geometry_count = 0;
     uint32_t transform = 0;
     for (uint32_t i = 0; i < count; ++i)
     {
@@ -12188,23 +12298,38 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
         segment_of[i] = segment;
         uint32_t codes[SR_3D_SPLIT_PARTS];
         uint32_t costs[SR_3D_SPLIT_PARTS];
-        if (parts == 1)
+        const uint32_t first = shares ? first_of[i] : SR_3D_UNSHARED;
+        if (parts == 1 && first == SR_3D_UNSHARED)
         {
             codes[0] = i;
             costs[0] = mesh_cost;
         }
         else
         {
-            // Started here, on this thread: its transforms, light and scratch (in its first
-            // part's segment), then where its parts' strips start.
             sr_3d_prepare_meshes_split_t* split = &splits[split_index];
-            split->segment = segment;
-            split->parts = parts;
             const uint32_t submeshes = instances[i].submeshes;
-            const sr_3d_view_t* lit = sr_3d_view_of(&view, &instances[i], &own);
-            split->visible = sr_3d_camera_orthographic(camera) ?
-                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, lit, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes) :
-                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, lit, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes, false);
+            split->segment = segment;
+            split->submeshes = submeshes;
+            if (first != SR_3D_UNSHARED && first != i)
+            {
+                // Its group's first instance came before it, and left its geometry's index.
+                split->geometry = first_of[first];
+            }
+            else
+            {
+                // A large mesh's geometry is started here, on this thread: its transforms, light
+                // and scratch (in its first part's segment), for the jobs that transform it.
+                sr_3d_prepare_meshes_geometry_t* shared = &geometries[geometry_count];
+                shared->instance = i;
+                shared->segment = segment;
+                shared->parts = parts;
+                shared->visible = parts == 1 || sr_3d_prepare_meshes_begin(&prepare, shared);
+                for (uint32_t k = 0; shared->visible && k < parts; ++k) { transforms[transform++] = geometry_count * SR_3D_SPLIT_PARTS + k; }
+                split->geometry = geometry_count;
+                if (first == i) { first_of[i] = geometry_count; }
+                ++geometry_count;
+            }
+            // Where its parts' strips start.
             sr_3d_prepare_meshes_cut(mesh, submeshes, parts, split->cuts);
             for (uint32_t k = 0; k < parts; ++k)
             {
@@ -12213,13 +12338,12 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
                 uint32_t part_cost = 0;
                 for (uint32_t s = split->cuts[k].submesh; s <= split->cuts[k + 1].submesh && s < mesh->submeshes_count; ++s)
                 {
-                    const uint32_t first = s == split->cuts[k].submesh ? split->cuts[k].vertex : 0;
+                    const uint32_t first_vertex = s == split->cuts[k].submesh ? split->cuts[k].vertex : 0;
                     const uint32_t end = s == split->cuts[k + 1].submesh ? split->cuts[k + 1].vertex : mesh->submeshes[s].strips_count;
                     if (!sr_3d_submesh_drawn(submeshes, s)) { continue; }
-                    part_cost += end > first ? end - first : 0;
+                    part_cost += end > first_vertex ? end - first_vertex : 0;
                 }
                 costs[k] = part_cost;
-                if (split->visible) { transforms[transform++] = split_index * SR_3D_SPLIT_PARTS + k; }
             }
             ++split_index;
         }
@@ -12238,26 +12362,26 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
         }
     }
 
-    // The split meshes' positions and normals, then from their bounds whether each can reach
-    // the scissor, and how.
+    // The geometries' positions and normals, then from the bounds of those transformed in several
+    // jobs whether each can reach the scissor, and how.
     if (transform > 0)
     {
         run(&sr_3d_prepare_meshes_transform_job, &prepare, transform);
-        for (uint32_t s = 0; s < split_count; ++s)
+        for (uint32_t g = 0; g < geometry_count; ++g)
         {
-            sr_3d_prepare_meshes_split_t* split = &splits[s];
-            if (!split->visible) { continue; }
-            sr_3d_bounds_t bounds = split->bounds[0];
-            for (uint32_t k = 1; k < split->parts; ++k)
+            sr_3d_prepare_meshes_geometry_t* shared = &geometries[g];
+            if (!shared->visible || shared->parts == 1) { continue; }
+            sr_3d_bounds_t bounds = shared->bounds[0];
+            for (uint32_t k = 1; k < shared->parts; ++k)
             {
-                const sr_3d_bounds_t* part = &split->bounds[k];
+                const sr_3d_bounds_t* part = &shared->bounds[k];
                 if (part->min_x < bounds.min_x) { bounds.min_x = part->min_x; }
                 if (part->min_y < bounds.min_y) { bounds.min_y = part->min_y; }
                 if (part->max_x > bounds.max_x) { bounds.max_x = part->max_x; }
                 if (part->max_y > bounds.max_y) { bounds.max_y = part->max_y; }
                 bounds.behind += part->behind;
             }
-            split->visible = sr_3d_bound(&split->geometry, backbuffer, &bounds);
+            shared->visible = sr_3d_bound(&shared->geometry, backbuffer, &bounds);
         }
     }
 
