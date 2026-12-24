@@ -12,7 +12,8 @@ to the pixels drawn is listed under Changed.
 
 - `sr_backbuffer_identify()` tells an `sr_backbuffer_t` that an app defines itself, such as an alpha
   pixmap, from another image that was in its memory before, so that a banded display and
-  `nk_backbuffer_changed()` don't take it for that one.
+  `nk_backbuffer_changed()` don't take it for that one. `sr_font_identify()` does the same for an
+  `sr_font_t` that an app defines itself, and is called again after changing a font's glyphs.
 - Probes can feed a profiler that shows a timeline. In `-DSR_PROBE_HOOKS=1` builds each run of a
   probe calls `sr_probe_hook_begin()` and `sr_probe_hook_end()`, which the program defines, with or
   without `SR_PROBES` counting them. `sr_probe_t` says which function, file and line a probe is in.
@@ -1074,6 +1075,10 @@ to the pixels drawn is listed under Changed.
   changed. `sr_backbuffer_t` and `sr_3d_z_buffer_t` have a `serial` at their end for it, internal.
 - A texture of an asset pack loaded where an unloaded pack was in memory, as between levels, is no
   longer taken for the old pack's, which left the old pixels on a banded display.
+- Text in a font of an asset pack loaded where an unloaded pack was in memory is drawn again on a
+  banded display, which could keep the old font's glyphs. `nk_backbuffer_changed()` notices such a
+  font too, and an `nk_user_font` given another font. `sr_font_t` has a `serial` at its end for
+  it, internal.
 - A banded display created where a destroyed one was in memory skips the bands of meshes that stand
   still from their third frame, as any other does, rather than sometimes from their fourth.
 - A desktop snapshot or recording of an app that draws only when something changes, such as
