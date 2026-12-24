@@ -13,6 +13,11 @@ to the pixels drawn is listed under Changed.
 - `sr_backbuffer_identify()` tells an `sr_backbuffer_t` that an app defines itself, such as an alpha
   pixmap, from another image that was in its memory before, so that a banded display and
   `nk_backbuffer_changed()` don't take it for that one.
+- `sr_3d_mesh_identify()` tells an `sr_3d_mesh_t` whose arrays an app has changed in place, or put
+  in memory that held another mesh's, from the mesh as it was: a banded display otherwise leaves
+  the old one on the screen, which builds with assertions check. `sr_3d_mesh_compute_extents()`
+  calls it, and `sr_assets_load()` does for a pack's meshes. `sr_3d_mesh_t` has a `serial` at its
+  end for it, internal.
 - Probes can feed a profiler that shows a timeline. In `-DSR_PROBE_HOOKS=1` builds each run of a
   probe calls `sr_probe_hook_begin()` and `sr_probe_hook_end()`, which the program defines, with or
   without `SR_PROBES` counting them. `sr_probe_t` says which function, file and line a probe is in.
@@ -613,11 +618,10 @@ to the pixels drawn is listed under Changed.
   recorded: `sr_backbuffer_t::version`, which every draw into a backbuffer changes (and code
   writing its pixels any other way adds 1 to), for images; the data copied for
   `sr_draw_callback()`. Meshes and sprites that `sr_3d_draw_mesh()` and `sr_3d_draw_sprites()`
-  draw into a display skip their bands too once they stand still: from the third frame drawn
-  from the same camera, light, meshes, poses and placements, which compares their triangles,
-  materials and textures' versions with the last frame's. A scene that moves compares nothing.
-  On the T-Display-S3-AMOLED touch, `orbit_camera` at rest takes 7.9 ms a frame rather than
-  26.2. Triangle lists an app prepares itself still draw every frame.
+  draw into a display skip their bands too once they stand still: from the second frame drawn
+  from the same camera, light, meshes, poses, placements, materials, fog and textures' versions.
+  Meshes that stand still aren't prepared either, unless something else changes in a band they
+  reach. An app that changes a mesh's arrays in place calls `sr_3d_mesh_identify()`. Triangle lists an app prepares itself still draw every frame.
 - `nk_backbuffer_changed()` tells whether a Nuklear frame draws anything other than the last
   (its commands, zeroed with `NK_ZERO_COMMAND_MEMORY`, and its images' versions), so that an app
   can skip drawing and presenting it. The test app does with `-DTEST_NUKLEAR_ALONE=1`: the
@@ -1078,7 +1082,7 @@ to the pixels drawn is listed under Changed.
   by their own when they are drawn after `sr_display_wait()`, or without it, rather than all by the
   first one's.
 - A banded display created where a destroyed one was in memory skips the bands of meshes that stand
-  still from their third frame, as any other does, rather than sometimes from their fourth.
+  still from their second frame, as any other does, rather than sometimes from their fourth.
 - A desktop snapshot or recording of an app that draws only when something changes, such as
   `hello_platform`, no longer waits forever for a frame that never comes: after 600 calls of
   `app_frame` with nothing sent, a snapshot quits without its file and says so, and a recording

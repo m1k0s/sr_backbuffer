@@ -1012,6 +1012,8 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
     }
     mesh->submeshes = submesh;
     mesh->submeshes_count = record->submeshes_count;
+    // Told from the mesh of an unloaded pack that was at its address.
+    sr_3d_mesh_identify(mesh);
     *submeshes = submesh + record->submeshes_count;
 
     if (record->skin_vertices_offset != 0)
