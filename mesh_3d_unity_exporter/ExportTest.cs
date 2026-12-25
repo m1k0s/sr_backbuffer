@@ -23,10 +23,12 @@
 //   quarters, and in a second clip through two of them, one tiled by its mesh that shrinks, a colour
 //   given to both materials of one, and a pane that fades by its alpha;
 // - lights: a post whose omni light changes colour and brightness and whose spot is turned off for
-//   half of the clip, and, in the scene alone, the camera's rig, which zooms and moves its planes.
+//   half of the clip, and, in the scene alone, the camera's rig, which zooms and moves its planes;
+// - sprites: a tree, which stands on the ground and which a clip hides for a while, and a coin that bobs,
+//   the first frame of a sheet of 8, which the pack has whole too, as a sprite texture selected.
 //
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
-// says so when the synced one has no ExportMesh.PackOf. Install it by copying it into the project:
+// says so when the synced one's ExportMesh.PackOf is missing or takes other arguments. Install it by copying it into the project:
 //
 //   cp mesh_3d_unity_exporter/ExportTest.cs <project>/Assets/Editor/
 
@@ -134,6 +136,11 @@ namespace Editor
 				c.clip.SetCurve("spot", typeof(Light), "m_SpotAngle", AnimationCurve.Constant(0.0f, 1.0f, 40.0f)); // Left out, and said.
 			}));
 
+			var (sprites, coins) = Sprites(new Vector3(0.0f, 0.0f, -1.2f));
+			Animate(sprites,
+				Clip("bob", 1.0f, true, c => Position(c, "coin", t => new Vector3(0.7f, 0.5f + 0.2f * Wave(t), 0.0f))),
+				Clip("hide", 1.0f, false, c => Active(c, "tree", 0.25f, 0.75f)));
+
 			var rig = new GameObject("rig").transform;
 			var camera = new GameObject("camera").AddComponent<Camera>();
 			camera.transform.SetParent(rig, false);
@@ -154,16 +161,85 @@ namespace Editor
 			EditorSceneManager.SaveScene(scene, $"{Folder}/{Name}.unity");
 
 			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
-			if (packOf == null) { throw new InvalidOperationException("ExportTest: the synced exporter has no ExportMesh.PackOf: sync one that has."); }
-			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan), ("signs", signs), ("lights", lights) };
+			if (packOf == null || packOf.GetParameters().Length != 4) { throw new InvalidOperationException("ExportTest: the synced exporter's ExportMesh.PackOf isn't this ExportTest.cs's: sync the exporter of the same checkout."); }
+			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan), ("signs", signs), ("lights", lights), ("sprites", sprites) };
 			var scenes = new List<(string, Scene)> { (Name, scene) };
-			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { roots, scenes, Name });
+			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { roots, scenes, new List<Object> { coins }, Name });
 			File.WriteAllBytes(Path.Combine(output, Name + ".srpack"), pack);
 			File.WriteAllText(Path.Combine(output, Name + "_assets.h"), ids);
 
-			Render(camera, new[] { walker, bearer, grouped, nested, fan, signs, lights, rig }, output);
+			Render(camera, new[] { walker, bearer, grouped, nested, fan, signs, lights, sprites, rig }, output);
 			Debug.Log($"ExportTest: {pack.Length} bytes, and Unity's view at {string.Join(", ", Array.ConvertAll(Times, Seconds))} seconds, in {output}.");
 			return output;
+		}
+
+		// A tree and a coin, between the figures and before them, and the coin's texture: a sheet of 8 frames
+		// in two rows, in which it turns.
+		private static (Transform root, Texture2D coins) Sprites(Vector3 position)
+		{
+			AssetDatabase.CreateFolder(Folder, "sprites");
+			var root = new GameObject("sprites").transform;
+			var tree = SpriteTexture("tree", 16, 24, 1, 1, 24.0f, SpriteAlignment.BottomCenter, (_, x, y) =>
+				y < 8 ? (x >= 6 && x < 10 ? new Color(0.5f, 0.3f, 0.1f) : Color.clear) :
+				Mathf.Abs(x - 7.5f) <= (24 - y) * 0.5f ? new Color(0.1f, y % 4 < 2 ? 0.5f : 0.7f, 0.2f) : Color.clear);
+			var coins = SpriteTexture("coins", 16, 16, 4, 2, 32.0f, SpriteAlignment.Center, (frame, x, y) =>
+			{
+				// Half a turn, so that the last frame leads to the first.
+				var across = Mathf.Max(0.12f, Mathf.Abs(Mathf.Cos(Mathf.PI * frame / 8.0f)));
+				var distance = new Vector2((x - 7.5f) / across, y - 7.5f).magnitude;
+				return distance > 7.5f ? Color.clear : distance > 5.0f ? new Color(0.8f, 0.5f, 0.0f) : new Color(1.0f, 0.85f, 0.2f);
+			});
+			ShowSprite("tree", root, new Vector3(-0.7f, 0.0f, 0.0f), tree, "tree");
+			ShowSprite("coin", root, new Vector3(0.7f, 0.5f, 0.0f), coins, "coins_0");
+			root.position = position;
+			return (root, coins);
+		}
+
+		private static void ShowSprite(string name, Transform parent, Vector3 position, Texture2D texture, string sprite)
+		{
+			var held = Array.Find(AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(texture)), o => o is Sprite && o.name == sprite);
+			if (held == null) { throw new InvalidOperationException($"ExportTest: '{texture.name}' has no sprite '{sprite}'."); }
+			Group(name, parent, position).gameObject.AddComponent<SpriteRenderer>().sprite = (Sprite)held;
+		}
+
+		// A texture imported as a sprite, or as one a frame, <name>_0 and on, in rows from the top left:
+		// at gives the colour of a frame's pixel, x from its left and y from its bottom.
+		private static Texture2D SpriteTexture(string name, int w, int h, int columns, int rows, float pixelsPerUnit, SpriteAlignment alignment,
+			Func<int, int, int, Color> at)
+		{
+			var drawn = new Texture2D(w * columns, h * rows, TextureFormat.RGBA32, false);
+			var frames = new List<SpriteMetaData>();
+			for (int frame = 0; frame < columns * rows; ++frame)
+			{
+				int left = frame % columns * w, bottom = (rows - 1 - frame / columns) * h;
+				for (int y = 0; y < h; ++y)
+				{
+					for (int x = 0; x < w; ++x) { drawn.SetPixel(left + x, bottom + y, at(frame, x, y)); }
+				}
+				frames.Add(new SpriteMetaData { name = $"{name}_{frame}", rect = new Rect(left, bottom, w, h), alignment = (int)alignment });
+			}
+			var path = $"{Folder}/sprites/{name}.png";
+			File.WriteAllBytes(path, drawn.EncodeToPNG());
+			Object.DestroyImmediate(drawn);
+			AssetDatabase.ImportAsset(path);
+			var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+			var settings = new TextureImporterSettings();
+			importer.ReadTextureSettings(settings);
+			settings.textureType = TextureImporterType.Sprite;
+			settings.spriteMode = (int)(frames.Count > 1 ? SpriteImportMode.Multiple : SpriteImportMode.Single);
+			settings.spriteAlignment = (int)alignment;
+			settings.spritePixelsPerUnit = pixelsPerUnit;
+			settings.filterMode = FilterMode.Point;
+			settings.mipmapEnabled = false;
+			settings.readable = true;
+			settings.npotScale = TextureImporterNPOTScale.None;
+			importer.SetTextureSettings(settings);
+			importer.textureCompression = TextureImporterCompression.Uncompressed;
+#pragma warning disable 618 // Its replacement is in the 2D Sprite package, which the project may not have.
+			if (frames.Count > 1) { importer.spritesheet = frames.ToArray(); }
+#pragma warning restore 618
+			importer.SaveAndReimport();
+			return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
 		}
 
 		// A wall behind the figures, with an omni and a spot light before it.

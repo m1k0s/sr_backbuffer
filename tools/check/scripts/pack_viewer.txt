@@ -2,7 +2,7 @@
 # Positions are pixels of its 1024x720 backbuffer, with anim_test.srpack loaded.
 wait 500
 
-# A click on the middle figure selects body_2: its outline, handles and place in the inspector.
+# A click on the middle figure selects body_3: its outline, handles and place in the inspector.
 click 515 400
 wait 250
 
@@ -19,16 +19,16 @@ drag 500 620 480 600 200 middle
 wait 200
 
 # Drag the selected node by its x arrow's tip, then by the square between x and y.
-drag 455 423 395 423 300 left
+drag 436 376 376 376 300 left
 wait 100
-drag 438 411 470 380 300 left
+drag 420 366 450 340 300 left
 wait 100
 
 # Turn it about x: drag the X before the inspector's Rotation.
 drag 803 280 840 280 300 left
 wait 100
 
-# Open the Animation panel's list of clips and choose the second, rest.
+# Open the Animation panel's list of clips and choose the second, grouped_rest.
 click 860 432
 wait 100
 click 760 470
@@ -45,32 +45,79 @@ click 650 67
 wait 200
 
 # Open group #3 in the hierarchy.
-click 34 608
+click 34 459
 wait 100
 
-# Show the mesh called cube, then open its material in the inspector.
-click 40 238
+# Scroll the pack's lists to Meshes, open it and show cube_4, then open its material in the inspector.
+move 100 250
+scroll 0 -9
+wait 200
+click 24 75
+wait 200
+click 60 98
 wait 250
 click 762 381
 wait 200
 
-# Choose the second in the pack's list of materials, which the inspector shows instead.
-click 100 373
+# Close Meshes, which leaves the lists at their end. Open the sprite tree in the inspector, then the
+# sheet coins, and choose its seventh frame by a click on it.
+click 24 75
+wait 250
+click 70 253
+wait 200
+click 70 507
+wait 200
+click 890 400
+wait 200
+
+# Open Materials, choose the second, which the inspector shows instead, and close it.
+click 24 324
+wait 200
+click 100 370
+wait 200
+click 24 324
+wait 200
+
+# Open Clips and play sprites/bob: it shows the prefab sprites, selected and framed.
+click 24 299
+wait 200
+click 70 431
+wait 400
+
+# Further down, body/bow: it shows the mesh body, bowing.
+move 100 250
+scroll 0 -6
+wait 200
+click 70 502
+wait 400
+scroll 0 60
 wait 200
 
 # A finger turns the camera.
-drag 400 640 480 600 300
+drag 400 640 480 600 200
 wait 200
 
 # Back to the scene, seen from its camera: a double click on the middle figure frames it, then one on
-# group #1 in the hierarchy.
+# group #3 in the hierarchy.
 click 60 124
 wait 250
 click 515 400
 wait 60
 click 515 400
 wait 500
-click 75 583
+click 75 459
 wait 60
-click 75 583
-wait 800
+click 75 459
+wait 500
+
+# The pack fonts.srpack, and each of its fonts in the inspector.
+click 100 53
+wait 200
+click 80 99
+wait 200
+click 70 171
+wait 200
+click 70 193
+wait 200
+click 70 215
+wait 400

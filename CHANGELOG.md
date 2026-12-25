@@ -29,6 +29,10 @@ to the pixels drawn is listed under Changed.
   inspector: a material to edit, a texture as a large picture. The inspector also shows how many
   triangles a mesh has, and whether it has normals, texture coordinates and colours, and edits the
   scale and offset of a material's texture coordinates, with a picture of the texture as they place it.
+  It lists sprites, sprite sheets, fonts and animation clips too: a sprite or a sheet opens with a picture
+  of any of its frames, and a font with all its characters. A click on a clip plays it, on what is shown
+  if that has the clip, or else on the mesh, prefab or scene that does, and selects and frames it.
+  Its `anim_test` pack has sprites, signs whose materials move and lights, and it has a pack of fonts.
 - The desktops' builds can send the probes to [Tracy](https://github.com/wolfpld/tracy), which shows
   each frame's stages on every thread on a timeline, live: `build.sh --tracy DIR` (`build.bat`,
   `run.sh`), where `DIR` is a checkout of Tracy. MSVC's cl can't build it.
