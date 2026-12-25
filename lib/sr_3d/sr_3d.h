@@ -3934,7 +3934,8 @@ static uint32_t sr_3d_mipmap_level_of_run(sr_fixed_t texels, sr_fixed_t start, s
 // So the pixel loops, those of every other material too, know nothing of levels. The last attribute
 // is what chooses them (sr_3d_emit_triangle_adding): for an affine triangle, the level itself.
 // Perspective-correct, a level is chosen for each run of SR_3D_PERSPECTIVE_STEP pixels, and runs in
-// a row that have the same one are drawn together.
+// a row that have the same one are drawn together. 1/z only grows along a span or only shrinks, so if
+// its first and last runs have the same level, those between do too and aren't looked at.
 static void sr_3d_interpolate_scanline_mipmapped(SR_3D_SCANLINE_PARAMETERS)
 {
     const sr_3d_mipmap_context_t* mipmapped = (const sr_3d_mipmap_context_t*)data.ptr;
@@ -3953,9 +3954,11 @@ static void sr_3d_interpolate_scanline_mipmapped(SR_3D_SCANLINE_PARAMETERS)
         sr_3d_mipmap_level_of_run(chooses, (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)(first) * one_over_z_step), \
             (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)(width - (first) > SR_3D_PERSPECTIVE_STEP ? (first) + SR_3D_PERSPECTIVE_STEP : width - 1) * one_over_z_step), map)
     uint32_t level = mipmapped->perspective ? SR_3D_LEVEL_FROM(0) : (uint32_t)chooses;
+    const int32_t last_run = (width - 1) / SR_3D_PERSPECTIVE_STEP * SR_3D_PERSPECTIVE_STEP;
+    const bool one_level = !mipmapped->perspective || last_run == 0 || SR_3D_LEVEL_FROM(last_run) == level;
     for (int32_t done = 0; done < width;)
     {
-        int32_t end = mipmapped->perspective ? done + SR_3D_PERSPECTIVE_STEP : width;
+        int32_t end = one_level ? width : done + SR_3D_PERSPECTIVE_STEP;
         uint32_t next = level;
         while (end < width && (next = SR_3D_LEVEL_FROM(end)) == level) { end += SR_3D_PERSPECTIVE_STEP; }
         if (end > width) { end = width; }
