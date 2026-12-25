@@ -2232,7 +2232,7 @@ static const sr_backbuffer_t* placed_texture(const sr_3d_material_t* material, i
 {
     static sr_pixel_t pixels[TEXTURE_PICTURE_SIZE * TEXTURE_PICTURE_SIZE];
     // Drawn at the top left of a pixmap of the z-buffer's size, of which the picture is a part.
-    static sr_backbuffer_t target = { .buffer = (uint8_t*)pixels, .width = TEXTURE_PICTURE_SIZE, .height = TEXTURE_PICTURE_SIZE,
+    static sr_backbuffer_t canvas = { .buffer = (uint8_t*)pixels, .width = TEXTURE_PICTURE_SIZE, .height = TEXTURE_PICTURE_SIZE,
         .pitch = TEXTURE_PICTURE_SIZE * sizeof(sr_pixel_t), .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external) };
     static sr_backbuffer_t picture;
     static const int16_t positions[] = { -32767, 32767, 0, -32767, -32767, 0, 32767, 32767, 0, 32767, -32767, 0 };
@@ -2240,9 +2240,9 @@ static const sr_backbuffer_t* placed_texture(const sr_3d_material_t* material, i
     static const uint16_t strip[] = { 0, 1, 2, 3 };
     static const uint16_t strip_lengths[] = { 4 };
     assert(width <= TEXTURE_PICTURE_SIZE && height <= TEXTURE_PICTURE_SIZE);
-    sr_scissor_reset(&target);
+    sr_scissor_reset(&canvas);
     const struct nk_color behind = nk.style.window.background;
-    sr_clear(&target, sr_pack_pixel(behind.r, behind.g, behind.b));
+    sr_clear(&canvas, sr_pack_pixel(behind.r, behind.g, behind.b));
 
     const sr_3d_material_t unlit = { .diffuse_map = material->diffuse_map, .texture_blend = SR_3D_TEXTURE_REPLACE,
         .texture_wrap = material->texture_wrap, .culling = SR_3D_CULL_NONE, .perspective = SR_3D_PERSPECTIVE_AFFINE,
@@ -2262,8 +2262,8 @@ static const sr_backbuffer_t* placed_texture(const sr_3d_material_t* material, i
     sr_3d_transform_identity(&model);
     const sr_3d_lighting_t lighting = { 0 };
     // The z-buffer is only for its allocator, which the drawing's scratch memory comes from.
-    sr_3d_draw_mesh(&target, picture_z_buffer, &view, &lighting, &square, NULL, &model);
-    picture = target;
+    sr_3d_draw_mesh(&canvas, picture_z_buffer, &view, &lighting, &square, NULL, &model);
+    picture = canvas;
     picture.width = (uint16_t)width;
     picture.height = (uint16_t)height;
     sr_scissor_reset(&picture);
