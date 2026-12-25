@@ -110,9 +110,32 @@ wait 60
 click 75 459
 wait 500
 
-# Select a mesh by the name that the hierarchy shows, inside a group, then a group.
+# Select a mesh by the name that the hierarchy shows, inside a group.
 command select body_3 #8
 wait 250
+
+# Open its bones, at the end of the inspector, and bone 1, which chooses its line in the timeline. Then
+# choose bone 3's line there, which opens the bone in the inspector, as it blends to another clip.
+move 860 300
+scroll 0 -20
+wait 200
+click 760 280
+wait 200
+scroll 0 -20
+wait 200
+click 760 239
+wait 200
+click 750 569
+wait 100
+move 860 300
+scroll 0 -20
+wait 300
+click 860 432
+wait 100
+click 760 470
+wait 100
+
+# Then a group.
 command select group #3
 wait 250
 
