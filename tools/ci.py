@@ -19,7 +19,8 @@
 # A full run that passes records the tree it tested (the working tree's, as a git tree hash) in
 # ci_passed.txt in the git common directory, which every worktree shares: tools/land.py lands a
 # branch only if its tip's tree is there. A tree already recorded is not run again: ci.py says
-# which run passed it and exits 0 (--again runs it anyway).
+# which run passed it and exits 0 (--again runs it anyway). A full run on a branch that lacks
+# commits on master starts with a warning: what lands is tested with them (tools/land.py --sync).
 #
 # A dropped connection is retried for up to 10 minutes (through the tunnel when debian.py finds
 # only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
@@ -220,6 +221,10 @@ if not board and not args.run:
         print(f'this tree ({tree[:12]}) passed in run {before}: nothing to run (--again runs it anyway)')
         print('all passed')
         sys.exit(0)
+    behind = int(git('rev-list', '--count', 'HEAD..master'))
+    if behind:
+        print(f'warning: master has {behind} commit{"s" if behind > 1 else ""} this branch lacks, which this run '
+              "doesn't test: to land it, stop this, run tools/land.py --sync and start again")
 # board.py's own parser checks its arguments here, before the push and the wait for a runner.
 if board and not args.run:
     checked = subprocess.run([sys.executable, os.path.join(repo, 'tools', 'board.py'), board, '--check-args'] + board_args)
