@@ -22,6 +22,10 @@ to the pixels drawn is listed under Changed.
   them, in packs and headers, and warns of those whose size isn't powers of two.
 - `pack_viewer` draws a texture with its mipmaps or without, to compare, and shows each level. It
   makes them for a pack that has none.
+- `pack_viewer`'s inspector lists the bones of a mesh with a skin, each with the nodes that hang from it.
+  A click on one shows its position, rotation and scale as the mesh is posed now, blends between clips
+  included, and chooses its line in the Animation panel, where a click on a bone's line opens it.
+  A right click in that panel's graph pauses the clip at the key frame under the pointer.
 - A desktop's `--script` has `command TEXT`, which gives the app the rest of the line as an
   `APP_EVENT_COMMAND`, for commands of the app's own. `pack_viewer` has `command select NAME`, which
   selects a node by the name that the hierarchy shows.
