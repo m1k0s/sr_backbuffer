@@ -83,11 +83,27 @@ The following commands work only on desktops:
 | `drag X0 Y0 X1 Y1 MS BUTTON` | Drags with the mouse, holding down `BUTTON`. Without a button, `drag` uses a finger. |
 | `scroll DX DY` | Scrolls the mouse wheel. The distances are in lines and can be fractions, such as `scroll 0 -1.5`. |
 | `frames N` | Waits for `N` frames instead of a length of time. |
+| `command TEXT` | Gives the app a command of its own, such as `command select body_3 #8`. See [Commands of an app's own](#commands-of-an-apps-own). |
 | `snap FILE` | Saves the most recent frame to `FILE` as a PNG. The file name can contain spaces. |
 | `quit` | Quits the app. You don't need this at the end of a script, where the app quits anyway. |
 
 Each command finishes before the next one starts, so a script can't hold down two keys at the same
 time.
+
+### Commands of an app's own
+
+An app can have commands that only it understands. A line that starts with `command` passes the rest to
+the app, and then waits for one frame. At the moment, one app has a command:
+
+| App | Command | What it does |
+|---|---|---|
+| `pack_viewer` | `command select NAME` | Selects a node by its name, exactly as the hierarchy shows it, such as `command select body_3 #8` or `command select group #3`. If several nodes have the same name, it selects the first one. |
+
+If `pack_viewer` doesn't know the command or the name, it prints a message and quits. An app that
+has no commands does nothing with the line.
+
+To add a command to an app of yours, handle `APP_EVENT_COMMAND` in its `app_event` function (see
+`platforms/common/app.h`).
 
 ### Positions
 

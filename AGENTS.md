@@ -68,7 +68,10 @@ same shared code behind a thin platform layer:
   them from a worktree.
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
   `demo/common/canvas.c`, `overview.c`, `style_configurator.c`, `calculator.c`); `demo/demo.c`
-  is ours. Keep edits small; carry them over when upgrading (diff against the upstream tag).
+  is ours. Avoid new edits: fix it in our code if that can be done. One that must be made is small
+  and sits between `/* ==== sr_backbuffer: local edit begins (not in upstream Nuklear) ==== */` and
+  `/* ==== sr_backbuffer: local edit ends ==== */`, with why. Older edits aren't marked: when
+  upgrading, diff against the upstream tag and carry them all over.
 
 ## Build and run
 

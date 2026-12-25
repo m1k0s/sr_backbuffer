@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A desktop's `--script` has `command TEXT`, which gives the app the rest of the line as an
+  `APP_EVENT_COMMAND`, for commands of the app's own. `pack_viewer` has `command select NAME`, which
+  selects a node by the name that the hierarchy shows.
 - `MeshExporter.cs` exports how a Unity material's shader blends, writes depth and culls: additive
   materials add (`SR_3D_BLEND_ADD`), those that blend by alpha have an alpha pixmap and their colour's
   alpha as their transparency, and `ZWrite Off` and `Cull Off` export too. It warns of blends that
@@ -1077,6 +1080,10 @@ to the pixels drawn is listed under Changed.
   sky and moved with the camera. A material's depth offset no longer shifts its texture. A triangle
   that corrects perspective takes 12 bytes more in a triangle list.
 - A vertex can have `SR_ATTRIBUTES_MAX_SIZE` attributes, as documented, rather than one fewer.
+- A Nuklear window that is still active when the mouse moves to another no longer takes the wheel from
+  it: turning the wheel in the same frame scrolled the window left behind, or nothing. So a scroll of
+  `pack_viewer`'s inspector straight after a click in the hierarchy was lost, and the next click
+  landed on something else.
 - `MeshExporter.cs` no longer cuts out the texels of an opaque material's texture whose alpha isn't 255,
   such as a gloss map's, nor those of a texture whose Alpha Source is None but whose format has alpha.
 - Linux: an app built with `libxi-dev` installed quit as it started, with an X error, on X servers with
