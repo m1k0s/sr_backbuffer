@@ -245,7 +245,6 @@ style_button(struct nk_context* ctx, struct nk_style_button* out_style, struct n
 
 	*out_style = button;
 	if (duplicate_styles) {
-		int i;
 		for (i=0; i<n_dups; ++i) {
 			*duplicate_styles[i] = button;
 		}
@@ -915,9 +914,9 @@ style_configurator(struct nk_context *ctx, struct nk_color color_table[NK_COLOR_
 
 
 		if (nk_tree_push(ctx, NK_TREE_TAB, "Scrollbars", NK_MINIMIZED)) {
-			struct nk_style_scrollbar* dups[1];
-			dups[0] = &style->scrollv;
-			style_scrollbars(ctx, &style->scrollh, dups, 1);
+			struct nk_style_scrollbar* scrollbar_dups[1];
+			scrollbar_dups[0] = &style->scrollv;
+			style_scrollbars(ctx, &style->scrollh, scrollbar_dups, 1);
 			nk_tree_pop(ctx);
 		}
 
