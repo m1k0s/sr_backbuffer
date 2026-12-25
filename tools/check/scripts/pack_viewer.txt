@@ -158,3 +158,14 @@ scroll 0 -9
 wait 300
 click 800 330
 wait 300
+
+# The texture quarters in the inspector: tick Mipmaps, which the pack has none of, drag to one of the
+# levels made for it, then draw without them again.
+click 75 340
+wait 200
+click 804 66
+wait 200
+drag 800 88 870 88 300 left
+wait 200
+click 804 66
+wait 200
