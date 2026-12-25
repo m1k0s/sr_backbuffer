@@ -18,7 +18,9 @@
 // tiled 3 across and 2 up and offset by a quarter across, so each row starts halfway through red
 // or blue, and the top left texel is red. Right of it is a square that must look the same, its own
 // texture coordinates tiling the texture, from below 0. "spin" scrolls the first square's texture,
-// and flips the second's by half of it, a stepped channel.
+// and flips the second's by half of it, a stepped channel. Left of them, one above the other, are a
+// square of a texture that fades out to its right, blended, and the same one added; both are in a layer
+// before the second square's, which the pack raises them to.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -212,6 +214,46 @@ static class PackCheck
 		return true;
 	}
 
+	// Whether a texture's alpha comes out as what its shader does with it: the use it is given, the
+	// one it is exported with, and a pixel of { 200, 100, 0, alpha } then.
+	static bool ChecksAlpha(Type exporter)
+	{
+		var uses = exporter.GetNestedType("TextureAlpha");
+		foreach (var (use, alpha, exported, pixel) in new[] {
+			("Keyed", 255, "Opaque", new Color32(200, 100, 0, 255)), ("Blended", 255, "Opaque", new Color32(200, 100, 0, 255)),
+			("Keyed", 128, "Keyed", new Color32(200, 100, 0, 128)), ("Opaque", 128, "Opaque", new Color32(200, 100, 0, 255)),
+			("Blended", 128, "Blended", new Color32(200, 100, 0, 128)), ("Blended", 0, "Keyed", new Color32(200, 100, 0, 0)),
+			("Added", 128, "Added", new Color32(100, 50, 0, 255)) })
+		{
+			var pixels = new[] { new Color32(9, 9, 9, 255), new Color32(200, 100, 0, (byte)alpha) };
+			var used = exporter.GetMethod("ApplyAlpha", Any).Invoke(null, new[] { pixels, Enum.Parse(uses, use) }).ToString();
+			var c = pixels[1];
+			if (used != exported || c.r != pixel.r || c.g != pixel.g || c.b != pixel.b || c.a != pixel.a)
+			{
+				Console.Error.WriteLine($"PackCheck: a texture of alpha {alpha}, {use}, is exported {used}, {c.r} {c.g} {c.b} {c.a}");
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// A texture whose alpha falls from 255 at its left to 15 at its right.
+	static object Fading(Type exporter)
+	{
+		var texture = Activator.CreateInstance(exporter.GetNestedType("SimpleTexture"));
+		var pixels = new Color32[16 * 16];
+		for (int i = 0; i < pixels.Length; ++i) { pixels[i] = new Color32(255, 200, 80, (byte)(255 - i % 16 * 16)); }
+		Set(texture, "Name", "fading"); Set(texture, "Width", 16); Set(texture, "Height", 16); Set(texture, "Pixels", pixels);
+		return texture;
+	}
+
+	// A pack's record of an asset, by its section and index.
+	static int Record(byte[] pack, int type, int index)
+	{
+		int sections = (int)BitConverter.ToUInt32(pack, 16) + type * 20;
+		return (int)BitConverter.ToUInt32(pack, sections + 8) + index * BitConverter.ToUInt16(pack, sections + 2);
+	}
+
 	static object Packed(string name, object mesh)
 	{
 		var packed = New("PackMesh");
@@ -266,7 +308,7 @@ static class PackCheck
 		var exporter = assembly.GetType("Editor.MeshExporter");
 		Debug.unityLogger.logHandler = new ConsoleLog();
 		var quarters = Quarters(exporter);
-		if (!ChecksMoves(exporter) || !ChecksRanges(exporter, quarters) || !ChecksJumps()) { return 1; }
+		if (!ChecksMoves(exporter) || !ChecksRanges(exporter, quarters) || !ChecksJumps() || !ChecksAlpha(exporter)) { return 1; }
 		var hash = E.GetMethod("AssetHash", Any);
 		uint Hash(string name) => (uint)hash.Invoke(null, new object[] { name });
 
@@ -307,15 +349,27 @@ static class PackCheck
 		// The second square's v runs down the texture, so -1 to 1 is the first's 2 tiles.
 		var squares = new[] {
 			Packed("tiled", Square(exporter, "tiled", quarters, new[] { (3.0f, 0.25f), (2.0f, 0.0f) }, new[] { (0.0f, 1.0f), (0.0f, 1.0f) }, TextureWrapMode.Repeat, out _)),
-			Packed("spread", Square(exporter, "spread", quarters, new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (-1.75f, 1.25f), (-1.0f, 1.0f) }, TextureWrapMode.Repeat, out var spreadMaterial)) };
+			Packed("spread", Square(exporter, "spread", quarters, new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (-1.75f, 1.25f), (-1.0f, 1.0f) }, TextureWrapMode.Repeat, out var spreadMaterial)),
+			Packed("blended", Square(exporter, "blended", Fading(exporter), new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (0.0f, 1.0f), (0.0f, 1.0f) }, TextureWrapMode.Clamp, out var blendedMaterial)),
+			Packed("added", Square(exporter, "added", Fading(exporter), new[] { (1.0f, 0.0f), (1.0f, 0.0f) }, new[] { (0.0f, 1.0f), (0.0f, 1.0f) }, TextureWrapMode.Clamp, out var addedMaterial)) };
+		var uses = exporter.GetNestedType("TextureAlpha");
+		Set(Get(blendedMaterial, "DiffuseMap"), "Alpha", Enum.Parse(uses, "Blended"));
+		var addedTexture = Get(addedMaterial, "DiffuseMap");
+		Set(addedTexture, "Alpha", exporter.GetMethod("ApplyAlpha", Any).Invoke(null, new[] { Get(addedTexture, "Pixels"), Enum.Parse(uses, "Added") }));
+		Set(spreadMaterial, "Layer", 10);
+		foreach (var (blending, compositing, layer) in new[] { (blendedMaterial, 2, -20), (addedMaterial, 2 | 8, 0) }) // SR_3D_DEPTH_WRITE_OFF, SR_3D_BLEND_ADD
+		{
+			Set(blending, "Compositing", (byte)compositing); Set(blending, "Culling", (byte)2); Set(blending, "Layer", layer);
+			Set(blending, "AfterOpaque", true); Set(blending, "AlphaFades", true); Set(blending, "Alpha", 0.75f);
+		}
 		var spreadOffset = (int[])Get(spreadMaterial, "TexCoordOffset");
 		int tiled = 0, spread = 0;
-		for (int i = 0; i < 2; ++i)
+		for (int i = 0; i < squares.Length; ++i)
 		{
 			meshes.Add(squares[i]);
 			((IList)Get(prefab, "Meshes")).Add(squares[i]);
-			int square = Node(prefab, $"Square {i}", 0, Placement(new Vector3(i * 1.7f, 2.2f, 0), Quaternion.identity, Vector3.one), 0, 1, i);
-			if (i == 0) { tiled = square; } else { spread = square; }
+			int square = Node(prefab, $"Square {i}", 0, Placement(i < 2 ? new Vector3(i * 1.7f, 2.2f, 0) : new Vector3(-1.7f, 2.2f + (i - 2) * 1.7f, 0), Quaternion.identity, Vector3.one), 0, 1, i);
+			if (i == 0) { tiled = square; } else if (i == 1) { spread = square; }
 		}
 
 		// Whole turns off the texture coordinates are put back by the offset, scaled.
@@ -395,23 +449,41 @@ static class PackCheck
 		Set(scene, "Background", new Color32(40, 60, 90, 255));
 		Set(scene, "Fog", true); Set(scene, "FogColor", new Color32(40, 60, 90, 255)); Set(scene, "FogNear", 4.0f); Set(scene, "FogFar", 9.0f);
 
+		// An untagged node named with an id, as with names, which the ids header leaves out.
+		var untagged = new SortedDictionary<string, uint>(StringComparer.Ordinal) { { "Left", Hash("Left") } };
 		var prefabs = ListOf(Nested("PackPrefab"));
 		prefabs.Add(prefab);
 		prefabs.Add(environment);
 		var scenes = ListOf(Nested("PackScene"));
 		scenes.Add(scene);
 		(byte[], string) Build(bool names) => ((byte[], string))E.GetMethod("BuildPack", Any).Invoke(null,
-			new object[] { meshes, sprites, prefabs, scenes, nodeNames, "HARNESS", Path.GetFileName(args[1]), names });
+			new object[] { meshes, sprites, prefabs, scenes, nodeNames, untagged, "HARNESS", Path.GetFileName(args[1]), names });
 		var (plain, plainIds) = Build(false);
 		var (pack, ids) = Build(true);
 		if (Names(plain).Count != 0) { Console.Error.WriteLine("PackCheck: a pack without names holds some"); return 1; }
 		if (ids != plainIds) { Console.Error.WriteLine("PackCheck: names change the ids header"); return 1; }
-		var expected = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "yard/day", "Main Camera", "Spawn Point" };
+		var expected = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "yard/day", "Left", "blended", "added", "fading", "fading_2", "Main Camera", "Spawn Point" };
 		expected.Sort((a, b) => Hash(a).CompareTo(Hash(b)));
 		var held = Names(pack);
 		if (string.Join("\n", held.ConvertAll(n => $"{n.Item1:x8} {n.Item2}")) != string.Join("\n", expected.ConvertAll(n => $"{Hash(n):x8} {n}")))
 		{
 			Console.Error.WriteLine($"PackCheck: the pack's names are {string.Join(", ", held.ConvertAll(n => n.Item2))}, not {string.Join(", ", expected)}");
+			return 1;
+		}
+		// The blended texture is an alpha pixmap, the added one a plain one, and their materials come
+		// after the second square's, 10 and 30 for -20 and 0, a quarter transparent.
+		int blendedTexture = Record(pack, 0, 1), addedRecord = Record(pack, 0, 2), texels = (int)BitConverter.ToUInt32(pack, blendedTexture + 12);
+		var kinds = $"{pack[blendedTexture + 6]} {pack[blendedTexture + 7]} {BitConverter.ToUInt16(pack, blendedTexture + 4)}, {pack[addedRecord + 6]} {pack[addedRecord + 7]} {BitConverter.ToUInt16(pack, addedRecord + 4)}, {pack[texels + 4 * 15 + 2]}";
+		if (kinds != "3 0 64, 0 0 32, 15") { Console.Error.WriteLine($"PackCheck: the fading textures' kinds, flags and pitches, and a texel's alpha, are {kinds}"); return 1; }
+		var states = new List<string>();
+		for (int i = 0; i < 4; ++i)
+		{
+			int material = Record(pack, 3, i);
+			states.Add($"{pack[material + 56]} {pack[material + 60]} {(sbyte)pack[material + 62]} {BitConverter.ToInt32(pack, material + 40)}");
+		}
+		if (string.Join(", ", states) != "0 0 0 0, 0 0 10 0, 2 2 10 1024, 10 2 30 1024")
+		{
+			Console.Error.WriteLine($"PackCheck: the materials' compositing, culling, layers and transparency are {string.Join(", ", states)}");
 			return 1;
 		}
 		File.WriteAllBytes(args[1], pack);

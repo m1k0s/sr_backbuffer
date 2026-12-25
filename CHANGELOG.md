@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `MeshExporter.cs` exports how a Unity material's shader blends, writes depth and culls: additive
+  materials add (`SR_3D_BLEND_ADD`), those that blend by alpha have an alpha pixmap and their colour's
+  alpha as their transparency, and `ZWrite Off` and `Cull Off` export too. It warns of blends that
+  sr_3d can't do. In a pack, what Unity draws after its opaque queues has a layer after theirs.
 - `sr_backbuffer_identify()` tells an `sr_backbuffer_t` that an app defines itself, such as an alpha
   pixmap, from another image that was in its memory before, so that a banded display and
   `nk_backbuffer_changed()` don't take it for that one. `sr_font_identify()` does the same for an
@@ -731,6 +735,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Assets > Export Asset Packs With Names, ticked, has Export Asset Pack keep every GameObject as a
+  node with its name, tagged or not, where untagged groups were folded away and other untagged nodes
+  had no name.
 - On threads, a mesh drawn in several parts, as a scene graph draws one with opaque and blended
   submeshes, has its vertices transformed once rather than for each part: `sr_3d_draw_mesh()`,
   deferred, and `sr_3d_prepare_meshes()` find the instances that differ in `.submeshes` alone. On the
@@ -1061,6 +1068,8 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `MeshExporter.cs` no longer cuts out the texels of an opaque material's texture whose alpha isn't 255,
+  such as a gloss map's, nor those of a texture whose Alpha Source is None but whose format has alpha.
 - Linux: an app built with `libxi-dev` installed quit as it started, with an X error, on X servers with
   XInput 2.4, whose trackpad pinches it asked for in a way that they refuse.
 - What an animation holds rather than blends (visibility, picking, sprites' frames and stepped
