@@ -23,7 +23,8 @@
 #               check) when .github/ changed
 #
 # First it refuses a new file over 1 MB, such as a tool's output left in the worktree, which
-# `git add -A` would commit; SR_LARGE_FILES=1 lets one through.
+# `git add -A` would commit; SR_LARGE_FILES=1 lets one through. It also refuses files in an app's
+# resources/ that git doesn't track (tools/check/stray_resources.sh).
 #
 # It is not the gate for master: tools/ci.py is, before tools/land.py, and catches what this
 # skips (release builds, other compilers, every configuration and env). Each step's output goes
@@ -53,6 +54,7 @@ if [ -n "$large" ] && [ -z "$SR_LARGE_FILES" ]; then
     printf 'precommit.sh: new files over 1 MB (SR_LARGE_FILES=1 if they belong here):\n%s\n' "$large" >&2
     exit 1
 fi
+tools/check/stray_resources.sh
 touches()
 {
     echo "$changed" | grep -q -E "$1"
