@@ -54,9 +54,19 @@ wait 250
 click 762 381
 wait 200
 
-# Choose the second in the pack's list of materials, which the inspector shows instead.
-click 100 373
+# Scroll the pack's lists to its materials and choose the second, which the inspector shows instead.
+move 100 300
+scroll 0 -30
 wait 200
+click 100 397
+wait 200
+
+# Back up them, play body/bow, one of the pack's clips: it shows the mesh called body, bowing.
+move 100 300
+scroll 0 30
+wait 200
+click 100 460
+wait 400
 
 # A finger turns the camera.
 drag 400 640 480 600 300
