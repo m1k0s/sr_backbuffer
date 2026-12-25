@@ -1133,7 +1133,7 @@ static const char *const clang_warnings[] = {
     "-Wconditional-uninitialized", "-Wconstant-conversion", "-Wint-conversion",
     "-Wbool-conversion", "-Wenum-conversion", "-Wnon-literal-null-conversion",
     "-Wshorten-64-to-32", "-Wpointer-sign", "-Winfinite-recursion", "-Wcomma",
-    "-Wstrict-prototypes", "-Wunguarded-availability", "-Wdeprecated-declarations",
+    "-Wstrict-prototypes", "-Wshadow", "-Wunguarded-availability", "-Wdeprecated-declarations",
     "-Wno-missing-braces", "-Wno-trigraphs", "-Wno-unknown-pragmas", "-Wno-four-char-constants",
     "-Wno-newline-eof",
     // Objective-C
@@ -1249,7 +1249,7 @@ static char *find_ccache(void)
 // format unless the flags given name one, the app's folder and the platform's sources folder
 // (each unless it is NULL), then build_flags.txt, only its -I lines if includes_only is set
 // (cl, which takes no -W), with lib/ and apps/ in root unless it is NULL. The flags given
-// follow them.
+// follow them. The warnings go before all of these, which turn some off.
 static void add_shared_flags(const list_t *flags, const char *root, const char *app_folder,
                              const char *platform_include, bool includes_only, list_t *common)
 {
@@ -1267,6 +1267,14 @@ static void add_shared_flags(const list_t *flags, const char *root, const char *
         char *app_include = format("-I%s", app_folder);
         list_add(common, app_include);
         free(app_include);
+        // An app without a sources.txt compiles the libraries in its own file, after its globals,
+        // which their parameters and locals then shadow. The other apps check the libraries.
+        char *sources_list = format("%s/sources.txt", app_folder);
+        if (!includes_only && !is_file(sources_list))
+        {
+            list_add(common, "-Wno-shadow");
+        }
+        free(sources_list);
     }
     if (platform_include != NULL)
     {

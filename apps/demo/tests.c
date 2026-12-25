@@ -126,14 +126,14 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     {
         const sr_font_t* f = &proggy_clean_8pt_7b;
 
-        static int16_t w = 0;
-        if (w == 0)
+        static int16_t text_width = 0;
+        if (text_width == 0)
         {
             const char format[] = "v0:012345012345";
-            sr_font_text_size(f, sizeof(format) - 1, format, &w, NULL);
+            sr_font_text_size(f, sizeof(format) - 1, format, &text_width, NULL);
         }
 
-        int32_t x = backbuffer->width - 1 - w;
+        int32_t x = backbuffer->width - 1 - text_width;
         int32_t y = backbuffer->height - 1 + f->baseline - f->y_advance * 4;
         printf_text(backbuffer, SR_CLIP_CHECKED_NONE, x, y, f, SR_PIXEL_CYAN, "v0:%6.1f%6.1f", SR_FIXED_TO_FLOAT(v0[0]), SR_FIXED_TO_FLOAT(v0[1]));
         y += f->y_advance;

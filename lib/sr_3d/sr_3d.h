@@ -9214,9 +9214,9 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     bool specular = (needs & SR_3D_NEEDS_SPECULAR) != 0;
     for (uint32_t i = 0; i < mesh->submeshes_count && !specular; ++i)
     {
-        const sr_3d_material_t* material = mesh->submeshes[i].material;
-        if (material != NULL && geometry->material != NULL) { material = geometry->material; }
-        specular = material != NULL && sr_3d_needs_specular(material);
+        const sr_3d_material_t* drawn = mesh->submeshes[i].material;
+        if (drawn != NULL && geometry->material != NULL) { drawn = geometry->material; }
+        specular = drawn != NULL && sr_3d_needs_specular(drawn);
     }
     for (int32_t i = 0; i < 3; ++i)
     {
@@ -9262,9 +9262,9 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     bool lit = (needs & SR_3D_NEEDS_NORMALS) != 0;
     for (uint32_t i = 0; i < mesh->submeshes_count && !lit; ++i)
     {
-        const sr_3d_material_t* material = mesh->submeshes[i].material;
-        if (material != NULL && geometry->material != NULL) { material = geometry->material; }
-        lit = material != NULL && sr_3d_needs_normals(material);
+        const sr_3d_material_t* drawn = mesh->submeshes[i].material;
+        if (drawn != NULL && geometry->material != NULL) { drawn = geometry->material; }
+        lit = drawn != NULL && sr_3d_needs_normals(drawn);
     }
     if (lit)
     {
