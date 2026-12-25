@@ -28,6 +28,8 @@ Unity attaches none from an Editor folder.
 - Textures are exported top row first, as the library's images are, and texcoords' v as
   1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first. A sprite's rect
   is converted the same way (`SingleSprite`).
+- A texture with Generate Mip Maps on exports with Unity's own levels (`AddMipmaps`), if its size is
+  powers of two. `ExportTest.cs`'s textures have none, and `check.sh` can't reach Unity's.
 - A material exports its own emissive colour. A scene's sky ambient colour is its environment's last
   node, an ambient light; prefabs, meshes and headers hold none, so the game gives it.
 - A material blends, adds, writes depth and culls as its shader's first pass that draws colour

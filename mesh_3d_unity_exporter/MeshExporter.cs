@@ -70,6 +70,9 @@ namespace Editor
 			public int Height;
 			// Top row first, as every image in the library: GetPixels32's rows reversed.
 			public Color32[] Pixels;
+			// Its mipmaps' levels after Pixels, each half the size of the one before and top row first
+			// too, or none.
+			public List<Color32[]> Mipmaps = new ();
 		}
 
 		public class SimpleMaterial
@@ -580,10 +583,42 @@ namespace Editor
 					Height = map.height,
 					Pixels = pixels
 				};
+				AddMipmaps(simpleTexture, map, user);
 				TexturePool[(map, used)] = simpleTexture;
 			}
 			TexturePool[(map, alpha)] = simpleTexture;
 			return simpleTexture;
+		}
+
+		// Gives a texture the mipmaps that Unity has of map, if its import settings generate any
+		// (Generate Mip Maps). sr_3d has them only of sizes that are powers of two.
+		private static void AddMipmaps(SimpleTexture texture, Texture2D map, string user)
+		{
+			if (map.mipmapCount <= 1) return;
+			if ((map.width & (map.width - 1)) != 0 || (map.height & (map.height - 1)) != 0)
+			{
+				Debug.LogWarning($"{user}: texture '{map.name}' has mipmaps, but sr_3d draws them only of sizes that are powers of two, not {map.width} by {map.height}: it is exported without them. Resize the texture, or turn off Generate Mip Maps.", map);
+				return;
+			}
+			for (int level = 1; level < map.mipmapCount; ++level)
+			{
+				var pixels = TopRowFirst(map.GetPixels32(level), Mathf.Max(map.width >> level, 1), Mathf.Max(map.height >> level, 1));
+				ApplyMipmapAlpha(pixels, texture.Alpha);
+				texture.Mipmaps.Add(pixels);
+			}
+		}
+
+		// Makes the pixels of a mipmaps' level what they are drawn from, where the whole texture's alpha
+		// does this (ApplyAlpha's). Averaged, few of a keyed one's are opaque: it keeps those at least
+		// half so, or what it draws would thin away with distance.
+		internal static void ApplyMipmapAlpha(Color32[] pixels, TextureAlpha alpha)
+		{
+			if (alpha == TextureAlpha.Blended) return;
+			for (int i = 0; i < pixels.Length; ++i)
+			{
+				if (alpha == TextureAlpha.Added) { pixels[i] = Premultiplied(pixels[i]); }
+				pixels[i].a = (byte)(alpha == TextureAlpha.Keyed && pixels[i].a < 128 ? 0 : 255);
+			}
 		}
 
 		// Makes pixels what a texture whose alpha does this is drawn from, and returns the simplest
@@ -2182,6 +2217,13 @@ namespace Editor
 		private static bool Keyed(MeshExporter.SimpleTexture texture)
 		{
 			return !Blended(texture) && System.Array.Exists(texture.Pixels, c => c.a != 255);
+		}
+
+		// A texture's pixels, then each level of its mipmaps, as sr_pixmap_create_with_args() lays them out.
+		private static IEnumerable<Color32[]> Levels(MeshExporter.SimpleTexture texture)
+		{
+			yield return texture.Pixels;
+			foreach (var level in texture.Mipmaps) { yield return level; }
 		}
 
 		// sr_assets_hash(): 32-bit FNV-1a of the name's UTF-8 bytes.
@@ -4064,17 +4106,20 @@ namespace Editor
 				var blended = Blended(texture);
 				var pixels = pack.Array(Bytes(w =>
 				{
-					foreach (var c in texture.Pixels)
+					foreach (var level in Levels(texture))
 					{
-						var v = blended ? Color565(MeshExporter.Premultiplied(c)) : Pixel565(c);
-						w.Write((byte)(v >> 8)); w.Write((byte)v);
-						if (blended) { w.Write(c.a); w.Write((byte)0); }
+						foreach (var c in level)
+						{
+							var v = blended ? Color565(MeshExporter.Premultiplied(c)) : Pixel565(c);
+							w.Write((byte)(v >> 8)); w.Write((byte)v);
+							if (blended) { w.Write(c.a); w.Write((byte)0); }
+						}
 					}
 				}));
 				pack.Put(records[PackTypeTexture] + (uint)(i * 16), Bytes(w =>
 				{
 					w.Write((ushort)texture.Width); w.Write((ushort)texture.Height); w.Write((ushort)(texture.Width * (blended ? 4 : 2)));
-					w.Write((byte)(blended ? 3 : 0)); w.Write((byte)(Keyed(texture) ? 1 : 0)); w.Write((ushort)0xf81f); w.Write((ushort)0); w.Write(pixels);
+					w.Write((byte)(blended ? 3 : 0)); w.Write((byte)(Keyed(texture) ? 1 : 0)); w.Write((ushort)0xf81f); w.Write((ushort)texture.Mipmaps.Count); w.Write(pixels);
 				}));
 			}
 
@@ -4625,23 +4670,25 @@ namespace Editor
 				var name = $"{baseName}_{texture.Name}";
 				var w = texture.Width;
 				var h =texture .Height;
-				var p =texture .Pixels;
 				sb.Append($"#define {name}_pixmap_width {w}\n");
 				sb.Append($"#define {name}_pixmap_height {h}\n");
 				var blended = Blended(texture);
 				sb.Append($"static const {(blended ? "sr_alpha_texel_t" : "sr_pixel_t")} {name}_pixmap[] PROGMEM = {{\n");
-				for (int y = 0; y < h; ++y)
+				int levelWidth = w;
+				foreach (var p in Levels(texture))
 				{
-					sb.Append("   ");
-					for (int x = 0; x < w; ++x)
+					if (p != texture.Pixels) { sb.Append($"    // {levelWidth} x {p.Length / levelWidth}\n"); }
+					for (int i = 0; i < p.Length; ++i)
 					{
-						Color32 c = p[y * w + x];
+						Color32 c = p[i];
+						if (i % levelWidth == 0) { sb.Append("   "); }
 						if (blended) { sb.Append($" sr_alpha_texel({c.r}, {c.g}, {c.b}, {c.a}),"); }
 						else sb.Append(c.a == 255
 							? $" sr_pixel(0x{c.a:x2}{c.r:x2}{c.g:x2}{c.b:x2}),"
 							: " SR_PIXEL_MAGENTA,");
+						if (i % levelWidth == levelWidth - 1) { sb.Append("\n"); }
 					}
-					sb.Append("\n");
+					levelWidth = Mathf.Max(levelWidth / 2, 1);
 				}
 				sb.Append("};\n");
 					
@@ -4668,6 +4715,7 @@ namespace Editor
 				{
 					sb.Append("    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
 				}
+				if (texture.Mipmaps.Count > 0) { sb.Append($"    .mipmaps_count = {texture.Mipmaps.Count},\n"); }
 				sb.Append("};\n");
 			}
 

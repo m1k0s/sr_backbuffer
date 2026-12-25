@@ -140,6 +140,13 @@ static class PackCheck
 			pixels[i] = new Color32((byte)(right == bottom ? 255 : 0), (byte)(right ? 255 : 0), (byte)(bottom ? 255 : 0), 255);
 		}
 		Set(texture, "Name", "quarters"); Set(texture, "Width", 16); Set(texture, "Height", 16); Set(texture, "Pixels", pixels);
+		// Its mipmaps, each of one grey, as the quarters' average is and to tell them apart.
+		for (int size = 8, grey = 120; size > 0; size /= 2, grey += 8)
+		{
+			var level = new Color32[size * size];
+			Array.Fill(level, new Color32((byte)grey, (byte)grey, (byte)grey, 255));
+			((List<Color32[]>)Get(texture, "Mipmaps")).Add(level);
+		}
 		return texture;
 	}
 
@@ -231,6 +238,20 @@ static class PackCheck
 			if (used != exported || c.r != pixel.r || c.g != pixel.g || c.b != pixel.b || c.a != pixel.a)
 			{
 				Console.Error.WriteLine($"PackCheck: a texture of alpha {alpha}, {use}, is exported {used}, {c.r} {c.g} {c.b} {c.a}");
+				return false;
+			}
+		}
+		// And in its mipmaps, by the use the whole texture has.
+		foreach (var (use, alpha, pixel) in new[] {
+			("Keyed", 127, new Color32(200, 100, 0, 0)), ("Keyed", 128, new Color32(200, 100, 0, 255)), ("Opaque", 0, new Color32(200, 100, 0, 255)),
+			("Blended", 60, new Color32(200, 100, 0, 60)), ("Added", 128, new Color32(100, 50, 0, 255)) })
+		{
+			var pixels = new[] { new Color32(200, 100, 0, (byte)alpha) };
+			exporter.GetMethod("ApplyMipmapAlpha", Any).Invoke(null, new[] { pixels, Enum.Parse(uses, use) });
+			var c = pixels[0];
+			if (c.r != pixel.r || c.g != pixel.g || c.b != pixel.b || c.a != pixel.a)
+			{
+				Console.Error.WriteLine($"PackCheck: a mipmap's pixel of alpha {alpha}, {use}, is exported {c.r} {c.g} {c.b} {c.a}");
 				return false;
 			}
 		}
@@ -475,6 +496,10 @@ static class PackCheck
 		int blendedTexture = Record(pack, 0, 1), addedRecord = Record(pack, 0, 2), texels = (int)BitConverter.ToUInt32(pack, blendedTexture + 12);
 		var kinds = $"{pack[blendedTexture + 6]} {pack[blendedTexture + 7]} {BitConverter.ToUInt16(pack, blendedTexture + 4)}, {pack[addedRecord + 6]} {pack[addedRecord + 7]} {BitConverter.ToUInt16(pack, addedRecord + 4)}, {pack[texels + 4 * 15 + 2]}";
 		if (kinds != "3 0 64, 0 0 32, 15") { Console.Error.WriteLine($"PackCheck: the fading textures' kinds, flags and pitches, and a texel's alpha, are {kinds}"); return 1; }
+		// The quarters' mipmaps follow its pixels: a pixel each of the first and the last, big-endian 565.
+		int quartersRecord = Record(pack, 0, 0), levels = (int)BitConverter.ToUInt32(pack, quartersRecord + 12) + 16 * 16 * 2;
+		var mipmaps = $"{BitConverter.ToUInt16(pack, quartersRecord + 10)} {BitConverter.ToUInt16(pack, blendedTexture + 10)}, {pack[levels]:x2}{pack[levels + 1]:x2} {pack[levels + 84 * 2]:x2}{pack[levels + 84 * 2 + 1]:x2}";
+		if (mipmaps != "4 0, 7bcf 9492") { Console.Error.WriteLine($"PackCheck: the textures' mipmaps, and two of their pixels, are {mipmaps}"); return 1; }
 		var states = new List<string>();
 		for (int i = 0; i < 4; ++i)
 		{
