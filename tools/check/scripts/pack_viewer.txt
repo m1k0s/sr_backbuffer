@@ -114,8 +114,8 @@ wait 500
 command select body_3 #8
 wait 250
 
-# Open its bones, at the end of the inspector, and bone 1, which chooses its line in the timeline. Then
-# choose bone 3's line there, which opens the bone in the inspector, as it blends to another clip.
+# Open its bones, at the end of the inspector, and bone 1, which chooses its line in the timeline. Close
+# them and choose bone 3's line there, which opens them again at that bone, as it blends to another clip.
 move 860 300
 scroll 0 -20
 wait 200
@@ -124,6 +124,10 @@ wait 200
 scroll 0 -20
 wait 200
 click 760 239
+wait 100
+scroll 0 -20
+wait 200
+click 760 104
 wait 200
 click 750 569
 wait 100

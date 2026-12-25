@@ -28,7 +28,7 @@
 //   the animation next writes it.
 //   A mesh with a skin lists its bones above its materials, each with the nodes that hang from it. A click on
 //   one shows how it is posed now, to read, blends between clips included, and another closes it. It chooses
-//   the bone's line in the timeline too, as a click on that line opens the bone here if its mesh is selected.
+//   the bone's line in the timeline too, as a click on that line opens the bone here, and the list, if its mesh is selected.
 //   Or what is chosen in the pack's lists, until a node is selected: a sprite or a sheet with a picture
 //   of a frame, chosen by its number or by a click on it in the sheet's, and a font with its characters.
 // - Animation: what animates the selected node, or the world's first animator: its clip, speed and
@@ -213,6 +213,7 @@ enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELD_OFFSET_FAC
 static sr_3d_world_node_handle_t inspected;
 static const sr_3d_material_t* inspected_material;     // the one open in it, or NULL
 static int32_t inspected_bone = -1;     // the one open in it, of the inspected node's skin, or -1
+static enum nk_collapse_states bones_list = NK_MINIMIZED;       // whether the list of them is open
 
 // The material or texture of the pack that the inspector shows while no node is selected, or NULL, and
 // whether it was just chosen.
@@ -3396,7 +3397,7 @@ static void inspect_bones(sr_3d_world_node_handle_t handle)
 {
     const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
     const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
-    if (!nk_tree_push(&nk, NK_TREE_TAB, "Bones", NK_MINIMIZED)) { return; }
+    if (!nk_tree_state_push(&nk, NK_TREE_TAB, "Bones", &bones_list)) { return; }
     for (uint32_t b = 0; b < mesh->skin->bones_count; ++b)
     {
         char text[160];
@@ -3575,7 +3576,11 @@ static void track_line(int32_t index, const sr_3d_animator_t* animator, const ti
     if (state == NK_WIDGET_VALID && nk_input_is_mouse_click_in_rect(&nk.input, NK_BUTTON_LEFT, bounds))
     {
         track_chosen = index;
-        if (track->animation == NULL && track->node == inspected) { inspected_bone = track->bone; }
+        if (track->animation == NULL && track->node == inspected)
+        {
+            inspected_bone = track->bone;
+            bones_list = NK_MAXIMIZED;
+        }
     }
     const struct nk_color background = index == track_chosen ? TIMELINE_CHOSEN : TIMELINE_BACKGROUND;
     const int32_t middle = (int32_t)bounds.y + (int32_t)bounds.h / 2;
