@@ -20,6 +20,9 @@ to the pixels drawn is listed under Changed.
 - Asset packs hold textures' mipmaps, in every pixel format. Builds from before this load such packs and
   draw without them. `MeshExporter.cs` exports the mipmaps of textures whose import settings generate
   them, in packs and headers, and warns of those whose size isn't powers of two.
+- `MeshExporter.cs` stores a skinned mesh once in a pack for all its instances that rest alike, such as a
+  prefab's and those in a scene, rather than once each, and a pack no longer depends on the order in
+  which its assets were selected.
 - `pack_viewer` draws a texture with its mipmaps or without, to compare, and shows each level. It
   makes them for a pack that has none.
 - `pack_viewer`'s inspector lists the bones of a mesh with a skin, each with the nodes that hang from it.

@@ -2,9 +2,9 @@
 //
 //   Unity -batchmode -projectPath <project> -executeMethod Editor.ExportTest.Batch -logFile <log>
 //
-// builds the cases of Export Asset Pack's animation in a scene of its own (Assets/ExportTest/,
-// remade each run, to open and play in Unity), exports them as Export Asset Pack does into
-// <project>/anim_test/, and renders there Unity's own view of the scene at a few times, each
+// builds the cases of Export Asset Pack's animation as prefabs and a scene of their instances
+// (Assets/ExportTest/, remade each run, to open and play in Unity), exports them through Export Asset
+// Pack's own code into <project>/anim_test/, and renders there Unity's own view of the scene at a few times, each
 // animation playing its first clip, to compare with the library's view of the pack:
 //
 //   tools/assets/make_pack.py --view anim_test.srpack view.png anim_test_assets.h --time 0.25
@@ -12,9 +12,12 @@
 // and make_pack.py --dump shows each hand_slot on bone 3 of its skin, and of the channels only
 // the flipping texture's offset and the spot light's colour stepped.
 //
+// Export Asset Pack makes the same pack, byte for byte, of the folder's prefabs, its scene and
+// sprites/coins.png selected together, with Export Asset Packs With Names ticked.
+//
 // The cases, each a prefab, and a scene of them all, whose clips' names differ:
 // - walker: a skin with two clips, one looping, whose bones are no nodes;
-// - bearer: a skin holding a sword under its hand bone, which is a node on that bone;
+// - bearer: a skin holding a sword, a prefab nested in it, under its hand bone, which is a node on that bone;
 // - grouped: the bearer with its skeleton and then its skin in one plain group;
 // - nested: the bearer with its skin under its hips, after the bones that hold the sword;
 // - fan: rigid parts with no skin, turned, moved, hidden by a clip turning off a group that is
@@ -88,6 +91,10 @@ namespace Editor
 			RenderSettings.ambientMode = AmbientMode.Flat;
 			RenderSettings.ambientSkyColor = new Color(0.35f, 0.35f, 0.4f);
 
+			var sword = Shape(PrimitiveType.Cube, "sword", null, new Vector3(0.0f, 0.35f, 0.0f), new Vector3(0.05f, 0.9f, 0.05f), Material("steel", new Color(0.8f, 0.8f, 0.85f)));
+			_sword = SavePrefab(sword);
+			Object.DestroyImmediate(sword.gameObject);
+
 			var walker = Character("walker", new Vector3(-2.9f, 0.0f, 0.0f), false, new Color(0.3f, 0.6f, 0.9f));
 			Animate(walker,
 				Clip("wave", 1.0f, true, c => Rotation(c, "hips/chest/upper_arm", t => Quaternion.Euler(0.0f, 0.0f, 50.0f * Wave(t)))),
@@ -158,19 +165,34 @@ namespace Editor
 			var light = new GameObject("sun").AddComponent<Light>();
 			light.type = LightType.Directional;
 			light.transform.rotation = Quaternion.Euler(50.0f, -30.0f, 0.0f);
-			EditorSceneManager.SaveScene(scene, $"{Folder}/{Name}.unity");
+			var roots = new[] { walker, bearer, grouped, nested, fan, signs, lights, sprites };
+			var prefabs = new List<GameObject> { _sword };
+			foreach (var root in roots) { prefabs.Add(SavePrefab(root)); }
+			var scenePath = $"{Folder}/{Name}.unity";
+			EditorSceneManager.SaveScene(scene, scenePath);
 
 			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
-			if (packOf == null || packOf.GetParameters().Length != 4) { throw new InvalidOperationException("ExportTest: the synced exporter's ExportMesh.PackOf isn't this ExportTest.cs's: sync the exporter of the same checkout."); }
-			var roots = new List<(string, Transform)> { ("walker", walker), ("bearer", bearer), ("grouped", grouped), ("nested", nested), ("fan", fan), ("signs", signs), ("lights", lights), ("sprites", sprites) };
-			var scenes = new List<(string, Scene)> { (Name, scene) };
-			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { roots, scenes, new List<Object> { coins }, Name });
+			if (packOf == null || packOf.GetParameters().Length != 8) { throw new InvalidOperationException("ExportTest: the synced exporter's ExportMesh.PackOf isn't this ExportTest.cs's: sync the exporter of the same checkout."); }
+			var scenes = new List<SceneAsset> { AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) };
+			Action<string, float> progress = (_, _) => { };
+			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { "ExportTest", prefabs, new List<Object> { coins }, scenes, false, true, Name + ".srpack", progress });
 			File.WriteAllBytes(Path.Combine(output, Name + ".srpack"), pack);
 			File.WriteAllText(Path.Combine(output, Name + "_assets.h"), ids);
 
-			Render(camera, new[] { walker, bearer, grouped, nested, fan, signs, lights, sprites, rig }, output);
+			Render(camera, new List<Transform>(roots) { rig }, output);
 			Debug.Log($"ExportTest: {pack.Length} bytes, and Unity's view at {string.Join(", ", Array.ConvertAll(Times, Seconds))} seconds, in {output}.");
 			return output;
+		}
+
+		// The prefab of the sword that the figures hold.
+		private static GameObject _sword;
+
+		// Saves root as a prefab in Folder, of which root becomes an instance.
+		private static GameObject SavePrefab(Transform root)
+		{
+			var prefab = PrefabUtility.SaveAsPrefabAssetAndConnect(root.gameObject, $"{Folder}/{root.name}.prefab", InteractionMode.AutomatedAction, out bool saved);
+			if (!saved) { throw new InvalidOperationException($"ExportTest: the prefab '{root.name}' wasn't saved."); }
+			return prefab;
 		}
 
 		// A tree and a coin, between the figures and before them, and the coin's texture: a sheet of 8 frames
@@ -268,7 +290,7 @@ namespace Editor
 		}
 
 		// Unity's view through camera, each of animated playing its first clip, at each of Times.
-		private static void Render(Camera camera, Transform[] animated, string output)
+		private static void Render(Camera camera, List<Transform> animated, string output)
 		{
 			var target = new RenderTexture(ViewWidth, ViewHeight, 24);
 			var image = new Texture2D(ViewWidth, ViewHeight, TextureFormat.RGB24, false);
@@ -358,7 +380,7 @@ namespace Editor
 			{
 				var slot = Group("hand_slot", hand, new Vector3(0.08f, 0.0f, 0.0f));
 				slot.tag = "hand_right";
-				Shape(PrimitiveType.Cube, "sword", slot, new Vector3(0.0f, 0.35f, 0.0f), new Vector3(0.05f, 0.9f, 0.05f), Material("steel", new Color(0.8f, 0.8f, 0.85f)));
+				PrefabUtility.InstantiatePrefab(_sword, slot);
 			}
 			root.position = position;
 			return root;
@@ -470,7 +492,7 @@ namespace Editor
 			return t;
 		}
 
-		private static void Shape(PrimitiveType type, string name, Transform parent, Vector3 position, Vector3 scale, Material material)
+		private static Transform Shape(PrimitiveType type, string name, Transform parent, Vector3 position, Vector3 scale, Material material)
 		{
 			var shape = GameObject.CreatePrimitive(type);
 			Object.DestroyImmediate(shape.GetComponent<Collider>());
@@ -479,6 +501,7 @@ namespace Editor
 			shape.transform.localPosition = position;
 			shape.transform.localScale = scale;
 			shape.GetComponent<MeshRenderer>().sharedMaterial = material;
+			return shape.transform;
 		}
 
 		private static Material Material(string name, Color color)

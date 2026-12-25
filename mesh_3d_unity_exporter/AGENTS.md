@@ -56,9 +56,10 @@ Unity attaches none from an Editor folder.
   (`SampleAnimation`) and baked into its skins, which loop only as `clip.isLooping` says so both
   agree; skins' bones aren't nodes (`AddOnBone`). Nothing outside Unity samples a clip:
   `PackCheck.cs` builds an animation by hand, and `ExportTest.cs`, copied into the project, builds
-  skins, a held sword and rigid parts there, exports them and renders Unity's view to compare
+  prefabs of skins, a held sword and rigid parts there, and a scene of them, exports them through the
+  menu's own `PackOf` and renders Unity's view to compare
   with `--view` (its header has the batch-mode command, which runs only while the project is
-  closed). Its meshes are sampled in their nodes' space
+  closed). The menu makes the same bytes of the same assets, with names ticked: keep it so. Its meshes are sampled in their nodes' space
   (`SpaceRoot`); null keeps world space, and the flattened and header exports bit for bit. Its values must be the ones a mesh's header gives
   the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records the
   `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an
@@ -69,6 +70,8 @@ Unity attaches none from an Editor folder.
   2022.3: `material._Color.r` reaches every slot whose material has `_Color`; `material[1]._Color.r`
   binds nothing; and once a clip has one component of a property, those without a curve are 0, not
   the material's. An alpha is a transparency only on a material that blends in Unity.
+- Skins placed and animated alike share a mesh (`SkinKey`), as a prefab's and its instances' in a scene
+  do: whatever else `CreateSimpleMesh` comes to read of a skin goes in the key.
 - Lights and cameras are read as `SampleAnimationClip` poses them (`AnimatedComponents`), not from
   their curves, which only tell where they jump. A light that a clip disables is black.
 - `ExportTest.cs` can run while the user's project is open: copy it, the exporter and `SrFade.cs` into

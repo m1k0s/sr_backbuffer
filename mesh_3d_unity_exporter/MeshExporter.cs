@@ -2061,6 +2061,17 @@ namespace Editor
 		// Where Export Meshes last exported to.
 		private const string BatchFolderPref = "MeshExporter.BatchFolder";
 
+		// Sorts assets by path, then name: a pack is then the same whatever order they were selected in.
+		private static List<T> InOrder<T>(List<T> assets) where T : Object
+		{
+			assets.Sort((a, b) =>
+			{
+				int paths = string.CompareOrdinal(AssetDatabase.GetAssetPath(a), AssetDatabase.GetAssetPath(b));
+				return paths != 0 ? paths : string.CompareOrdinal(a.name, b.name);
+			});
+			return assets;
+		}
+
 		// The prefabs and models selected in the Project window.
 		private static List<GameObject> SelectedMeshAssets()
 		{
@@ -2288,6 +2299,9 @@ namespace Editor
 			public MeshExporter.SimpleMesh Mesh;
 			public VertexOrder Order;
 			public uint FirstClip;
+			// Each bone of a skin's index in its SkinnedMeshRenderer's bones, or -1 for the renderer's
+			// own Transform: another instance's bones are found by them (PrefabBuilder.BonesOf).
+			public int[] BoneSources;
 		}
 
 		// A sprite going into a pack: an sr_3d_sprite_t and its sheet, both under its name. Its
@@ -2436,8 +2450,8 @@ namespace Editor
 			}
 		}
 
-		// The selected sprites as the pack holds them, in the selection's order: an atlas's by
-		// name, a texture's from its top left.
+		// The sprites of assets as the pack holds them, in assets' order: an atlas's by name, a
+		// texture's from its top left.
 		private static List<PackSprite> CollectSprites(List<Object> assets)
 		{
 			var sprites = new List<PackSprite>();
@@ -3620,12 +3634,13 @@ namespace Editor
 					if (held[i].kind == NodeKindCamera) { prefab.CameraNodes.Add((node, objects.Camera)); }
 					if (held[i].kind == NodeKindLight) { prefab.LightNodes.Add((node, objects.Light)); }
 				}
-				if (objects.Skinned && animated != null && prefab.Meshes[held[0].index].Mesh is var mesh && mesh.Skinned)
+				if (objects.Skinned && animated != null && prefab.Meshes[held[0].index] is var pm && pm.Mesh.Skinned)
 				{
 					animated.Skins.Add(index);
-					for (int b = 0; b < mesh.BoneTransforms.Count; ++b)
+					var bones = BonesOf(pm, t);
+					for (int b = 0; b < bones.Length; ++b)
 					{
-						if (!animated.Bones.ContainsKey(mesh.BoneTransforms[b])) { animated.Bones.Add(mesh.BoneTransforms[b], (index, t, mesh, b)); }
+						if (!animated.Bones.ContainsKey(bones[b])) { animated.Bones.Add(bones[b], (index, t, pm.Mesh, b)); }
 					}
 				}
 				return index;
@@ -3644,6 +3659,59 @@ namespace Editor
 				return prefab.Nodes.Count - 1;
 			}
 
+			// The Transforms of pm's bones in t's instance of it, which may not be the one it was made from.
+			private static Transform[] BonesOf(PackMesh pm, Transform t)
+			{
+				var bones = t.GetComponent<SkinnedMeshRenderer>().bones;
+				return System.Array.ConvertAll(pm.BoneSources, b => b < 0 ? t : bones[b]);
+			}
+
+			// What a skin's mesh in the pack is made from, so that instances alike in it share one, as a
+			// prefab and its instances in a scene are: its mesh, materials, blend shapes' weights and
+			// clips, and how it and its bones are placed at rest under the Animator, or under
+			// their nearest common ancestor without one. The placements are compared exactly: an instance
+			// posed otherwise has a mesh of its own.
+			private static string SkinKey(Transform t, AnimatedRoot animated)
+			{
+				var skin = t.GetComponent<SkinnedMeshRenderer>();
+				var bones = skin.bones;
+				var root = animated != null ? animated.Root : t;
+				if (animated == null)
+				{
+					while (root != null && !System.Array.TrueForAll(bones, b => b == null || b.IsChildOf(root))) { root = root.parent; }
+				}
+				if (root == null || !System.Array.TrueForAll(bones, b => b != null && b.IsChildOf(root))) return $"node {t.GetInstanceID()}";
+
+				var key = new StringBuilder($"skin {skin.sharedMesh.GetInstanceID()}");
+				foreach (var m in skin.sharedMaterials) { key.Append($",{(m == null ? 0 : m.GetInstanceID())}"); }
+				key.Append(":");
+				for (int i = 0; i < skin.sharedMesh.blendShapeCount; ++i) { key.Append($"{Exact(skin.GetBlendShapeWeight(i))},"); }
+				if (animated != null)
+				{
+					foreach (var clip in animated.Clips) { key.Append($":clip {clip.GetInstanceID()}"); }
+					var animator = root.GetComponent<Animator>();
+					if (animator != null && animator.avatar != null) { key.Append($":avatar {animator.avatar.GetInstanceID()}"); }
+				}
+				// Each Transform's name, which clips find it by, and placement, and its parent's number.
+				var numbers = new Dictionary<Transform, int> { { root, 0 } };
+				int Number(Transform a)
+				{
+					if (numbers.TryGetValue(a, out var number)) return number;
+					int parent = Number(a.parent);
+					var (p, q, s) = (a.localPosition, a.localRotation, a.localScale);
+					key.Append($":{parent} {a.name.Length} {a.name}");
+					foreach (var v in new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z }) { key.Append($" {Exact(v)}"); }
+					numbers.Add(a, numbers.Count);
+					return numbers.Count - 1;
+				}
+				var numbered = new List<int> { Number(t) };
+				foreach (var bone in bones) { numbered.Add(Number(bone)); }
+				return key.Append($":{string.Join(",", numbered)}").ToString();
+			}
+
+			// A float's bits, 0 and -0 alike.
+			private static int Exact(float value) => value == 0.0f ? 0 : System.BitConverter.ToInt32(System.BitConverter.GetBytes(value), 0);
+
 			// The index in the prefab's meshes of t's mesh, in t's own space: a skin with key frames
 			// of animated's clips, if it is under an Animator, and else as it is posed.
 			private int MeshObject(PackPrefab prefab, Transform t, bool skinned, AnimatedRoot animated)
@@ -3651,8 +3719,8 @@ namespace Editor
 				string key, name;
 				if (skinned)
 				{
-					// Posed as its skin is now, or by its Animator's clips: its own.
-					key = $"node {t.GetInstanceID()}";
+					// Posed as its skin is now, or by its Animator's clips.
+					key = SkinKey(t, animated);
 					name = t.name;
 				}
 				else
@@ -3667,6 +3735,11 @@ namespace Editor
 					MeshStarted?.Invoke(name);
 					var simple = MeshExporter.CreateSimpleMesh(t, animated?.Root.gameObject, animated != null ? animated.Clips : new List<AnimationClip>());
 					pm = new PackMesh { Name = UniqueMeshName(name), Mesh = simple, Order = OrderVertices(simple) };
+					if (skinned)
+					{
+						var bones = t.GetComponent<SkinnedMeshRenderer>().bones;
+						pm.BoneSources = simple.BoneTransforms.ConvertAll(b => System.Array.IndexOf(bones, b)).ToArray();
+					}
 					meshesByKey.Add(key, pm);
 					Meshes.Add(pm);
 				}
@@ -4360,10 +4433,9 @@ namespace Editor
 			if (string.IsNullOrEmpty(fileName)) return;
 			EditorPrefs.SetString(PackFilePref, fileName);
 
-			var packName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
 			var folder = Path.GetDirectoryName(fileName);
 			var headerFolder = Path.GetFileName(folder) == "resources" ? Path.GetDirectoryName(folder) : folder;
-			var headerName = Path.Combine(headerFolder, packName + "_assets.h");
+			var headerName = Path.Combine(headerFolder, CIdentifier(Path.GetFileNameWithoutExtension(fileName)) + "_assets.h");
 
 			var textures = new HashSet<Texture2D>();
 			foreach (var asset in assets)
@@ -4378,19 +4450,52 @@ namespace Editor
 			foreach (var sceneAsset in sceneAssets) { AddSceneTextures(AssetDatabase.GetAssetPath(sceneAsset), textures); }
 			if (!MeshExporter.ReadableTextures(title, textures)) return;
 
+			void Progress(string what, float done)
+			{
+				if (EditorUtility.DisplayCancelableProgressBar(title, what, done)) { throw new System.OperationCanceledException(); }
+			}
+			try
+			{
+				var (pack, ids) = PackOf(title, assets, spriteAssets, sceneAssets, flatten, EditorPrefs.GetBool(PackNamesPref, false), Path.GetFileName(fileName), Progress);
+				File.WriteAllBytes(fileName, pack);
+				File.WriteAllText(headerName, ids);
+				Debug.Log($"{title}: written into {fileName}, ids in {headerName}.");
+			}
+			catch (System.OperationCanceledException)
+			{
+				Debug.LogWarning($"{title}: cancelled; the asset pack's files are unchanged.");
+			}
+			catch (System.Exception e)
+			{
+				// Nothing is written unless every asset is.
+				Debug.LogError($"The asset pack wasn't exported: {e}");
+				EditorUtility.DisplayDialog(title, $"The asset pack wasn't exported, and its files are unchanged:\n\n{e.Message}", "OK");
+			}
+			finally
+			{
+				EditorUtility.ClearProgressBar();
+			}
+		}
+
+		// The pack of assets, as ExportPack writes it to a file named fileName, and its ids header. It is
+		// the same for the same assets in any order. ExportTest.cs calls it too, so that what it
+		// makes is what the menu does. progress is given what is being exported and how far through
+		// the assets it is, and may throw to stop.
+		internal static (byte[] pack, string ids) PackOf(string title, List<GameObject> assets, List<Object> spriteAssets, List<SceneAsset> sceneAssets, bool flatten, bool names, string fileName, System.Action<string, float> progress)
+		{
+			assets = InOrder(new List<GameObject>(assets));
+			spriteAssets = InOrder(new List<Object>(spriteAssets));
+			sceneAssets = InOrder(new List<SceneAsset>(sceneAssets));
+			var packName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
 			var meshes = new List<PackMesh>();
 			var prefabs = new List<PackPrefab>();
 			var scenes = new List<PackScene>();
 			MeshExporter.ForgetTextures();
 			var preview = EditorSceneManager.NewPreviewScene();
-			// The asset being exported, and how far through the selection it is.
+			// The asset being exported, and how far through the assets it is.
 			string exporting = "";
 			float done = 0.0f;
-			void Progress(string what)
-			{
-				if (EditorUtility.DisplayCancelableProgressBar(title, what, done)) { throw new System.OperationCanceledException(); }
-			}
-			var names = EditorPrefs.GetBool(PackNamesPref, false);
+			void Progress(string what) => progress(what, done);
 			try
 			{
 				var sprites = CollectSprites(spriteAssets);
@@ -4440,28 +4545,16 @@ namespace Editor
 				// The selected prefabs, then the scenes' environments.
 				var packPrefabs = new List<PackPrefab>(prefabs);
 				foreach (var scene in scenes) { packPrefabs.Add(scene.Environment); }
-				var (pack, ids) = BuildPack(meshes, sprites, packPrefabs, scenes, builder.NodeNames, builder.UntaggedNames, packName.ToUpper(), Path.GetFileName(fileName), names);
-				File.WriteAllBytes(fileName, pack);
-				File.WriteAllText(headerName, ids);
+				var (pack, ids) = BuildPack(meshes, sprites, packPrefabs, scenes, builder.NodeNames, builder.UntaggedNames, packName.ToUpper(), fileName, names);
 				foreach (var p in packPrefabs)
 				{
 					Debug.Log($"{title}: {(p.Name != null ? $"prefab '{p.Name}'" : $"scene '{scenes.Find(s => s.Environment == p).Name}'")}: {p.Nodes.Count} nodes, the instance's group included, {p.Folded} groups folded away.");
 				}
-				Debug.Log($"{title}: {meshes.Count} meshes, {sprites.Count} sprites, {prefabs.Count} prefabs, {scenes.Count} scenes, {pack.Length} bytes{(names ? " with names" : "")}, into {fileName}, ids in {headerName}.");
-			}
-			catch (System.OperationCanceledException)
-			{
-				Debug.LogWarning($"{title}: cancelled; the asset pack's files are unchanged.");
-			}
-			catch (System.Exception e)
-			{
-				// Nothing is written unless every asset is.
-				Debug.LogError($"The asset pack wasn't exported: {e}");
-				EditorUtility.DisplayDialog(title, $"The asset pack wasn't exported, and its files are unchanged:\n\n{e.Message}", "OK");
+				Debug.Log($"{title}: {meshes.Count} meshes, {sprites.Count} sprites, {prefabs.Count} prefabs, {scenes.Count} scenes, {pack.Length} bytes{(names ? " with names" : "")}.");
+				return (pack, ids);
 			}
 			finally
 			{
-				EditorUtility.ClearProgressBar();
 				EditorSceneManager.ClosePreviewScene(preview);
 				MeshExporter.ForgetTextures();
 			}
@@ -4494,22 +4587,6 @@ namespace Editor
 					into.Add(AssetDatabase.LoadAssetAtPath<Texture2D>(dependency));
 				}
 			}
-		}
-
-		// The pack of roots, each a prefab, of scenes, each a scene, and of the sprites of spriteAssets
-		// (CollectSprites), and its ids header, as Export Asset Pack writes them with names, for
-		// ExportTest.cs, which builds what it exports.
-		// A scene's RenderSettings are the active scene's.
-		internal static (byte[] pack, string ids) PackOf(List<(string name, Transform root)> roots, List<(string name, UnityEngine.SceneManagement.Scene scene)> scenes, List<Object> spriteAssets, string packName)
-		{
-			var meshes = new List<PackMesh>();
-			MeshExporter.ForgetTextures();
-			var sprites = CollectSprites(spriteAssets);
-			var builder = new PrefabBuilder(meshes, sprites) { NamesAll = true };
-			var prefabs = roots.ConvertAll(r => builder.Prefab(r.name, r.root));
-			var packScenes = scenes.ConvertAll(s => builder.Scene(s.name, s.scene));
-			foreach (var scene in packScenes) { prefabs.Add(scene.Environment); }
-			return BuildPack(meshes, sprites, prefabs, packScenes, builder.NodeNames, builder.UntaggedNames, packName.ToUpper(), packName + ".srpack", true);
 		}
 
 		// A scene of the scene at path, opened beside the open ones if it isn't, and made active
