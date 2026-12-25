@@ -759,6 +759,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- On a banded display, meshes that stand still have their bands skipped beside others that move under
+  the same camera and light, where one that moved had every band that any of them reaches drawn and
+  sent. On the ESP32, 12 teapots of which one at the top turns take 29.7 ms a frame rather than
+  109.7, and 64 cubes 7.2 rather than 39.5. The pixels are the same.
 - Circles and rounded rects without `SR_DRAW_ANTIALIAS`, filled or outlined, are faster on a banded
   display, most of all those taller than a band, which skip their rows outside it sooner. On the
   ESP32 `sr_fill_circle()` 224 pixels across takes 380 us rather than 540, and `sr_draw_circle()`

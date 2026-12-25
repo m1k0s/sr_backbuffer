@@ -26,12 +26,15 @@ Its Doxygen describes the pipeline. What a change can break:
   is never read after. Whole-frame meshes go through the list too.
 - A banded display skips a batch's bands by its record, a hash of all that the batch is prepared
   and drawn from (`sr_3d_draw_mesh_claim`): by contents, not addresses, and images and meshes'
-  arrays by their serials. A batch whose hash is the last frame's isn't prepared until a band it
-  reaches is drawn (`sr_3d_draw_mesh_postpone`), so nothing else notices a change. Anything new
-  that preparing or drawing reads goes into the hash, with a case in `check_changed_inputs`.
-  Groups with another camera, ambient light or directional light are a batch of their own, so
-  that one that moves leaves the bands only the others reach skipped. Omni and spot lights differ
-  from mesh to mesh, so meshes that differ in them alone share a batch.
+  arrays by their serials. A mesh whose hash is that of the last frame's in its place isn't
+  prepared until a band it reaches is drawn (`postponed`), so nothing else notices a change.
+  Anything new that preparing or drawing reads goes into the hash, with a case in
+  `check_changed_inputs`.
+- A group is one batch while all its meshes move, and a batch a mesh once some move and others
+  don't, so that bands that only still ones reach are skipped; one all still stays as it was, or its
+  bands would record other bytes and be drawn. A batch a mesh always cost scenes without both 3%,
+  and still ones 15%. A band draws the batches recorded in a row in one threaded call
+  (`sr_3d_draw_mesh_draw_joined`): one each was 25% slower where moving and still meshes alternate.
 - A mesh drawn with `.materials` is a copy (`sr_3d_draw_mesh_copy_t`) in blocks that never move and
   empty once nothing is queued or pending. What outlives that (a mesh recorded as it is) records
   the source mesh, never the copy; the hash takes its source and the copied materials' contents.

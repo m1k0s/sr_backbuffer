@@ -3084,6 +3084,7 @@ struct sr_display_t
     sr_recorder_t* recorder;        ///< Internal: a banded display's recording, which its backbuffer records into. NULL otherwise.
     sr_deferred_draw_t deferred;    ///< Internal: what a library deferred into the backbuffer (sr_backbuffer_defer()), or NULL.
     uint32_t presents;              ///< Internal: how many frames a banded display has presented, each discarding its recording, so that a library that recorded calls knows their data is done with even where their bands were skipped.
+    uint32_t drawn_bands;           ///< Internal: as a banded display's frame is presented, which bands it draws: bit i for band i, and bit 31 for any from band 31 on. A library whose recorded call has work to do for several bands can do it for those at once.
     uint32_t serial;                ///< Internal: a number no other display has, never 0, so that a library that remembers a display can tell it from one created later at its address.
 };
 
@@ -4414,6 +4415,7 @@ typedef struct
     uint32_t count;
     uint32_t capacity;
     uint64_t hash;                      // The last frame's calls' (sr_recorder_band_hash).
+    bool changed;                       // The frame being presented draws the band.
 } sr_recorder_band_t;
 
 struct sr_recorder_t
@@ -11834,6 +11836,7 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
                     bands[band].count = 0;
                     bands[band].capacity = 0;
                     bands[band].hash = 0;
+                    bands[band].changed = false;
                 }
             }
             recorder->allocator.free(recorder->allocator.data, recorder->bands);
@@ -11930,11 +11933,17 @@ void sr_display_present(sr_display_t* display)
     // Calls were dropped: the allocator ran out of memory.
     assert(!recorder->overflowed);
     sr_recorder_band_t* calls = recorder->bands;
+    display->drawn_bands = 0;
+    for (uint32_t i = 0; i < recorder->band_count; ++i)
+    {
+        const uint64_t hash = sr_recorder_band_hash(recorder, &calls[i]);
+        calls[i].changed = hash != calls[i].hash || display->redraw;
+        calls[i].hash = hash;
+        if (calls[i].changed) { display->drawn_bands |= 1u << (i < 31 ? i : 31); }
+    }
     for (int32_t y0 = 0; y0 < backbuffer->height; y0 += display->band_rows, ++calls)
     {
-        const uint64_t hash = sr_recorder_band_hash(recorder, calls);
-        if (hash == calls->hash && !display->redraw) { continue; }
-        calls->hash = hash;
+        if (!calls->changed) { continue; }
         sr_backbuffer_t* band = display->bands[display->next_band];
         display->next_band ^= 1;
         // Move the band pixmap to the band: its buffer now holds rows y0 on (its pixels are
