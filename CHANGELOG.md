@@ -759,6 +759,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Textures, colours and depth on a triangle that reaches far off the screen, as a beam or a wall that
+  passes the camera does, are drawn where they belong: the texture could jump by hundreds of texels
+  from one frame to the next. `sr_interpolate_triangle()` and `sr_set_up_triangle()` step attributes
+  from the vertex nearest the backbuffer when the top one is more than 1024 pixels away.
 - Circles and rounded rects without `SR_DRAW_ANTIALIAS`, filled or outlined, are faster on a banded
   display, most of all those taller than a band, which skip their rows outside it sooner. On the
   ESP32 `sr_fill_circle()` 224 pixels across takes 380 us rather than 540, and `sr_draw_circle()`

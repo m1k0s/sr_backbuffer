@@ -8516,6 +8516,38 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
     }
 }
 
+// How far a vertex is from the backbuffer's origin, in sr_fixed_t: its x and y, added. At most 2^30
+// each (SR_3D_PROJECTED_MAX, for one), so the sum fits in 32 bits.
+static SR_ALWAYS_INLINE uint32_t sr_vertex_distance(const sr_fixed_t* v)
+{
+    return (v[0] < 0 ? 0u - (uint32_t)v[0] : (uint32_t)v[0]) + (v[1] < 0 ? 0u - (uint32_t)v[1] : (uint32_t)v[1]);
+}
+
+// How far off a triangle's top vertex may be (sr_vertex_distance) for its attributes to be stepped
+// from it as they are: past any small panel's frame, so that few triangles are anchored again.
+#define SR_ANCHOR_DISTANCE_MAX ((uint32_t)SR_INT32_TO_FIXED(1024))
+
+// Writes to anchored the attributes of a triangle's top vertex, v0, that put its plane through the
+// vertex nearest the backbuffer instead. A plane is stepped from the top vertex by gradients rounded
+// to whole units, so it is off by up to a unit for each pixel from there: from a vertex clipped
+// 14,000 pixels away, more than 1% of a perspective triangle's u/z, v/z and 1/z where it was seen,
+// which threw its texture about as the camera moved. Stepping back from the nearest vertex by the same
+// gradients cancels what the pixels between add, modulo 2^32 as the plane is.
+static SR_NOINLINE void sr_anchor_attributes(sr_fixed_t* anchored, uint32_t attributes, const sr_gradients_t* gradients, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2)
+{
+    const sr_fixed_t* nearest = v0;
+    if (sr_vertex_distance(v1) < sr_vertex_distance(nearest)) { nearest = v1; }
+    if (sr_vertex_distance(v2) < sr_vertex_distance(nearest)) { nearest = v2; }
+    const sr_fixed_t snap = ~((((sr_fixed_t)1) << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) - 1);
+    const int64_t dx = (int64_t)(v0[0] & snap) - (nearest[0] & snap);
+    const int64_t dy = (int64_t)(v0[1] & snap) - (nearest[1] & snap);
+    for (uint32_t i = 0; i < attributes; ++i)
+    {
+        const int64_t change = (dx * gradients->da_dx[i] + dy * gradients->da_dy[i]) >> SR_FIXED_SHIFT;
+        anchored[i] = (sr_fixed_t)((uint32_t)nearest[2 + i] + (uint32_t)change);
+    }
+}
+
 SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -8547,6 +8579,14 @@ SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t flags,
         return;
     }
 
+    sr_fixed_t anchored[2 + SR_ATTRIBUTES_MAX_SIZE];
+    if (SR_UNLIKELY(sr_vertex_distance(v0) > SR_ANCHOR_DISTANCE_MAX))
+    {
+        anchored[0] = v0[0];
+        anchored[1] = v0[1];
+        sr_anchor_attributes(anchored + 2, n - 2u, &gradients, v0, v1, v2);
+        v0 = anchored;
+    }
     sr_interpolate_triangle_plane(backbuffer, clip, n, v0, v1, v2, handedness, gradients.da_dx, gradients.da_dy, interpolate_scanline, data);
 }
 
@@ -8581,6 +8621,7 @@ bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, 
         return false;
     }
     for (uint32_t i = 0; i < n; ++i) { triangle[i] = v0[i]; }
+    if (SR_UNLIKELY(sr_vertex_distance(v0) > SR_ANCHOR_DISTANCE_MAX)) { sr_anchor_attributes(triangle + 2, n - 2u, &gradients, v0, v1, v2); }
     triangle[n] = v1[0];
     triangle[n + 1] = v1[1];
     triangle[n + 2] = v2[0];
