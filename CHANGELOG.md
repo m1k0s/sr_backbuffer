@@ -32,6 +32,8 @@ to the pixels drawn is listed under Changed.
   It lists sprites, sprite sheets, fonts and animation clips too: a sprite or a sheet opens with a picture
   of any of its frames, and a font with all its characters. A click on a clip plays it, on what is shown
   if that has the clip, or else on the mesh, prefab or scene that does, and selects and frames it.
+  What an animation changes of a node, its light or its materials shows in the inspector as it plays,
+  and a sprite's node shows its sprite, with the frame to edit.
   Its `anim_test` pack has sprites, signs whose materials move and lights, and it has a pack of fonts.
 - The desktops' builds can send the probes to [Tracy](https://github.com/wolfpld/tracy), which shows
   each frame's stages on every thread on a timeline, live: `build.sh --tracy DIR` (`build.bat`,

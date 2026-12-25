@@ -22,7 +22,10 @@
 //   a number or drag the letter before it. Rotations are in degrees, about z, then x, then y, as Unity's are.
 //   A mesh lists its materials at the bottom: a click on one opens it below the list, editable, and
 //   another closes it. An edit shows on every mesh that shares the material, until another pack is
-//   loaded, but not on a node whose animation changes that material, as it draws with a copy.
+//   loaded. One that an animation changes is the node's own copy: it shows as it is drawn, and an edit
+//   is of that node alone, until another world is shown. A sprite's node has the sprite at the bottom,
+//   with the frame that it shows. What an animation changes follows it, and an edit of it lasts until
+//   the animation next writes it.
 //   Or what is chosen in the pack's lists, until a node is selected: a sprite or a sheet with a picture
 //   of a frame, chosen by its number or by a click on it in the sheet's, and a font with its characters.
 // - Animation: what animates the selected node, or the world's first animator: its clip, speed and
@@ -218,24 +221,26 @@ static sr_fixed_t angles[3];
 static sr_3d_quaternion_t angles_rotation;
 
 // A colour as its picker has it, and the intensity multiplied into it: its largest part, or 1 if none
-// is over. Kept from when what it colours was chosen, so that a darker colour picked for a bright
-// light doesn't change its intensity.
+// is over. Kept until what it colours is changed other than by the picker, so that a darker colour
+// picked for a bright light doesn't change its intensity.
 typedef struct
 {
     struct nk_colorf picked;
     sr_fixed_t intensity;
+    sr_3d_color_t color;    // what the two stand for
 } color_edit_t;
 static color_edit_t light_color;
 static color_edit_t material_colors[3];         // emissive, diffuse and specular
 
 // The inspector's edits, oldest first, to undo and redo: those before undo_done are done, and the
 // rest undone. The oldest makes way once there are UNDO_MAX.
-typedef enum { EDIT_NODE, EDIT_LIGHT, EDIT_MATERIAL } edit_kind_t;
+typedef enum { EDIT_NODE, EDIT_LIGHT, EDIT_MATERIAL, EDIT_NODE_MATERIAL } edit_kind_t;     // the last is of a node's own copy
 typedef union
 {
     struct
     {
         sr_3d_placement_t placement;
+        uint16_t frame;
         uint8_t fade;
         bool visible;
         bool pickable;
@@ -794,22 +799,33 @@ static void outline_add(const sr_3d_world_node_t* node, uint32_t submeshes, cons
     }
 }
 
-// Adds a mesh node's mesh. Each submesh has its material's culling and what its texture cuts out,
-// but writes depth even if the material doesn't or is invisible: such a one is added by itself with a
-// material that does, and the others together, so that their vertices are transformed once.
-static void outline_mesh(const sr_3d_world_node_t* node)
+// The material that a mesh node draws a submesh with: its own copy, as one that an animation changes
+// has, or its mesh's. NULL if the submesh has none.
+static const sr_3d_material_t* drawn_material(sr_3d_world_node_handle_t handle, uint32_t submesh)
 {
+    const sr_3d_material_t* own = sr_3d_world_node_material(world, handle, submesh);
+    return own != NULL ? own : ((const sr_3d_mesh_t*)sr_3d_world_node(world, handle)->object)->submeshes[submesh].material;
+}
+
+// Adds a mesh node's mesh. Each submesh has its material's culling and what its texture cuts out,
+// but writes depth even if the material doesn't or is invisible: such a one, or one whose material is
+// the node's own copy, is added by itself with a material that does, and the others together, so that
+// their vertices are transformed once.
+static void outline_mesh(sr_3d_world_node_handle_t handle)
+{
+    const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
     const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
     uint32_t together = 0;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
-        if (mesh->submeshes[i].material == NULL) { continue; }
-        if (mesh->submeshes[i].material->compositing == 0 && mesh->submeshes[i].material->transparency == 0)
+        const sr_3d_material_t* drawn = drawn_material(handle, i);
+        if (drawn == NULL) { continue; }
+        if (drawn == mesh->submeshes[i].material && drawn->compositing == 0 && drawn->transparency == 0)
         {
             together |= 1u << i;
             continue;
         }
-        sr_3d_material_t material = *mesh->submeshes[i].material;
+        sr_3d_material_t material = *drawn;
         material.compositing = SR_3D_COLOR_WRITE_OFF;
         outline_add(node, 1u << i, &material);
     }
@@ -833,7 +849,7 @@ static bool outline_selected(void)
         const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
         visible = node->visible;
         if (!visible) { continue; }
-        if (node->kind == SR_3D_NODE_KIND_MESH) { outline_mesh(node); }
+        if (node->kind == SR_3D_NODE_KIND_MESH) { outline_mesh(n); }
         else if (node->kind == SR_3D_NODE_KIND_SPRITE)
         {
             sr_3d_sprite_t sprite = *(const sr_3d_sprite_t*)node->object;
@@ -1421,7 +1437,8 @@ static void draw_gizmos(sr_backbuffer_t* backbuffer)
 // ---------------------------------------------------------------------------------------------
 // Packs and worlds
 
-// Forgets the edits of the world about to go. Its materials' stay, as the materials do.
+// Forgets the edits of the world about to go. The pack's materials' stay, as the materials do, but not
+// those of the nodes' own copies.
 static void forget_world_edits(void)
 {
     int32_t kept = 0;
@@ -2305,6 +2322,7 @@ static void node_value(const sr_3d_world_node_t* node, edit_value_t* value)
 {
     memset(value, 0, sizeof(*value));
     value->node.placement = node->placement;
+    value->node.frame = node->frame;
     value->node.fade = node->fade;
     value->node.visible = node->visible;
     value->node.pickable = node->pickable;
@@ -2355,6 +2373,7 @@ static const sr_3d_material_t* undo_or_redo(void)
         {
             sr_3d_world_node_t* node = sr_3d_world_node(world, edit->node);
             node->placement = value->node.placement;
+            node->frame = value->node.frame;
             node->fade = value->node.fade;
             node->visible = value->node.visible;
             node->pickable = value->node.pickable;
@@ -2364,7 +2383,7 @@ static const sr_3d_material_t* undo_or_redo(void)
         if (edit->node != SR_3D_WORLD_NODE_NONE)
         {
             selected = edit->node;
-            if (edit->kind == EDIT_MATERIAL) { material = (const sr_3d_material_t*)edit->object; }
+            if (edit->kind == EDIT_MATERIAL || edit->kind == EDIT_NODE_MATERIAL) { material = (const sr_3d_material_t*)edit->object; }
         }
         else { inspect_asset(SR_ASSETS_TYPE_MATERIAL, edit->object); }
     }
@@ -2438,7 +2457,8 @@ static void edit_flag(const char* label, uint8_t* flags, uint8_t flag, bool inve
 // just chosen.
 static void edit_color(const char* name, sr_3d_color_t* color, color_edit_t* edit, bool other)
 {
-    if (other)
+    // An animation can have changed it since the last frame.
+    if (other || color->r != edit->color.r || color->g != edit->color.g || color->b != edit->color.b)
     {
         sr_fixed_t intensity = SR_FIXED_1;
         if (color->r > intensity) { intensity = color->r; }
@@ -2468,6 +2488,7 @@ static void edit_color(const char* name, sr_3d_color_t* color, color_edit_t* edi
         }
         nk_combo_end(&nk);
     }
+    edit->color = *color;
     if (edit->intensity != SR_FIXED_1) { property_fixed("Intensity", edit->intensity); }
 }
 
@@ -2630,8 +2651,9 @@ static void edit_blending(sr_3d_material_t* material)
     material->compositing = (uint8_t)(inferred.compositing | (blending != 0 ? SR_3D_BLEND_ADD : 0));
 }
 
-// The material open in the inspector, a property a line, in three groups. opened is whether it was just opened.
-static void inspect_material(const sr_3d_material_t* material, bool opened)
+// The material open in the inspector, a property a line, in three groups: one of the pack's, or a node's
+// own copy of shared, which is otherwise the same one. opened is whether it was just opened.
+static void inspect_material(const sr_3d_material_t* material, const sr_3d_material_t* shared, bool opened)
 {
     static const char* const cullings[] = { "back", "front", "none" };
     static const char* const shadings[] = { "smooth", "flat" };
@@ -2676,37 +2698,38 @@ static void inspect_material(const sr_3d_material_t* material, bool opened)
 
     // Without normals it can only be lit flat.
     const bool lit = (edited->compositing & SR_3D_COLOR_WRITE_OFF) == 0 && (edited->diffuse_map == NULL || edited->texture_blend != SR_3D_TEXTURE_REPLACE);
-    if (lit && edited->shading == SR_3D_SHADE_SMOOTH && !material_has_normals(material)) { edited->shading = SR_3D_SHADE_FLAT; }
+    if (lit && edited->shading == SR_3D_SHADE_SMOOTH && !material_has_normals(shared)) { edited->shading = SR_3D_SHADE_FLAT; }
 
     // A loaded pack's materials are structs of its own block, not the file's bytes, so they can be
-    // written, and nothing drawn with them is still to be drawn here.
+    // written, as a node's own can, and nothing drawn with them is still to be drawn here.
     memcpy((void*)material, edited, sizeof(*edited));
-    note_edit(EDIT_MATERIAL, (void*)material, &before, &after);
+    note_edit(material == shared ? EDIT_MATERIAL : EDIT_NODE_MATERIAL, (void*)material, &before, &after);
 }
 
-// A mesh's materials, each a line whatever number of submeshes have it, with a swatch of its texture
-// or its diffuse colour. A click opens one below them, or closes it. opened is whether one was just
-// opened, or changed other than by its widgets.
-static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
+// The materials that a mesh node is drawn with, each a line whatever number of submeshes have it, with
+// a swatch of its texture or its diffuse colour. A click opens one below them, or closes it. opened is
+// whether one was just opened, or undone.
+static void inspect_materials(sr_3d_world_node_handle_t handle, bool opened)
 {
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_3d_world_node(world, handle)->object;
+    const sr_3d_material_t* inspected_shared = NULL;    // the mesh's, of the one open
     property_count("Submeshes", mesh->submeshes_count);
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
-        const sr_3d_material_t* material = mesh->submeshes[i].material;
+        const sr_3d_material_t* material = drawn_material(handle, i);
+        const sr_3d_material_t* shared = mesh->submeshes[i].material;
         bool before = false;
-        for (uint32_t j = 0; j < i; ++j) { before = before || mesh->submeshes[j].material == material; }
+        for (uint32_t j = 0; j < i; ++j) { before = before || drawn_material(handle, j) == material; }
         if (before) { continue; }
         uint32_t uses = 0;
-        for (uint32_t j = i; j < mesh->submeshes_count; ++j) { uses += mesh->submeshes[j].material == material ? 1u : 0u; }
+        for (uint32_t j = i; j < mesh->submeshes_count; ++j) { uses += drawn_material(handle, j) == material ? 1u : 0u; }
 
         char text[160];
         if (material == NULL) { snprintf(text, sizeof(text), "no material, not drawn"); }
-        else { material_text(material, text, sizeof(text)); }
-        if (uses > 1)
-        {
-            const size_t length = strlen(text);
-            snprintf(text + length, sizeof(text) - length, " (x%u)", (unsigned)uses);
-        }
+        else { material_text(shared, text, sizeof(text)); }
+        const size_t length = strlen(text);
+        if (uses > 1) { snprintf(text + length, sizeof(text) - length, " (x%u)", (unsigned)uses); }
+        else if (material != shared) { snprintf(text + length, sizeof(text) - length, " (animated)"); }   // each has one submesh
 
         if (material == NULL)
         {
@@ -2721,11 +2744,12 @@ static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
             inspected_material = chosen ? material : NULL;
             opened = true;
         }
+        if (material == inspected_material) { inspected_shared = shared; }
     }
     if (inspected_material != NULL)
     {
         separator();
-        inspect_material(inspected_material, opened);
+        inspect_material(inspected_material, inspected_shared, opened);
     }
 }
 
@@ -2767,19 +2791,19 @@ static void inspect_geometry(const sr_3d_mesh_t* mesh)
 // The width of a picture that fills the inspector's.
 #define WIDE_PICTURE_SIZE (RIGHT_WIDTH - 40)
 
-// A sprite sheet's frames: one of them, a bitmap's in color, then, unless it is all of it, the sheet's
-// image with it outlined. A click on another there chooses it.
-static void inspect_frames(const sr_sprite_sheet_t* sheet, struct nk_color color)
+// A sprite sheet's frames: the one at *frame, a bitmap's in color, then, unless it is all of it, the
+// sheet's image with it outlined. The slider, or a click on another there, changes *frame.
+static void inspect_frames(const sr_sprite_sheet_t* sheet, int32_t* frame, struct nk_color color)
 {
     const int32_t count = sheet->count != 0 ? sheet->count : 1;
     const sr_backbuffer_t* image = sheet->image;
     int16_t x, y, w, h;
-    if (count > 1) { inspected_frame = edit_slider("Frame", 0, inspected_frame, count - 1); }
-    sr_sprite_sheet_frame(sheet, (uint32_t)inspected_frame, &x, &y, &w, &h);
+    if (count > 1) { *frame = edit_slider("Frame", 0, *frame, count - 1); }
+    sr_sprite_sheet_frame(sheet, (uint32_t)*frame, &x, &y, &w, &h);
     property_row("Frame size", 1);
     nk_labelf(&nk, NK_TEXT_LEFT, "%d x %d", (int)w, (int)h);
     picture_row(w, h, TEXTURE_PICTURE_SIZE, PROPERTY_NAME_WIDTH);
-    nk_image_color(&nk, frame_image(sheet, (uint32_t)inspected_frame), color);
+    nk_image_color(&nk, frame_image(sheet, (uint32_t)*frame), color);
 
     separator();
     char name[96];
@@ -2800,11 +2824,11 @@ static void inspect_frames(const sr_sprite_sheet_t* sheet, struct nk_color color
             sr_sprite_sheet_frame(sheet, (uint32_t)i, &x, &y, &w, &h);
             if (image_x >= x && image_x < x + w && image_y >= y && image_y < y + h)
             {
-                inspected_frame = i;
+                *frame = i;
                 break;
             }
         }
-        sr_sprite_sheet_frame(sheet, (uint32_t)inspected_frame, &x, &y, &w, &h);
+        sr_sprite_sheet_frame(sheet, (uint32_t)*frame, &x, &y, &w, &h);
     }
     const int32_t left = x * size.x / image->width, right = (x + w) * size.x / image->width;
     const int32_t top = y * size.y / image->height, bottom = (y + h) * size.y / image->height;
@@ -2812,7 +2836,8 @@ static void inspect_frames(const sr_sprite_sheet_t* sheet, struct nk_color color
         0, 1, nk_rgb(255, 102, 0));
 }
 
-static void inspect_sprite(const sr_3d_sprite_t* sprite)
+// A sprite's properties, and its sheet's frames, of which *frame is shown.
+static void inspect_sprite(const sr_3d_sprite_t* sprite, int32_t* frame)
 {
     char text[96];
     sheet_text(sprite->sheet, text, sizeof(text));
@@ -2837,7 +2862,7 @@ static void inspect_sprite(const sr_3d_sprite_t* sprite)
     separator();
     uint8_t r, g, b;
     sr_unpack_pixel(sprite->color, &r, &g, &b);
-    inspect_frames(sprite->sheet, nk_rgb(r, g, b));
+    inspect_frames(sprite->sheet, frame, nk_rgb(r, g, b));
 }
 
 // A line of characters in a font of the pack's.
@@ -2914,7 +2939,7 @@ static void inspect_chosen_asset(bool opened)
         property_text("Name", name);
         property_count("Meshes", uses);
         separator();
-        inspect_material(material, opened);
+        inspect_material(material, material, opened);
         break;
     }
     case SR_ASSETS_TYPE_TEXTURE:
@@ -2937,7 +2962,7 @@ static void inspect_chosen_asset(bool opened)
         sprite_text((const sr_3d_sprite_t*)inspected_asset, name, sizeof(name));
         property_text("Name", name);
         property_text("Kind", "sprite");
-        inspect_sprite((const sr_3d_sprite_t*)inspected_asset);
+        inspect_sprite((const sr_3d_sprite_t*)inspected_asset, &inspected_frame);
         break;
     case SR_ASSETS_TYPE_SHEET:
     {
@@ -2948,7 +2973,7 @@ static void inspect_chosen_asset(bool opened)
         property_text("Kind", "sprite sheet");
         property_count("Sprites", uses);
         property_count("Frames", sheet->count != 0 ? sheet->count : 1);
-        inspect_frames(sheet, nk_rgb(255, 255, 255));
+        inspect_frames(sheet, &inspected_frame, nk_rgb(255, 255, 255));
         break;
     }
     case SR_ASSETS_TYPE_FONT:
@@ -2998,7 +3023,6 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         sprite_text((const sr_3d_sprite_t*)node->object, name, sizeof(name));
         property_text("Kind", "sprite");
         property_text("Sprite", name);
-        property_count("Frame", node->frame);
         break;
     }
     case SR_3D_NODE_KIND_CAMERA:
@@ -3104,14 +3128,28 @@ static void inspector_window(void)
             nk_checkbox_label(&nk, "", &pickable);
             node->visible = visible;
             node->pickable = pickable;
-            node->fade = (uint8_t)edit_slider("Fade", 0, node->fade, 255);
+            // A light's or a camera's own fades only what is under it.
+            if ((node->kind != SR_3D_NODE_KIND_LIGHT && node->kind != SR_3D_NODE_KIND_CAMERA) || node->first_child != SR_3D_WORLD_NODE_NONE)
+            {
+                node->fade = (uint8_t)edit_slider("Fade", 0, node->fade, 255);
+            }
             node_value(node, &after);
             note_edit(EDIT_NODE, NULL, &before, &after);
 
             if (node->kind == SR_3D_NODE_KIND_MESH)
             {
                 separator();
-                inspect_materials((const sr_3d_mesh_t*)node->object, other);
+                inspect_materials(selected, other);
+            }
+            else if (node->kind == SR_3D_NODE_KIND_SPRITE)
+            {
+                separator();
+                int32_t frame = node->frame;
+                node_value(node, &before);
+                inspect_sprite((const sr_3d_sprite_t*)node->object, &frame);
+                node->frame = (uint16_t)frame;
+                node_value(node, &after);
+                note_edit(EDIT_NODE, NULL, &before, &after);
             }
         }
     }
