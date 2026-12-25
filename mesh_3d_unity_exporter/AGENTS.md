@@ -30,6 +30,12 @@ Unity attaches none from an Editor folder.
   is converted the same way (`SingleSprite`).
 - A material exports its own emissive colour. A scene's sky ambient colour is its environment's last
   node, an ambient light; prefabs, meshes and headers hold none, so the game gives it.
+- A material blends, adds, writes depth and culls as its shader's first pass that draws colour
+  does (`DrawnPassState`), read from the serialized shader, as Unity has no API for it. That decides
+  what its texture's alpha does (`TextureAlpha`): many textures hold a gloss there. Unity leaves
+  alpha in a texture whose Alpha Source is None if a platform's override has an alpha format.
+- A pack's materials in queues after the opaque ones are raised above its opaque layers
+  (`BuildPack`'s `LayerOf`): Transparent-20 is layer -20, but draws after Geometry+10.
 - A texture's tiling and offset become `texcoord_scale` and `texcoord_offset` (`TexCoordMove`
   turns v over). A mesh's own texcoords outside 0 to 1 are moved by whole turns and set
   `texcoords0_scale` (`FitTexCoords`). Either sets `texture_wrap` where it passes the texture's
@@ -40,7 +46,8 @@ Unity attaches none from an Editor folder.
   (`lib/sr_assets`) and its ids header. Export Asset Pack (Flattened)... writes each prefab as one
   mesh instead, as Ruin Dash's pack is made. Assets > Export Asset Packs With Names, ticked, has
   both write the ids' names, for pack_viewer (`make_pack.py --names`). A node's
-  id is its name's hash only if it is tagged: untagged plain groups are folded away. Its scope is
+  id is its name's hash only if it is tagged: untagged plain groups are folded away. With names,
+  every GameObject is a node with an id (`NamesAll`). Its scope is
   its layer's bit, so what Unity's raycasts ignore (layer 2) a pick misses by its scope, and picking
   needs no flag or channel from Unity. An
   Animator's clips are sampled on every node under it

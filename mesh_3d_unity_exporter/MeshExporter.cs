@@ -29,7 +29,7 @@ namespace Editor
 		private const float NormalTolerance = 0.02f;
 
 		private static readonly Dictionary<Material, SimpleMaterial> MaterialPool = new ();
-		private static readonly Dictionary<Texture2D, SimpleTexture> TexturePool = new ();
+		private static readonly Dictionary<(Texture2D, TextureAlpha), SimpleTexture> TexturePool = new ();
 		// The materials WarnOfVertexColors has warned of in this export.
 		private static readonly HashSet<Object> VertexColorsWarned = new ();
 
@@ -51,11 +51,20 @@ namespace Editor
 		// material's name.
 		private const string IgnoreVertexColorsTag = "(Ignore Vertex Colors)";
 
+		// What a texture's alpha does where it is drawn, which the shader decides, not the texture:
+		// many hold a gloss or a mask there. Opaque ignores it; Keyed cuts out what isn't opaque;
+		// Blended blends by it; and Added scales what is added by it, which is multiplied into the
+		// colours, leaving none.
+		public enum TextureAlpha { Keyed, Opaque, Blended, Added }
+
 		public class SimpleTexture
 		{
 			// The texture it was made from: an asset pack stores a texture once however many
 			// meshes use it. An export reads each texture once (ForgetTextures).
 			public Object Source;
+			// What its pixels' alpha is for. A texture drawn in two ways is exported twice, but
+			// only where its alpha makes them differ.
+			public TextureAlpha Alpha;
 			public string Name;
 			public int Width;
 			public int Height;
@@ -83,6 +92,12 @@ namespace Editor
 			// sr_3d_material_t::layer: its render queue less the nearest of Unity's queues' bases
 			// (Geometry+1 is 1), from -63 to 63.
 			public int Layer;
+			// Whether its render queue is after all of Unity's opaque ones (RenderQueue.GeometryLast).
+			public bool AfterOpaque;
+			// sr_3d_material_t::compositing and culling (SetCompositing).
+			public byte Compositing, Culling;
+			// Whether its alpha fades it: whether it blends, or adds, by its source's alpha.
+			public bool AlphaFades;
 			// The texture's tiling and offset, as Unity has them.
 			public Vector2 Tiling = Vector2.one;
 			public Vector2 Offset = Vector2.zero;
@@ -119,6 +134,101 @@ namespace Editor
 				layer = Mathf.Clamp(layer, -63, 63);
 			}
 			return layer;
+		}
+
+		// sr_3d_material_t's compositing and culling flags.
+		internal const byte DepthWriteOff = 2, BlendAdd = 8;
+		private const byte CullFront = 1, CullNone = 2;
+
+		// The passes that draw no colour a camera sees, by their LightMode.
+		private static readonly HashSet<string> OtherPasses = new (System.StringComparer.OrdinalIgnoreCase)
+		{
+			"ShadowCaster", "ShadowCollector", "Meta", "MotionVectors", "SceneSelectionPass", "Picking", "ScenePickingPass", "DepthOnly", "DepthNormals", "DepthNormalsOnly"
+		};
+
+		// The render state of the first pass of the material's shader that draws colour, or null if
+		// it has none to read. Unity has no API for it: it is read from the shader as it is serialized.
+		private static SerializedProperty DrawnPassState(Material material)
+		{
+			var passes = new SerializedObject(material.shader).FindProperty("m_ParsedForm.m_SubShaders.Array.data[0].m_Passes");
+			for (int i = 0; passes != null && i < passes.arraySize; ++i)
+			{
+				var pass = passes.GetArrayElementAtIndex(i);
+				if (pass.FindPropertyRelative("m_Type")?.intValue != 0) continue; // A UsePass or GrabPass.
+				var state = pass.FindPropertyRelative("m_State");
+				if (state == null) continue;
+				var tags = state.FindPropertyRelative("m_Tags.tags");
+				bool other = false;
+				for (int t = 0; tags != null && t < tags.arraySize; ++t)
+				{
+					var tag = tags.GetArrayElementAtIndex(t);
+					other |= string.Equals(tag.FindPropertyRelative("first")?.stringValue, "LightMode", System.StringComparison.OrdinalIgnoreCase)
+						&& OtherPasses.Contains(tag.FindPropertyRelative("second")?.stringValue ?? "");
+				}
+				if (!other) return state;
+			}
+			return null;
+		}
+
+		// A value of a pass's state: the shader's own, or that of the material's property it names
+		// ("Blend [_SrcBlend] [_DstBlend]").
+		private static int StateValue(SerializedProperty state, string name, Material material)
+		{
+			var property = state.FindPropertyRelative(name + ".name")?.stringValue;
+			if (!string.IsNullOrEmpty(property) && material.HasProperty(property)) return Mathf.RoundToInt(material.GetFloat(property));
+			return Mathf.RoundToInt(state.FindPropertyRelative(name + ".val").floatValue);
+		}
+
+		// Takes how the material's shader blends, writes depth and culls into simpleMaterial, and
+		// returns what its texture's alpha does. One, OneMinusSrcAlpha is taken as SrcAlpha,
+		// OneMinusSrcAlpha: Unity's own shaders with it (Standard, Sprites) premultiply for themselves.
+		private static TextureAlpha SetCompositing(SimpleMaterial simpleMaterial, Material material)
+		{
+			var state = DrawnPassState(material);
+			if (state == null)
+			{
+				Debug.LogWarning($"Material '{material.name}': the state of its shader '{material.shader.name}' can't be read: it is exported opaque, and its texture keyed.", material);
+				return TextureAlpha.Keyed;
+			}
+			if (StateValue(state, "zWrite", material) == 0) { simpleMaterial.Compositing |= DepthWriteOff; }
+			var cull = (UnityEngine.Rendering.CullMode)StateValue(state, "culling", material);
+			simpleMaterial.Culling = cull == UnityEngine.Rendering.CullMode.Off ? CullNone : cull == UnityEngine.Rendering.CullMode.Front ? CullFront : (byte)0;
+
+			var source = (UnityEngine.Rendering.BlendMode)StateValue(state, "rtBlend0.srcBlend", material);
+			var destination = (UnityEngine.Rendering.BlendMode)StateValue(state, "rtBlend0.destBlend", material);
+			var bySourceAlpha = source == UnityEngine.Rendering.BlendMode.SrcAlpha;
+			switch (destination)
+			{
+			case UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha when bySourceAlpha || source == UnityEngine.Rendering.BlendMode.One:
+				simpleMaterial.AlphaFades = true;
+				return TextureAlpha.Blended;
+			case UnityEngine.Rendering.BlendMode.One when bySourceAlpha || source == UnityEngine.Rendering.BlendMode.One:
+				simpleMaterial.Compositing |= BlendAdd;
+				simpleMaterial.AlphaFades = bySourceAlpha;
+				return bySourceAlpha ? TextureAlpha.Added : TextureAlpha.Opaque;
+			case UnityEngine.Rendering.BlendMode.Zero when source == UnityEngine.Rendering.BlendMode.One || bySourceAlpha:
+				break;
+			case UnityEngine.Rendering.BlendMode.One:
+			case UnityEngine.Rendering.BlendMode.OneMinusSrcColor:
+				// Soft additive and screen: near enough to adding.
+				Debug.LogWarning($"Material '{material.name}': its shader '{material.shader.name}' blends {source}, {destination}, which sr_3d can't: it is added instead.", material);
+				simpleMaterial.Compositing |= BlendAdd;
+				return TextureAlpha.Opaque;
+			default:
+				Debug.LogWarning($"Material '{material.name}': its shader '{material.shader.name}' blends {source}, {destination}, which sr_3d can't: it is drawn opaque.", material);
+				break;
+			}
+			var cutout = material.IsKeywordEnabled("_ALPHATEST_ON") || material.GetTag("RenderType", false) == "TransparentCutout"
+				|| (material.renderQueue >= 2450 && material.renderQueue <= (int)UnityEngine.Rendering.RenderQueue.GeometryLast);
+			return cutout ? TextureAlpha.Keyed : TextureAlpha.Opaque;
+		}
+
+		// sr_3d_material_t::transparency of an alpha of the material's colour. Unity's particle shaders,
+		// whose colour is _TintColor, double it.
+		internal static float TransparencyOf(SimpleMaterial material, float alpha)
+		{
+			if (!material.AlphaFades) return 0.0f;
+			return 1.0f - Mathf.Clamp01(material.DiffuseColorProperty == "_TintColor" ? alpha * 2.0f : alpha);
 		}
 
 		// A position or normal in every key frame: one frame for a mesh that isn't animated. Equal
@@ -436,8 +546,10 @@ namespace Editor
 
 		// The texture's pixels, or null for no texture. Throws if a texture can't be exported, as
 		// what uses it (user: "Material 'name'") would otherwise draw without it and nothing in its
-		// export would say why.
-		internal static SimpleTexture CreateSimpleTexture(Texture texture, string user)
+		// export would say why. alpha is what its alpha does: nothing if its import settings' Alpha
+		// Source is None, whatever its format, as Unity leaves the file's alpha in one that a
+		// platform's override gives an alpha channel.
+		internal static SimpleTexture CreateSimpleTexture(Texture texture, string user, TextureAlpha alpha = TextureAlpha.Keyed)
 		{
 			if (!texture) return null;
 
@@ -451,19 +563,50 @@ namespace Editor
 				throw new System.InvalidOperationException($"{user}: texture '{texture.name}' is not readable: turn on Read/Write in its import settings.");
 			}
 
-			if (!TexturePool.TryGetValue(map, out var simpleTexture))
+			if (TexturePool.TryGetValue((map, alpha), out var simpleTexture)) return simpleTexture;
+
+			var pixels = TopRowFirst(map.GetPixels32(), map.width, map.height);
+			var noAlpha = AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(map)) is TextureImporter { alphaSource: TextureImporterAlphaSource.None };
+			var used = ApplyAlpha(pixels, noAlpha ? TextureAlpha.Opaque : alpha);
+			if (!TexturePool.TryGetValue((map, used), out simpleTexture))
 			{
+				int others = new HashSet<SimpleTexture>(TexturePool.Values).Count(t => t.Source == map);
 				simpleTexture = new SimpleTexture
 				{
 					Source = map,
-					Name = map.name.ToLower().Replace(" ", "_").Replace("-", "_"),
+					Alpha = used,
+					Name = map.name.ToLower().Replace(" ", "_").Replace("-", "_") + (others > 0 ? $"_{others + 1}" : ""),
 					Width = map.width,
 					Height = map.height,
-					Pixels = TopRowFirst(map.GetPixels32(), map.width, map.height)
+					Pixels = pixels
 				};
-				TexturePool.Add(map, simpleTexture);
+				TexturePool[(map, used)] = simpleTexture;
 			}
+			TexturePool[(map, alpha)] = simpleTexture;
 			return simpleTexture;
+		}
+
+		// Makes pixels what a texture whose alpha does this is drawn from, and returns the simplest
+		// use of alpha that draws them the same: a blended one that is only opaque or clear is
+		// keyed, which takes half the memory, and one with no alpha is opaque.
+		internal static TextureAlpha ApplyAlpha(Color32[] pixels, TextureAlpha alpha)
+		{
+			if (!System.Array.Exists(pixels, c => c.a != 255)) return TextureAlpha.Opaque;
+			if (alpha == TextureAlpha.Blended) return System.Array.Exists(pixels, c => c.a != 255 && c.a != 0) ? alpha : TextureAlpha.Keyed;
+			if (alpha == TextureAlpha.Keyed) return alpha;
+			for (int i = 0; i < pixels.Length; ++i)
+			{
+				if (alpha == TextureAlpha.Added) { pixels[i] = Premultiplied(pixels[i]); }
+				pixels[i].a = 255;
+			}
+			return alpha;
+		}
+
+		// A colour multiplied by its alpha, as sr_alpha_texel() rounds it.
+		internal static Color32 Premultiplied(Color32 c)
+		{
+			byte Channel(byte v) => (byte)((v * c.a + 127) / 255);
+			return new Color32(Channel(c.r), Channel(c.g), Channel(c.b), c.a);
 		}
 	
 		public static SimpleMaterial CreateSimpleMaterial(Material material)
@@ -483,7 +626,8 @@ namespace Editor
 						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"),
 						AffineTextures = affineTextures,
 						IgnoreVertexColors = ignoreVertexColors,
-						Layer = RenderQueueLayer(material)
+						Layer = RenderQueueLayer(material),
+						AfterOpaque = material.renderQueue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast
 					};
 					MaterialPool.Add(material, simpleMaterial);
 				
@@ -517,7 +661,8 @@ namespace Editor
 						}
 					}
 				
-					simpleMaterial.DiffuseMap = CreateSimpleTexture(DiffuseTexture(material), $"Material '{material.name}'");
+					var textureAlpha = SetCompositing(simpleMaterial, material);
+					simpleMaterial.DiffuseMap = CreateSimpleTexture(DiffuseTexture(material), $"Material '{material.name}'", bakeVertexColors ? TextureAlpha.Keyed : textureAlpha);
 					SetTiling(simpleMaterial, material, bakeVertexColors);
 
 					if (bakeVertexColors)
@@ -2021,18 +2166,22 @@ namespace Editor
 		// is over 1: 65536 stands for the scale.
 		private static ushort ScaledTexCoord(float value, int scale) => (ushort)System.Math.Min(System.Math.Round(value * 65536.0 / scale), 65535.0);
 
-		// A texel as a 565 value, red in the top 5 bits: sr_pixel() of an opaque one, and
-		// SR_PIXEL_MAGENTA, the chroma key, for any other.
-		private static ushort Pixel565(Color32 c)
-		{
-			return c.a == 255 ? (ushort)(((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3)) : (ushort)0xf81f;
-		}
+		// A colour as a 565 value, red in the top 5 bits, as sr_pack_pixel() makes it.
+		private static ushort Color565(Color32 c) => (ushort)(((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3));
+
+		// A texel as a 565 value: sr_pixel() of an opaque one, and SR_PIXEL_MAGENTA, the chroma key,
+		// for any other.
+		private static ushort Pixel565(Color32 c) => c.a == 255 ? Color565(c) : (ushort)0xf81f;
+
+		// Whether a texture is an alpha pixmap (sr_backbuffer_type_alpha), whose texels hold a
+		// premultiplied colour and an alpha.
+		private static bool Blended(MeshExporter.SimpleTexture texture) => texture.Alpha == MeshExporter.TextureAlpha.Blended;
 
 		// Whether a texture is keyed (sr_backbuffer_type_keyed): whether it has a pixel that isn't
 		// opaque, which Pixel565 and the header make the key.
 		private static bool Keyed(MeshExporter.SimpleTexture texture)
 		{
-			return System.Array.Exists(texture.Pixels, c => c.a != 255);
+			return !Blended(texture) && System.Array.Exists(texture.Pixels, c => c.a != 255);
 		}
 
 		// sr_assets_hash(): 32-bit FNV-1a of the name's UTF-8 bytes.
@@ -2406,7 +2555,8 @@ namespace Editor
 		//
 		// A group that a game can't find, being untagged, and that changes nothing, being active and
 		// without an SrFade, is folded away, its placement multiplied into its children's, as each node costs each draw its
-		// placing: unless it scales unevenly above a child that turns, which no placement holds.
+		// placing: unless it scales unevenly above a child that turns, which no placement holds. With
+		// names (NamesAll), every GameObject is kept as a node with an id.
 		private sealed class PrefabBuilder
 		{
 			public readonly List<PackMesh> Meshes;
@@ -2417,6 +2567,11 @@ namespace Editor
 			private readonly Dictionary<Sprite, PackSprite> spritesBySprite = new ();
 			// Called with a mesh's name before it is made, for progress; may throw to stop.
 			public System.Action<string> MeshStarted;
+			// Whether the pack shows its hierarchy as Unity does, for pack_viewer: every GameObject has
+			// its name's id, tagged or not, and no group is folded away.
+			public bool NamesAll;
+			// The untagged nodes' names and ids, with NamesAll. The ids header leaves them out.
+			public readonly SortedDictionary<string, uint> UntaggedNames = new (System.StringComparer.Ordinal);
 
 			// Adds to the pack's meshes and sprites, those already there kept.
 			public PrefabBuilder(List<PackMesh> meshes, List<PackSprite> sprites)
@@ -2542,7 +2697,7 @@ namespace Editor
 				var objects = new Objects(t, true);
 				var clips = AnimatorClips(t);
 
-				if (clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SrFade>() == null && CanFold(t, placement))
+				if (!NamesAll && clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SrFade>() == null && CanFold(t, placement))
 				{
 					++prefab.Folded;
 					animated?.Folded.Add(t);
@@ -2634,12 +2789,12 @@ namespace Editor
 			// Adds to animated.Held t, in its skeleton or under it, if it is to be a node, and else
 			// what is under it. A group that changes nothing is folded away, its children each on
 			// their own bone; one of the skeleton is never a node unless it holds anything or is tagged.
-			private static void FindHeld(PackPrefab prefab, AnimatedRoot animated, Transform t)
+			private void FindHeld(PackPrefab prefab, AnimatedRoot animated, Transform t)
 			{
 				if (t.CompareTag("EditorOnly")) return;
 				bool inSkeleton = animated.Skeleton.Contains(t);
 				var objects = new Objects(t, true);
-				if (objects.Any || !t.CompareTag("Untagged") || (!inSkeleton && !t.gameObject.activeSelf))
+				if (objects.Any || !t.CompareTag("Untagged") || (!inSkeleton && (NamesAll || !t.gameObject.activeSelf)))
 				{
 					animated.Held.Add((t, objects));
 					return;
@@ -2931,7 +3086,7 @@ namespace Editor
 			// Unity then takes the others as 0, not as the material's, and so does the export.
 			private static void WarnOfMissingComponents(MaterialCurves curves, AnimatedMaterial m, string user)
 			{
-				foreach (var (property, components) in new[] { ("_EmissionColor", "rgb"), ("_SpecColor", "rgb"), (m.Simple.DiffuseColorProperty, Blends(m.Source) ? "rgba" : "rgb"),
+				foreach (var (property, components) in new[] { ("_EmissionColor", "rgb"), ("_SpecColor", "rgb"), (m.Simple.DiffuseColorProperty, m.Simple.AlphaFades ? "rgba" : "rgb"),
 					(m.Simple.DiffuseMap != null ? m.Simple.TextureProperty + "_ST" : null, "xyzw") })
 				{
 					if (property == null) continue;
@@ -2940,9 +3095,6 @@ namespace Editor
 					Debug.LogWarning($"'{user}': its clips animate {property} without its {string.Join(", ", missing)}, which Unity takes as 0, not as material '{m.Source.name}' has it: add a curve of each.", m.Source);
 				}
 			}
-
-			// Whether Unity draws a material with what blends, by its alpha.
-			private static bool Blends(Material material) => material.renderQueue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast;
 
 			// A material's values at a time in a clip, or at rest if clip is -1, in fixed point.
 			private static int[] MaterialValues(AnimatedMaterial m, MaterialCurves curves, int clip, float time)
@@ -2977,7 +3129,7 @@ namespace Editor
 				var shininess = simple.Shininess;
 				if (clip >= 0 && m.Source.HasProperty("_Shininess") && curves.Clips[clip].TryGetValue((m.Renderer, "_Shininess"), out var shine)) { shininess = shine.Evaluate(time) * 128.0f; }
 				values[9] = CheckedFixed(shininess, user);
-				values[10] = Blends(m.Source) ? CheckedFixed(1.0f - Mathf.Clamp01(diffuse.w), user) : 0;
+				values[10] = CheckedFixed(MeshExporter.TransparencyOf(simple, diffuse.w), user);
 				var move = new Vector4(simple.Tiling.x, simple.Tiling.y, simple.Offset.x, simple.Offset.y);
 				if (simple.DiffuseMap != null) { move = Value(simple.TextureProperty + "_ST", move, "xyzw"); }
 				for (int i = 0; i < 2; ++i)
@@ -3412,6 +3564,7 @@ namespace Editor
 			{
 				var scope = 1u << t.gameObject.layer;
 				int index = AddNode(prefab, t.name, parent, placement, scope, t.CompareTag("Untagged") ? null : t.name, flags);
+				if (NamesAll && t.CompareTag("Untagged")) { UntaggedNames[t.name] = prefab.Nodes[index].Id = AssetHash(t.name); }
 				var held = new List<(byte kind, int index)>();
 				if (objects.Mesh) { held.Add((NodeKindMesh, MeshObject(prefab, t, objects.Skinned, objects.Skinned ? animated : null))); }
 				if (objects.Sprite != null) { held.Add((NodeKindSprite, SpriteObject(prefab, objects.Sprite))); }
@@ -3702,17 +3855,17 @@ namespace Editor
 
 		// The pack of meshes, sprites, prefabs and scenes, and the ids header's text. The prefabs
 		// include the scenes' environments, which have no names; what they hold is in meshes and
-		// sprites, and nodeNames are the tagged nodes' names. With names, the pack holds the names of
+		// sprites, nodeNames are the tagged nodes' names, and untaggedNames the others' that have ids. With names, the pack holds the names of
 		// its ids too (sr_assets_name()), as make_pack.py --names writes them: its assets', its
 		// nodes', and those of the prefabs' and scenes' own clips (OwnClips). The header is the same.
 		private static (byte[], string) BuildPack(List<PackMesh> meshes, List<PackSprite> sprites, List<PackPrefab> prefabs, List<PackScene> scenes,
-			SortedDictionary<string, uint> nodeNames, string prefix, string packName, bool names)
+			SortedDictionary<string, uint> nodeNames, SortedDictionary<string, uint> untaggedNames, string prefix, string packName, bool names)
 		{
 			// The materials the meshes' submeshes use, then their textures, each once.
 			var materials = new List<MeshExporter.SimpleMaterial>();
 			var textures = new List<MeshExporter.SimpleTexture>();
 			int MaterialIndex(MeshExporter.SimpleMaterial m) => materials.FindIndex(x => x == m || (x.Source != null && x.Source == m.Source));
-			int TextureIndex(MeshExporter.SimpleTexture t) => textures.FindIndex(x => x == t || (x.Source != null && x.Source == t.Source));
+			int TextureIndex(MeshExporter.SimpleTexture t) => textures.FindIndex(x => x == t || (x.Source != null && x.Source == t.Source && x.Alpha == t.Alpha));
 			foreach (var pm in meshes)
 			{
 				foreach (var submesh in pm.Mesh.Submeshes)
@@ -3724,6 +3877,22 @@ namespace Editor
 					// the pack's repeat it.
 					for (int i = 0; i < 2; ++i) { materials[index].Repeats[i] |= submesh.Material.Repeats[i]; }
 				}
+			}
+			// Unity draws a queue after another whatever their bases, but a layer counts from its own:
+			// where that puts a material after the opaque queues (a moon in Transparent-20) before an
+			// opaque one (a sky in Geometry+10), all those after are raised to follow it, in their order.
+			int lastOpaque = -63, firstAfter = 63;
+			foreach (var m in materials)
+			{
+				if (m.AfterOpaque) { firstAfter = Mathf.Min(firstAfter, m.Layer); } else { lastOpaque = Mathf.Max(lastOpaque, m.Layer); }
+			}
+			int raised = Mathf.Max(0, lastOpaque - firstAfter);
+			if (raised > 0) { Debug.Log($"The pack's materials in render queues after the opaque ones are raised by {raised} layers, to draw after its opaque layer {lastOpaque}."); }
+			int LayerOf(MeshExporter.SimpleMaterial m)
+			{
+				var layer = m.AfterOpaque ? m.Layer + raised : m.Layer;
+				if (layer > 63) { Debug.LogWarning($"Material '{m.Name}': its layer {layer}, raised to draw after the opaque ones, is over 63: it is clamped."); }
+				return Mathf.Min(layer, 63);
 			}
 			foreach (var m in materials)
 			{
@@ -3826,6 +3995,7 @@ namespace Editor
 				StoreName(id, name);
 				header.Append($"#define {macro} 0x{id:x8}u\n");
 			}
+			foreach (var (name, id) in untaggedNames) { StoreName(id, name); }
 			// Each animation's clips' indices, as make_pack.py defines them; a name for one value.
 			var clipMacros = new Dictionary<string, int>();
 			void ClipIndices(string kind, string owner, PackPrefab p)
@@ -3891,14 +4061,20 @@ namespace Editor
 			for (int i = 0; i < textures.Count; ++i)
 			{
 				var texture = textures[i];
+				var blended = Blended(texture);
 				var pixels = pack.Array(Bytes(w =>
 				{
-					foreach (var c in texture.Pixels) { var v = Pixel565(c); w.Write((byte)(v >> 8)); w.Write((byte)v); }
+					foreach (var c in texture.Pixels)
+					{
+						var v = blended ? Color565(MeshExporter.Premultiplied(c)) : Pixel565(c);
+						w.Write((byte)(v >> 8)); w.Write((byte)v);
+						if (blended) { w.Write(c.a); w.Write((byte)0); }
+					}
 				}));
 				pack.Put(records[PackTypeTexture] + (uint)(i * 16), Bytes(w =>
 				{
-					w.Write((ushort)texture.Width); w.Write((ushort)texture.Height); w.Write((ushort)(texture.Width * 2));
-					w.Write((byte)0); w.Write((byte)(Keyed(texture) ? 1 : 0)); w.Write((ushort)0xf81f); w.Write((ushort)0); w.Write(pixels);
+					w.Write((ushort)texture.Width); w.Write((ushort)texture.Height); w.Write((ushort)(texture.Width * (blended ? 4 : 2)));
+					w.Write((byte)(blended ? 3 : 0)); w.Write((byte)(Keyed(texture) ? 1 : 0)); w.Write((ushort)0xf81f); w.Write((ushort)0); w.Write(pixels);
 				}));
 			}
 
@@ -3926,15 +4102,15 @@ namespace Editor
 				pack.Put(records[PackTypeMaterial] + (uint)(i * 80), Bytes(w =>
 				{
 					foreach (var v in new[] { m.Emissive, m.Diffuse, m.Specular }) { w.Write(FixedOfText(v.x)); w.Write(FixedOfText(v.y)); w.Write(FixedOfText(v.z)); }
-					w.Write(FixedOfText(m.Shininess)); w.Write(0); // Transparency: drawn opaque.
+					w.Write(FixedOfText(m.Shininess)); w.Write(FixedOfText(MeshExporter.TransparencyOf(m, m.Alpha)));
 					w.Write(0); w.Write(0);
 					w.Write(m.DiffuseMap != null ? (uint)TextureIndex(m.DiffuseMap) : PackNone);
-					// Compositing, blend, shading and culling as the header writes them, all 0.
-					w.Write((byte)0); w.Write((byte)0);
+					// The texture's blend and the shading as the header writes them, both 0.
+					w.Write(m.Compositing); w.Write((byte)0);
 					w.Write((byte)((m.Repeats[0] ? 1 : 0) | (m.Repeats[1] ? 2 : 0))); // SR_3D_TEXTURE_REPEAT_U and _V.
-					w.Write((byte)0); w.Write((byte)0);
+					w.Write((byte)0); w.Write(m.Culling);
 					w.Write((byte)(m.AffineTextures ? 1 : 0));
-					w.Write((sbyte)m.Layer); w.Write((byte)0); // And a reserved byte.
+					w.Write((sbyte)LayerOf(m)); w.Write((byte)0); // And a reserved byte.
 					foreach (var v in m.TexCoordScale) { w.Write(v); }
 					foreach (var v in m.TexCoordOffset) { w.Write(v); }
 				}));
@@ -4088,7 +4264,8 @@ namespace Editor
 		private const string PackFilePref = "MeshExporter.PackFile";
 
 		// Whether both Export Asset Packs write the names of the pack's ids (BuildPack), which
-		// pack_viewer shows in place of ids and games don't need: off until ticked in the menu.
+		// pack_viewer shows in place of ids and games don't need: off until ticked in the menu. Export
+		// Asset Pack then keeps every GameObject as a node with an id too (PrefabBuilder.NamesAll).
 		private const string PackNamesPref = "MeshExporter.PackNames";
 		private const string PackNamesMenu = "Assets/Export Asset Packs With Names";
 
@@ -4168,11 +4345,13 @@ namespace Editor
 			{
 				if (EditorUtility.DisplayCancelableProgressBar(title, what, done)) { throw new System.OperationCanceledException(); }
 			}
+			var names = EditorPrefs.GetBool(PackNamesPref, false);
 			try
 			{
 				var sprites = CollectSprites(spriteAssets);
 				var builder = new PrefabBuilder(meshes, sprites)
 				{
+					NamesAll = names,
 					MeshStarted = name => Progress($"{exporting}: mesh '{name}', {meshes.Count + 1} in the pack")
 				};
 				for (int i = 0; i < assets.Count; ++i)
@@ -4216,8 +4395,7 @@ namespace Editor
 				// The selected prefabs, then the scenes' environments.
 				var packPrefabs = new List<PackPrefab>(prefabs);
 				foreach (var scene in scenes) { packPrefabs.Add(scene.Environment); }
-				var names = EditorPrefs.GetBool(PackNamesPref, false);
-				var (pack, ids) = BuildPack(meshes, sprites, packPrefabs, scenes, builder.NodeNames, packName.ToUpper(), Path.GetFileName(fileName), names);
+				var (pack, ids) = BuildPack(meshes, sprites, packPrefabs, scenes, builder.NodeNames, builder.UntaggedNames, packName.ToUpper(), Path.GetFileName(fileName), names);
 				File.WriteAllBytes(fileName, pack);
 				File.WriteAllText(headerName, ids);
 				foreach (var p in packPrefabs)
@@ -4281,11 +4459,11 @@ namespace Editor
 			var meshes = new List<PackMesh>();
 			var sprites = new List<PackSprite>();
 			MeshExporter.ForgetTextures();
-			var builder = new PrefabBuilder(meshes, sprites);
+			var builder = new PrefabBuilder(meshes, sprites) { NamesAll = true };
 			var prefabs = roots.ConvertAll(r => builder.Prefab(r.name, r.root));
 			var packScenes = scenes.ConvertAll(s => builder.Scene(s.name, s.scene));
 			foreach (var scene in packScenes) { prefabs.Add(scene.Environment); }
-			return BuildPack(meshes, sprites, prefabs, packScenes, builder.NodeNames, packName.ToUpper(), packName + ".srpack", true);
+			return BuildPack(meshes, sprites, prefabs, packScenes, builder.NodeNames, builder.UntaggedNames, packName.ToUpper(), packName + ".srpack", true);
 		}
 
 		// A scene of the scene at path, opened beside the open ones if it isn't, and made active
@@ -4449,14 +4627,16 @@ namespace Editor
 				var p =texture .Pixels;
 				sb.Append($"#define {name}_pixmap_width {w}\n");
 				sb.Append($"#define {name}_pixmap_height {h}\n");
-				sb.Append($"static const sr_pixel_t {name}_pixmap[] PROGMEM = {{\n");
+				var blended = Blended(texture);
+				sb.Append($"static const {(blended ? "sr_alpha_texel_t" : "sr_pixel_t")} {name}_pixmap[] PROGMEM = {{\n");
 				for (int y = 0; y < h; ++y)
 				{
 					sb.Append("   ");
 					for (int x = 0; x < w; ++x)
 					{
 						Color32 c = p[y * w + x];
-						sb.Append(c.a == 255
+						if (blended) { sb.Append($" sr_alpha_texel({c.r}, {c.g}, {c.b}, {c.a}),"); }
+						else sb.Append(c.a == 255
 							? $" sr_pixel(0x{c.a:x2}{c.r:x2}{c.g:x2}{c.b:x2}),"
 							: " SR_PIXEL_MAGENTA,");
 					}
@@ -4477,7 +4657,8 @@ namespace Editor
 				sb.Append($"    .scissor_x1 = {name}_pixmap_width - 1,\n");
 				sb.Append($"    .scissor_y1 = {name}_pixmap_height - 1,\n");
 				// Keyed only with pixels that aren't opaque, which are the key: as the pack's texture.
-				if (Keyed(texture))
+				if (blended) { sb.Append("    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external | sr_backbuffer_type_alpha),\n"); }
+				else if (Keyed(texture))
 				{
 					sb.Append("    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external | sr_backbuffer_type_keyed),\n");
 					sb.Append("    .key = SR_PIXEL_MAGENTA,\n");
@@ -4500,9 +4681,14 @@ namespace Editor
 				sb.Append($"    .diffuse = {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
 				sb.Append($"    .specular = {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
 				sb.Append($"    .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");
+				var transparency = MeshExporter.TransparencyOf(material, material.Alpha);
+				if (transparency > 0.0f) { sb.Append($"    .transparency = SR_FLOAT_TO_FIXED({transparency}),\n"); }
 				sb.Append($"    .diffuse_map = {textureName},\n");
-				// Depth test and write, colour write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF / SR_3D_COLOR_WRITE_OFF to change it by hand)
-				sb.Append("    .compositing = 0,\n");
+				// As its shader blends and writes depth (SR_3D_DEPTH_TEST_OFF / SR_3D_COLOR_WRITE_OFF to change it by hand)
+				var compositing = new List<string>();
+				if ((material.Compositing & MeshExporter.DepthWriteOff) != 0) { compositing.Add("SR_3D_DEPTH_WRITE_OFF"); }
+				if ((material.Compositing & MeshExporter.BlendAdd) != 0) { compositing.Add("SR_3D_BLEND_ADD"); }
+				sb.Append($"    .compositing = {(compositing.Count > 0 ? string.Join(" | ", compositing) : "0")},\n");
 				// SR_3D_TEXTURE_REPLACE to change it by hand
 				sb.Append("    .texture_blend = SR_3D_TEXTURE_MODULATE,\n");
 				// Clamped, but along an axis that the material's tiling or the mesh's coordinates repeat
@@ -4513,8 +4699,8 @@ namespace Editor
 				sb.Append($"    .texture_wrap = {(repeat.Count > 0 ? string.Join(" | ", repeat) : "0")},\n");
 				// Lit per vertex (SR_3D_SHADE_FLAT to change it by hand)
 				sb.Append("    .shading = SR_3D_SHADE_SMOOTH,\n");
-				// Front faces only (SR_3D_CULL_FRONT / SR_3D_CULL_NONE to change it by hand)
-				sb.Append("    .culling = SR_3D_CULL_BACK,\n");
+				// The faces its shader culls
+				sb.Append($"    .culling = {new[] { "SR_3D_CULL_BACK", "SR_3D_CULL_FRONT", "SR_3D_CULL_NONE" }[material.Culling]},\n");
 				// Corrected, unless the material's name is tagged AffineTexturesTag
 				sb.Append(material.AffineTextures ? "    .perspective = SR_3D_PERSPECTIVE_AFFINE,\n" : "    .perspective = SR_3D_PERSPECTIVE_CORRECT,\n");
 				// Its render queue less its queue's base (RenderQueueLayer)
