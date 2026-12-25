@@ -11,7 +11,8 @@
 // - Pack: which pack, and its scenes, prefabs and meshes. One is shown at a time, in a world of
 //   its own: a scene as it is, a prefab in an empty world, a mesh as a prefab of one node so that
 //   a skin plays its clips, with that node selected. Prefabs and meshes have the viewer's own
-//   light when they have none.
+//   light when they have none. Under them are the pack's materials and textures, named or not: a click
+//   on one opens it in the inspector, and what is shown stays.
 // - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world. A double
 //   click, on either, also frames it: the orbit camera moves to have it in the middle, as large as fits
 //   between the windows, and looks the way that it or the scene's camera did. It ticks Orbit.
@@ -20,6 +21,7 @@
 //   A mesh lists its materials at the bottom: a click on one opens it below the list, editable, and
 //   another closes it. An edit shows on every mesh that shares the material, until another pack is
 //   loaded, but not on a node whose animation changes that material, as it draws with a copy.
+//   Or the material or texture chosen in the pack's lists, until a node is selected.
 // - Animation: what animates the selected node, or the world's first animator: its clip, speed and
 //   time, and the clip's key frames, to look at. A timeline has a line for each node, each submesh
 //   whose material and each bone of a skin that it changes: thick where they move from one key frame
@@ -50,7 +52,8 @@
 // or the camera turns.
 //
 // Nothing is allocated each frame: a world is made when an asset is chosen and destroyed with the
-// next choice, and a pack is loaded when chosen and unloaded with the next.
+// next choice, and a pack is loaded, and its materials and textures listed, when chosen and unloaded
+// with the next.
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
@@ -75,6 +78,18 @@ static platform_file_t pack_file;
 static bool pack_file_open;
 static sr_assets_t* assets;
 static char pack_error[256];
+
+// Everything of a type in the pack, each once, listed as it loads: what has an id, then what is only
+// reached through other assets, as the materials of a pack exported from Unity are.
+typedef struct
+{
+    const void** items;
+    uint32_t count;
+    uint32_t capacity;
+} pack_list_t;
+static pack_list_t pack_meshes;         // sr_3d_mesh_t
+static pack_list_t pack_materials;      // sr_3d_material_t
+static pack_list_t pack_textures;       // sr_backbuffer_t
 
 // What is shown, and its world.
 static bool shown;
@@ -178,6 +193,12 @@ enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELD_OFFSET_FAC
 #define POSITION_LIMIT 500000           // how far from 0 a position goes, in thousandths
 static sr_3d_world_node_handle_t inspected;
 static const sr_3d_material_t* inspected_material;     // the one open in it, or NULL
+
+// The material or texture of the pack that the inspector shows while no node is selected, or NULL, and
+// whether it was just chosen.
+static const void* inspected_asset;
+static sr_assets_type_t inspected_asset_type;
+static bool inspected_asset_opened;
 static bool field_active[FIELDS_COUNT];
 static char field_text[FIELDS_COUNT][FIELD_TEXT_MAX];
 
@@ -291,6 +312,25 @@ static uint32_t asset_id(sr_assets_type_t type, const void* object)
         if (sr_assets_at(assets, type, i, &id) == object) { return id; }
     }
     return 0;
+}
+
+// A material's name, else its place in the pack's list and its texture's name.
+static void material_text(const sr_3d_material_t* material, char* text, size_t size)
+{
+    const uint32_t id = asset_id(SR_ASSETS_TYPE_MATERIAL, material);
+    const uint32_t map = material->diffuse_map != NULL ? asset_id(SR_ASSETS_TYPE_TEXTURE, material->diffuse_map) : 0;
+    const char* map_name = map != 0 ? sr_assets_name(assets, map) : NULL;
+    uint32_t place = 0;
+    while (place < pack_materials.count && pack_materials.items[place] != material) { ++place; }
+    if (id != 0) { id_text(id, text, size); }
+    else if (map_name != NULL) { snprintf(text, size, "material %u, %s", (unsigned)place, map_name); }
+    else { snprintf(text, size, "material %u", (unsigned)place); }
+}
+
+static void texture_text(const sr_backbuffer_t* texture, char* text, size_t size)
+{
+    const uint32_t id = asset_id(SR_ASSETS_TYPE_TEXTURE, texture);
+    if (id != 0) { id_text(id, text, size); } else { snprintf(text, size, "unnamed"); }
 }
 
 // A node as the hierarchy shows it: its name, else its mesh's and its index, as nodes can share a mesh,
@@ -1394,6 +1434,7 @@ static void show_none(void)
     selected = SR_3D_WORLD_NODE_NONE;
     inspected = SR_3D_WORLD_NODE_NONE;
     inspected_material = NULL;
+    inspected_asset = NULL;
     viewer_lights[0] = viewer_lights[1] = SR_3D_WORLD_NODE_NONE;
     scene_camera = false;
 }
@@ -1483,9 +1524,77 @@ static void show(sr_assets_type_t type, uint32_t id)
     frame_world();
 }
 
+// Adds an item to a list, unless it is NULL or there already.
+static void list_add(pack_list_t* list, const void* item)
+{
+    if (item == NULL) { return; }
+    for (uint32_t i = 0; i < list->count; ++i)
+    {
+        if (list->items[i] == item) { return; }
+    }
+    if (list->count == list->capacity)
+    {
+        const uint32_t capacity = list->capacity > 0 ? 2 * list->capacity : 64;
+        const void** items = (const void**)display->allocator.allocate(display->allocator.data, capacity * sizeof(*items));
+        assert(items != NULL);
+        if (list->count > 0) { memcpy(items, list->items, list->count * sizeof(*items)); }
+        if (list->items != NULL) { display->allocator.free(display->allocator.data, list->items); }
+        list->items = items;
+        list->capacity = capacity;
+    }
+    list->items[list->count++] = item;
+}
+
+static void list_free(pack_list_t* list)
+{
+    if (list->items != NULL) { display->allocator.free(display->allocator.data, list->items); }
+    memset(list, 0, sizeof(*list));
+}
+
+static void list_add_named(pack_list_t* list, sr_assets_type_t type)
+{
+    for (uint32_t i = 0; i < sr_assets_count(assets, type); ++i) { list_add(list, sr_assets_at(assets, type, i, NULL)); }
+}
+
+static void list_add_prefab_meshes(const sr_3d_prefab_t* prefab)
+{
+    for (uint32_t i = 0; prefab != NULL && i < prefab->meshes_count; ++i) { list_add(&pack_meshes, prefab->meshes[i]); }
+}
+
+// Lists the loaded pack's meshes, materials and textures.
+static void list_pack(void)
+{
+    list_add_named(&pack_meshes, SR_ASSETS_TYPE_MESH);
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_PREFAB); ++i)
+    {
+        list_add_prefab_meshes((const sr_3d_prefab_t*)sr_assets_at(assets, SR_ASSETS_TYPE_PREFAB, i, NULL));
+    }
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_SCENE); ++i)
+    {
+        list_add_prefab_meshes(((const sr_3d_scene_t*)sr_assets_at(assets, SR_ASSETS_TYPE_SCENE, i, NULL))->environment);
+    }
+
+    list_add_named(&pack_materials, SR_ASSETS_TYPE_MATERIAL);
+    for (uint32_t m = 0; m < pack_meshes.count; ++m)
+    {
+        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)pack_meshes.items[m];
+        for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { list_add(&pack_materials, mesh->submeshes[i].material); }
+    }
+
+    list_add_named(&pack_textures, SR_ASSETS_TYPE_TEXTURE);
+    for (uint32_t i = 0; i < pack_materials.count; ++i) { list_add(&pack_textures, ((const sr_3d_material_t*)pack_materials.items[i])->diffuse_map); }
+    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_SHEET); ++i)
+    {
+        list_add(&pack_textures, ((const sr_sprite_sheet_t*)sr_assets_at(assets, SR_ASSETS_TYPE_SHEET, i, NULL))->image);
+    }
+}
+
 static void unload_pack(void)
 {
     show_none();
+    list_free(&pack_meshes);
+    list_free(&pack_materials);
+    list_free(&pack_textures);
     edits_count = 0;                    // the materials' go with the pack
     undo_done = 0;
     sr_assets_unload(assets);
@@ -1518,6 +1627,7 @@ static void load_pack(int32_t index)
         return;
     }
     pack_index = index;
+    list_pack();
     static const sr_assets_type_t types[] = { SR_ASSETS_TYPE_SCENE, SR_ASSETS_TYPE_PREFAB, SR_ASSETS_TYPE_MESH };
     for (size_t t = 0; t < sizeof(types) / sizeof(*types); ++t)
     {
@@ -1644,12 +1754,22 @@ static struct nk_vec2 list_size(void)
     return nk_vec2(box.w, (float)clamp(below, 40, 200));
 }
 
+// Starts the list of one type's assets. A long one starts closed, so that the headings of those under
+// it show. nk_tree_pop() ends it if this returns true.
+static bool list_begin(const char* title, sr_assets_type_t type, uint32_t count)
+{
+    enum { OPEN_MAX = 12 };
+    if (count == 0) { return false; }
+    // Each pack's are opened and closed on their own.
+    const int32_t key = pack_index * SR_ASSETS_TYPE_NAMES + (int32_t)type;
+    return nk_tree_push_id(&nk, NK_TREE_TAB, title, count > OPEN_MAX ? NK_MINIMIZED : NK_MAXIMIZED, (int)key);
+}
+
 // One type's assets, each a line that shows it when clicked.
 static void asset_list(const char* title, sr_assets_type_t type)
 {
     const uint32_t count = sr_assets_count(assets, type);
-    if (count == 0) { return; }
-    if (nk_tree_push_id(&nk, NK_TREE_TAB, title, NK_MAXIMIZED, (int)type))
+    if (list_begin(title, type, count))
     {
         nk_layout_row_dynamic(&nk, ROW, 1);
         for (uint32_t i = 0; i < count; ++i)
@@ -1660,6 +1780,58 @@ static void asset_list(const char* title, sr_assets_type_t type)
             id_text(id, text, sizeof(text));
             nk_bool chosen = shown && shown_type == type && shown_id == id;
             if (nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen) && chosen) { show(type, id); }
+        }
+        nk_tree_pop(&nk);
+    }
+}
+
+// A colour as a pixel's, each part at most 255.
+static struct nk_color swatch_color(const sr_3d_color_t* color)
+{
+    return nk_rgb((int)clamp((int32_t)((int64_t)color->r * 255 / SR_FIXED_1), 0, 255), (int)clamp((int32_t)((int64_t)color->g * 255 / SR_FIXED_1), 0, 255),
+        (int)clamp((int32_t)((int64_t)color->b * 255 / SR_FIXED_1), 0, 255));
+}
+
+// A line to choose, after a small picture of a texture, or if that is NULL a swatch of a colour. chosen
+// is whether it is, before and after. Returns whether it was clicked.
+static bool pictured_row(const sr_backbuffer_t* map, const sr_3d_color_t* color, const char* text, nk_bool* chosen)
+{
+    nk_layout_row_template_begin(&nk, ROW);
+    nk_layout_row_template_push_static(&nk, ROW);
+    nk_layout_row_template_push_dynamic(&nk);
+    nk_layout_row_template_end(&nk);
+    if (map != NULL) { nk_image(&nk, nk_image_ptr((void*)map)); }
+    else
+    {
+        struct nk_rect swatch;
+        if (nk_widget(&swatch, &nk) != NK_WIDGET_INVALID) { nk_fill_rect(nk_window_get_canvas(&nk), swatch, 0, swatch_color(color)); }
+    }
+    return nk_selectable_label(&nk, text, NK_TEXT_LEFT, chosen);
+}
+
+// Shows a material or a texture in the inspector, in place of the node selected.
+static void inspect_asset(sr_assets_type_t type, const void* object)
+{
+    selected = SR_3D_WORLD_NODE_NONE;
+    inspected_asset = object;
+    inspected_asset_type = type;
+    inspected_asset_opened = true;
+}
+
+// The pack's materials or textures, each a line that opens it in the inspector when clicked.
+static void inspected_list(const char* title, sr_assets_type_t type, const pack_list_t* list)
+{
+    if (list_begin(title, type, list->count))
+    {
+        for (uint32_t i = 0; i < list->count; ++i)
+        {
+            const void* object = list->items[i];
+            const sr_3d_material_t* material = type == SR_ASSETS_TYPE_MATERIAL ? (const sr_3d_material_t*)object : NULL;
+            const sr_backbuffer_t* map = material != NULL ? material->diffuse_map : (const sr_backbuffer_t*)object;
+            char text[160];
+            if (material != NULL) { material_text(material, text, sizeof(text)); } else { texture_text(map, text, sizeof(text)); }
+            nk_bool chosen = object == inspected_asset;
+            if (pictured_row(map, material != NULL ? &material->diffuse : NULL, text, &chosen)) { inspect_asset(type, object); }
         }
         nk_tree_pop(&nk);
     }
@@ -1697,6 +1869,8 @@ static void pack_window(void)
             asset_list("Scenes", SR_ASSETS_TYPE_SCENE);
             asset_list("Prefabs", SR_ASSETS_TYPE_PREFAB);
             asset_list("Meshes", SR_ASSETS_TYPE_MESH);
+            inspected_list("Materials", SR_ASSETS_TYPE_MATERIAL, &pack_materials);
+            inspected_list("Textures", SR_ASSETS_TYPE_TEXTURE, &pack_textures);
         }
     }
     window_end(WINDOW_PACK, open);
@@ -1891,8 +2065,8 @@ static void note_edit(edit_kind_t kind, void* object, const edit_value_t* before
     edit_field = field;
 }
 
-// Undoes or redoes the steps asked for, selecting the node of the last. Returns its material, to
-// open, or NULL if it wasn't of one in this world.
+// Undoes or redoes the steps asked for, selecting the node of the last, or showing the material that was
+// edited without one. Returns the node's material, to open, or NULL if it wasn't of one.
 static const sr_3d_material_t* undo_or_redo(void)
 {
     const sr_3d_material_t* material = NULL;
@@ -1919,6 +2093,7 @@ static const sr_3d_material_t* undo_or_redo(void)
             selected = edit->node;
             if (edit->kind == EDIT_MATERIAL) { material = (const sr_3d_material_t*)edit->object; }
         }
+        else { inspect_asset(SR_ASSETS_TYPE_MATERIAL, edit->object); }
     }
     return material;
 }
@@ -2021,37 +2196,22 @@ static void edit_color(const char* name, sr_3d_color_t* color, color_edit_t* edi
     if (edit->intensity != SR_FIXED_1) { property_fixed("Intensity", edit->intensity); }
 }
 
-// Whether every one of some meshes that a material is on has normals.
-static bool meshes_have_normals(const sr_3d_mesh_t* const* meshes, uint32_t count, const sr_3d_material_t* material)
+static bool mesh_has_material(const sr_3d_mesh_t* mesh, const sr_3d_material_t* material)
 {
-    for (uint32_t m = 0; m < count; ++m)
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
-        if (meshes[m]->normals != NULL) { continue; }
-        for (uint32_t i = 0; i < meshes[m]->submeshes_count; ++i)
-        {
-            if (meshes[m]->submeshes[i].material == material) { return false; }
-        }
+        if (mesh->submeshes[i].material == material) { return true; }
     }
-    return true;
+    return false;
 }
 
-// Whether every mesh the viewer can show with a material has normals, which smooth lighting needs.
+// Whether every mesh of the pack with a material has normals, which smooth lighting needs.
 static bool material_has_normals(const sr_3d_material_t* material)
 {
-    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_MESH); ++i)
+    for (uint32_t i = 0; i < pack_meshes.count; ++i)
     {
-        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_assets_at(assets, SR_ASSETS_TYPE_MESH, i, NULL);
-        if (!meshes_have_normals(&mesh, 1, material)) { return false; }
-    }
-    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_PREFAB); ++i)
-    {
-        const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_at(assets, SR_ASSETS_TYPE_PREFAB, i, NULL);
-        if (!meshes_have_normals(prefab->meshes, prefab->meshes_count, material)) { return false; }
-    }
-    for (uint32_t i = 0; i < sr_assets_count(assets, SR_ASSETS_TYPE_SCENE); ++i)
-    {
-        const sr_3d_prefab_t* prefab = ((const sr_3d_scene_t*)sr_assets_at(assets, SR_ASSETS_TYPE_SCENE, i, NULL))->environment;
-        if (prefab != NULL && !meshes_have_normals(prefab->meshes, prefab->meshes_count, material)) { return false; }
+        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)pack_meshes.items[i];
+        if (mesh->normals == NULL && mesh_has_material(mesh, material)) { return false; }
     }
     return true;
 }
@@ -2059,6 +2219,22 @@ static bool material_has_normals(const sr_3d_material_t* material)
 static bool power_of_two(uint32_t value)
 {
     return (value & (value - 1)) == 0;
+}
+
+// A texture's size and kind, and a picture of it, its longer side longest pixels, indent from the left.
+static void inspect_picture(const sr_backbuffer_t* map, int32_t longest, int32_t indent)
+{
+    property_row("Size", 1);
+    nk_labelf(&nk, NK_TEXT_LEFT, "%u x %u%s", (unsigned)map->width, (unsigned)map->height,
+        (map->type & sr_backbuffer_type_bitmap) != 0 ? ", bitmap" : (map->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" :
+        (map->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
+    const int32_t longer = map->width > map->height ? map->width : map->height;
+    nk_layout_row_template_begin(&nk, (float)clamp(map->height * longest / longer, 1, longest));
+    if (indent > 0) { nk_layout_row_template_push_static(&nk, (float)indent); }
+    nk_layout_row_template_push_static(&nk, (float)clamp(map->width * longest / longer, 1, longest));
+    nk_layout_row_template_end(&nk);
+    if (indent > 0) { nk_label(&nk, "", NK_TEXT_LEFT); }
+    nk_image(&nk, nk_image_ptr((void*)map));
 }
 
 // A material's texture: what it is, a picture of it, and how it is drawn.
@@ -2072,23 +2248,10 @@ static void inspect_texture(sr_3d_material_t* material)
         property_text("Texture", "none");
         return;
     }
-    const uint32_t id = asset_id(SR_ASSETS_TYPE_TEXTURE, map);
     char name[96];
-    if (id != 0) { id_text(id, name, sizeof(name)); } else { snprintf(name, sizeof(name), "unnamed"); }
+    texture_text(map, name, sizeof(name));
     property_text("Texture", name);
-    property_row("Size", 1);
-    nk_labelf(&nk, NK_TEXT_LEFT, "%u x %u%s", (unsigned)map->width, (unsigned)map->height,
-        (map->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : (map->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
-
-    // Its longer side PICTURE pixels.
-    enum { PICTURE = 96 };
-    const int32_t longer = map->width > map->height ? map->width : map->height;
-    nk_layout_row_template_begin(&nk, (float)clamp(map->height * PICTURE / longer, 1, PICTURE));
-    nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
-    nk_layout_row_template_push_static(&nk, (float)clamp(map->width * PICTURE / longer, 1, PICTURE));
-    nk_layout_row_template_end(&nk);
-    nk_label(&nk, "", NK_TEXT_LEFT);
-    nk_image(&nk, nk_image_ptr((void*)map));
+    inspect_picture(map, 96, PROPERTY_NAME_WIDTH);
 
     edit_choice("Tex. blend", blends, 2, &material->texture_blend);
     edit_choice("Persp.", perspectives, 2, &material->perspective);
@@ -2166,20 +2329,12 @@ static void inspect_material(const sr_3d_material_t* material, bool opened)
     note_edit(EDIT_MATERIAL, (void*)material, &before, &after);
 }
 
-// A colour as a pixel's, each part at most 255.
-static struct nk_color swatch_color(const sr_3d_color_t* color)
-{
-    return nk_rgb((int)clamp((int32_t)((int64_t)color->r * 255 / SR_FIXED_1), 0, 255), (int)clamp((int32_t)((int64_t)color->g * 255 / SR_FIXED_1), 0, 255),
-        (int)clamp((int32_t)((int64_t)color->b * 255 / SR_FIXED_1), 0, 255));
-}
-
 // A mesh's materials, each a line whatever number of submeshes have it, with a swatch of its texture
 // or its diffuse colour. A click opens one below them, or closes it. opened is whether one was just
 // opened, or changed other than by its widgets.
 static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
 {
     property_count("Submeshes", mesh->submeshes_count);
-    uint32_t listed = 0;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
         const sr_3d_material_t* material = mesh->submeshes[i].material;
@@ -2189,40 +2344,23 @@ static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
         uint32_t uses = 0;
         for (uint32_t j = i; j < mesh->submeshes_count; ++j) { uses += mesh->submeshes[j].material == material ? 1u : 0u; }
 
-        // Its name, else its place in the list and its texture's name.
         char text[160];
-        const uint32_t id = material != NULL ? asset_id(SR_ASSETS_TYPE_MATERIAL, material) : 0;
-        const uint32_t map = material != NULL && material->diffuse_map != NULL ? asset_id(SR_ASSETS_TYPE_TEXTURE, material->diffuse_map) : 0;
-        const char* map_name = map != 0 ? sr_assets_name(assets, map) : NULL;
         if (material == NULL) { snprintf(text, sizeof(text), "no material, not drawn"); }
-        else if (id != 0) { id_text(id, text, sizeof(text)); }
-        else if (map_name != NULL) { snprintf(text, sizeof(text), "material %u, %s", (unsigned)listed, map_name); }
-        else { snprintf(text, sizeof(text), "material %u", (unsigned)listed); }
-        ++listed;
+        else { material_text(material, text, sizeof(text)); }
         if (uses > 1)
         {
             const size_t length = strlen(text);
             snprintf(text + length, sizeof(text) - length, " (x%u)", (unsigned)uses);
         }
 
-        nk_layout_row_template_begin(&nk, ROW);
-        nk_layout_row_template_push_static(&nk, ROW);
-        nk_layout_row_template_push_dynamic(&nk);
-        nk_layout_row_template_end(&nk);
         if (material == NULL)
         {
-            nk_label(&nk, "", NK_TEXT_LEFT);
+            nk_layout_row_dynamic(&nk, ROW, 1);
             nk_label(&nk, text, NK_TEXT_LEFT);
             continue;
         }
-        if (material->diffuse_map != NULL) { nk_image(&nk, nk_image_ptr((void*)material->diffuse_map)); }
-        else
-        {
-            struct nk_rect swatch;
-            if (nk_widget(&swatch, &nk) != NK_WIDGET_INVALID) { nk_fill_rect(nk_window_get_canvas(&nk), swatch, 0, swatch_color(&material->diffuse)); }
-        }
         nk_bool chosen = material == inspected_material;
-        if (nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen))
+        if (pictured_row(material->diffuse_map, &material->diffuse, text, &chosen))
         {
             stop_typing();
             inspected_material = chosen ? material : NULL;
@@ -2234,6 +2372,52 @@ static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
         separator();
         inspect_material(inspected_material, opened);
     }
+}
+
+// What a mesh's vertices and triangles have besides their positions.
+static void inspect_attributes(const sr_3d_mesh_t* mesh)
+{
+    bool triangle_colors = false;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { triangle_colors = triangle_colors || mesh->submeshes[i].triangle_colors != NULL; }
+    const bool vertex_colors = mesh->vertex_colors != NULL;
+    property_text("Normals", mesh->normals != NULL ? "yes" : "none");
+    property_text("UVs", mesh->texcoords0 != NULL ? "yes" : "none");
+    property_row("Colours", 1);
+    if (!triangle_colors && !vertex_colors)
+    {
+        // White changes nothing.
+        const uint8_t* c = mesh->color;
+        if (c[0] == 255 && c[1] == 255 && c[2] == 255) { nk_label(&nk, "none", NK_TEXT_LEFT); }
+        else { nk_labelf(&nk, NK_TEXT_LEFT, "one: %u, %u, %u", (unsigned)c[0], (unsigned)c[1], (unsigned)c[2]); }
+        return;
+    }
+    nk_labelf(&nk, NK_TEXT_LEFT, "%s, palette of %u", triangle_colors && vertex_colors ? "vertex, triangle" : vertex_colors ? "per vertex" : "per triangle",
+        (unsigned)mesh->colors_count);
+}
+
+// The material or texture chosen in the pack's lists, and how many of the pack's meshes or materials have it.
+static void inspect_chosen_asset(bool opened)
+{
+    char name[160];
+    uint32_t uses = 0;
+    if (inspected_asset_type == SR_ASSETS_TYPE_MATERIAL)
+    {
+        const sr_3d_material_t* material = (const sr_3d_material_t*)inspected_asset;
+        for (uint32_t i = 0; i < pack_meshes.count; ++i) { uses += mesh_has_material((const sr_3d_mesh_t*)pack_meshes.items[i], material) ? 1u : 0u; }
+        material_text(material, name, sizeof(name));
+        property_text("Name", name);
+        property_count("Meshes", uses);
+        separator();
+        inspect_material(material, opened);
+        return;
+    }
+    const sr_backbuffer_t* texture = (const sr_backbuffer_t*)inspected_asset;
+    for (uint32_t i = 0; i < pack_materials.count; ++i) { uses += ((const sr_3d_material_t*)pack_materials.items[i])->diffuse_map == texture ? 1u : 0u; }
+    texture_text(texture, name, sizeof(name));
+    property_text("Name", name);
+    property_text("Kind", "texture");
+    property_count("Materials", uses);
+    inspect_picture(texture, RIGHT_WIDTH - 40, 0);
 }
 
 // What a node holds, a property a line. other is whether it was just chosen.
@@ -2253,6 +2437,7 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         property_text("Kind", "mesh");
         property_text("Mesh", name);
         property_count("Vertices", mesh->vertices_count);
+        inspect_attributes(mesh);
         if (mesh->skin != NULL)
         {
             property_count("Bones", mesh->skin->bones_count);
@@ -2301,13 +2486,16 @@ static void inspector_window(void)
         // What was being typed was the last node's, or has been undone.
         const bool undone = undo_steps != 0;
         const sr_3d_material_t* undone_material = undo_or_redo();
-        const bool other = inspected != selected || undone;
+        if (selected != SR_3D_WORLD_NODE_NONE) { inspected_asset = NULL; }
+        const bool other = inspected != selected || undone || inspected_asset_opened;
+        inspected_asset_opened = false;
         if (other) { stop_typing(); }
         if (inspected != selected) { inspected_material = NULL; }
         inspected = selected;
         if (undone_material != NULL) { inspected_material = undone_material; }
         sr_3d_world_node_t* node = world != NULL ? sr_3d_world_node(world, selected) : NULL;
-        if (node == NULL)
+        if (inspected_asset != NULL) { inspect_chosen_asset(other); }
+        else if (node == NULL)
         {
             nk_layout_row_dynamic(&nk, ROW * 3, 1);
             nk_label_wrap(&nk, "Choose a node in the hierarchy, or click one in the world.");

@@ -25,6 +25,9 @@ to the pixels drawn is listed under Changed.
   The library, the platforms and the demo have probes around a frame's stages and the thread
   pool's jobs, which `-DSR_PROBES=1` builds count too. `SR_CLEANUP()` and `SR_ATOMIC_ADD32()` are
   new compiler shims.
+- `pack_viewer` lists a pack's materials and textures, with or without names. A click opens one in the
+  inspector: a material to edit, a texture as a large picture. The inspector also says whether a
+  mesh has normals, texture coordinates and colours.
 - The desktops' builds can send the probes to [Tracy](https://github.com/wolfpld/tracy), which shows
   each frame's stages on every thread on a timeline, live: `build.sh --tracy DIR` (`build.bat`,
   `run.sh`), where `DIR` is a checkout of Tracy. MSVC's cl can't build it.
