@@ -1070,6 +1070,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- A Nuklear window that is still active when the mouse moves to another no longer takes the wheel from
+  it: turning the wheel in the same frame scrolled the window left behind, or nothing. So a scroll of
+  `pack_viewer`'s inspector straight after a click in the hierarchy was lost, and the next click
+  landed on something else.
 - `MeshExporter.cs` no longer cuts out the texels of an opaque material's texture whose alpha isn't 255,
   such as a gloss map's, nor those of a texture whose Alpha Source is None but whose format has alpha.
 - Linux: an app built with `libxi-dev` installed quit as it started, with an X error, on X servers with

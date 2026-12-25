@@ -121,3 +121,34 @@ click 70 193
 wait 200
 click 70 215
 wait 400
+
+# Back to anim_test.srpack and its prefab signs. Minimise Animation, close three of the pack's lists
+# and open the hierarchy's groups to select panel_shrink.
+click 100 53
+wait 200
+click 80 77
+wait 500
+click 43 281
+wait 300
+click 1000 143
+wait 200
+click 24 148
+wait 200
+click 24 198
+wait 200
+click 24 223
+wait 200
+click 34 587
+wait 200
+click 44 612
+wait 200
+click 100 634
+wait 300
+
+# The wheel turns in the frame that the pointer reaches the inspector, while the hierarchy is still
+# the active window: it scrolls the inspector, and the click opens the material.
+move 860 300
+scroll 0 -9
+wait 300
+click 800 330
+wait 300
