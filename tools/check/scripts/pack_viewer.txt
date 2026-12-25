@@ -61,7 +61,8 @@ wait 200
 click 100 397
 wait 200
 
-# Back up them, play body/bow, one of the pack's clips: it shows the mesh called body, bowing.
+# Back up them, play body/bow, one of the pack's clips: it shows the mesh called body, bowing,
+# selected and framed.
 move 100 300
 scroll 0 30
 wait 200

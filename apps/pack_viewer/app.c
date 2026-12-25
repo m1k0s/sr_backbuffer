@@ -13,7 +13,8 @@
 //   a skin plays its clips, with that node selected. Prefabs and meshes have the viewer's own
 //   light when they have none. Under them are the pack's sprites, materials, textures, sprite sheets and
 //   fonts, named or not: a click on one opens it in the inspector, and what is shown stays. A click on
-//   one of its clips plays it, on what is shown if that has it, else on the mesh, prefab or scene that does.
+//   one of its clips plays it, on what is shown if that has it, else on the mesh, prefab or scene that does,
+//   and selects and frames what it plays on. The clip that the Animation panel shows is marked.
 // - Hierarchy: the world's nodes, as a tree. A click selects one, as does a click on the world. A double
 //   click, on either, also frames it: the orbit camera moves to have it in the middle, as large as fits
 //   between the windows, and looks the way that it or the scene's camera did. It ticks Orbit.
@@ -1767,6 +1768,43 @@ static sr_3d_world_node_handle_t clip_node(const sr_3d_animation_clip_t* clip, u
     return animator != NULL && *index < animator->clips_count ? node : SR_3D_WORLD_NODE_NONE;
 }
 
+// The node whose animations change another or pose its skin, or SR_3D_WORLD_NODE_NONE.
+static sr_3d_world_node_handle_t animated_by(sr_3d_world_node_handle_t changed)
+{
+    const sr_3d_prefab_t* prefab = &shown_prefab;
+    for (uint32_t a = 0; a < prefab->animations_count; ++a)
+    {
+        const sr_3d_prefab_animation_t* animation = &prefab->animations[a];
+        for (uint32_t c = 0; c < animation->channels_count; ++c)
+        {
+            if (shown_node(animation->channels[c].node) == changed) { return shown_node(animation->node); }
+        }
+    }
+    for (uint32_t n = 1; n < prefab->nodes_count; ++n)
+    {
+        const sr_3d_node_t* node = &prefab->nodes[n];
+        if ((node->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) != 0 && shown_node(n) == changed) { return shown_node(prefab->animations[node->animation].node); }
+    }
+    return SR_3D_WORLD_NODE_NONE;
+}
+
+// The selected node if it plays an animation, else the one whose animation changes it, else the first
+// node in the world that plays one.
+static sr_3d_world_node_handle_t animated_node(void)
+{
+    if (sr_3d_world_node(world, selected) != NULL)
+    {
+        if (sr_3d_world_node_animator(world, selected) != NULL) { return selected; }
+        const sr_3d_world_node_handle_t by = animated_by(selected);
+        if (by != SR_3D_WORLD_NODE_NONE && sr_3d_world_node_animator(world, by) != NULL) { return by; }
+    }
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
+    {
+        if (sr_3d_world_node_animator(world, n) != NULL) { return n; }
+    }
+    return SR_3D_WORLD_NODE_NONE;
+}
+
 // The mesh, else the prefab, else the scene that can be shown to play a clip, and the clip's index in
 // it. Returns false if the pack has none.
 static bool clip_owner(const sr_3d_animation_clip_t* clip, sr_assets_type_t* type, uint32_t* id, uint32_t* index)
@@ -1973,8 +2011,25 @@ static void inspect_asset(sr_assets_type_t type, const void* object)
     inspected_frame = 0;
 }
 
-// Plays a clip from its start, in the world if something there has it, else in its owner's, and shows it in
-// the inspector.
+// The node to select for a clip played on another: the mesh whose clip it is, if the Animation panel then
+// shows what plays it, else the node that it is played on.
+static sr_3d_world_node_handle_t clip_subject(const sr_3d_animation_clip_t* clip, sr_3d_world_node_handle_t node)
+{
+    const sr_3d_prefab_t* prefab = &shown_prefab;
+    for (uint32_t n = 1; n < prefab->nodes_count; ++n)
+    {
+        if (prefab->nodes[n].kind != SR_3D_NODE_KIND_MESH) { continue; }
+        const sr_3d_mesh_t* mesh = prefab->meshes[prefab->nodes[n].object];
+        uint32_t index;
+        if (!clip_among(clip, mesh->clips, mesh->clips_count, &index)) { continue; }
+        const sr_3d_world_node_handle_t subject = shown_node(n);
+        if (sr_3d_world_node(world, subject) != NULL && sr_3d_world_node_animator(world, subject) == NULL && animated_by(subject) == node) { return subject; }
+    }
+    return node;
+}
+
+// Plays a clip from its start, in the world if something there has it, else in its owner's, and selects and
+// frames what it is of, as a double click does. One that nothing plays is shown in the inspector.
 static void play_clip(const sr_3d_animation_clip_t* clip)
 {
     uint32_t index;
@@ -1986,12 +2041,23 @@ static void play_clip(const sr_3d_animation_clip_t* clip)
         show(type, owner);
         node = clip_node(clip, &index);
     }
-    if (node != SR_3D_WORLD_NODE_NONE)
+    if (node == SR_3D_WORLD_NODE_NONE)
     {
-        sr_3d_world_node_play(world, node, index, 0, play_once ? SR_3D_PLAY_ONCE : SR_3D_PLAY_FROM_START);
-        sr_3d_world_node_animator(world, node)->paused = false;
+        inspect_asset(SR_ASSETS_TYPE_CLIP, clip);
+        return;
     }
-    inspect_asset(SR_ASSETS_TYPE_CLIP, clip);
+    sr_3d_world_node_play(world, node, index, 0, play_once ? SR_3D_PLAY_ONCE : SR_3D_PLAY_FROM_START);
+    sr_3d_world_node_animator(world, node)->paused = false;
+    selected = clip_subject(clip, node);
+    frame_selected();
+}
+
+// Whether a clip is the one that the Animation panel shows.
+static bool clip_shown(const sr_3d_animation_clip_t* clip)
+{
+    uint32_t index;
+    const sr_3d_world_node_handle_t node = clip_node(clip, &index);
+    return node != SR_3D_WORLD_NODE_NONE && node == animated_node() && sr_3d_world_node_animator(world, node)->clip == index;
 }
 
 // The pack's assets of a type that the inspector shows, each a line that opens it there when clicked.
@@ -2001,7 +2067,7 @@ static void inspected_list(const char* title, sr_assets_type_t type, const pack_
     for (uint32_t i = 0; i < list->count; ++i)
     {
         const void* object = list->items[i];
-        nk_bool chosen = object == inspected_asset;
+        nk_bool chosen = object == inspected_asset || (type == SR_ASSETS_TYPE_CLIP && clip_shown((const sr_3d_animation_clip_t*)object));
         bool clicked = false;
         char text[160];
         switch (type)
@@ -2822,10 +2888,10 @@ static void inspect_font(const sr_font_t* held)
     if (length > 0) { font_line(&user_font, text, length); }
 }
 
+// A clip that nothing in the pack plays.
 static void inspect_clip(const sr_3d_animation_clip_t* clip)
 {
-    uint32_t index;
-    property_text("Playing", clip_node(clip, &index) != SR_3D_WORLD_NODE_NONE ? "see Animation" : "no, nothing shown has it");
+    property_text("Played by", "nothing in the pack");
     property_count("Key frames", clip->frames_count);
     if (clip->frame_times != NULL) { property_text("Rate", "each at its own time"); }
     else { property_fixed("Rate", clip->frames_per_second); }
@@ -3621,49 +3687,6 @@ static void timeline(sr_3d_world_node_handle_t node, sr_3d_animator_t* animator)
         if (nk_selectable_label(&nk, property_names[p], NK_TEXT_CENTERED, &chosen)) { track_property = p; }
     }
     graph(track, animator, &axis);
-}
-
-// The node whose animations change another or pose its skin, or SR_3D_WORLD_NODE_NONE.
-static sr_3d_world_node_handle_t animated_by(sr_3d_world_node_handle_t changed)
-{
-    const sr_3d_prefab_t* prefab = &shown_prefab;
-    for (uint32_t a = 0; a < prefab->animations_count; ++a)
-    {
-        const sr_3d_prefab_animation_t* animation = &prefab->animations[a];
-        for (uint32_t c = 0; c < animation->channels_count; ++c)
-        {
-            if (shown_node(animation->channels[c].node) == changed) { return shown_node(animation->node); }
-        }
-    }
-    for (uint32_t n = 1; n < prefab->nodes_count; ++n)
-    {
-        const sr_3d_node_t* node = &prefab->nodes[n];
-        if ((node->flags & SR_3D_NODE_SKIN_POSED_BY_ANIMATION) != 0 && shown_node(n) == changed) { return shown_node(prefab->animations[node->animation].node); }
-    }
-    return SR_3D_WORLD_NODE_NONE;
-}
-
-// The node that plays the clip open in the inspector, else the selected node if it plays an animation, else the one whose animation changes it, else the first
-// node in the world that plays one.
-static sr_3d_world_node_handle_t animated_node(void)
-{
-    if (inspected_asset != NULL && inspected_asset_type == SR_ASSETS_TYPE_CLIP)
-    {
-        uint32_t index;
-        const sr_3d_world_node_handle_t plays = clip_node((const sr_3d_animation_clip_t*)inspected_asset, &index);
-        if (plays != SR_3D_WORLD_NODE_NONE) { return plays; }
-    }
-    if (sr_3d_world_node(world, selected) != NULL)
-    {
-        if (sr_3d_world_node_animator(world, selected) != NULL) { return selected; }
-        const sr_3d_world_node_handle_t by = animated_by(selected);
-        if (by != SR_3D_WORLD_NODE_NONE && sr_3d_world_node_animator(world, by) != NULL) { return by; }
-    }
-    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
-    {
-        if (sr_3d_world_node_animator(world, n) != NULL) { return n; }
-    }
-    return SR_3D_WORLD_NODE_NONE;
 }
 
 static void animation_window(void)
