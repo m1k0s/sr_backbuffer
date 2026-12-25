@@ -3374,7 +3374,7 @@ static SR_HOT int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_
         middle += 2;
         bottom += 2;
 
-        assert(n < SR_ATTRIBUTES_MAX_SIZE);
+        assert(n <= SR_ATTRIBUTES_MAX_SIZE);
         sr_fixed_t* da_dx = gradients->da_dx;
         sr_fixed_t* da_dy = gradients->da_dy;
 
@@ -7987,7 +7987,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
 static SR_HOT void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, const sr_fixed_t* v, int32_t y)
 {
     assert(row != NULL);
-    assert(attributes > 0 && attributes < SR_ATTRIBUTES_MAX_SIZE);
+    assert(attributes > 0 && attributes <= SR_ATTRIBUTES_MAX_SIZE);
     assert(da_dx != NULL && da_dy != NULL);
     assert(v != NULL);
 

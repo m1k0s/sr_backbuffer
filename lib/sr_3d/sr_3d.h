@@ -2370,12 +2370,12 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixe
 // their per-pixel gradients are only tens of units. Each triangle rounds its gradients
 // differently, and the error builds up across a span until the two triangles of a quad
 // disagree along their shared edge: a visible texture seam on the diagonal. They are
-// computed and interpolated with this many extra bits instead (sr_3d_camera_project_point
-// divides at the full precision; it doesn't scale up a rounded 1/z), and the scale is
-// removed per pixel.
-// The screen-space error falls with the total precision SR_FIXED_SHIFT + shift, so keep
-// that at 22 bits whatever SR_FIXED_SHIFT is (8 at 18.14, 10 at 20.12): under half a
-// pixel worst case for faces a few hundred pixels across. The scaled values then peak
+// computed with this many extra bits instead (sr_3d_camera_project_point
+// divides at the full precision; it doesn't scale up a rounded 1/z), and interpolated with
+// as many more as each triangle has room for (sr_3d_emit_triangle_perspective), but for depth's
+// 1/z. The scale is removed as they are corrected.
+// The error of a vertex falls with the total precision SR_FIXED_SHIFT + shift, so keep
+// that at 22 bits whatever SR_FIXED_SHIFT is (8 at 18.14, 10 at 20.12). The scaled values then peak
 // at 2^22 / near (~2^23.7 for a 0.3 near plane), about where colour/z already peaks,
 // so slivers have the same headroom as before. Must stay below 2^31: F + shift <= ~29.
 // Colour/z is already large (0..255) and is not scaled.
@@ -2423,7 +2423,8 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixe
 #define SR_3D_COLOR_SIZE 4
 
 // The vertices handed to sr_interpolate_triangle are { x, y, 1/z, r, g, b, u, v }; an
-// untextured material stops at b, so u and v are neither set up nor interpolated.
+// untextured material stops at b, so u and v are neither set up nor interpolated. With perspective
+// correction another 1/z follows them (sr_3d_emit_triangle_perspective).
 #define SR_3D_VERTEX_Z 2
 #define SR_3D_VERTEX_COLOR 3
 #define SR_3D_VERTEX_TEXCOORD 6
@@ -3390,31 +3391,35 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
 #error "SR_3D_PERSPECTIVE_STEP must be a power of two"
 #endif
 
-// The perspective-correct values from values interpolated divided by z (values[0] is 1/z,
-// scaled by SR_3D_ONE_OVER_Z_SHIFT): from first, each times z; from first_texcoord, u/z and
-// v/z, scaled like 1/z, come out in texels, times material's map's width and height. They are
-// scaled before the scale is removed, which keeps a texel coordinate to 1/4096 of a texel
-// rather than of the map: stepped between corrections, a step rounded to 1/4096 of the map put
-// a run's end up to half the run's length of those from where it belongs, a quarter of a texel
-// at 32 on a map 64 wide, and on a near surface whose texels are tens of pixels wide, edges bent
-// by up to 14 pixels.
+// The perspective-correct values from values interpolated divided by z, from first up to count,
+// where values[count] is the 1/z that they were scaled with (sr_3d_emit_triangle_perspective): the
+// ratio of the two, in which the triangle's scale cancels out. From first_texcoord, u and v come out
+// in texels, times material's map's width and height. They are multiplied before the scale is
+// removed, which keeps a texel coordinate to 1/4096 of a texel rather than of the map: stepped
+// between corrections, a step rounded to 1/4096 of the map put a run's end up to half the run's
+// length of those from where it belongs, a quarter of a texel at 32 on a map 64 wide, and on a near
+// surface whose texels are tens of pixels wide, edges bent by up to 14 pixels.
 static SR_ALWAYS_INLINE void sr_3d_correct_perspective(sr_fixed_t* corrected, const sr_fixed_t* values, uint32_t first, uint32_t first_texcoord, uint32_t count, const sr_3d_material_t* material)
 {
-    // z = 2^(SR_FIXED_SHIFT * 2 + SR_3D_ONE_OVER_Z_SHIFT) / (1/z), with a 32-bit division
-    // (the ESP32's is an instruction; a 64-bit one is a library call several times as long):
-    // 2^31 over 1/z's top 16 bits, which keeps z to about 1 part in 2^14, then shifted into
-    // place. 1/z is positive for anything in front of the eye; keep a stray 0 from dividing.
-    const uint32_t one_over_z = values[0] < 1 ? 1u : (uint32_t)values[0];
-    const int32_t bits = 32 - (int32_t)SR_CLZ32(one_over_z);
-    const int32_t cut = bits > 16 ? bits - 16 : 0;
-    const uint32_t quotient = ((uint32_t)1 << 31) / (one_over_z >> cut);
-    const int32_t shift = SR_FIXED_SHIFT * 2 + SR_3D_ONE_OVER_Z_SHIFT - 31 - cut;
-    // Saturated where z wouldn't fit (1/z under 2^(shift + 1), far beyond any far plane).
-    const sr_fixed_t z = shift < 0 ? (sr_fixed_t)(quotient >> -shift) :
-        quotient >= ((uint32_t)1 << (31 - shift)) ? SR_FIXED_MAX : (sr_fixed_t)(quotient << shift);
+    // The reciprocal of 1/z with 32-bit divisions (the ESP32's is an instruction; a 64-bit one is
+    // a library call several times as long): of its top 16 bits, to about 1 part in 2^15, then a
+    // Newton-Raphson step, r * (2 - d * r), which doubles that. Without the step a coordinate
+    // tens of tiles from 0 jumped by a texel or more from one correction to the next. 1/z is
+    // positive for anything in front of the eye; keep a stray 0 from dividing.
+    const uint32_t one_over_z = values[count] < 1 ? 1u : (uint32_t)values[count];
+    const int32_t zeros = (int32_t)SR_CLZ32(one_over_z);
+    const uint32_t d = one_over_z << zeros;                             // 2^31 to 2^32.
+    const uint32_t estimate = (((uint32_t)1 << 31) / (d >> 16)) << 15;  // About 2^62 / d.
+    const uint32_t product = (uint32_t)(((uint64_t)d * estimate) >> 32);    // About 2^30.
+    const int32_t reciprocal = (int32_t)(((uint64_t)estimate * (((uint32_t)1 << 31) - product)) >> 31);  // 2^61 / d: at most 2^30, for a power of two.
+    // A value divided by 1/z is the value times the reciprocal, over 2^(61 - zeros). It was
+    // multiplied by a 1/z in which 2^(SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT) stands for 1, so it
+    // takes that many bits back: a colour comes out as an sr_fixed_t, and u and v with
+    // SR_3D_ONE_OVER_Z_SHIFT more fraction bits than one.
+    const int32_t shift = 61 - (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT) - zeros;
     for (uint32_t i = first; i < count; ++i)
     {
-        const sr_fixed_t value = SR_FIXED_MUL(values[i], z);
+        const sr_fixed_t value = (sr_fixed_t)(((int64_t)values[i] * reciprocal) >> shift);
         if (i < first_texcoord)
         {
             corrected[i] = value;
@@ -3472,15 +3477,16 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
         return;
     }
 
-    // 1/z; the colour (r, g, b, and s with specular) unless replace; u, v if textured. A flat
-    // triangle's colour isn't divided by z, and isn't stepped.
+    // 1/z; the colour (r, g, b, and s with specular) unless replace; u, v if textured; then, not
+    // counted, the 1/z they were scaled with. A flat triangle's colour isn't divided by z, and
+    // isn't stepped.
     const uint32_t values = replace ? 3u : specular ? 7u : textured ? 6u : 4u;
     const uint32_t first_divided = flat ? (specular ? 5u : 4u) : 1u;
     const uint32_t first_texcoord = textured ? values - 2u : values;
-    assert(n >= values);
-    sr_fixed_t start[SR_3D_VERTEX_SIZE_MAX - 2];      // At the run's first pixel, divided by z.
+    assert(n > values);
+    sr_fixed_t start[SR_3D_VERTEX_SIZE_MAX - 1];      // At the run's first pixel, divided by z.
     sr_fixed_t corrected[SR_3D_VERTEX_SIZE_MAX - 2];  // The same, corrected.
-    sr_fixed_t end[SR_3D_VERTEX_SIZE_MAX - 2];        // At the run's end, divided by z,
+    sr_fixed_t end[SR_3D_VERTEX_SIZE_MAX - 1];        // At the run's end, divided by z,
     sr_fixed_t end_corrected[SR_3D_VERTEX_SIZE_MAX - 2]; // and corrected.
     sr_fixed_t run[SR_3D_VERTEX_SIZE_MAX - 2];        // The run's attributes for the affine loops,
     sr_fixed_t run_step[SR_3D_VERTEX_SIZE_MAX - 2];   // and their steps.
@@ -3490,6 +3496,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
         run[i] = a[i];
         run_step[i] = 0;
     }
+    start[values] = (sr_fixed_t)((uint32_t)a[values] + (uint32_t)skip * (uint32_t)a_step[values]);
     run_step[0] = a_step[0];
     sr_3d_correct_perspective(corrected, start, first_divided, first_texcoord, values, material);
     sr_3d_hold_corrected(corrected, textured && !replace && !flat, specular);
@@ -3502,7 +3509,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
         // How many pixels the run's end is past its first: the pixel after it, or the last run's
         // own last pixel.
         const int32_t reach = done + length == count ? length - 1 : length;
-        for (uint32_t i = 0; i < values; ++i)
+        for (uint32_t i = 0; i <= values; ++i)
         {
             end[i] = (sr_fixed_t)((uint32_t)start[i] + (uint32_t)reach * (uint32_t)a_step[i]);
         }
@@ -3524,6 +3531,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
             start[i] = end[i];
             corrected[i] = end_corrected[i];
         }
+        start[values] = end[values];
         done += length;
     }
     #undef SR_3D_DITHER_FROM
@@ -7931,13 +7939,14 @@ typedef struct
     sr_interpolate_scanline_t interpolate_scanline;
     size_t batch_offset;
     uint16_t checked;
-    uint16_t vertex_size;
+    uint16_t vertex_size;           // Its vertices' as they are assembled: a triangle that corrects perspective takes one value more (sr_3d_emit_triangle_perspective).
     bool flat;                      // Whether the material is flat: its triangles' colours are the same at every vertex, and not divided by z.
     uint8_t flat_values;            // For a flat material, how many values after 1/z are its triangles' own (r, g, b, and s for a textured one with specular); 0 for a smooth one.
     bool perspective;               // Whether the material corrects perspective: the other values are divided by z.
 } sr_3d_emit_t;
 
-static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+// Emits a triangle as it is, its vertices of vertex_size values.
+static SR_ALWAYS_INLINE void sr_3d_emit_triangle_as(const sr_3d_emit_t* emit, uint16_t vertex_size, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
 {
 #if SR_3D_PROFILE_COUNTERS
     {
@@ -7954,22 +7963,70 @@ static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const
 #endif
     if (emit->list == NULL)
     {
-        sr_interpolate_triangle(emit->backbuffer, emit->checked, emit->vertex_size, s0, s1, s2, emit->interpolate_scanline, (sr_handle_t){ .ptr = (void*)emit->context });
+        sr_interpolate_triangle(emit->backbuffer, emit->checked, vertex_size, s0, s1, s2, emit->interpolate_scanline, (sr_handle_t){ .ptr = (void*)emit->context });
         return;
     }
     const sr_3d_triangle_list_t* list = emit->list;
     sr_3d_triangle_list_segment_t* segment = emit->segment;
-    const size_t triangle_bytes = SR_3D_TRIANGLE_LIST_TRIANGLE_BYTES(emit->vertex_size);
+    const size_t triangle_bytes = SR_3D_TRIANGLE_LIST_TRIANGLE_BYTES(vertex_size);
     uint8_t* room = sr_3d_triangle_list_reserve(list, segment, triangle_bytes);
     const uint32_t offset = (uint32_t)segment->size;
     // Set up once here (dropping a triangle that would draw nothing) rather than in each
     // band it is drawn in.
-    if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, emit->vertex_size, s0, s1, s2) &&
+    if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, vertex_size, s0, s1, s2) &&
         (list->band_count == 1 || sr_3d_triangle_list_add_bands(list, segment, offset, (uint32_t)emit->batch_offset, s0, s1, s2)))
     {
         segment->size += triangle_bytes;
         ++((sr_3d_triangle_list_batch_t*)(segment->data + emit->batch_offset))->triangles;
     }
+}
+
+// The most a perspective triangle's values divided by z are scaled up to: 2^25. Any two differ by
+// under 2^26, so a gradient fits in 32 bits on a triangle down to 1/32 of a pixel thin, half the grid
+// that vertices are snapped to. A thinner one can be dropped (sr_set_up_triangle).
+#define SR_3D_PERSPECTIVE_BITS 25
+
+// Emits a triangle whose values are divided by z (emit->perspective), scaled up together by the
+// largest power of two that keeps them within SR_3D_PERSPECTIVE_BITS, with 1/z scaled like them after
+// them: sr_3d_correct_perspective divides one by the other, so the scale cancels out. Gradients are
+// rounded to whole units, and far away 1/z is so few units (8,000 at 500 units of distance) that
+// the rounding, different on each side of an edge, built up to a hundred texels across a triangle.
+// The first 1/z stays as it is, for depth: a depth pass, which corrects nothing, has the same one to
+// the bit, and a depth offset (sr_3d_offset_depth) moves it alone. Not inlined, so that the triangle
+// loop stays small.
+static SR_NOINLINE void sr_3d_emit_triangle_perspective(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+{
+    const sr_fixed_t* const from[3] = { s0, s1, s2 };
+    const uint32_t size = emit->vertex_size;
+    const uint32_t first = SR_3D_VERTEX_Z + 1u + emit->flat_values;     // A flat triangle's colour isn't divided.
+    // A value's bits but its sign's, those of ~n for a negative n.
+    uint32_t bits = (uint32_t)(s0[SR_3D_VERTEX_Z] | s1[SR_3D_VERTEX_Z] | s2[SR_3D_VERTEX_Z]);
+    for (uint32_t i = first; i < size; ++i)
+    {
+        bits |= (uint32_t)((s0[i] ^ (s0[i] >> 31)) | (s1[i] ^ (s1[i] >> 31)) | (s2[i] ^ (s2[i] >> 31)));
+    }
+    const int32_t room = (int32_t)SR_CLZ32(bits | 1u) - (32 - SR_3D_PERSPECTIVE_BITS);
+    const uint32_t shift = room > 0 ? (uint32_t)room : 0u;
+    sr_fixed_t scaled[3][SR_3D_VERTEX_SIZE_MAX + 1];
+    for (uint32_t v = 0; v < 3; ++v)
+    {
+        const sr_fixed_t* in = from[v];
+        sr_fixed_t* out = scaled[v];
+        for (uint32_t i = 0; i < first; ++i) { out[i] = in[i]; }
+        for (uint32_t i = first; i < size; ++i) { out[i] = (sr_fixed_t)((uint32_t)in[i] << shift); }
+        out[size] = (sr_fixed_t)((uint32_t)in[SR_3D_VERTEX_Z] << shift);
+    }
+    sr_3d_emit_triangle_as(emit, (uint16_t)(size + 1u), scaled[0], scaled[1], scaled[2]);
+}
+
+static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+{
+    if (SR_3D_PERSPECTIVE_CORRECTION && emit->perspective)
+    {
+        sr_3d_emit_triangle_perspective(emit, s0, s1, s2);
+        return;
+    }
+    sr_3d_emit_triangle_as(emit, emit->vertex_size, s0, s1, s2);
 }
 
 // The planes triangles are clipped against, in view space (see sr_3d_draw_mesh()), as bits of a
@@ -10010,7 +10067,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             batch->flat_scanline = flat_scanline;
             batch->triangles = 0;
             batch->checked = checked;
-            batch->vertex_size = vertex_size;
+            batch->vertex_size = (uint16_t)(vertex_size + (perspective ? 1u : 0u));
             batch_offset = segment->size;
             segment->size += SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t));
         }
