@@ -191,11 +191,12 @@
 
 /**
  *  The most attributes a vertex can have besides x and y in sr_interpolate_triangle(),
- *  sr_interpolate_polygon() and sr_set_up_triangle(), which keep arrays of this size. 8 by
- *  default and at least 8.
+ *  sr_interpolate_polygon() and sr_set_up_triangle(), which keep arrays of this size. 9 by
+ *  default and at least 8. sr_3d.h needs at least 9: a perspective-correct material with specular
+ *  whose texture has mipmaps uses them all.
  */
 #ifndef SR_ATTRIBUTES_MAX_SIZE
-#define SR_ATTRIBUTES_MAX_SIZE 8
+#define SR_ATTRIBUTES_MAX_SIZE 9
 #endif
 
 /**
@@ -1766,6 +1767,8 @@ typedef struct sr_backbuffer_t
     uint32_t version;                       ///< Changes when the library creates the backbuffer and each time something is drawn into it. Increment it after changing pixels by other means. A banded display redraws an image only if its version or drawing parameters change; nk_backbuffer_changed() uses the same rule. Set to 0 for a backbuffer you define yourself, or by sr_backbuffer_identify().
     sr_display_t* display;                  ///< The display whose backbuffer it is, or NULL.
     uint32_t serial;                        ///< Internal: a number no other backbuffer has, so that one created at a destroyed one's address is told from it whatever their versions. 0 for a backbuffer of your own until sr_backbuffer_identify().
+
+    uint8_t mipmaps_count;                  ///< How many smaller copies of the image follow its rows in buffer (see sr_pixmap_create_with_args()), or 0 for none. Setting it to 0 draws the image without them.
 } sr_backbuffer_t;
 
 /**
@@ -1856,6 +1859,16 @@ static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int3
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
+ *  sr_pixmap_create()'s last argument and the optional ones after it, given by name. Those left
+ *  out are zero, which means their defaults.
+ */
+typedef struct
+{
+    sr_allocator_t pixel_allocator; ///< The allocator for the pixels when pixmap_data is NULL, such as DMA-capable memory a display can send from: sr_pixmap_create()'s last positional argument.
+    bool mipmapped;                 ///< Whether the buffer has room for the image's mipmaps after its pixels. False by default.
+} sr_pixmap_create_args_t;
+
+/**
  *  Creates a pixmap, one sr_pixel_t per pixel, to draw into or draw from. Its scissor is the
  *  whole pixmap. It is opaque: to leave out its pixels of one colour when it is drawn from, add
  *  sr_backbuffer_type_keyed to its type. Its key (sr_backbuffer_t::key) is SR_PIXEL_MAGENTA.
@@ -1866,18 +1879,90 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *  as a region of a larger buffer, set its pitch to their stride before drawing into it or from
  *  it. The stride must be a multiple of sizeof(sr_pixel_t), from w * sizeof(sr_pixel_t) to
  *  INT16_MAX bytes (asserted as rows are drawn).
- *  @param w                  the width in pixels, at most 32767 bytes of pixels: 16383 pixels
- *                              in RGB565, 8191 in XRGB8888.
- *  @param h                    the height in pixels.
- *  @param pixmap_data          the pixels, which stay the caller's; or NULL to allocate them,
- *                              uninitialised.
- *  @param allocator            the allocator for the sr_backbuffer_t.
- *  @param backbuffer_allocator the allocator for the pixels when pixmap_data is NULL, such as
- *                              DMA-capable memory a display can send from.
+ *
+ *  **Mipmaps** are smaller copies of an image. sr_3d.h's materials draw a texture that is far away
+ *  from the copy whose texels are about the size of a pixel, so that its details do not shimmer.
+ *  Everything else, sr_draw_image() and sprites included, draws from the image itself. The copies
+ *  are ordinary pixels in the same buffer, and sr_backbuffer_destroy() frees them with it. Each
+ *  level is half as wide and half as high as the one before, but at least 1 pixel, and the last is
+ *  1 by 1. The levels follow each other with no padding:
+ *  @code
+ *  buffer                    level 0, the image:  w     by h
+ *  buffer + pitch * h        level 1:             w / 2 by h / 2
+ *  then                      level 2:             w / 4 by h / 4, and so on to 1 by 1
+ *  @endcode
+ *  The width and height must be powers of two and the pitch exactly the width of a row (asserted).
+ *  sr_backbuffer_t::mipmaps_count is then the number of levels after the image: 8 for 256 by 256
+ *  pixels. All the levels of a square image take a third more memory than the image alone, and at
+ *  most twice as much for a row of pixels. Creating the pixmap leaves them uninitialised, as it
+ *  leaves the image. Draw the image, then call sr_pixmap_update_mipmaps(), or fill the levels
+ *  yourself through sr_pixmap_mipmap(). An sr_backbuffer_t of your own, such as a constant image or
+ *  an alpha pixmap, can have mipmaps too: lay its texels out in this way and set mipmaps_count.
+ *  @param w            the width in pixels, at most 32767 bytes of pixels: 16383 pixels in
+ *                      RGB565, 8191 in XRGB8888.
+ *  @param h            the height in pixels.
+ *  @param pixmap_data  the pixels, which stay the caller's; or NULL to allocate them,
+ *                      uninitialised. With mipmapped, they include every level's.
+ *  @param allocator    the allocator for the sr_backbuffer_t.
+ *  @param args         the allocator for the pixels and the optional arguments
+ *                      (sr_pixmap_create_args_t).
  *  @return the pixmap, or NULL if w or h is 0, w is too wide or an allocation fails, which
  *  leaves nothing allocated.
  */
-sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
+sr_backbuffer_t* sr_pixmap_create_with_args(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_pixmap_create_args_t args);
+
+/**
+ *  Creates a pixmap: sr_pixmap_create_with_args() with the allocator for its pixels last, then any
+ *  optional arguments by name (sr_pixmap_create_args_t). In C++, which needs C++20, they go in the
+ *  order they are declared.
+ *  @code
+ *  sr_backbuffer_t* canvas = sr_pixmap_create(320, 240, NULL, allocator, pixel_allocator);
+ *
+ *  sr_backbuffer_t* tiles = sr_pixmap_create(256, 256, NULL, allocator, allocator, .mipmapped = true);
+ *  draw_tiles(tiles);
+ *  sr_pixmap_update_mipmaps(tiles);
+ *  @endcode
+ */
+#define sr_pixmap_create(w, h, pixmap_data, allocator, ...) \
+    sr_pixmap_create_with_args(w, h, pixmap_data, allocator, SR_ARGS(sr_pixmap_create_args_t){ .pixel_allocator = __VA_ARGS__ })
+
+/**
+ *  Makes a pixmap's mipmaps from its pixels. Each texel is the average of the 2 by 2 texels that it
+ *  covers in the level before. A keyed pixmap's texel is the key if at least 3 of those 4 are, and
+ *  otherwise the average of the others. An alpha pixmap's colours and alphas are averaged as they
+ *  are stored, premultiplied.
+ *
+ *  Call this function after drawing into a mipmapped pixmap or changing its pixels by other means:
+ *  until then, its mipmaps show what they held before. It allocates nothing. It changes the
+ *  pixmap's version, so that a banded display draws the image again. It does nothing to a pixmap
+ *  without mipmaps.
+ *  @param pixmap   the pixmap, whose pixels can be written.
+ */
+void sr_pixmap_update_mipmaps(sr_backbuffer_t* pixmap);
+
+/**
+ *  Returns one level of a pixmap's mipmaps as a pixmap of its own, to draw into or from. It shares
+ *  the pixmap's pixels, so it is valid while they are, and it must not be passed to
+ *  sr_backbuffer_destroy(). Its scissor is the whole level.
+ *
+ *  After writing to a level, increment the version of the pixmap itself (sr_backbuffer_t::version)
+ *  so that a banded display draws the image again. As with any other image, a level drawn into a
+ *  display's backbuffer must stay valid until the frame is presented.
+ *  @code
+ *  // Tint each level, to see where each is drawn.
+ *  for (uint8_t i = 1; i <= tiles->mipmaps_count; ++i)
+ *  {
+ *      sr_backbuffer_t level = sr_pixmap_mipmap(tiles, i);
+ *      sr_clear(&level, tints[i]);
+ *  }
+ *  ++tiles->version;
+ *  @endcode
+ *  @param pixmap   the pixmap.
+ *  @param level    the level: 0 for the image itself, up to the pixmap's mipmaps_count for the
+ *                  smallest.
+ *  @return the level.
+ */
+sr_backbuffer_t sr_pixmap_mipmap(const sr_backbuffer_t* pixmap, uint8_t level);
 
 /**
  *  Gives a backbuffer that you define yourself an identity: a serial number that no other
@@ -3973,6 +4058,7 @@ static sr_backbuffer_t* sr_backbuffer_allocate(uint16_t w, uint16_t h, sr_backbu
     backbuffer->band_first_row = 0;
     backbuffer->band_row_count = 0;
     backbuffer->display = NULL;
+    backbuffer->mipmaps_count = 0;
     sr_backbuffer_identify(backbuffer);
     return backbuffer;
 }
@@ -4011,8 +4097,9 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 // A band pixmap: a pixmap of the specified size whose buffer holds only some of its rows, a
 // band of rows rows (rows == h gives a plain pixmap), moved by setting band_first_row. It
 // is drawn into in the pixmap's coordinates, and its scissor never extends past its band, so
-// everything drawn outside the band is clipped away. The band starts at row 0.
-static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t rows, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
+// everything drawn outside the band is clipped away. The band starts at row 0. mipmaps_bytes more
+// are allocated after the rows.
+static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t rows, size_t mipmaps_bytes, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
 {
     // A pitch of at most INT16_MAX keeps any row's offset, pitch times a uint16_t row, within
     // an int32_t.
@@ -4035,7 +4122,7 @@ static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t r
     else
     {
         assert(backbuffer_allocator.allocate != NULL);
-        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, (size_t)pixmap->pitch * rows);
+        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, (size_t)pixmap->pitch * rows + mipmaps_bytes);
         if (pixmap->buffer == NULL)
         {
             assert(allocator.free != NULL);
@@ -4049,9 +4136,126 @@ static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t r
     return pixmap;
 }
 
-sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
+sr_backbuffer_t* sr_pixmap_create_with_args(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_pixmap_create_args_t args)
 {
-    return sr_pixmap_create_band(w, h, h, pixmap_data, allocator, backbuffer_allocator);
+    size_t mipmaps_bytes = 0;
+    uint8_t mipmaps_count = 0;
+    if (args.mipmapped && w != 0 && h != 0)
+    {
+        assert((w & (w - 1)) == 0 && (h & (h - 1)) == 0);
+        uint32_t width = w;
+        uint32_t height = h;
+        while (width > 1 || height > 1)
+        {
+            width = width > 1 ? width / 2 : 1;
+            height = height > 1 ? height / 2 : 1;
+            mipmaps_bytes += sizeof(sr_pixel_t) * width * height;
+            ++mipmaps_count;
+        }
+    }
+    sr_backbuffer_t* pixmap = sr_pixmap_create_band(w, h, h, mipmaps_bytes, pixmap_data, allocator, args.pixel_allocator);
+    if (pixmap != NULL) { pixmap->mipmaps_count = mipmaps_count; }
+    return pixmap;
+}
+
+sr_backbuffer_t sr_pixmap_mipmap(const sr_backbuffer_t* pixmap, uint8_t level)
+{
+    assert(pixmap != NULL && pixmap->buffer != NULL);
+    assert((pixmap->type & sr_backbuffer_type_pixmap) != 0 && pixmap->band_row_count == 0);
+    assert(level <= pixmap->mipmaps_count);
+    sr_backbuffer_t mipmap = *pixmap;
+    if (level > 0)
+    {
+        const uint32_t texel_bytes = (pixmap->type & sr_backbuffer_type_alpha) != 0 ? (uint32_t)sizeof(sr_alpha_texel_t) : (uint32_t)sizeof(sr_pixel_t);
+        uint32_t width = pixmap->width;
+        uint32_t height = pixmap->height;
+        assert((width & (width - 1)) == 0 && (height & (height - 1)) == 0 && pixmap->pitch == width * texel_bytes);
+        for (uint32_t i = 0; i < level; ++i)
+        {
+            assert(width > 1 || height > 1);
+            mipmap.buffer += (size_t)width * height * texel_bytes;
+            width = width > 1 ? width / 2 : 1;
+            height = height > 1 ? height / 2 : 1;
+        }
+        mipmap.width = (uint16_t)width;
+        mipmap.height = (uint16_t)height;
+        mipmap.pitch = (uint16_t)(width * texel_bytes);
+    }
+    mipmap.type = (sr_backbuffer_type_t)((uint32_t)mipmap.type | (uint32_t)sr_backbuffer_type_external);
+    mipmap.display = NULL;
+    mipmap.mipmaps_count = 0;
+    sr_scissor_reset(&mipmap);
+    return mipmap;
+}
+
+// The sum of count values, 2 to 4, over count, to the nearest whole number. A half goes to the even
+// one: rounded up, each level would be brighter than the one before.
+static inline uint32_t sr_mipmap_average(uint32_t sum, uint32_t count)
+{
+    const uint32_t quotient = sum / count;
+    const uint32_t remainder = sum - quotient * count;
+    return quotient + (2 * remainder + (quotient & 1u) > count ? 1u : 0u);
+}
+
+// The average of the texels (a pixmap's pixels, or an alpha pixmap's texels), 2 to 4 of them. The
+// channels keep their own sizes: widened to 8 bits and cut again, they would darken.
+static uint32_t sr_mipmap_texel(const uint32_t* texels, uint32_t count, bool alpha)
+{
+    uint32_t r = 0;
+    uint32_t g = 0;
+    uint32_t b = 0;
+    uint32_t a = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const uint32_t color = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)texels[i]);
+        r += (color & sr_pixel_mask_r) >> sr_pixel_shift_r;
+        g += (color & sr_pixel_mask_g) >> sr_pixel_shift_g;
+        b += (color & sr_pixel_mask_b) >> sr_pixel_shift_b;
+        if (alpha) { a += SR_ALPHA_TEXEL_ALPHA(texels[i]); }
+    }
+    const sr_pixel_t color = SR_PIXEL_FIX_BYTE_ORDER((sr_mipmap_average(r, count) << sr_pixel_shift_r) |
+        (sr_mipmap_average(g, count) << sr_pixel_shift_g) | (sr_mipmap_average(b, count) << sr_pixel_shift_b));
+    return (uint32_t)color | (alpha ? (uint32_t)sr_mipmap_average(a, count) << SR_ALPHA_TEXEL_SHIFT : 0u);
+}
+
+void sr_pixmap_update_mipmaps(sr_backbuffer_t* pixmap)
+{
+    assert(pixmap != NULL);
+    if (pixmap->mipmaps_count == 0) { return; }
+    const bool alpha = (pixmap->type & sr_backbuffer_type_alpha) != 0;
+    const bool keyed = !alpha && (pixmap->type & sr_backbuffer_type_keyed) != 0;
+    const size_t texel_bytes = alpha ? sizeof(sr_alpha_texel_t) : sizeof(sr_pixel_t);
+    sr_backbuffer_t from = sr_pixmap_mipmap(pixmap, 0);
+    for (uint8_t level = 1; level <= pixmap->mipmaps_count; ++level)
+    {
+        const sr_backbuffer_t to = sr_pixmap_mipmap(pixmap, level);
+        // A level 1 texel wide or high is halved the other way alone: its texels count twice.
+        const size_t right = from.width > 1 ? texel_bytes : 0;
+        const size_t below = from.height > 1 ? from.pitch : 0;
+        for (uint32_t y = 0; y < to.height; ++y)
+        {
+            const uint8_t* in = from.buffer + 2 * below * y;
+            uint8_t* out = to.buffer + (size_t)to.pitch * y;
+            for (uint32_t x = 0; x < to.width; ++x, in += 2 * right, out += texel_bytes)
+            {
+                const uint8_t* const covered[4] = { in, in + right, in + below, in + below + right };
+                uint32_t texels[4];
+                uint32_t count = 0;
+                for (uint32_t i = 0; i < 4; ++i)
+                {
+                    const uint32_t texel = alpha ? *(const sr_alpha_texel_t*)(const void*)covered[i] : *(const sr_pixel_t*)(const void*)covered[i];
+                    if (!keyed || texel != pixmap->key) { texels[count++] = texel; }
+                }
+                uint32_t texel = count < 2 ? pixmap->key : sr_mipmap_texel(texels, count, alpha);
+                // An average that is the key would be cut out: its blue moves by one step.
+                if (keyed && count >= 2 && texel == pixmap->key) { texel ^= SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)1 << sr_pixel_shift_b); }
+                if (alpha) { *(sr_alpha_texel_t*)(void*)out = texel; }
+                else { *(sr_pixel_t*)(void*)out = (sr_pixel_t)texel; }
+            }
+        }
+        from = to;
+    }
+    ++pixmap->version;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -11511,8 +11715,8 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
         }
         display->backbuffer = recording;
         display->recorder = recording != NULL ? sr_recorder_create(height, band_rows, allocator) : NULL;
-        display->bands[0] = sr_pixmap_create_band(width, height, band_rows, NULL, allocator, pixel_allocator);
-        display->bands[1] = sr_pixmap_create_band(width, height, band_rows, NULL, allocator, pixel_allocator);
+        display->bands[0] = sr_pixmap_create_band(width, height, band_rows, 0, NULL, allocator, pixel_allocator);
+        display->bands[1] = sr_pixmap_create_band(width, height, band_rows, 0, NULL, allocator, pixel_allocator);
         created = display->recorder != NULL && display->bands[0] != NULL && display->bands[1] != NULL;
     }
     if (!created)

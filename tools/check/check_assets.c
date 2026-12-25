@@ -607,6 +607,82 @@ static void check_damaged(void)
     REFUSED(scenes[SCENE].fog.far_distance, int32_t, fog.near_distance);
 }
 
+// Textures with mipmaps, and one whose size can't have them: loaded, the levels are what was written,
+// and a record whose levels would be read outside the pack, or aren't laid out as they are drawn,
+// doesn't load. The colours are exact in 565, so that every pixel format gives them back.
+static void check_mipmaps_packed(void)
+{
+    enum { KEYED, ALPHA, BITS, ODD, TEXTURES };
+    static sr_pixel_t keyed_pixels[8 * 2 + 4 + 2 + 1];
+    static sr_alpha_texel_t alpha_texels[4 * 4 + 4 + 1];
+    static sr_pixel_t odd_pixels[3 * 2];
+    const uint32_t keyed_count = sizeof(keyed_pixels) / sizeof(keyed_pixels[0]);
+    const uint32_t alpha_count = sizeof(alpha_texels) / sizeof(alpha_texels[0]);
+    #define COLOR_565(i) sr_pack_pixel((uint8_t)(((i) & 31u) << 3 | ((i) & 31u) >> 2), (uint8_t)(((i) * 7u & 63u) << 2 | ((i) * 7u & 63u) >> 4), (uint8_t)(((i) * 3u & 31u) << 3 | ((i) * 3u & 31u) >> 2))
+    for (uint32_t i = 0; i < keyed_count; ++i) { keyed_pixels[i] = COLOR_565(i + 1u); }
+    for (uint32_t i = 0; i < alpha_count; ++i) { alpha_texels[i] = (sr_alpha_texel_t)COLOR_565(i + 40u) | (sr_alpha_texel_t)(i * 12u) << SR_ALPHA_TEXEL_SHIFT; }
+    for (uint32_t i = 0; i < 6; ++i) { odd_pixels[i] = COLOR_565(i + 80u); }
+    #undef COLOR_565
+    #define IMAGE(pixels, w, h, texel, kind, ...) { .buffer = (uint8_t*)(pixels), .width = (w), .height = (h), .pitch = (w) * sizeof(texel), .scissor_x1 = (w) - 1, .scissor_y1 = (h) - 1, \
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external | (kind)), __VA_ARGS__ }
+    const sr_backbuffer_t images[TEXTURES] =
+    {
+        [KEYED] = IMAGE(keyed_pixels, 8, 2, sr_pixel_t, sr_backbuffer_type_keyed, .key = keyed_pixels[3], .mipmaps_count = 3),
+        [ALPHA] = IMAGE(alpha_texels, 4, 4, sr_alpha_texel_t, sr_backbuffer_type_alpha, .mipmaps_count = 2),
+        [BITS] = star_image,
+        [ODD] = IMAGE(odd_pixels, 3, 2, sr_pixel_t, 0, .mipmaps_count = 0),
+    };
+    #undef IMAGE
+    static const char* const names[TEXTURES] = { "keyed", "alpha", "bits", "odd" };
+    sr_assets_entry_t textures[TEXTURES];
+    for (uint32_t i = 0; i < TEXTURES; ++i) { textures[i] = (sr_assets_entry_t){ SR_ASSETS_TYPE_TEXTURE, names[i], &images[i] }; }
+
+    uint8_t* saved = pack;
+    const uint32_t saved_size = pack_size;
+    void* written = NULL;
+    expect(sr_assets_write(textures, TEXTURES, assets_allocator, &written, &pack_size), "a pack of textures with mipmaps isn't written");
+    if (written == NULL) { pack_size = saved_size; return; }
+    pack = (uint8_t*)written;
+    sr_assets_t* assets = sr_assets_load(pack, pack_size, assets_allocator);
+    expect(assets != NULL, "a pack of textures with mipmaps doesn't load");
+    for (uint32_t i = 0; assets != NULL && i < TEXTURES; ++i)
+    {
+        const sr_backbuffer_t* loaded = (const sr_backbuffer_t*)sr_assets_get(assets, SR_ASSETS_TYPE_TEXTURE, sr_assets_hash(names[i]));
+        const bool right = loaded != NULL && loaded->width == images[i].width && loaded->height == images[i].height && loaded->type == images[i].type &&
+            loaded->mipmaps_count == images[i].mipmaps_count && loaded->pitch == images[i].pitch;
+        expect(right, "a texture with mipmaps loaded");
+        if (!right) { continue; }
+        const size_t size = i == KEYED ? sizeof(keyed_pixels) : i == ALPHA ? sizeof(alpha_texels) : (size_t)loaded->pitch * loaded->height;
+        expect(memcmp(loaded->buffer, images[i].buffer, size) == 0, "a texture's mipmaps' pixels");
+        expect(i != KEYED || loaded->key == images[i].key, "a texture with mipmaps' key");
+    }
+    sr_assets_unload(assets);
+
+    sr_assets_file_texture_t* record = (sr_assets_file_texture_t*)pack_at(pack_section(SR_ASSETS_TYPE_TEXTURE)->records_offset);
+    refused_type = SR_ASSETS_TYPE_TEXTURE;
+    for (uint32_t i = 0; i < 4; ++i) { LOADED(record[KEYED].mipmaps_count, uint16_t, i); }
+    REFUSED(record[KEYED].mipmaps_count, uint16_t, 4);
+    REFUSED(record[KEYED].mipmaps_count, uint16_t, 32);
+    REFUSED(record[KEYED].mipmaps_count, uint16_t, 256);
+    REFUSED(record[KEYED].mipmaps_count, uint16_t, 65535);
+    REFUSED(record[ALPHA].mipmaps_count, uint16_t, 3);
+    REFUSED(record[BITS].mipmaps_count, uint16_t, 1);
+    REFUSED(record[ODD].mipmaps_count, uint16_t, 1);
+    REFUSED(record[KEYED].pitch, uint16_t, 18);
+    REFUSED(record[ALPHA].pitch, uint16_t, 20);
+    REFUSED(record[KEYED].width, uint16_t, 7);
+    REFUSED(record[KEYED].height, uint16_t, 3);
+    // Room for the image and all its levels but the last pixel, then for that too.
+    const uint32_t keyed_bytes = keyed_count * 2u;
+    REFUSED(record[KEYED].pixels_offset, uint32_t, pack_size - keyed_bytes + 2u);
+    LOADED(record[KEYED].pixels_offset, uint32_t, pack_size - keyed_bytes);
+    REFUSED(record[ALPHA].pixels_offset, uint32_t, pack_size - alpha_count * 4u + 4u);
+    LOADED(record[ALPHA].pixels_offset, uint32_t, pack_size - alpha_count * 4u);
+    pack = saved;
+    pack_size = saved_size;
+    assets_free((sr_handle_t){ NULL }, written);
+}
+
 // Every byte of some records changed in turn: what loads makes a world, with nothing asserted or,
 // under the sanitizers, read out of bounds.
 static void check_bytes(const char* scene_name, uint32_t offset, size_t size)
@@ -673,6 +749,7 @@ bool check_assets(void)
         check_errors();
         check_damaged();
         check_names();
+        check_mipmaps_packed();
 
         const sr_assets_file_section_t* prefabs = pack_section(SR_ASSETS_TYPE_PREFAB);
         const sr_assets_file_prefab_t file = *(const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset);

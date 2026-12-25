@@ -1005,6 +1005,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
     // test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
     // test_3d_lights(backbuffer, sina, cosa, ox, oy); // ambient, directional, omni and spot lights
+    // test_3d_mipmaps(backbuffer, sina, cosa, ox, oy); // textures with mipmaps, near to far
     // test_3d_orthographic(backbuffer, sina, cosa, ox, oy); // an isometric view, orthographic
     // test_3d_orthographic_picking(backbuffer, sina, cosa, ox, oy); // the isometric view with a dot every 8 pixels, coloured by the mesh picked there
     // test_3d_scene_picking(backbuffer, sina, cosa, ox, oy); // test_3d_scene with a dot every 8 pixels, coloured by the mesh picked there

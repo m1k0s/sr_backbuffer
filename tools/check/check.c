@@ -169,6 +169,7 @@ static void draw_3d_shading(const frame_t* f) { test_3d_shading(f->bb, f->s, f->
 static void draw_3d_materials(const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_lights(const frame_t* f) { test_3d_lights(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_depth_offset(const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_mipmaps(const frame_t* f) { test_3d_mipmaps(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_orthographic(const frame_t* f) { test_3d_orthographic(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_orthographic_picking(const frame_t* f) { test_3d_orthographic_picking(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_scene_picking(const frame_t* f) { test_3d_scene_picking(f->bb, f->s, f->c, f->ox, f->oy); }
@@ -243,6 +244,7 @@ static const scene_t scene_list[] =
     { "3d_depth_offset", draw_3d_depth_offset, false, NULL },
     { "3d_lights", draw_3d_lights, false, NULL },
     { "3d_orthographic", draw_3d_orthographic, false, NULL },
+    { "3d_mipmaps", draw_3d_mipmaps, false, NULL },
     { "image_scaling", draw_image_scaling, false, NULL },
     { "image_bilinear", draw_image_bilinear, false, NULL },
     { "alpha_pixmaps", draw_alpha_pixmaps, false, NULL },
@@ -958,8 +960,9 @@ static void check_changed_inputs(sr_allocator_t a, const band_meshes_t* m)
     static const uint16_t texcoords[8] = { 0, 0, 0, 65535, 65535, 0, 65535, 65535 };
     const sr_3d_mesh_t mesh = { .positions = positions, .vertices_count = 4, .texcoords0 = texcoords, .color = { 255, 255, 255, 255 },
         .submeshes = &quad_submesh, .submeshes_count = 1 };
-    sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, a, a);
+    sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, a, a, .mipmapped = true);
     sr_clear(image, SR_PIXEL_RED);
+    sr_pixmap_update_mipmaps(image);
     sr_3d_material_t material = { .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 }, .shading = SR_3D_SHADE_FLAT };
     sr_3d_fog_t fog = { { 10, 20, 30 }, SR_FIXED_1, SR_INT32_TO_FIXED(20) };
     sr_sprite_sheet_t sheet = { .image = image, .w = 4, .h = 4, .columns = 2, .count = 2 };
@@ -967,11 +970,11 @@ static void check_changed_inputs(sr_allocator_t a, const band_meshes_t* m)
     static const char* const names[] =
     {
         "emissive", "diffuse", "specular", "shininess", "transparency", "diffuse_map", "compositing", "texture_blend", "texture_wrap", "culling", "perspective",
-        "depth_offset_factor", "depth_offset_units", "texcoord_scale", "texcoord_offset", "fog color", "fog near_distance", "fog far_distance",
+        "depth_offset_factor", "depth_offset_units", "texcoord_scale", "texcoord_offset", "mipmaps_count", "mipmaps", "fog color", "fog near_distance", "fog far_distance",
         "sheet x", "sheet y", "sheet w", "sheet h", "sheet stride_x", "sheet stride_y", "sheet columns", "sheet count", "sprite size", "sprite anchor", "sprite compositing", "sprite fog",
     };
     const int32_t count = (int32_t)(sizeof(names) / sizeof(*names));
-    const int32_t first_of_sprite = 18;
+    const int32_t first_of_sprite = 20;
     for (int32_t i = 0; i < count; ++i)
     {
         const sr_3d_sprite_t* drawn = i >= first_of_sprite ? &sprite : NULL;
@@ -996,20 +999,22 @@ static void check_changed_inputs(sr_allocator_t a, const band_meshes_t* m)
             case 12: material.depth_offset_units = -SR_FIXED_1; break;
             case 13: material.texcoord_scale[1] = SR_FIXED_1 / 2; break;
             case 14: material.texcoord_offset[0] = SR_FIXED_1 / 4; break;
-            case 15: fog.color[2] = 200; break;
-            case 16: fog.near_distance = SR_FIXED_1 * 2; break;
-            case 17: fog.far_distance = SR_INT32_TO_FIXED(10); break;
-            case 18: sheet.x = 1; break;
-            case 19: sheet.y = 1; break;
-            case 20: sheet.w = 3; break;
-            case 21: sheet.h = 3; break;
-            case 22: sheet.stride_x = 4; break;
-            case 23: sheet.stride_y = 4; break;
-            case 24: sheet.columns = 1; break;
-            case 25: sheet.count = 1; break;
-            case 26: sprite.size[0] = sprite.size[1] = SR_FIXED_1; break;
-            case 27: sprite.anchor = SR_3D_SPRITE_BOTTOM; break;
-            case 28: sprite.compositing = SR_3D_DEPTH_WRITE_OFF; break;
+            case 15: image->mipmaps_count = 1; break;
+            case 16: sr_pixmap_update_mipmaps(image); break;
+            case 17: fog.color[2] = 200; break;
+            case 18: fog.near_distance = SR_FIXED_1 * 2; break;
+            case 19: fog.far_distance = SR_INT32_TO_FIXED(10); break;
+            case 20: sheet.x = 1; break;
+            case 21: sheet.y = 1; break;
+            case 22: sheet.w = 3; break;
+            case 23: sheet.h = 3; break;
+            case 24: sheet.stride_x = 4; break;
+            case 25: sheet.stride_y = 4; break;
+            case 26: sheet.columns = 1; break;
+            case 27: sheet.count = 1; break;
+            case 28: sprite.size[0] = sprite.size[1] = SR_FIXED_1; break;
+            case 29: sprite.anchor = SR_3D_SPRITE_BOTTOM; break;
+            case 30: sprite.compositing = SR_3D_DEPTH_WRITE_OFF; break;
             default: fog.color[0] = 200; break;
         }
         snprintf(what, sizeof(what), "%s changed", names[i]);
@@ -3768,6 +3773,201 @@ static void check_asset_submeshes(sr_allocator_t a)
     }
 }
 
+static void expect_mipmaps(bool right, const char* what)
+{
+    if (right) { return; }
+    fprintf(stderr, "mipmaps: %s\n", what);
+    check.failed = true;
+}
+
+// A mipmapped pixmap's levels are where they are documented to be, and sr_pixmap_update_mipmaps
+// averages into them, whatever the image is.
+static void check_mipmaps(sr_allocator_t a)
+{
+    // 8 by 2, then 4 by 1, 2 by 1 and 1 by 1, on the caller's pixels, with one more to see past them.
+    sr_pixel_t pixels[16 + 4 + 2 + 1 + 1];
+    for (uint32_t i = 0; i < 24; ++i) { pixels[i] = SR_PIXEL_BLACK; }
+    pixels[23] = SR_PIXEL_RED;
+    // Of each 4 texels, white: 4, 2, 0 and 1.
+    static const uint8_t white[] = { 0, 1, 8, 9, 2, 11, 6 };
+    for (uint32_t i = 0; i < sizeof(white); ++i) { pixels[white[i]] = SR_PIXEL_WHITE; }
+    sr_backbuffer_t* image = sr_pixmap_create(8, 2, (uint8_t*)pixels, a, a, .mipmapped = true);
+    const uint32_t version = image->version;
+    sr_pixmap_update_mipmaps(image);
+    expect_mipmaps(image->mipmaps_count == 3, "8 by 2 doesn't have 3 levels");
+    expect_mipmaps(image->version != version, "updating them doesn't change the version");
+    expect_mipmaps(pixels[23] == SR_PIXEL_RED, "updating them writes past the last");
+    static const uint16_t sizes[4][2] = { { 8, 2 }, { 4, 1 }, { 2, 1 }, { 1, 1 } };
+    static const uint32_t offsets[4] = { 0, 16, 20, 22 };
+    for (uint8_t i = 0; i < 4; ++i)
+    {
+        const sr_backbuffer_t level = sr_pixmap_mipmap(image, i);
+        expect_mipmaps(level.width == sizes[i][0] && level.height == sizes[i][1] && level.buffer == (uint8_t*)(pixels + offsets[i]) && level.pitch == level.width * sizeof(sr_pixel_t) &&
+            level.scissor_x1 == level.width - 1 && level.scissor_y1 == level.height - 1 && level.mipmaps_count == 0, "a level isn't the size it should be, or where it should be");
+    }
+    // In each channel's own steps: 31 and 63, or 255. Halves go to the even step.
+    const uint32_t full[3] = { (1u << sr_pixel_size_r) - 1u, (1u << sr_pixel_size_g) - 1u, (1u << sr_pixel_size_b) - 1u };
+    static const uint32_t quarters[4] = { 4, 2, 0, 1 };
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        const uint32_t color = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(pixels[16 + i]);
+        const uint32_t got[3] = { (color & sr_pixel_mask_r) >> sr_pixel_shift_r, (color & sr_pixel_mask_g) >> sr_pixel_shift_g, (color & sr_pixel_mask_b) >> sr_pixel_shift_b };
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            const uint32_t sum = full[k] * quarters[i];
+            const uint32_t half_even = (sum >> 2) + ((sum & 3u) == 3u || ((sum & 3u) == 2u && ((sum >> 2) & 1u) != 0) ? 1u : 0u);
+            expect_mipmaps(got[k] == half_even, "a texel isn't the average of the 4 that it covers");
+        }
+    }
+    sr_backbuffer_destroy(image);
+
+    // One colour stays that colour at every level, in a square image and in a row and a column.
+    static const uint16_t shapes[4][2] = { { 16, 16 }, { 16, 1 }, { 1, 16 }, { 1, 1 } };
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        image = sr_pixmap_create(shapes[i][0], shapes[i][1], NULL, a, a, .mipmapped = true);
+        const sr_pixel_t color = sr_pack_pixel(200, 100, 48);
+        sr_clear(image, color);
+        sr_pixmap_update_mipmaps(image);
+        expect_mipmaps(image->mipmaps_count == (i < 3 ? 4 : 0), "a row's, a column's or a pixel's levels are miscounted");
+        const sr_backbuffer_t last = sr_pixmap_mipmap(image, image->mipmaps_count);
+        expect_mipmaps(last.width == 1 && last.height == 1 && *(const sr_pixel_t*)last.buffer == color, "one colour's average is another");
+        sr_backbuffer_destroy(image);
+    }
+
+    // Keyed: 1, 2, 3 and 4 keys of 4 texels. The first two leave the others' average.
+    image = sr_pixmap_create(8, 2, NULL, a, a, .mipmapped = true);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
+    sr_clear(image, SR_PIXEL_GREEN);
+    sr_pixel_t* rows[2] = { (sr_pixel_t*)sr_backbuffer_row(image, 0), (sr_pixel_t*)sr_backbuffer_row(image, 1) };
+    rows[0][0] = rows[0][2] = rows[1][3] = rows[0][4] = rows[0][5] = rows[1][4] = image->key;
+    rows[0][6] = rows[0][7] = rows[1][6] = rows[1][7] = image->key;
+    sr_pixmap_update_mipmaps(image);
+    const sr_backbuffer_t keyed = sr_pixmap_mipmap(image, 1);
+    const sr_pixel_t* texels = (const sr_pixel_t*)keyed.buffer;
+    expect_mipmaps(texels[0] == SR_PIXEL_GREEN && texels[1] == SR_PIXEL_GREEN && texels[2] == image->key && texels[3] == image->key, "a keyed image's texels aren't cut out where most of those they cover are");
+    // Red and blue average to half magenta: with that as the key, nothing is cut out.
+    image->key = SR_PIXEL_GREEN;
+    for (uint32_t i = 0; i < 8; ++i) { rows[0][i] = SR_PIXEL_RED; rows[1][i] = SR_PIXEL_BLUE; }
+    sr_pixmap_update_mipmaps(image);
+    image->key = texels[0];
+    sr_pixmap_update_mipmaps(image);
+    expect_mipmaps(texels[0] != image->key, "an average that is the key is cut out");
+    sr_backbuffer_destroy(image);
+
+    // Alpha: premultiplied, so a clear texel darkens nothing. 2 by 2 and its 1 by 1.
+    sr_alpha_texel_t alpha_texels[5] = { sr_alpha_texel(248, 0, 0, 255), sr_alpha_texel(248, 0, 0, 255), 0, 0, 0 };
+    sr_backbuffer_t alpha = { .buffer = (uint8_t*)alpha_texels, .width = 2, .height = 2, .pitch = 2 * sizeof(sr_alpha_texel_t),
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external), .mipmaps_count = 1 };
+    sr_pixmap_update_mipmaps(&alpha);
+    uint8_t r, g, b;
+    sr_unpack_pixel((sr_pixel_t)alpha_texels[4], &r, &g, &b);
+    expect_mipmaps(SR_ALPHA_TEXEL_ALPHA(alpha_texels[4]) == 128 && r >= 120 && r <= 128 && g == 0 && b == 0, "an alpha texel's average is wrong");
+}
+
+// Draws a square that fills a 64 by 64 target, its texture (each level one colour) repeated as given,
+// and checks which level its pixels show: the one whose texels are the nearest to a pixel's size.
+// Through each projection, with and without perspective correction, at once and through a display's
+// list, for each kind of texture.
+static void check_mipmap_levels(sr_allocator_t a)
+{
+    static const int16_t positions[12] = { -16384, 16384, 0, -16384, -16384, 0, 16384, 16384, 0, 16384, -16384, 0 };
+    static const uint16_t texcoords[8] = { 0, 0, 0, 65535, 65535, 0, 65535, 65535 };
+    const sr_3d_mesh_t mesh = { .positions = positions, .vertices_count = 4, .positions_range_log2 = 3, .texcoords0 = texcoords, .color = { 255, 255, 255, 255 },
+        .submeshes = &quad_submesh, .submeshes_count = 1 };
+    // Texels a pixel along each axis of a 64 by 64 texture, and the level: log2 of their product's
+    // square root, to the nearest.
+    static const struct { sr_fixed_t u; sr_fixed_t v; uint8_t level; } cases[] =
+    {
+        { SR_FIXED_1 / 2, SR_FIXED_1 / 2, 0 }, { SR_FIXED_1, SR_FIXED_1, 0 }, { SR_FLOAT_TO_FIXED(1.35f), SR_FLOAT_TO_FIXED(1.35f), 0 },
+        { SR_FLOAT_TO_FIXED(1.48f), SR_FLOAT_TO_FIXED(1.48f), 1 }, { SR_FIXED_1 * 2, SR_FIXED_1 * 2, 1 }, { SR_FIXED_1 * 4, SR_FIXED_1, 1 }, { -SR_FIXED_1 * 4, SR_FIXED_1 * 4, 2 },
+        { SR_FIXED_1 * 8, SR_FIXED_1 * 8, 3 }, { SR_FIXED_1 * 32, SR_FIXED_1 * 32, 5 }, { SR_FIXED_1 * 64, SR_FIXED_1 * 64, 6 }, { SR_FIXED_1 * 200, SR_FIXED_1 * 200, 6 },
+    };
+    const sr_pixel_t colors[7] = { SR_PIXEL_RED, SR_PIXEL_GREEN, SR_PIXEL_BLUE, SR_PIXEL_YELLOW, SR_PIXEL_CYAN, SR_PIXEL_WHITE, sr_pack_pixel(128, 128, 0) };
+    // A texture twice as wide, repeated half as often across, has the same texels.
+    sr_backbuffer_t* images[2] = { sr_pixmap_create(64, 64, NULL, a, a, .mipmapped = true), sr_pixmap_create(128, 64, NULL, a, a, .mipmapped = true) };
+    static sr_alpha_texel_t alpha_texels[64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1];
+    sr_backbuffer_t alpha = { .buffer = (uint8_t*)alpha_texels, .width = 64, .height = 64, .pitch = 64 * sizeof(sr_alpha_texel_t),
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external), .mipmaps_count = 6 };
+    sr_backbuffer_identify(&alpha);
+    for (uint8_t i = 0; i <= 6; ++i)
+    {
+        for (uint32_t k = 0; k < 2; ++k)
+        {
+            sr_backbuffer_t level = sr_pixmap_mipmap(images[k], i);
+            sr_clear(&level, colors[i]);
+        }
+        const sr_backbuffer_t level = sr_pixmap_mipmap(&alpha, i);
+        for (uint32_t t = 0; t < (uint32_t)level.width * level.height; ++t) { ((sr_alpha_texel_t*)(void*)level.buffer)[t] = colors[i] | (sr_alpha_texel_t)255 << SR_ALPHA_TEXEL_SHIFT; }
+    }
+    sr_backbuffer_t last = sr_pixmap_mipmap(images[1], 7);
+    sr_clear(&last, colors[6]);
+
+    sr_backbuffer_t* target = sr_pixmap_create(64, 64, NULL, a, a);
+    sr_display_t* display = sr_display_create(64, 64, 16, a, NULL, &send, NULL, a);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(64, 64, a);
+    sr_3d_lighting_t lighting;
+    memset(&lighting, 0, sizeof(lighting));
+    for (uint32_t k = 0; k < 64; ++k)
+    {
+        const bool orthographic = (k & 1) != 0;
+        const bool listed = (k & 2) != 0;
+        const bool affine = (k & 4) != 0;
+        const uint32_t kind = k >> 3;       // 0 to 3 as below, then the same not lit (SR_3D_TEXTURE_REPLACE).
+        const uint32_t image = kind & 3u;
+        // The square is 8 units wide, as is the view at its distance, 4.
+        sr_3d_camera_t camera = { .half_width = SR_INT32_TO_FIXED(32), .half_height = SR_INT32_TO_FIXED(32) };
+        if (orthographic) { sr_3d_orthographic_init(&camera.projection, SR_INT32_TO_FIXED(8), SR_INT32_TO_FIXED(8), SR_FIXED_1, SR_INT32_TO_FIXED(20)); }
+        else { sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(90), SR_FIXED_1, SR_FIXED_1, SR_INT32_TO_FIXED(20)); }
+        sr_3d_transform_identity(&camera.transform);
+        sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(4));
+        sr_3d_transform_t model;
+        sr_3d_transform_identity(&model);
+        for (uint32_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+        {
+            // An opaque texture, one twice as wide, keyed (by a colour that isn't there) and alpha.
+            images[0]->type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | (image == 2 ? sr_backbuffer_type_keyed : 0));
+            const sr_3d_material_t material = { .emissive = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shading = (kind & 1) != 0 ? SR_3D_SHADE_FLAT : SR_3D_SHADE_SMOOTH,
+                .texture_blend = kind >= 4 ? SR_3D_TEXTURE_REPLACE : SR_3D_TEXTURE_MODULATE, .texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V,
+                .perspective = affine ? SR_3D_PERSPECTIVE_AFFINE : SR_3D_PERSPECTIVE_CORRECT, .culling = SR_3D_CULL_NONE,
+                .diffuse_map = image == 3 ? &alpha : image == 1 ? images[1] : images[0],
+                .texcoord_scale = { image == 1 ? cases[i].u / 2 : cases[i].u, cases[i].v } };
+            sr_backbuffer_t* bb = listed ? display->backbuffer : target;
+            sr_clear(bb, SR_PIXEL_BLACK);
+            sr_3d_z_buffer_clear(z_buffer);
+            static const int8_t normals[12] = { 0, 0, 127, 0, 0, 127, 0, 0, 127, 0, 0, 127 };
+            sr_3d_mesh_t lit = mesh;
+            lit.normals = normals;
+            sr_3d_draw_mesh(bb, z_buffer, &camera, &lighting, &lit, NULL, &model, .material = &material);
+            if (listed) { sr_display_present(display); }
+            uint32_t wrong = 0;
+            for (int32_t y = 4; y < 60; ++y)
+            {
+                for (int32_t x = 4; x < 60; ++x)
+                {
+                    const sr_pixel_t pixel = listed ? screen[y * CAPTURE_MAX_WIDTH + x] : ((const sr_pixel_t*)sr_backbuffer_row(target, y))[x];
+                    // To the channel's top bits: lit and dithered, a colour comes out a step off.
+                    uint8_t p[3], q[3];
+                    sr_unpack_pixel(pixel, &p[0], &p[1], &p[2]);
+                    sr_unpack_pixel(colors[cases[i].level], &q[0], &q[1], &q[2]);
+                    for (uint32_t c = 0; c < 3; ++c) { if (abs((int)p[c] - (int)q[c]) > 24) { ++wrong; break; } }
+                }
+            }
+            if (wrong != 0)
+            {
+                fprintf(stderr, "mipmaps: %s, %s, %s, texture %u%s, case %u: %u pixels aren't from level %u\n", orthographic ? "orthographic" : "perspective", listed ? "banded" : "at once",
+                    affine ? "affine" : "corrected", (unsigned)image, kind >= 4 ? " unlit" : "", (unsigned)i, (unsigned)wrong, (unsigned)cases[i].level);
+                check.failed = true;
+            }
+        }
+    }
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_display_destroy(display);
+    sr_backbuffer_destroy(target);
+    sr_backbuffer_destroy(images[0]);
+    sr_backbuffer_destroy(images[1]);
+}
+
 // sr_3d_material_blends: a transparency, an additive material and an alpha pixmap do, a keyed map
 // and one that writes no colour don't.
 static void check_material_blends(void)
@@ -3998,6 +4198,7 @@ static void count_wait(sr_display_t* display)
 // What check_allocation_failures makes and destroys.
 static void* create_bitmap(void) { return sr_bitmap_create(40, 30, NULL, failing_allocator, failing_allocator); }
 static void* create_pixmap(void) { return sr_pixmap_create(40, 30, NULL, failing_allocator, failing_allocator); }
+static void* create_mipmapped_pixmap(void) { return sr_pixmap_create(32, 8, NULL, failing_allocator, failing_allocator, .mipmapped = true); }
 static void* create_display(void) { return sr_display_create(64, 48, 0, failing_allocator, NULL, &ignore_send, NULL, failing_allocator); }
 static void* create_banded_display(void) { return sr_display_create(64, 48, 16, failing_allocator, NULL, &ignore_send, NULL, failing_allocator); }
 static void* create_z_buffer(void) { return sr_3d_z_buffer_create(64, 48, failing_allocator); }
@@ -4896,6 +5097,7 @@ static void library_checks(void)
     const sr_allocator_t f = failing_allocator;
     check_allocation_failures("sr_bitmap_create", &create_bitmap, &destroy_backbuffer);
     check_allocation_failures("sr_pixmap_create", &create_pixmap, &destroy_backbuffer);
+    check_allocation_failures("sr_pixmap_create, mipmapped", &create_mipmapped_pixmap, &destroy_backbuffer);
     check_allocation_failures("sr_display_create", &create_display, &destroy_display);
     check_allocation_failures("sr_display_create, banded", &create_banded_display, &destroy_display);
     check_allocation_failures("sr_3d_z_buffer_create", &create_z_buffer, &destroy_z_buffer);
@@ -5253,6 +5455,8 @@ int main(int argc, char** argv)
     check_shared_materials(a);
     check_asset_submeshes(a);
     check_material_blends();
+    check_mipmaps(a);
+    check_mipmap_levels(a);
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.

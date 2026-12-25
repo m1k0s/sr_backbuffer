@@ -30,7 +30,10 @@
 //   one shows how it is posed now, to read, blends between clips included, and another closes it. It chooses
 //   the bone's line in the timeline too, as a click on that line opens the bone here, and the list, if its mesh is selected.
 //   Or what is chosen in the pack's lists, until a node is selected: a sprite or a sheet with a picture
-//   of a frame, chosen by its number or by a click on it in the sheet's, and a font with its characters.
+//   of a frame, chosen by its number or by a click on it in the sheet's, a font with its characters, and
+//   a texture with a picture of any level of its mipmaps.
+//   A texture's Mipmaps, there and in its materials, draws the world with them or without, to compare.
+//   A pack that has none for it shows what it would look like: the viewer makes them.
 // - Animation: what animates the selected node, or the world's first animator: its clip, speed and
 //   time, and the clip's key frames, to look at. A timeline has a line for each node, each submesh
 //   whose material and each bone of a skin that it changes: thick where they move from one key frame
@@ -103,6 +106,8 @@ typedef struct
 static pack_list_t pack_meshes;         // sr_3d_mesh_t
 static pack_list_t pack_materials;      // sr_3d_material_t
 static pack_list_t pack_textures;       // sr_backbuffer_t
+static uint8_t** made_mipmaps;          // for each texture, its pixels with the mipmaps that the viewer made, or NULL
+static uint8_t* mipmaps_counts;         // and how many levels it has when it is drawn with them
 static pack_list_t pack_sprites;        // sr_3d_sprite_t
 static pack_list_t pack_sheets;         // sr_sprite_sheet_t
 static pack_list_t pack_fonts;          // sr_font_t
@@ -221,6 +226,7 @@ static const void* inspected_asset;
 static sr_assets_type_t inspected_asset_type;
 static bool inspected_asset_opened;
 static int32_t inspected_frame;         // the frame shown of a sprite or a sheet
+static int32_t inspected_level;         // the level shown of a texture's mipmaps
 static bool field_active[FIELDS_COUNT];
 static char field_text[FIELDS_COUNT][FIELD_TEXT_MAX];
 
@@ -1677,11 +1683,61 @@ static void list_pack(void)
     for (uint32_t i = 0; i < pack_materials.count; ++i) { list_add(&pack_textures, ((const sr_3d_material_t*)pack_materials.items[i])->diffuse_map); }
     for (uint32_t i = 0; i < pack_sheets.count; ++i) { list_add(&pack_textures, ((const sr_sprite_sheet_t*)pack_sheets.items[i])->image); }
     for (uint32_t i = 0; i < pack_fonts.count; ++i) { list_add(&pack_textures, font_image((const sr_font_t*)pack_fonts.items[i])); }
+
+    if (pack_textures.count == 0) { return; }
+    made_mipmaps = (uint8_t**)display->allocator.allocate(display->allocator.data, pack_textures.count * sizeof(*made_mipmaps));
+    mipmaps_counts = (uint8_t*)display->allocator.allocate(display->allocator.data, pack_textures.count);
+    assert(made_mipmaps != NULL && mipmaps_counts != NULL);
+    for (uint32_t i = 0; i < pack_textures.count; ++i)
+    {
+        made_mipmaps[i] = NULL;
+        mipmaps_counts[i] = ((const sr_backbuffer_t*)pack_textures.items[i])->mipmaps_count;
+    }
+}
+
+// Draws one of the pack's textures with its mipmaps, or without them. One that has none is given its
+// own: a copy of its pixels, with room for them, takes the place of the pack's until it is unloaded.
+static void set_mipmapped(sr_backbuffer_t* texture, bool mipmapped)
+{
+    uint32_t index = 0;
+    while (index < pack_textures.count && pack_textures.items[index] != texture) { ++index; }
+    if (index == pack_textures.count) { return; }
+    if (mipmapped && mipmaps_counts[index] == 0)
+    {
+        const size_t texel_bytes = (texture->type & sr_backbuffer_type_alpha) != 0 ? sizeof(sr_alpha_texel_t) : sizeof(sr_pixel_t);
+        const size_t row_bytes = texture->width * texel_bytes;
+        size_t bytes = row_bytes * texture->height;
+        uint8_t count = 0;
+        for (uint32_t w = texture->width, h = texture->height; w > 1 || h > 1; ++count)
+        {
+            w = w > 1 ? w / 2 : 1;
+            h = h > 1 ? h / 2 : 1;
+            bytes += w * h * texel_bytes;
+        }
+        uint8_t* pixels = (uint8_t*)display->allocator.allocate(display->allocator.data, bytes);
+        if (pixels == NULL) { return; }
+        for (uint32_t y = 0; y < texture->height; ++y) { memcpy(pixels + y * row_bytes, texture->buffer + (size_t)y * texture->pitch, row_bytes); }
+        texture->buffer = pixels;
+        texture->pitch = (uint16_t)row_bytes;
+        texture->mipmaps_count = count;
+        sr_pixmap_update_mipmaps(texture);
+        made_mipmaps[index] = pixels;
+        mipmaps_counts[index] = count;
+    }
+    texture->mipmaps_count = mipmapped ? mipmaps_counts[index] : 0;
 }
 
 static void unload_pack(void)
 {
     show_none();
+    for (uint32_t i = 0; i < pack_textures.count; ++i)
+    {
+        if (made_mipmaps[i] != NULL) { display->allocator.free(display->allocator.data, made_mipmaps[i]); }
+    }
+    if (made_mipmaps != NULL) { display->allocator.free(display->allocator.data, made_mipmaps); }
+    if (mipmaps_counts != NULL) { display->allocator.free(display->allocator.data, mipmaps_counts); }
+    made_mipmaps = NULL;
+    mipmaps_counts = NULL;
     list_free(&pack_meshes);
     list_free(&pack_materials);
     list_free(&pack_textures);
@@ -2055,6 +2111,7 @@ static void inspect_asset(sr_assets_type_t type, const void* object)
     inspected_asset_type = type;
     inspected_asset_opened = true;
     inspected_frame = 0;
+    inspected_level = 0;
 }
 
 // The node to select for a clip played on another: the mesh whose clip it is, if the Animation panel then
@@ -2622,6 +2679,23 @@ static void texture_size(const sr_backbuffer_t* map)
         (map->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
 }
 
+// Whether a texture is drawn with its mipmaps, to change, and how many levels it then has. Nothing
+// for a bitmap, and only a size of powers of two can have them.
+static void edit_mipmaps(const sr_backbuffer_t* map)
+{
+    if ((map->type & sr_backbuffer_type_pixmap) == 0) { return; }
+    if (!power_of_two(map->width) || !power_of_two(map->height) || (map->width == 1 && map->height == 1))
+    {
+        property_text("Mipmaps", "none for its size");
+        return;
+    }
+    property_row("Mipmaps", 1);
+    char label[32] = "draw with";
+    if (map->mipmaps_count != 0) { snprintf(label, sizeof(label), "draw with, %u levels", (unsigned)map->mipmaps_count); }
+    nk_bool mipmapped = map->mipmaps_count != 0;
+    if (nk_checkbox_label(&nk, label, &mipmapped)) { set_mipmapped((sr_backbuffer_t*)map, mipmapped); }
+}
+
 // A texture's size and kind, and a picture of it, its longer side longest pixels, indent from the left:
 // as material places it, or as it is stored if that is NULL.
 static void inspect_picture(const sr_backbuffer_t* map, const sr_3d_material_t* material, int32_t longest, int32_t indent)
@@ -2647,6 +2721,7 @@ static void inspect_texture(sr_3d_material_t* material)
     texture_text(map, name, sizeof(name));
     property_text("Texture", name);
     inspect_picture(map, material, TEXTURE_PICTURE_SIZE, PROPERTY_NAME_WIDTH);
+    edit_mipmaps(map);
 
     edit_choice("Tex. blend", blends, 2, &material->texture_blend);
     edit_choice("Persp.", perspectives, 2, &material->perspective);
@@ -2984,7 +3059,21 @@ static void inspect_chosen_asset(bool opened)
         property_count("Materials", uses);
         if (sheets > 0) { property_count("Sheets", sheets); }
         if (fonts > 0) { property_count("Fonts", fonts); }
-        inspect_picture(texture, NULL, WIDE_PICTURE_SIZE, 0);
+        edit_mipmaps(texture);
+        if (texture->mipmaps_count == 0) { inspected_level = 0; }
+        else
+        {
+            if (inspected_level > texture->mipmaps_count) { inspected_level = texture->mipmaps_count; }
+            inspected_level = edit_slider("Level", 0, inspected_level, texture->mipmaps_count);
+        }
+        if (inspected_level == 0) { inspect_picture(texture, NULL, WIDE_PICTURE_SIZE, 0); }
+        else
+        {
+            // Each at an address of its own, by which the UI tells one picture from another.
+            static sr_backbuffer_t levels[16];
+            levels[inspected_level] = sr_pixmap_mipmap(texture, (uint8_t)inspected_level);
+            inspect_picture(&levels[inspected_level], NULL, WIDE_PICTURE_SIZE, 0);
+        }
         break;
     }
     case SR_ASSETS_TYPE_SPRITE:

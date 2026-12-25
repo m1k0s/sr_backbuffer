@@ -10,6 +10,18 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Textures can have mipmaps, so that far or slanted surfaces no longer shimmer.
+  `sr_pixmap_create(w, h, NULL, allocator, pixel_allocator, .mipmapped = true)` makes a pixmap whose
+  smaller levels follow its rows in the same buffer, `sr_pixmap_update_mipmaps()` averages them from
+  its pixels, and `sr_pixmap_mipmap()` gives a level as a pixmap to draw into. An
+  `sr_backbuffer_t` of an app's own has them by its new `mipmaps_count`. sr_3d chooses a level for each
+  run of 32 pixels with perspective correction, and for each triangle without; a size must be powers
+  of two. Sprites and `sr_draw_image()` draw the whole image as before.
+- Asset packs hold textures' mipmaps, in every pixel format. Builds from before this load such packs and
+  draw without them. `MeshExporter.cs` exports the mipmaps of textures whose import settings generate
+  them, in packs and headers, and warns of those whose size isn't powers of two.
+- `pack_viewer` draws a texture with its mipmaps or without, to compare, and shows each level. It
+  makes them for a pack that has none.
 - `pack_viewer`'s inspector lists the bones of a mesh with a skin, each with the nodes that hang from it.
   A click on one shows its position, rotation and scale as the mesh is posed now, blends between clips
   included, and chooses its line in the Animation panel, where a click on a bone's line opens it.
@@ -744,6 +756,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_pixmap_create()` is a macro over `sr_pixmap_create_with_args()`, which takes its optional
+  arguments; calls to it stay as they are. `SR_ATTRIBUTES_MAX_SIZE` is 9 by default, and sr_3d.h needs
+  at least that.
 - Assets > Export Asset Packs With Names, ticked, has Export Asset Pack keep every GameObject as a
   node with its name, tagged or not, where untagged groups were folded away and other untagged nodes
   had no name.

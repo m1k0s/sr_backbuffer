@@ -15,6 +15,10 @@
 #error "sr_3d.h needs the sr_backbuffer.h of its own release, 0.9.0"
 #endif
 
+#if SR_ATTRIBUTES_MAX_SIZE < 9
+#error "sr_3d.h needs SR_ATTRIBUTES_MAX_SIZE of at least 9: a texture with mipmaps, perspective correction and specular use them all"
+#endif
+
 #ifdef  __cplusplus
 extern "C" {
 #endif
@@ -39,8 +43,9 @@ extern "C" {
  *    coloured directional, omni and spot lights (sr_3d_lighting_t),
  *    calculated per vertex or per triangle. Materials can use a diffuse texture, perspective-
  *    correct or affine interpolation, different face-culling and depth-test modes, and a depth
- *    offset for decals. They can also write depth without colour, for a depth pre-pass or
- *    occluder. Materials can be translucent (sr_3d_material_t::transparency), additive
+ *    offset for decals. A texture can have mipmaps (sr_pixmap_create()), smaller copies that are
+ *    drawn far away so that it does not shimmer. Materials can also write depth without colour, for a
+ *    depth pre-pass or occluder. Materials can be translucent (sr_3d_material_t::transparency), additive
  *    (SR_3D_BLEND_ADD) or blended by the alpha of a diffuse alpha pixmap. A draw call can fade a
  *    mesh (sr_3d_draw_mesh_args_t::fade), override the material for every submesh or for single
  *    ones (sr_3d_draw_mesh_args_t::materials), or draw only selected submeshes
@@ -547,6 +552,13 @@ struct sr_3d_z_buffer_t
  *  For a banded display to notice a change to the map's key or type, increment
  *  sr_backbuffer_t::version after changing it.
  *
+ *  A diffuse map with mipmaps (sr_backbuffer_t::mipmaps_count) is drawn from its smaller copies where
+ *  it is far away or seen at a slant, so that its details do not shimmer. With perspective
+ *  correction, the level is chosen for each run of SR_3D_PERSPECTIVE_STEP pixels. With affine
+ *  interpolation, it is chosen for each triangle. That is exact under an orthographic projection,
+ *  but under a perspective one, neighbouring SR_3D_PERSPECTIVE_AFFINE triangles can visibly differ in
+ *  level. Levels are not blended into each other. A map without mipmaps costs nothing extra.
+ *
  *  A material blends over what is behind it if it has non-zero transparency, uses SR_3D_BLEND_ADD
  *  or has an alpha pixmap (sr_backbuffer_type_alpha) as its diffuse map. Every material also
  *  blends when its mesh is drawn with a fade (sr_3d_draw_mesh_args_t::fade):
@@ -590,7 +602,7 @@ typedef struct
     sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
     sr_fixed_t transparency;            ///< How much of what is behind shows through: 0, the default, for opaque, to SR_FIXED_1 for invisible, which draws nothing, depth included. A material with any blends (see above); one that writes no colour (SR_3D_COLOR_WRITE_OFF) ignores it.
-    const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, an opaque, keyed or alpha pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap). A keyed pixmap's key is cut out, and an alpha pixmap blends (see above).
+    const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, an opaque, keyed or alpha pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap). One with mipmaps (sr_pixmap_create_with_args()) is sampled from the level whose texels are about the size of a pixel (see above). A keyed pixmap's key is cut out, and an alpha pixmap blends (see above).
     uint8_t compositing;                ///< SR_3D_DEPTH_TEST_OFF, SR_3D_DEPTH_WRITE_OFF, SR_3D_COLOR_WRITE_OFF and SR_3D_BLEND_ADD flags, or 0 to test and write depth and write colour over what is behind (M3G's defaults). Drawn without a z-buffer, both depth flags are on.
     uint8_t texture_blend;              ///< How the texture combines with the lit colour: SR_3D_TEXTURE_MODULATE (0) or SR_3D_TEXTURE_REPLACE.
     uint8_t texture_wrap;               ///< SR_3D_TEXTURE_REPEAT_U and SR_3D_TEXTURE_REPEAT_V flags, or 0 to clamp both ways (M3G repeats by default).
@@ -1774,6 +1786,7 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
  *  A sprite is an image or sprite-sheet frame drawn at a world-space point as a rectangle facing
  *  the screen, like M3G's Sprite3D. It is depth-tested against meshes at that point and is not
  *  lit. Keyed pixels and unset bits in bitmap fonts are not drawn, so sprites can be cut out.
+ *  An image's mipmaps are not used, whatever the sprite's size.
  *  Alpha pixmaps (sr_backbuffer_type_alpha) blend using their texels' alpha, as in sr_draw_image();
  *  texels with alpha 0 are omitted from both colour and depth. Blended sprites read the background
  *  already drawn, so draw them after the objects they should appear in front of.
@@ -2372,7 +2385,7 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixe
 // disagree along their shared edge: a visible texture seam on the diagonal. They are
 // computed with this many extra bits instead (sr_3d_camera_project_point
 // divides at the full precision; it doesn't scale up a rounded 1/z), and interpolated with
-// as many more as each triangle has room for (sr_3d_emit_triangle_perspective), but for depth's
+// as many more as each triangle has room for (sr_3d_emit_triangle_adding), but for depth's
 // 1/z. The scale is removed as they are corrected.
 // The error of a vertex falls with the total precision SR_FIXED_SHIFT + shift, so keep
 // that at 22 bits whatever SR_FIXED_SHIFT is (8 at 18.14, 10 at 20.12). The scaled values then peak
@@ -2424,7 +2437,8 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixe
 
 // The vertices handed to sr_interpolate_triangle are { x, y, 1/z, r, g, b, u, v }; an
 // untextured material stops at b, so u and v are neither set up nor interpolated. With perspective
-// correction another 1/z follows them (sr_3d_emit_triangle_perspective).
+// correction another 1/z follows them, and then, if the texture has mipmaps, what chooses the
+// level (sr_3d_emit_triangle_adding).
 #define SR_3D_VERTEX_Z 2
 #define SR_3D_VERTEX_COLOR 3
 #define SR_3D_VERTEX_TEXCOORD 6
@@ -3392,7 +3406,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
 #endif
 
 // The perspective-correct values from values interpolated divided by z, from first up to count,
-// where values[count] is the 1/z that they were scaled with (sr_3d_emit_triangle_perspective): the
+// where values[count] is the 1/z that they were scaled with (sr_3d_emit_triangle_adding): the
 // ratio of the two, in which the triangle's scale cancels out. From first_texcoord, u and v come out
 // in texels, times material's map's width and height. They are multiplied before the scale is
 // removed, which keeps a texel coordinate to 1/4096 of a texel rather than of the map: stepped
@@ -3852,6 +3866,143 @@ SR_3D_ALPHA_SCANLINE(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_alpha, 
 #endif
 #undef SR_3D_BLENDED_SCANLINE
 #undef SR_3D_ALPHA_SCANLINE
+
+// What a material whose map has mipmaps (sr_3d_mipmap_submesh) gives its scanline function: the
+// context of the function that draws it without them, and that function.
+typedef struct
+{
+    sr_3d_blend_context_t context;
+    sr_interpolate_scanline_t interpolate_scanline;
+    bool perspective;               // Whether it is one of the perspective-correct ones.
+} sr_3d_mipmap_context_t;
+
+// Sets what the scanline functions read of image to a level of a map's mipmaps, laid out as
+// sr_pixmap_create_with_args() says: sr_pixmap_mipmap() without what only drawing into the level
+// needs, as a span can take several.
+static void sr_3d_mipmap(sr_backbuffer_t* image, const sr_backbuffer_t* map, uint32_t level)
+{
+    uint32_t width = map->width;
+    uint32_t height = map->height;
+    uint32_t pitch = map->pitch;
+    uint8_t* buffer = map->buffer;
+    assert(level <= map->mipmaps_count);
+    assert((width & (width - 1)) == 0 && (height & (height - 1)) == 0);
+    for (uint32_t i = 0; i < level; ++i)
+    {
+        buffer += (size_t)pitch * height;
+        if (width > 1) { width /= 2; pitch /= 2; }
+        if (height > 1) { height /= 2; }
+    }
+    image->buffer = buffer;
+    image->width = (uint16_t)width;
+    image->height = (uint16_t)height;
+    image->pitch = (uint16_t)pitch;
+    image->type = map->type;
+    image->key = map->key;
+}
+
+// The base 2 logarithm of value, at least 1, with SR_3D_LOG2_SHIFT fraction bits, to about 1/100: a
+// parabola between powers of two, where it is exact.
+#define SR_3D_LOG2_SHIFT 8
+static inline int32_t sr_3d_log2(uint64_t value)
+{
+    const uint32_t zeros = SR_CLZ64(value);
+    const uint32_t fraction = (uint32_t)((value << zeros) >> 47) & 0xffffu;
+    const uint32_t bend = ((fraction * (0x10000u - fraction)) >> 16) * 11u >> 5;
+    return (int32_t)((63u - zeros) << SR_3D_LOG2_SHIFT) + (int32_t)((fraction + bend) >> (16 - SR_3D_LOG2_SHIFT));
+}
+
+// The level of a map's mipmaps for texels, the base 2 logarithm (sr_3d_log2) of how many of its texels
+// a pixel covers: half of it, as a level has a quarter of the texels, to the nearest one there is.
+static inline uint32_t sr_3d_mipmap_level_of(int32_t texels, const sr_backbuffer_t* map)
+{
+    const int32_t level = (texels + (1 << SR_3D_LOG2_SHIFT)) >> (SR_3D_LOG2_SHIFT + 1);
+    return level < 0 ? 0u : level > map->mipmaps_count ? map->mipmaps_count : (uint32_t)level;
+}
+
+// The level for a run of a perspective-correct span, whose 1/z, scaled as its triangle's is, goes from
+// start to end: that of its middle. The texels a pixel covers are a constant of the triangle, texels
+// (sr_3d_mipmap_texels), over the cube of 1/z.
+static uint32_t sr_3d_mipmap_level_of_run(sr_fixed_t texels, sr_fixed_t start, sr_fixed_t end, const sr_backbuffer_t* map)
+{
+    const int64_t middle = ((int64_t)start + end) / 2;      // Positive for anything in front of the eye.
+    return sr_3d_mipmap_level_of(texels - 3 * sr_3d_log2(middle < 1 ? 1u : (uint64_t)middle), map);
+}
+
+// A scanline of a material whose map has mipmaps: the spans of one level each, drawn by the function
+// that draws the material without mipmaps, from a copy of the material that has the level as its map.
+// So the pixel loops, those of every other material too, know nothing of levels. The last attribute
+// is what chooses them (sr_3d_emit_triangle_adding): for an affine triangle, the level itself.
+// Perspective-correct, a level is chosen for each run of SR_3D_PERSPECTIVE_STEP pixels, and runs in
+// a row that have the same one are drawn together. 1/z only grows along a span or only shrinks, so if
+// its first and last runs have the same level, those between do too and aren't looked at.
+static void sr_3d_interpolate_scanline_mipmapped(SR_3D_SCANLINE_PARAMETERS)
+{
+    const sr_3d_mipmap_context_t* mipmapped = (const sr_3d_mipmap_context_t*)data.ptr;
+    const sr_backbuffer_t* map = mipmapped->context.mesh.material->diffuse_map;
+    sr_3d_blend_context_t context;
+    sr_3d_material_t material;
+    sr_backbuffer_t image;
+    sr_fixed_t start[SR_ATTRIBUTES_MAX_SIZE];
+    bool copied = false;
+    assert(n >= 4 && n <= SR_ATTRIBUTES_MAX_SIZE);
+    const sr_fixed_t chooses = a[n - 1u];
+    const sr_fixed_t one_over_z = mipmapped->perspective ? a[n - 2u] : 0;
+    const uint32_t one_over_z_step = mipmapped->perspective ? (uint32_t)a_step[n - 2u] : 0u;
+    // The level of the run from pixel first of the span.
+    #define SR_3D_LEVEL_FROM(first) \
+        sr_3d_mipmap_level_of_run(chooses, (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)(first) * one_over_z_step), \
+            (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)(width - (first) > SR_3D_PERSPECTIVE_STEP ? (first) + SR_3D_PERSPECTIVE_STEP : width - 1) * one_over_z_step), map)
+    uint32_t level = mipmapped->perspective ? SR_3D_LEVEL_FROM(0) : (uint32_t)chooses;
+    const int32_t last_run = (width - 1) / SR_3D_PERSPECTIVE_STEP * SR_3D_PERSPECTIVE_STEP;
+    const bool one_level = !mipmapped->perspective || last_run == 0 || SR_3D_LEVEL_FROM(last_run) == level;
+    for (int32_t done = 0; done < width;)
+    {
+        int32_t end = one_level ? width : done + SR_3D_PERSPECTIVE_STEP;
+        uint32_t next = level;
+        while (end < width && (next = SR_3D_LEVEL_FROM(end)) == level) { end += SR_3D_PERSPECTIVE_STEP; }
+        if (end > width) { end = width; }
+
+        const sr_fixed_t* from = a;
+        const sr_fixed_t* step = a_step;
+        sr_fixed_t affine_step[SR_ATTRIBUTES_MAX_SIZE];
+        if (done != 0)
+        {
+            for (uint32_t i = 0; i < n; ++i) { start[i] = (sr_fixed_t)((uint32_t)a[i] + (uint32_t)done * (uint32_t)a_step[i]); }
+            from = start;
+        }
+        sr_handle_t drawn = { .ptr = (void*)&mipmapped->context };
+        if (level != 0)
+        {
+            if (!copied)
+            {
+                memcpy(&context, &mipmapped->context, sizeof(context));
+                memcpy(&material, context.mesh.material, sizeof(material));
+                material.diffuse_map = &image;
+                context.mesh.material = &material;
+                copied = true;
+            }
+            sr_3d_mipmap(&image, map, level);
+            drawn.ptr = &context;
+            if (!mipmapped->perspective)
+            {
+                // u and v are in the whole map's texels already, not times its size as they are corrected.
+                for (uint32_t i = 0; i < n; ++i)
+                {
+                    const uint32_t down = i + 3u == n || i + 2u == n ? level : 0u;
+                    start[i] = a[i] >> down;
+                    affine_step[i] = a_step[i] >> down;
+                }
+                from = start;
+                step = affine_step;
+            }
+        }
+        mipmapped->interpolate_scanline(backbuffer, x + done, y, end - done, n, from, step, drawn);
+        done = end;
+        level = next;
+    }
+    #undef SR_3D_LEVEL_FROM
+}
 
 #undef SR_3D_SCANLINE_PARAMETERS
 #undef SR_3D_SCANLINE_ARGUMENTS
@@ -6539,6 +6690,12 @@ static inline void sr_3d_uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t
     *uv   = v;
 }
 
+// Whether a material has a texture with mipmaps.
+static inline bool sr_3d_mipmapped(const sr_3d_material_t* material)
+{
+    return material->diffuse_map != NULL && material->diffuse_map->mipmaps_count != 0;
+}
+
 // Whether a material has a texture and scales or offsets its coordinates.
 static inline bool sr_3d_moves_texcoords(const sr_3d_material_t* material)
 {
@@ -7185,7 +7342,7 @@ static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material
     sr_3d_hash_words(hash, &material->diffuse_map, sizeof(material->diffuse_map));
     const uint32_t words[10] = {
         (uint32_t)material->compositing | ((uint32_t)material->texture_blend << 8) | ((uint32_t)material->texture_wrap << 16) | ((uint32_t)material->shading << 24),
-        (uint32_t)material->culling | ((uint32_t)material->perspective << 8),
+        (uint32_t)material->culling | ((uint32_t)material->perspective << 8) | (material->diffuse_map != NULL ? (uint32_t)material->diffuse_map->mipmaps_count << 16 : 0u),
         (uint32_t)material->shininess, (uint32_t)material->transparency,
         (uint32_t)material->depth_offset_factor, (uint32_t)material->depth_offset_units,
         (uint32_t)material->texcoord_scale[0], (uint32_t)material->texcoord_scale[1],
@@ -7345,8 +7502,9 @@ typedef struct
     {
         sr_3d_interpolation_context_t mesh;
         sr_3d_blend_context_t blended;
+        sr_3d_mipmap_context_t mipmapped;
         sr_3d_sprite_context_t sprite;
-    } context;                          // What its scanline function is given: a submesh's, a blended submesh's or a sprite's.
+    } context;                          // What its scanline function is given: a submesh's, a blended submesh's, one's whose map has mipmaps or a sprite's.
     sr_interpolate_scanline_t interpolate_scanline;
     sr_interpolate_scanline_t flat_scanline;    // For a smooth material that can, the flat one, which a triangle whose colour gradients are all 0 is drawn with; otherwise NULL.
     uint32_t triangles;
@@ -7939,11 +8097,17 @@ typedef struct
     sr_interpolate_scanline_t interpolate_scanline;
     size_t batch_offset;
     uint16_t checked;
-    uint16_t vertex_size;           // Its vertices' as they are assembled: a triangle that corrects perspective takes one value more (sr_3d_emit_triangle_perspective).
+    uint16_t vertex_size;           // Its vertices' as they are assembled, without what sr_3d_emit_triangle_adding adds.
     bool flat;                      // Whether the material is flat: its triangles' colours are the same at every vertex, and not divided by z.
     uint8_t flat_values;            // For a flat material, how many values after 1/z are its triangles' own (r, g, b, and s for a textured one with specular); 0 for a smooth one.
-    bool perspective;               // Whether the material corrects perspective: the other values are divided by z.
+    uint8_t adds;                   // SR_3D_ADDS_PERSPECTIVE and SR_3D_ADDS_MIPMAPS flags: the values its vertices take more than they are assembled with.
 } sr_3d_emit_t;
+
+// sr_3d_emit_t::adds: the material corrects perspective. Its other values are divided by z, and the
+// 1/z that they are scaled with follows them.
+#define SR_3D_ADDS_PERSPECTIVE 1u
+// sr_3d_emit_t::adds: the material's texture has mipmaps. What chooses the level is last.
+#define SR_3D_ADDS_MIPMAPS 2u
 
 // Emits a triangle as it is, its vertices of vertex_size values.
 static SR_ALWAYS_INLINE void sr_3d_emit_triangle_as(const sr_3d_emit_t* emit, uint16_t vertex_size, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
@@ -7986,44 +8150,119 @@ static SR_ALWAYS_INLINE void sr_3d_emit_triangle_as(const sr_3d_emit_t* emit, ui
 // that vertices are snapped to. A thinner one can be dropped (sr_set_up_triangle).
 #define SR_3D_PERSPECTIVE_BITS 25
 
-// Emits a triangle whose values are divided by z (emit->perspective), scaled up together by the
+// The base 2 logarithm (sr_3d_log2) of how many of a map's texels a pixel of a triangle covers: with
+// perspective, times the cube of its 1/z, scaled as it is in the vertices, which makes it the same all
+// over the triangle. The vertices have x and y, then from texcoord u and v, and with perspective the
+// 1/z that they are multiplied by. Without, u and v are in texels.
+// It is the area of the triangle in the texture over its area on the screen: with perspective, the
+// determinant of the three vertices' (u/z, v/z, 1/z), and the scale, common to all of them, cancels
+// out once the cube of 1/z is taken off. Of a triangle with no area in either, 0.
+static int32_t sr_3d_mipmap_texels(const sr_fixed_t vertices[3][SR_3D_VERTEX_SIZE_MAX + 2], uint32_t texcoord, bool perspective, const sr_backbuffer_t* map)
+{
+    const sr_fixed_t* const s0 = vertices[0];
+    const sr_fixed_t* const s1 = vertices[1];
+    const sr_fixed_t* const s2 = vertices[2];
+    const uint64_t area = sr_3d_magnitude64(((int64_t)s1[0] - s0[0]) * ((int64_t)s2[1] - s0[1]) - ((int64_t)s1[1] - s0[1]) * ((int64_t)s2[0] - s0[0]));
+    if (area == 0) { return 0; }
+    const sr_fixed_t* const t0 = s0 + texcoord;
+    const sr_fixed_t* const t1 = s1 + texcoord;
+    const sr_fixed_t* const t2 = s2 + texcoord;
+    if (!perspective)
+    {
+        // Both areas have the same fraction bits.
+        const uint64_t texels = sr_3d_magnitude64(((int64_t)t1[0] - t0[0]) * ((int64_t)t2[1] - t0[1]) - ((int64_t)t1[1] - t0[1]) * ((int64_t)t2[0] - t0[0]));
+        return texels == 0 ? 0 : sr_3d_log2(texels) - sr_3d_log2(area);
+    }
+
+    // The values shifted down to SR_3D_PERSPECTIVE_BITS, which those of a texture repeated many times
+    // can pass, so that a difference of two has a bit more and the products below fit.
+    uint32_t bits = 1;
+    for (uint32_t i = 0; i < 3; ++i) { bits |= (uint32_t)((t0[i] ^ (t0[i] >> 31)) | (t1[i] ^ (t1[i] >> 31)) | (t2[i] ^ (t2[i] >> 31))); }
+    const int32_t excess = (32 - SR_3D_PERSPECTIVE_BITS) - (int32_t)SR_CLZ32(bits);
+    const uint32_t down = excess > 0 ? (uint32_t)excess : 0u;
+    int64_t from[3];
+    int64_t e1[3];
+    int64_t e2[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        from[i] = t0[i] >> down;
+        e1[i] = (t1[i] >> down) - from[i];
+        e2[i] = (t2[i] >> down) - from[i];
+    }
+    // The determinant is the first vertex's dot product with the cross product of the edges from it,
+    // which has under 2^53 in each part, and here is brought under 2^36.
+    int64_t cross[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+    const uint64_t largest = sr_3d_magnitude64(cross[0]) | sr_3d_magnitude64(cross[1]) | sr_3d_magnitude64(cross[2]);
+    const uint32_t cross_down = (largest >> 36) != 0 ? 28u - (uint32_t)SR_CLZ64(largest) : 0u;
+    const uint64_t determinant = sr_3d_magnitude64((cross[0] >> cross_down) * from[0] + (cross[1] >> cross_down) * from[1] + (cross[2] >> cross_down) * from[2]);
+    if (determinant == 0) { return 0; }
+    // What was shifted off, the area's fraction bits, and the map's size, powers of two: each a whole
+    // number to add.
+    const uint32_t shifted = cross_down + 3u * down + 2u * SR_FIXED_SHIFT + (uint32_t)SR_CTZ32((uint32_t)map->width) + (uint32_t)SR_CTZ32((uint32_t)map->height);
+    return sr_3d_log2(determinant) - sr_3d_log2(area) + (int32_t)(shifted << SR_3D_LOG2_SHIFT);
+}
+
+// Emits a triangle whose vertices take more values than they are assembled with (emit->adds).
+//
+// With SR_3D_ADDS_PERSPECTIVE, its values are divided by z. They are scaled up together by the
 // largest power of two that keeps them within SR_3D_PERSPECTIVE_BITS, with 1/z scaled like them after
 // them: sr_3d_correct_perspective divides one by the other, so the scale cancels out. Gradients are
 // rounded to whole units, and far away 1/z is so few units (8,000 at 500 units of distance) that
 // the rounding, different on each side of an edge, built up to a hundred texels across a triangle.
 // The first 1/z stays as it is, for depth: a depth pass, which corrects nothing, has the same one to
-// the bit, and a depth offset (sr_3d_offset_depth) moves it alone. Not inlined, so that the triangle
-// loop stays small.
-static SR_NOINLINE void sr_3d_emit_triangle_perspective(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+// the bit, and a depth offset (sr_3d_offset_depth) moves it alone.
+//
+// With SR_3D_ADDS_MIPMAPS, a value that is the same at all three vertices is last, so that it reaches
+// each span as it is: sr_3d_mipmap_texels, from which each run takes its level, or for an affine
+// triangle the level itself.
+//
+// Not inlined, so that the triangle loop stays small.
+static SR_NOINLINE void sr_3d_emit_triangle_adding(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
 {
     const sr_fixed_t* const from[3] = { s0, s1, s2 };
-    const uint32_t size = emit->vertex_size;
-    const uint32_t first = SR_3D_VERTEX_Z + 1u + emit->flat_values;     // A flat triangle's colour isn't divided.
-    // A value's bits but its sign's, those of ~n for a negative n.
-    uint32_t bits = (uint32_t)(s0[SR_3D_VERTEX_Z] | s1[SR_3D_VERTEX_Z] | s2[SR_3D_VERTEX_Z]);
-    for (uint32_t i = first; i < size; ++i)
+    const bool perspective = SR_3D_PERSPECTIVE_CORRECTION && (emit->adds & SR_3D_ADDS_PERSPECTIVE) != 0;
+    uint32_t size = emit->vertex_size;
+    uint32_t first = size;
+    uint32_t shift = 0;
+    if (perspective)
     {
-        bits |= (uint32_t)((s0[i] ^ (s0[i] >> 31)) | (s1[i] ^ (s1[i] >> 31)) | (s2[i] ^ (s2[i] >> 31)));
+        first = SR_3D_VERTEX_Z + 1u + emit->flat_values;    // A flat triangle's colour isn't divided.
+        // A value's bits but its sign's, those of ~n for a negative n.
+        uint32_t bits = (uint32_t)(s0[SR_3D_VERTEX_Z] | s1[SR_3D_VERTEX_Z] | s2[SR_3D_VERTEX_Z]);
+        for (uint32_t i = first; i < size; ++i)
+        {
+            bits |= (uint32_t)((s0[i] ^ (s0[i] >> 31)) | (s1[i] ^ (s1[i] >> 31)) | (s2[i] ^ (s2[i] >> 31)));
+        }
+        const int32_t room = (int32_t)SR_CLZ32(bits | 1u) - (32 - SR_3D_PERSPECTIVE_BITS);
+        shift = room > 0 ? (uint32_t)room : 0u;
     }
-    const int32_t room = (int32_t)SR_CLZ32(bits | 1u) - (32 - SR_3D_PERSPECTIVE_BITS);
-    const uint32_t shift = room > 0 ? (uint32_t)room : 0u;
-    sr_fixed_t scaled[3][SR_3D_VERTEX_SIZE_MAX + 1];
+    sr_fixed_t scaled[3][SR_3D_VERTEX_SIZE_MAX + 2];
     for (uint32_t v = 0; v < 3; ++v)
     {
         const sr_fixed_t* in = from[v];
         sr_fixed_t* out = scaled[v];
         for (uint32_t i = 0; i < first; ++i) { out[i] = in[i]; }
         for (uint32_t i = first; i < size; ++i) { out[i] = (sr_fixed_t)((uint32_t)in[i] << shift); }
-        out[size] = (sr_fixed_t)((uint32_t)in[SR_3D_VERTEX_Z] << shift);
+        if (perspective) { out[size] = (sr_fixed_t)((uint32_t)in[SR_3D_VERTEX_Z] << shift); }
     }
-    sr_3d_emit_triangle_as(emit, (uint16_t)(size + 1u), scaled[0], scaled[1], scaled[2]);
+    const uint32_t texcoord = size - 2u;
+    if (perspective) { ++size; }
+    if ((emit->adds & SR_3D_ADDS_MIPMAPS) != 0)
+    {
+        const sr_backbuffer_t* map = ((const sr_3d_interpolation_context_t*)emit->context)->material->diffuse_map;
+        const int32_t texels = sr_3d_mipmap_texels((const sr_fixed_t (*)[SR_3D_VERTEX_SIZE_MAX + 2])scaled, texcoord, perspective, map);
+        const sr_fixed_t added = perspective ? texels : (sr_fixed_t)sr_3d_mipmap_level_of(texels, map);
+        for (uint32_t v = 0; v < 3; ++v) { scaled[v][size] = added; }
+        ++size;
+    }
+    sr_3d_emit_triangle_as(emit, (uint16_t)size, scaled[0], scaled[1], scaled[2]);
 }
 
 static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
 {
-    if (SR_3D_PERSPECTIVE_CORRECTION && emit->perspective)
+    if (emit->adds != 0)
     {
-        sr_3d_emit_triangle_perspective(emit, s0, s1, s2);
+        sr_3d_emit_triangle_adding(emit, s0, s1, s2);
         return;
     }
     sr_3d_emit_triangle_as(emit, emit->vertex_size, s0, s1, s2);
@@ -8219,7 +8458,7 @@ static SR_ALWAYS_INLINE void sr_3d_clip_divide_attributes(sr_fixed_t* vertex, co
     for (uint32_t k = 0; k < first_divided; ++k) { vertex[SR_3D_VERTEX_Z + 1 + k] = attributes[k]; }
     for (uint32_t k = first_divided; k < count; ++k)
     {
-        vertex[SR_3D_VERTEX_Z + 1 + k] = SR_3D_PERSPECTIVE_CORRECTION && emit->perspective ?
+        vertex[SR_3D_VERTEX_Z + 1 + k] = SR_3D_PERSPECTIVE_CORRECTION && (emit->adds & SR_3D_ADDS_PERSPECTIVE) != 0 ?
             (sr_fixed_t)(((int64_t)attributes[k] * vertex[SR_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT)) :
             attributes[k];
     }
@@ -9812,14 +10051,15 @@ static SR_NOINLINE void sr_3d_keyed_depth(sr_3d_material_t* copy)
     copy->texture_blend = SR_3D_TEXTURE_REPLACE;
 }
 
-// What sr_3d_emit_apart holds for a submesh that blends (sr_3d_blend_submesh), beside the copy
-// of its material.
+// What sr_3d_emit_apart holds for a submesh that blends (sr_3d_blend_submesh) or whose map has
+// mipmaps, beside the copy of its material.
 typedef struct
 {
     sr_3d_blend_context_t context;  // Its scanline functions' context, if it blends:
     bool blended;                   // true if it does.
     sr_3d_fog_t fog;                // The mesh's fog, its colour times the submesh's keep, or black if it adds,
     bool fogged;                    // in place of the mesh's if true.
+    sr_3d_mipmap_context_t mipmap;  // Its scanline function's context, if its map has mipmaps (sr_3d_mipmap_submesh).
 } sr_3d_blending_t;
 
 // How much of a blended material's colour and opacity stays, from its transparency and the
@@ -9895,6 +10135,21 @@ static SR_NOINLINE bool sr_3d_blend_submesh(const sr_3d_material_t* copy, sr_3d_
     if (*flat_scanline != NULL) { *flat_scanline = scanlines[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT]; }
     assert(*interpolate_scanline != NULL);
     return true;
+}
+
+// Sets up a submesh of sr_3d_emit_apart's whose map has mipmaps, once sr_3d_blend_submesh has:
+// sr_3d_interpolate_scanline_mipmapped takes the place of its scanline function, which goes with its
+// context into blending.
+static SR_NOINLINE void sr_3d_mipmap_submesh(sr_3d_blending_t* blending, const sr_3d_interpolation_context_t* context, sr_interpolate_scanline_t* interpolate_scanline, sr_interpolate_scanline_t* flat_scanline, bool perspective)
+{
+    // Zeroed, padding and all, as it is copied into a batch.
+    memset(&blending->mipmap, 0, sizeof(blending->mipmap));
+    if (blending->blended) { blending->mipmap.context = blending->context; }
+    else { blending->mipmap.context.mesh = *context; }
+    blending->mipmap.interpolate_scanline = *interpolate_scanline;
+    blending->mipmap.perspective = perspective;
+    *interpolate_scanline = sr_3d_interpolate_scanline_mipmapped;
+    *flat_scanline = NULL;
 }
 
 // Emits the triangles of a mesh's strips from the one at start up to the one before end, so
@@ -10029,10 +10284,14 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             }
             if (geometry->several_lights || (geometry->light_bones && !flat)) { sr_3d_lighting_apart(&lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, geometry->apart_lighting); }
         }
-        // A submesh that blends, premultiplied and with blended scanline functions, only apart.
+        // A submesh that blends, premultiplied and with blended scanline functions, only apart; and one
+        // whose map has mipmaps.
+        bool mipmapped = false;
         if (SR_NEVER_TAKEN(apart))
         {
             if (!sr_3d_blend_submesh(copy, blending, geometry, &context, &lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, &interpolate_scanline, &flat_scanline, kind, perspective, depth_mode)) { continue; }
+            mipmapped = textured && sr_3d_mipmapped(material);
+            if (mipmapped) { sr_3d_mipmap_submesh(blending, &context, &interpolate_scanline, &flat_scanline, perspective); }
         }
         bool draw = true;
 #if SR_3D_PROFILE
@@ -10046,6 +10305,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         if (SR_NEVER_TAKEN(apart))
         {
             if (blending->blended) { scanline_context = &blending->context.mesh; }
+            if (mipmapped) { scanline_context = &blending->mipmap.context.mesh; }
         }
 
         // With a list, the submesh's triangles go into a batch of their own, which records
@@ -10062,16 +10322,18 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             if (SR_NEVER_TAKEN(apart))
             {
                 if (blending->blended) { batch->context.blended = blending->context; }
+                if (mipmapped) { batch->context.mipmapped = blending->mipmap; }
             }
             batch->interpolate_scanline = interpolate_scanline;
             batch->flat_scanline = flat_scanline;
             batch->triangles = 0;
             batch->checked = checked;
-            batch->vertex_size = (uint16_t)(vertex_size + (perspective ? 1u : 0u));
+            batch->vertex_size = (uint16_t)(vertex_size + (perspective ? 1u : 0u) + (mipmapped ? 1u : 0u));
             batch_offset = segment->size;
             segment->size += SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t));
         }
-        const sr_3d_emit_t emit = { list, segment, backbuffer, scanline_context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0), perspective };
+        const sr_3d_emit_t emit = { list, segment, backbuffer, scanline_context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0),
+            (uint8_t)((perspective ? SR_3D_ADDS_PERSPECTIVE : 0u) | (mipmapped ? SR_3D_ADDS_MIPMAPS : 0u)) };
         clip_context.emit = emit;
         clip_context.material = assembled;
         // Fog blends the lit colour, so not a textured material's (the texel multiplies it).
@@ -10286,8 +10548,9 @@ static bool sr_3d_offsets_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_me
 
 // True if a mesh's geometry (its material, or its submeshes' own) has one of submeshes that draws a
 // keyed or an alpha map's depth alone into z_buffer (SR_3D_COLOR_WRITE_OFF, sr_3d_keyed,
-// sr_3d_alpha), that blends (sr_3d_blends), or that scales or offsets its texture coordinates
-// (sr_3d_moves_texcoords), which sr_3d_emit_apart draws.
+// sr_3d_alpha), that blends (sr_3d_blends), that scales or offsets its texture coordinates
+// (sr_3d_moves_texcoords), or whose texture has mipmaps (sr_3d_mipmapped), which sr_3d_emit_apart
+// draws.
 static SR_ALWAYS_INLINE bool sr_3d_materials_draw_apart(const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, uint32_t submeshes)
 {
     const sr_3d_mesh_t* mesh = geometry->mesh;
@@ -10296,13 +10559,13 @@ static SR_ALWAYS_INLINE bool sr_3d_materials_draw_apart(const sr_3d_z_buffer_t* 
         const sr_3d_material_t* m = geometry->material != NULL ? geometry->material : mesh->submeshes[i].material;
         if (m == NULL || !sr_3d_submesh_drawn(submeshes, i)) { continue; }
         if (z_buffer != NULL && !sr_3d_writes_color(m) && (sr_3d_keyed(m) || sr_3d_alpha(m))) { return true; }
-        if (sr_3d_blends(m, geometry->fade) || sr_3d_moves_texcoords(m)) { return true; }
+        if (sr_3d_blends(m, geometry->fade) || sr_3d_moves_texcoords(m) || sr_3d_mipmapped(m)) { return true; }
     }
     return false;
 }
 
 // Whether sr_3d_emit_apart draws a mesh's geometry: drawing depth alone (sr_3d_depth_only), a
-// keyed map's, blending or moving texture coordinates (sr_3d_materials_draw_apart). Not an
+// keyed map's, blending, moving texture coordinates or with mipmaps (sr_3d_materials_draw_apart). Not an
 // orthographic camera, which its callers test on its own.
 static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, uint32_t submeshes)
 {
@@ -10314,7 +10577,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer
 // sr_3d_emit), and their frame alone holds the material copied and what blending takes. The
 // orthographic copy takes depth alone and blending as they come; in perspective a copy of its
 // own draws depth alone, and the meshes that draw a keyed map's depth alone into a colour
-// target, that blend or that move texture coordinates (sr_3d_materials_draw_apart). It works out
+// target, that blend, that move texture coordinates or that have mipmaps (sr_3d_materials_draw_apart). It works out
 // which from the camera and the target, so that its callers pass what sr_3d_emit takes.
 static SR_NOINLINE bool sr_3d_emit_apart(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
@@ -10572,7 +10835,7 @@ static void sr_3d_emit_sprite(const sr_3d_triangle_list_t* list, sr_3d_triangle_
         batch_offset = segment->size;
         segment->size += SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t));
     }
-    const sr_3d_emit_t emit = { list, segment, backbuffer, &placed->context, placed->interpolate_scanline, batch_offset, placed->checked, (uint16_t)vertex_size, false, 0, false };
+    const sr_3d_emit_t emit = { list, segment, backbuffer, &placed->context, placed->interpolate_scanline, batch_offset, placed->checked, (uint16_t)vertex_size, false, 0, 0 };
     sr_3d_emit_triangle(&emit, placed->corners[0], placed->corners[1], placed->corners[2]);
     sr_3d_emit_triangle(&emit, placed->corners[0], placed->corners[2], placed->corners[3]);
     if (list != NULL)
