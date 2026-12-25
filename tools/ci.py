@@ -133,7 +133,7 @@ def job_log(job):
 # process. ci.py says so, as running it again is the fix, not a change to the code.
 infra_step = re.compile(r'^(Set up job|Complete job|Main actions/(checkout|cache|setup-python)|Main pip install)')
 infra_line = re.compile(r'no route to host|could not resolve|connection (reset|refused|timed out)|'
-                        r'temporary failure|Working directory .*/workspace/|apt-get|signal: killed|'
+                        r'handshake timeout|i/o timeout|temporary failure|Working directory .*/workspace/|apt-get|signal: killed|'
                         r'Killed: 9|no space left|Unable to (pull|reset)|being used by another process',
                         re.IGNORECASE)
 

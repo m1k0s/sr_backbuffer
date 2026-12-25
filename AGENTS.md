@@ -57,7 +57,8 @@ same shared code behind a thin platform layer:
   `tools/land_wiki.py` publishes them. Notes: `tools/docs/AGENTS.md`.
 - `tools/build/`: `build.c`, the program every desktop's `build.sh` (`build.bat`) runs. Notes:
   `tools/build/AGENTS.md`.
-- `tools/board.py`: builds, flashes and reads a board (`pad_function.py` is its assembler shim).
+- `tools/board.py`: builds, flashes and reads a board (`pad_function.py` is its assembler shim,
+  `pio_lock.py` its lock on `.pio`).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `.claude/skills/`: procedures loaded when used: `/start`, `/sync`, `/land`, `/perf`, `/retro`.

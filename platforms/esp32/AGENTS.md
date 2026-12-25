@@ -33,7 +33,8 @@ written for one board's wiring.
   `-DIDLE_SECONDS=0`. Never deep or light sleep: both stop the USB port (then only BOOT and
   RST can flash it).
 - Two `pio run`s at once can fail each other (`pioarduino-build.py.esp32s3: No such file or
-  directory`): build envs in one `pio run`.
+  directory`), or delete each other's `.pio/build`: build envs in one `pio run`, and run one by hand
+  through `tools/pio_lock.py`, which waits for `board.py`'s and `codegen.py`'s.
 
 ## Running on a board
 
