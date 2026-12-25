@@ -2385,7 +2385,7 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixe
 // disagree along their shared edge: a visible texture seam on the diagonal. They are
 // computed with this many extra bits instead (sr_3d_camera_project_point
 // divides at the full precision; it doesn't scale up a rounded 1/z), and interpolated with
-// as many more as each triangle has room for (sr_3d_emit_triangle_adding), but for depth's
+// as many more as each triangle has room for (sr_3d_emit_polygon_adding), but for depth's
 // 1/z. The scale is removed as they are corrected.
 // The error of a vertex falls with the total precision SR_FIXED_SHIFT + shift, so keep
 // that at 22 bits whatever SR_FIXED_SHIFT is (8 at 18.14, 10 at 20.12). The scaled values then peak
@@ -2438,7 +2438,7 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixe
 // The vertices handed to sr_interpolate_triangle are { x, y, 1/z, r, g, b, u, v }; an
 // untextured material stops at b, so u and v are neither set up nor interpolated. With perspective
 // correction another 1/z follows them, and then, if the texture has mipmaps, what chooses the
-// level (sr_3d_emit_triangle_adding).
+// level (sr_3d_emit_polygon_adding).
 #define SR_3D_VERTEX_Z 2
 #define SR_3D_VERTEX_COLOR 3
 #define SR_3D_VERTEX_TEXCOORD 6
@@ -3088,7 +3088,16 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
                 y += y_step
             if (SR_3D_TEXELS_WITHIN())
             {
-                for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                // The same loop counted two ways: GCC makes a zero-overhead loop of a perspective
+                // run's with an alpha map only counted down, and of some of the others only counted up.
+                if (alpha && run)
+                {
+                    for (uint32_t i = (uint32_t)count; i != 0; --i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                }
+                else
+                {
+                    for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                }
             }
             else
             {
@@ -3406,7 +3415,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
 #endif
 
 // The perspective-correct values from values interpolated divided by z, from first up to count,
-// where values[count] is the 1/z that they were scaled with (sr_3d_emit_triangle_adding): the
+// where values[count] is the 1/z that they were scaled with (sr_3d_emit_polygon_adding): the
 // ratio of the two, in which the triangle's scale cancels out. From first_texcoord, u and v come out
 // in texels, times material's map's width and height. They are multiplied before the scale is
 // removed, which keeps a texel coordinate to 1/4096 of a texel rather than of the map: stepped
@@ -3932,7 +3941,7 @@ static uint32_t sr_3d_mipmap_level_of_run(sr_fixed_t texels, sr_fixed_t start, s
 // A scanline of a material whose map has mipmaps: the spans of one level each, drawn by the function
 // that draws the material without mipmaps, from a copy of the material that has the level as its map.
 // So the pixel loops, those of every other material too, know nothing of levels. The last attribute
-// is what chooses them (sr_3d_emit_triangle_adding): for an affine triangle, the level itself.
+// is what chooses them (sr_3d_emit_polygon_adding): for an affine triangle, the level itself.
 // Perspective-correct, a level is chosen for each run of SR_3D_PERSPECTIVE_STEP pixels, and runs in
 // a row that have the same one are drawn together. 1/z only grows along a span or only shrinks, so if
 // its first and last runs have the same level, those between do too and aren't looked at.
@@ -8097,7 +8106,7 @@ typedef struct
     sr_interpolate_scanline_t interpolate_scanline;
     size_t batch_offset;
     uint16_t checked;
-    uint16_t vertex_size;           // Its vertices' as they are assembled, without what sr_3d_emit_triangle_adding adds.
+    uint16_t vertex_size;           // Its vertices' as they are assembled, without what sr_3d_emit_polygon_adding adds.
     bool flat;                      // Whether the material is flat: its triangles' colours are the same at every vertex, and not divided by z.
     uint8_t flat_values;            // For a flat material, how many values after 1/z are its triangles' own (r, g, b, and s for a textured one with specular); 0 for a smooth one.
     uint8_t adds;                   // SR_3D_ADDS_PERSPECTIVE and SR_3D_ADDS_MIPMAPS flags: the values its vertices take more than they are assembled with.
@@ -8157,11 +8166,8 @@ static SR_ALWAYS_INLINE void sr_3d_emit_triangle_as(const sr_3d_emit_t* emit, ui
 // It is the area of the triangle in the texture over its area on the screen: with perspective, the
 // determinant of the three vertices' (u/z, v/z, 1/z), and the scale, common to all of them, cancels
 // out once the cube of 1/z is taken off. Of a triangle with no area in either, 0.
-static int32_t sr_3d_mipmap_texels(const sr_fixed_t vertices[3][SR_3D_VERTEX_SIZE_MAX + 2], uint32_t texcoord, bool perspective, const sr_backbuffer_t* map)
+static int32_t sr_3d_mipmap_texels(const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2, uint32_t texcoord, bool perspective, const sr_backbuffer_t* map)
 {
-    const sr_fixed_t* const s0 = vertices[0];
-    const sr_fixed_t* const s1 = vertices[1];
-    const sr_fixed_t* const s2 = vertices[2];
     const uint64_t area = sr_3d_magnitude64(((int64_t)s1[0] - s0[0]) * ((int64_t)s2[1] - s0[1]) - ((int64_t)s1[1] - s0[1]) * ((int64_t)s2[0] - s0[0]));
     if (area == 0) { return 0; }
     const sr_fixed_t* const t0 = s0 + texcoord;
@@ -8202,7 +8208,12 @@ static int32_t sr_3d_mipmap_texels(const sr_fixed_t vertices[3][SR_3D_VERTEX_SIZ
     return sr_3d_log2(determinant) - sr_3d_log2(area) + (int32_t)(shifted << SR_3D_LOG2_SHIFT);
 }
 
-// Emits a triangle whose vertices take more values than they are assembled with (emit->adds).
+// The most vertices sr_3d_emit_polygon_adding takes: a triangle's and one for each plane that it is
+// clipped against (SR_3D_CLIP_VERTICES).
+#define SR_3D_POLYGON_VERTICES 8
+
+// Emits a convex polygon of count vertices, a triangle or what clipping leaves of one, as a fan of
+// triangles whose vertices take more values than they are assembled with (emit->adds).
 //
 // With SR_3D_ADDS_PERSPECTIVE, its values are divided by z. They are scaled up together by the
 // largest power of two that keeps them within SR_3D_PERSPECTIVE_BITS, with 1/z scaled like them after
@@ -8210,16 +8221,17 @@ static int32_t sr_3d_mipmap_texels(const sr_fixed_t vertices[3][SR_3D_VERTEX_SIZ
 // rounded to whole units, and far away 1/z is so few units (8,000 at 500 units of distance) that
 // the rounding, different on each side of an edge, built up to a hundred texels across a triangle.
 // The first 1/z stays as it is, for depth: a depth pass, which corrects nothing, has the same one to
-// the bit, and a depth offset (sr_3d_offset_depth) moves it alone.
+// the bit, and a depth offset (sr_3d_offset_depth) moves it alone. The fan's triangles share one
+// scale, so that each vertex is scaled once.
 //
 // With SR_3D_ADDS_MIPMAPS, a value that is the same at all three vertices is last, so that it reaches
 // each span as it is: sr_3d_mipmap_texels, from which each run takes its level, or for an affine
 // triangle the level itself.
 //
 // Not inlined, so that the triangle loop stays small.
-static SR_NOINLINE void sr_3d_emit_triangle_adding(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+static SR_NOINLINE void sr_3d_emit_polygon_adding(const sr_3d_emit_t* emit, const sr_fixed_t* const* vertices, uint32_t count)
 {
-    const sr_fixed_t* const from[3] = { s0, s1, s2 };
+    assert(count >= 3 && count <= SR_3D_POLYGON_VERTICES);
     const bool perspective = SR_3D_PERSPECTIVE_CORRECTION && (emit->adds & SR_3D_ADDS_PERSPECTIVE) != 0;
     uint32_t size = emit->vertex_size;
     uint32_t first = size;
@@ -8228,18 +8240,20 @@ static SR_NOINLINE void sr_3d_emit_triangle_adding(const sr_3d_emit_t* emit, con
     {
         first = SR_3D_VERTEX_Z + 1u + emit->flat_values;    // A flat triangle's colour isn't divided.
         // A value's bits but its sign's, those of ~n for a negative n.
-        uint32_t bits = (uint32_t)(s0[SR_3D_VERTEX_Z] | s1[SR_3D_VERTEX_Z] | s2[SR_3D_VERTEX_Z]);
-        for (uint32_t i = first; i < size; ++i)
+        uint32_t bits = 1;
+        for (uint32_t v = 0; v < count; ++v)
         {
-            bits |= (uint32_t)((s0[i] ^ (s0[i] >> 31)) | (s1[i] ^ (s1[i] >> 31)) | (s2[i] ^ (s2[i] >> 31)));
+            const sr_fixed_t* in = vertices[v];
+            bits |= (uint32_t)in[SR_3D_VERTEX_Z];
+            for (uint32_t i = first; i < size; ++i) { bits |= (uint32_t)(in[i] ^ (in[i] >> 31)); }
         }
-        const int32_t room = (int32_t)SR_CLZ32(bits | 1u) - (32 - SR_3D_PERSPECTIVE_BITS);
+        const int32_t room = (int32_t)SR_CLZ32(bits) - (32 - SR_3D_PERSPECTIVE_BITS);
         shift = room > 0 ? (uint32_t)room : 0u;
     }
-    sr_fixed_t scaled[3][SR_3D_VERTEX_SIZE_MAX + 2];
-    for (uint32_t v = 0; v < 3; ++v)
+    sr_fixed_t scaled[SR_3D_POLYGON_VERTICES][SR_3D_VERTEX_SIZE_MAX + 2];
+    for (uint32_t v = 0; v < count; ++v)
     {
-        const sr_fixed_t* in = from[v];
+        const sr_fixed_t* in = vertices[v];
         sr_fixed_t* out = scaled[v];
         for (uint32_t i = 0; i < first; ++i) { out[i] = in[i]; }
         for (uint32_t i = first; i < size; ++i) { out[i] = (sr_fixed_t)((uint32_t)in[i] << shift); }
@@ -8247,15 +8261,32 @@ static SR_NOINLINE void sr_3d_emit_triangle_adding(const sr_3d_emit_t* emit, con
     }
     const uint32_t texcoord = size - 2u;
     if (perspective) { ++size; }
-    if ((emit->adds & SR_3D_ADDS_MIPMAPS) != 0)
+    const bool mipmaps = (emit->adds & SR_3D_ADDS_MIPMAPS) != 0;
+    const uint32_t added_at = size;
+    if (mipmaps) { ++size; }
+    for (uint32_t v = 1; v + 1 < count; ++v)
     {
-        const sr_backbuffer_t* map = ((const sr_3d_interpolation_context_t*)emit->context)->material->diffuse_map;
-        const int32_t texels = sr_3d_mipmap_texels((const sr_fixed_t (*)[SR_3D_VERTEX_SIZE_MAX + 2])scaled, texcoord, perspective, map);
-        const sr_fixed_t added = perspective ? texels : (sr_fixed_t)sr_3d_mipmap_level_of(texels, map);
-        for (uint32_t v = 0; v < 3; ++v) { scaled[v][size] = added; }
-        ++size;
+        sr_fixed_t* s0 = scaled[0];
+        sr_fixed_t* s1 = scaled[v];
+        sr_fixed_t* s2 = scaled[v + 1];
+        if (mipmaps)
+        {
+            const sr_backbuffer_t* map = ((const sr_3d_interpolation_context_t*)emit->context)->material->diffuse_map;
+            const int32_t texels = sr_3d_mipmap_texels(s0, s1, s2, texcoord, perspective, map);
+            const sr_fixed_t added = perspective ? texels : (sr_fixed_t)sr_3d_mipmap_level_of(texels, map);
+            s0[added_at] = added;
+            s1[added_at] = added;
+            s2[added_at] = added;
+        }
+        sr_3d_emit_triangle_as(emit, (uint16_t)size, s0, s1, s2);
     }
-    sr_3d_emit_triangle_as(emit, (uint16_t)size, scaled[0], scaled[1], scaled[2]);
+}
+
+// The same for a triangle. Not inlined, so that the triangle loop's frame doesn't hold the array.
+static SR_NOINLINE void sr_3d_emit_triangle_adding(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+{
+    const sr_fixed_t* const vertices[3] = { s0, s1, s2 };
+    sr_3d_emit_polygon_adding(emit, vertices, 3);
 }
 
 static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
@@ -8282,6 +8313,9 @@ static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const
 #define SR_3D_CLIP_PLANES 5
 // A triangle clipped against every plane has at most this many vertices.
 #define SR_3D_CLIP_VERTICES (3 + SR_3D_CLIP_PLANES)
+#if SR_3D_CLIP_VERTICES > SR_3D_POLYGON_VERTICES
+#error "SR_3D_POLYGON_VERTICES must hold a clipped triangle's vertices"
+#endif
 // The attributes a clipped vertex carries: those after x, y and 1/z.
 #define SR_3D_CLIP_ATTRIBUTES (SR_3D_VERTEX_SIZE_MAX - SR_3D_VERTEX_Z - 1)
 
@@ -8546,9 +8580,14 @@ static SR_ALWAYS_INLINE void sr_3d_clip_triangle_with(const sr_3d_emit_t* emit, 
         sr_3d_clip_divide_attributes(vertex, in[i].attributes, emit);
         vertices[i] = vertex;
     }
+    if (emit->adds != 0)
+    {
+        sr_3d_emit_polygon_adding(emit, vertices, (uint32_t)count);
+        return;
+    }
     for (int32_t i = 1; i + 1 < count; ++i)
     {
-        sr_3d_emit_triangle(emit, vertices[0], vertices[i], vertices[i + 1]);
+        sr_3d_emit_triangle_as(emit, emit->vertex_size, vertices[0], vertices[i], vertices[i + 1]);
     }
 }
 static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3d_clip_t* clip, const sr_3d_clip_vertex_t* triangle, uint32_t planes)
