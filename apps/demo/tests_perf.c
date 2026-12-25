@@ -1109,6 +1109,17 @@ static void perf_fill_alpha(sr_backbuffer_t* backbuffer)
     perf_fill_textured(backbuffer, "3d fill lit textured perspective 256 minified", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
     perf_fill_map = &large;
     perf_fill_textured(backbuffer, "3d fill lit textured perspective 256 minified alpha", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    // The same with mipmaps, in an image of their own, so that the entries above keep theirs.
+    sr_backbuffer_t* mipmapped = sr_pixmap_create(PERF_ALPHA_LARGE, PERF_ALPHA_LARGE, NULL, allocator, allocator, .mipmapped = true);
+    if (mipmapped != NULL)
+    {
+        memcpy(mipmapped->buffer, opaque->buffer, (size_t)opaque->pitch * opaque->height);
+        sr_pixmap_update_mipmaps(mipmapped);
+        perf_fill_map = mipmapped;
+        perf_fill_textured(backbuffer, "3d fill lit textured perspective 256 minified mipmapped", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+        perf_fill_textured(backbuffer, "3d fill lit textured 256 minified mipmapped", false, SR_3D_PERSPECTIVE_AFFINE, false, false);
+        sr_backbuffer_destroy(mipmapped);
+    }
     perf_quad_mesh.texcoords0_scale = 0;
     perf_fill_map = NULL;
     sr_backbuffer_destroy(opaque);

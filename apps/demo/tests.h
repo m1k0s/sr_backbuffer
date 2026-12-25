@@ -144,6 +144,9 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
 // test_3d_orthographic with dots over it every 8 pixels, as test_3d_scene_picking draws them:
 // picking through an orthographic camera.
 void test_3d_orthographic_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// Textures with mipmaps, near to far (tests_3d_mipmaps.c): a floor beside one without, keyed fences,
+// alpha panes and affine crates.
+void test_3d_mipmaps(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // Meshes the other 3D scenes don't draw (tests_3d_edge_cases.c): a repeated texture, cubes
 // flattened by their transforms, a row of cubes through a triangle list, a cube far off to the
 // side, and a floor clipped against the guard band.

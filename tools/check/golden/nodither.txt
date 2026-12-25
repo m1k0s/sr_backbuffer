@@ -13,6 +13,7 @@ frame 3d_materials d7aa05085086d078
 frame 3d_depth_offset 5a87bd8fc4ff56aa
 frame 3d_lights ff8c569de265dbcd
 frame 3d_orthographic c561d03ef6e81abb
+frame 3d_mipmaps 9bd9817b14579a16
 frame image_scaling d55f7b601edf07c5
 frame image_bilinear bc3465441d8ba725
 frame alpha_pixmaps 5fb8f9c30ec3a385
@@ -87,6 +88,7 @@ scissors 3d_materials 1080c3595c949e1d
 scissors 3d_depth_offset 2d7634a27b82f40d
 scissors 3d_lights 41b85c8bf11d4a49
 scissors 3d_orthographic cb44e39b485a6925
+scissors 3d_mipmaps 7d96b255b01eb143
 scissors image_scaling 64f43346e42f8e65
 scissors image_bilinear bc867aafd60c4ff5
 scissors alpha_pixmaps 01fc51ab5fdf92f5
@@ -161,6 +163,7 @@ banded32 3d_materials dd9bc24a82a1c3fa
 banded32 3d_depth_offset b112c6e231dce5c3
 banded32 3d_lights 6a1023d090505180
 banded32 3d_orthographic a1003bf1d2c52c51
+banded32 3d_mipmaps 8c0173ad8fedbc08
 banded32 image_scaling 14bd99640b356565
 banded32 image_bilinear f9dd3bd3bb171c65
 banded32 alpha_pixmaps df18564b5b3dbbe5
@@ -216,6 +219,7 @@ banded7 3d_materials 225791e9df70ea00
 banded7 3d_depth_offset fc18af3563cc5546
 banded7 3d_lights efb0bd5014fa047b
 banded7 3d_orthographic 38d0039301c9cca1
+banded7 3d_mipmaps da49395a7e3c2190
 banded7 image_scaling a956aff4f03d7ee5
 banded7 image_bilinear f9f1ae2efda04925
 banded7 alpha_pixmaps ab86b21a439ce3d5
@@ -271,6 +275,7 @@ resized 3d_materials 2b78277ce12bf157
 resized 3d_depth_offset 97d39c80eee1926f
 resized 3d_lights c68d6cf348cec96f
 resized 3d_orthographic fb460e5a46a964f0
+resized 3d_mipmaps 353e7bd47b9ad4e1
 resized image_scaling 0254fd65395002dd
 resized image_bilinear 2bc046e8a5cd9f05
 resized alpha_pixmaps e6d6dfbf7d762c15
@@ -345,6 +350,7 @@ resized_banded32 3d_materials 8824c0adec0c12b4
 resized_banded32 3d_depth_offset 6947ba0854bafcb5
 resized_banded32 3d_lights 3e0784b69baea56a
 resized_banded32 3d_orthographic c068f47ee53502aa
+resized_banded32 3d_mipmaps fa04d2cf7ebec47a
 resized_banded32 image_scaling 1bec46164e1d101d
 resized_banded32 image_bilinear ef38e8cbf4c805e5
 resized_banded32 alpha_pixmaps d42a0ed31f372005
