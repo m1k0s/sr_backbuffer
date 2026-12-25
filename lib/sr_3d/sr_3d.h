@@ -3088,7 +3088,16 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
                 y += y_step
             if (SR_3D_TEXELS_WITHIN())
             {
-                for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                // The same loop counted two ways: GCC makes a zero-overhead loop of a perspective
+                // run's with an alpha map only counted down, and of some of the others only counted up.
+                if (alpha && run)
+                {
+                    for (uint32_t i = (uint32_t)count; i != 0; --i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                }
+                else
+                {
+                    for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                }
             }
             else
             {
