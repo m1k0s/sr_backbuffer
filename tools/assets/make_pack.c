@@ -328,9 +328,15 @@ static void compare_texture(const char* name, const sr_backbuffer_t* a, const sr
     // A row's bytes: a pixmap's pixels, or an LSB bitmap's bits, a byte for each 8.
     const size_t row = (a->type & sr_backbuffer_type_bitmap) != 0 ? (a->width + 7u) / 8u : a->width * sizeof(sr_pixel_t);
     if (a->type != b->type) { differ(name, "a texture's kind"); return; }
+    if (a->mipmaps_count != b->mipmaps_count) { differ(name, "a texture's mipmaps"); return; }
     for (uint32_t y = 0; y < a->height; ++y)
     {
         if (memcmp(a->buffer + y * a->pitch, b->buffer + y * b->pitch, row) != 0) { differ(name, "a texture's pixels"); return; }
+    }
+    for (uint8_t i = 1; i <= a->mipmaps_count; ++i)
+    {
+        const sr_backbuffer_t level = sr_pixmap_mipmap(a, i);
+        if (memcmp(level.buffer, sr_pixmap_mipmap(b, i).buffer, (size_t)level.pitch * level.height) != 0) { differ(name, "a texture's mipmaps"); return; }
     }
 }
 static void compare_font(const char* name, const sr_font_t* a, const sr_font_t* b)
@@ -1112,8 +1118,10 @@ static int dump(const char* pack)
         const sr_backbuffer_t* texture = (const sr_backbuffer_t*)dump_object(SR_ASSETS_TYPE_TEXTURE, i);
         printf("texture ");
         dump_asset(SR_ASSETS_TYPE_TEXTURE, texture);
-        printf(": %u x %u%s%s\n", (unsigned)texture->width, (unsigned)texture->height, (texture->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : "",
+        printf(": %u x %u%s%s", (unsigned)texture->width, (unsigned)texture->height, (texture->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : "",
                (texture->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
+        if (texture->mipmaps_count != 0) { printf(", %u mipmaps", (unsigned)texture->mipmaps_count); }
+        printf("\n");
     }
     for (uint32_t i = 0; i < sections[SR_ASSETS_TYPE_FONT].count; ++i)
     {
