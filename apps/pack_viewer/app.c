@@ -26,6 +26,9 @@
 //   is of that node alone, until another world is shown. A sprite's node has the sprite at the bottom,
 //   with the frame that it shows. What an animation changes follows it, and an edit of it lasts until
 //   the animation next writes it.
+//   A mesh with a skin lists its bones above its materials, each with the nodes that hang from it. A click on
+//   one shows how it is posed now, to read, blends between clips included, and another closes it. It chooses
+//   the bone's line in the timeline too, as a click on that line opens the bone here, and the list, if its mesh is selected.
 //   Or what is chosen in the pack's lists, until a node is selected: a sprite or a sheet with a picture
 //   of a frame, chosen by its number or by a click on it in the sheet's, and a font with its characters.
 // - Animation: what animates the selected node, or the world's first animator: its clip, speed and
@@ -34,7 +37,8 @@
 //   to the next, and grey if the clip leaves them still. A click on one
 //   shows its position, rotation or whatever else changes as a graph, with the numbers at the clip's
 //   time or at the key frame under the pointer. Drag in the timeline's seconds, or in the graph, to
-//   seek. A bone's are those that move its vertices from where they are at rest, in the mesh's space.
+//   seek. A right click in the graph pauses at the key frame under the pointer, and a drag goes on from one to
+//   the next, for the inspector to show how it is there. A bone's are those that move its vertices from where they are at rest, in the mesh's space.
 //
 // Cmd+Z (Ctrl+Z off the Mac) undoes the inspector's last edit, a whole drag or what was typed in a
 // field at once, and shows what it was of; with shift, or Ctrl+Y, it is done again.
@@ -208,6 +212,8 @@ enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELD_OFFSET_FAC
 #define POSITION_LIMIT 500000           // how far from 0 a position goes, in thousandths
 static sr_3d_world_node_handle_t inspected;
 static const sr_3d_material_t* inspected_material;     // the one open in it, or NULL
+static int32_t inspected_bone = -1;     // the one open in it, of the inspected node's skin, or -1
+static enum nk_collapse_states bones_list = NK_MINIMIZED;       // whether the list of them is open
 
 // The material or texture of the pack that the inspector shows while no node is selected, or NULL, and
 // whether it was just chosen.
@@ -405,6 +411,26 @@ static sr_fixed_t key_time(const sr_3d_animation_clip_t* clip, uint32_t key)
 {
     if (clip->frame_times != NULL) { return clip->frame_times[key]; }
     return SR_FIXED_DIV(SR_INT32_TO_FIXED((int32_t)key), clip->frames_per_second);
+}
+
+// The time to seek to for a key frame: key_time() can be rounded to just before it, where the pose still
+// has the last one's values for what is held.
+static sr_fixed_t key_seek_time(const sr_3d_animation_clip_t* clip, uint32_t key)
+{
+    const sr_fixed_t time = key_time(clip, key);
+    sr_3d_pose_t pose;
+    sr_3d_animation_pose(clip, time, &pose);
+    return pose.frame == clip->first_frame + key ? time : time + 1;
+}
+
+// Makes a clip's pose a key frame's if it is within a step of time of it, as near as a time sought for
+// the key frame can be: just after it, or just before the last of a clip that doesn't loop.
+static void pose_at_key(const sr_3d_animation_clip_t* clip, sr_3d_pose_t* pose)
+{
+    if (clip->frame_times != NULL) { return; }
+    const sr_fixed_t step = clip->frames_per_second / SR_FIXED_1;
+    if (pose->blend >= SR_FIXED_1 - step) { pose->frame = pose->next_frame; }
+    if (pose->blend <= step || pose->blend >= SR_FIXED_1 - step) { pose->blend = 0; }
 }
 
 // A clip's length in seconds, as the animator plays it.
@@ -3057,6 +3083,9 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
     }
 }
 
+// With the timeline, whose values a bone's are.
+static void inspect_bones(sr_3d_world_node_handle_t handle);
+
 static void inspector_window(void)
 {
     const bool open = window_begin(WINDOW_INSPECTOR);
@@ -3069,7 +3098,11 @@ static void inspector_window(void)
         const bool other = inspected != selected || undone || inspected_asset_opened;
         inspected_asset_opened = false;
         if (other) { stop_typing(); }
-        if (inspected != selected) { inspected_material = NULL; }
+        if (inspected != selected)
+        {
+            inspected_material = NULL;
+            inspected_bone = -1;
+        }
         inspected = selected;
         if (undone_material != NULL) { inspected_material = undone_material; }
         sr_3d_world_node_t* node = world != NULL ? sr_3d_world_node(world, selected) : NULL;
@@ -3142,6 +3175,11 @@ static void inspector_window(void)
             if (node->kind == SR_3D_NODE_KIND_MESH)
             {
                 separator();
+                if (((const sr_3d_mesh_t*)node->object)->skin != NULL)
+                {
+                    inspect_bones(selected);
+                    separator();
+                }
                 inspect_materials(selected, other);
             }
             else if (node->kind == SR_3D_NODE_KIND_SPRITE)
@@ -3194,6 +3232,13 @@ struct track_t
     uint32_t held;                              // a bit for each that a key frame holds until the next
     uint16_t offsets[PROPERTIES_COUNT];         // where a node's are among a key frame's values
 };
+
+// A bone's track, for the timeline or to sample at any pose of its mesh.
+static track_t bone_track(const sr_3d_mesh_t* mesh, sr_3d_world_node_handle_t node, uint32_t bone)
+{
+    return (track_t){ .clips = mesh->clips, .mesh = mesh, .node = node, .bone = (uint8_t)bone, .submesh = TRACK_NO_SUBMESH,
+        .properties = 1u << SR_3D_NODE_CHANNEL_TRANSLATION | 1u << SR_3D_NODE_CHANNEL_ROTATION | 1u << SR_3D_NODE_CHANNEL_SCALE };
+}
 
 // Finds the tracks of the animations played on a node, unless they are the ones found last.
 static void find_tracks(sr_3d_world_node_handle_t node)
@@ -3251,8 +3296,7 @@ static void find_tracks(sr_3d_world_node_handle_t node)
         const sr_3d_mesh_t* mesh = prefab->meshes[from->object];
         for (uint32_t b = 0; b < mesh->skin->bones_count; ++b)
         {
-            tracks[tracks_count++] = (track_t){ .clips = mesh->clips, .mesh = mesh, .node = shown_node(n), .bone = (uint8_t)b, .submesh = TRACK_NO_SUBMESH,
-                .properties = 1u << SR_3D_NODE_CHANNEL_TRANSLATION | 1u << SR_3D_NODE_CHANNEL_ROTATION | 1u << SR_3D_NODE_CHANNEL_SCALE };
+            tracks[tracks_count++] = bone_track(mesh, shown_node(n), b);
         }
     }
 }
@@ -3345,6 +3389,62 @@ static int32_t track_sample(const track_t* track, uint32_t property, const sr_3d
         values[k] = (sr_fixed_t)(whole ? (int64_t)from[k] * SR_FIXED_1 + step : from[k] + step / SR_FIXED_1);
     }
     return size;
+}
+
+// The bones of a mesh's skin, each a line with the nodes that hang from it, and under the one chosen
+// its transform in the node's pose.
+static void inspect_bones(sr_3d_world_node_handle_t handle)
+{
+    const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)node->object;
+    if (!nk_tree_state_push(&nk, NK_TREE_TAB, "Bones", &bones_list)) { return; }
+    for (uint32_t b = 0; b < mesh->skin->bones_count; ++b)
+    {
+        char text[160];
+        int32_t length = snprintf(text, sizeof(text), "bone %u", (unsigned)b);
+        const char* before = ": ";
+        for (sr_3d_world_node_handle_t child = node->first_child; child != SR_3D_WORLD_NODE_NONE; child = sr_3d_world_node(world, child)->next_sibling)
+        {
+            if (sr_3d_world_node(world, child)->bone != b || length >= (int32_t)sizeof(text)) { continue; }
+            char name[96];
+            node_text(child, name, sizeof(name));
+            length += snprintf(text + length, sizeof(text) - (size_t)length, "%s%s", before, name);
+            before = ", ";
+        }
+        nk_layout_row_dynamic(&nk, ROW, 1);
+        nk_bool chosen = inspected_bone == (int32_t)b;
+        if (nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen))
+        {
+            inspected_bone = chosen ? (int32_t)b : -1;
+            if (chosen) { tracks_selected = SR_3D_WORLD_NODE_NONE; }    // the timeline chooses again: its line
+        }
+        if (!chosen) { continue; }
+
+        nk_layout_row_dynamic(&nk, ROW, 1);
+        nk_label_colored(&nk, "From rest, in the mesh's space:", NK_TEXT_LEFT, GROUP_TITLE);
+        static const char* const names[] = { "Position", "Rotation", "Scale" };
+        static const uint32_t properties[] = { SR_3D_NODE_CHANNEL_TRANSLATION, SR_3D_NODE_CHANNEL_ROTATION, SR_3D_NODE_CHANNEL_SCALE };
+        const track_t track = bone_track(mesh, handle, b);
+        sr_3d_pose_t pose = node->pose;
+        const sr_3d_world_node_handle_t by = animated_by(handle);
+        const sr_3d_animator_t* animator = by != SR_3D_WORLD_NODE_NONE ? sr_3d_world_node_animator(world, by) : NULL;
+        if (animator != NULL && animator->blend_duration == 0) { pose_at_key(&mesh->clips[animator->clip], &pose); }
+        for (int32_t p = 0; p < 3; ++p)
+        {
+            sr_fixed_t values[3];
+            track_sample(&track, properties[p], &pose, NULL, values);
+            // One scale does for all three axes.
+            const int32_t count = properties[p] == SR_3D_NODE_CHANNEL_SCALE ? 1 : 3;
+            property_row(names[p], count);
+            for (int32_t k = 0; k < count; ++k)
+            {
+                char value[24];
+                decimal_text(to_thousandths(values[k]), value, sizeof(value));
+                nk_label(&nk, value, NK_TEXT_LEFT);
+            }
+        }
+    }
+    nk_tree_pop(&nk);
 }
 
 // Whether a clip changes some of a track's properties, given as bits.
@@ -3476,6 +3576,11 @@ static void track_line(int32_t index, const sr_3d_animator_t* animator, const ti
     if (state == NK_WIDGET_VALID && nk_input_is_mouse_click_in_rect(&nk.input, NK_BUTTON_LEFT, bounds))
     {
         track_chosen = index;
+        if (track->animation == NULL && track->node == inspected)
+        {
+            inspected_bone = track->bone;
+            bones_list = NK_MAXIMIZED;
+        }
     }
     const struct nk_color background = index == track_chosen ? TIMELINE_CHOSEN : TIMELINE_BACKGROUND;
     const int32_t middle = (int32_t)bounds.y + (int32_t)bounds.h / 2;
@@ -3635,6 +3740,11 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
     {
         fill(nearest_x, (int32_t)bounds.y, 1, (int32_t)bounds.h, TIMELINE_TEXT);
         memcpy(shown_values, nearest, sizeof(shown_values));
+        if (nk_input_has_mouse_click_down_in_rect(&nk.input, NK_BUTTON_RIGHT, bounds, nk_true))
+        {
+            sr_3d_animator_seek(animator, key_seek_time(clip, nearest_key));
+            animator->paused = true;
+        }
         char seconds[24];
         decimal_text(to_thousandths(key_time(clip, nearest_key)), seconds, sizeof(seconds));
         nk_labelf(&nk, NK_TEXT_LEFT, "key %u of %u, at %s s", (unsigned)(nearest_key + 1), (unsigned)count, seconds);
@@ -3643,6 +3753,7 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
     {
         sr_3d_pose_t pose;
         sr_3d_animation_pose(clip, time, &pose);
+        pose_at_key(clip, &pose);
         track_sample(track, property, &pose, before_now, shown_values);
         nk_labelf(&nk, NK_TEXT_LEFT, "%s key %u of %u", pose.blend != 0 ? "after" : "at", (unsigned)(pose.frame - clip->first_frame + 1), (unsigned)count);
     }
@@ -3665,8 +3776,8 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
 static void timeline(sr_3d_world_node_handle_t node, sr_3d_animator_t* animator)
 {
     find_tracks(node);
-    // A node selected elsewhere chooses its line, the first that moves if it has many. To begin with,
-    // the first of any that moves is chosen.
+    // A node selected elsewhere chooses its line: if it has many, that of the bone open in the inspector,
+    // else the first that moves. To begin with, the first of any that moves is chosen.
     if (track_chosen < 0 || tracks_selected != selected)
     {
         int32_t chosen = -1;
@@ -3676,6 +3787,11 @@ static void timeline(sr_3d_world_node_handle_t node, sr_3d_animator_t* animator)
             for (int32_t t = 0; t < tracks_count; ++t)
             {
                 if (of_any == 0 && tracks[t].node != selected) { continue; }
+                if (of_any == 0 && inspected == selected && inspected_bone >= 0 && tracks[t].animation == NULL && tracks[t].bone == inspected_bone)
+                {
+                    chosen = t;
+                    break;
+                }
                 const bool moves = track_moves(&tracks[t], tracks[t].properties, &tracks[t].clips[animator->clip]);
                 if (chosen < 0 || moves) { chosen = t; }
                 if (moves) { break; }
