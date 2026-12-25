@@ -109,7 +109,7 @@ esp32()
         python3 -I tools/check/codegen.py --build || return 1
     fi
     for app in $others; do
-        SR_APP=$app "$pio" run -e T-Display-S3-AMOLED-touch || return 1
+        SR_APP=$app tools/pio_lock.py "$pio" run -e T-Display-S3-AMOLED-touch || return 1
     done
 }
 

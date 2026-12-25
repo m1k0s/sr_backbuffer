@@ -106,7 +106,7 @@ import argparse, base64, collections, configparser, hashlib, json, os, re, shlex
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pad_function, revision
+import pad_function, pio_lock, revision
 try:
     import fcntl
 except ImportError:
@@ -430,6 +430,12 @@ def with_lib_of(rev):
 
 
 def flash(flags, app=None, tree=repo, at='', pads=()):
+    # No other build may delete .pio/build under this one (pio_lock.py).
+    with pio_lock.held(tree, 'board.py'):
+        build_and_upload(flags, app, tree, at, pads)
+
+
+def build_and_upload(flags, app, tree, at, pads):
     # Without flags or app, the normal build: the test app, from the working tree.
     what = ', '.join(filter(None, [app, at, flags, f'{" ".join(pads)} padded' if pads else '']))
     progress(f'flashing {args.env}' + (f' with {what}' if what else ', the normal build'))
