@@ -2263,6 +2263,91 @@ static uint32_t pixmaps_difference(sr_backbuffer_t* a, sr_backbuffer_t* b)
     return count;
 }
 
+// A textured square of two triangles, tilted, seen from 500 units away takes the texels that it
+// does 64 times smaller and nearer: 1/z, a few thousand units there, keeps enough precision that the
+// triangles don't drift from their places, which showed as seams along their edges. Facing the camera
+// too, 512 units away, where 1/z is a power of two at every pixel.
+static void check_far_texture(sr_allocator_t a)
+{
+    enum { SIZE = 256, WIDTH = 480, HEIGHT = 360 };
+    if (!SR_3D_PERSPECTIVE_CORRECTION) { return; }
+    static const int16_t positions[] = { -16384, 16384, 0, -16384, -16384, 0, 16384, 16384, 0, 16384, -16384, 0 };
+    static const uint16_t texcoords[] = { 0, 0, 0, 65535, 65535, 0, 65535, 65535 };
+    static const uint16_t strip[] = { 0, 1, 2, 3 };
+    static const uint16_t strip_length = 4;
+    sr_backbuffer_t* texture = sr_pixmap_create(SIZE, SIZE, NULL, a, a);
+    for (int32_t y = 0; y < SIZE; ++y)
+    {
+        // Squares 16 texels across, so that a drift of a texel moves only their edges.
+        for (int32_t x = 0; x < SIZE; ++x) { ((sr_pixel_t*)sr_backbuffer_row(texture, y))[x] = (((x ^ y) >> 4) & 1) != 0 ? SR_PIXEL_WHITE : SR_PIXEL_BLACK; }
+    }
+    const sr_3d_material_t material = { .diffuse_map = texture, .texture_blend = SR_3D_TEXTURE_REPLACE, .culling = SR_3D_CULL_NONE };
+    const sr_3d_submesh_t submesh = { .strips = strip, .strips_count = 4, .strip_lengths = &strip_length, .strip_lengths_count = 1, .material = &material };
+    sr_backbuffer_t* drawn[2];
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_3d_camera_t camera;
+    memset(&camera, 0, sizeof(camera));
+    sr_3d_transform_identity(&camera.transform);
+    camera.half_width = SR_INT32_TO_FIXED(WIDTH) / 2;
+    camera.half_height = SR_INT32_TO_FIXED(HEIGHT) / 2;
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1, SR_INT32_TO_FIXED(2000));
+    const sr_3d_lighting_t lighting = { 0 };
+    drawn[0] = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    drawn[1] = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    for (int32_t k = 0; k < 4; ++k)
+    {
+        const int32_t i = k & 1;
+        const bool facing = k >= 2;
+        // 256 units either side of its centre, or 4.
+        const sr_3d_mesh_t mesh = { .positions = positions, .vertices_count = 4, .positions_range_log2 = (int8_t)(i == 0 ? 3 : 9), .texcoords0 = texcoords, .submeshes = &submesh, .submeshes_count = 1 };
+        sr_3d_transform_t model;
+        sr_3d_transform_identity(&model);
+        sr_3d_transform_translate(&model, 0, 0, SR_INT32_TO_FIXED(facing ? -512 : -500) / (i == 0 ? 64 : 1));
+        sr_fixed_t sina;
+        sr_fixed_t cosa;
+        sr_maths_trig(SR_INT32_TO_FIXED(facing ? 0 : 40), &sina, &cosa);
+        sr_3d_transform_rotate_x(&model, sina, cosa);
+        sr_3d_clear(drawn[i], z_buffer, SR_PIXEL_BLACK);
+        sr_3d_draw_mesh(drawn[i], z_buffer, &camera, &lighting, &mesh, NULL, &model, .run = &sr_run_serial);
+        if (i == 0) { continue; }
+        const uint32_t different = pixmaps_difference(drawn[0], drawn[1]);
+        const sr_pixel_t* centre = (const sr_pixel_t*)sr_backbuffer_row(drawn[1], HEIGHT / 2 + 4) + WIDTH / 2;
+        uint32_t white = 0;
+        for (int32_t x = -40; x < 40; ++x) { white += centre[x] == SR_PIXEL_WHITE ? 1u : 0u; }
+        // Both near and far would lose a texture whose correction overflowed, so there must be squares.
+        if (different > WIDTH * HEIGHT / 200 || white == 0 || white == 80)
+        {
+            fprintf(stderr, "sr_3d_draw_mesh: a texture %u units away is drawn out of place (%u pixels)\n", facing ? 512u : 500u, (unsigned)different);
+            check.failed = true;
+        }
+    }
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(drawn[0]);
+    sr_backbuffer_destroy(drawn[1]);
+    sr_backbuffer_destroy(texture);
+}
+
+// Whether every pixel of two pixmaps of the same size is within level of the other's in each channel.
+static bool pixmaps_within(sr_backbuffer_t* a, sr_backbuffer_t* b, int32_t level)
+{
+    for (int32_t y = 0; y < a->height; ++y)
+    {
+        const sr_pixel_t* row_a = (const sr_pixel_t*)sr_backbuffer_row(a, y);
+        const sr_pixel_t* row_b = (const sr_pixel_t*)sr_backbuffer_row(b, y);
+        for (int32_t x = 0; x < a->width; ++x)
+        {
+            uint8_t p[3], q[3];
+            sr_unpack_pixel(row_a[x], &p[0], &p[1], &p[2]);
+            sr_unpack_pixel(row_b[x], &q[0], &q[1], &q[2]);
+            for (int32_t c = 0; c < 3; ++c)
+            {
+                if (abs((int32_t)p[c] - q[c]) > level) { return false; }
+            }
+        }
+    }
+    return true;
+}
+
 // A material's texcoord_scale and texcoord_offset, in every kind of textured material: a scale
 // draws what the same one of the mesh's does, whole turns of an offset nothing else, part of a
 // turn what the texture moved along by as much does, and an offset past a clamped texture its
@@ -2335,7 +2420,10 @@ static void check_material_texcoords(sr_allocator_t a)
         plain.diffuse_map = corner;
         draw_cube_in(expected, z_buffer, list, &plain, 0);
         draw_cube_in(drawn, z_buffer, list, &material, 0);
-        if (!pixmaps_equal(expected, drawn)) { wrong = "an offset past a clamped texture"; }
+        // Corrected for perspective, a triangle's colours are scaled with its texture coordinates
+        // (sr_3d_emit_triangle_perspective), so they can round to the next level: 9 at most in
+        // RGB565. A texel along would be 16 away, after the lighting's half.
+        if (!pixmaps_within(expected, drawn, affine ? 0 : sizeof(sr_pixel_t) == 2 ? 9 : 1)) { wrong = "an offset past a clamped texture"; }
 
         if (wrong != NULL)
         {
@@ -5152,6 +5240,7 @@ int main(int argc, char** argv)
     check_blended_sprites(a);
     check_hit_texcoords();
     check_material_texcoords(a);
+    check_far_texture(a);
     check_asset_layers(a);
     check_asset_texcoords(a);
     check_depth_only(a);
