@@ -135,6 +135,13 @@ wait 100
 click 760 470
 wait 100
 
+# Pause at a key frame of that clip, by a right click in the graph, and play on.
+wait 300
+click 880 660 right
+wait 200
+click 729 456
+wait 100
+
 # Then a group.
 command select group #3
 wait 250

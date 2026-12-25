@@ -37,7 +37,8 @@
 //   to the next, and grey if the clip leaves them still. A click on one
 //   shows its position, rotation or whatever else changes as a graph, with the numbers at the clip's
 //   time or at the key frame under the pointer. Drag in the timeline's seconds, or in the graph, to
-//   seek. A bone's are those that move its vertices from where they are at rest, in the mesh's space.
+//   seek. A right click in the graph pauses at the key frame under the pointer, and a drag goes on from one to
+//   the next, for the inspector to show how it is there. A bone's are those that move its vertices from where they are at rest, in the mesh's space.
 //
 // Cmd+Z (Ctrl+Z off the Mac) undoes the inspector's last edit, a whole drag or what was typed in a
 // field at once, and shows what it was of; with shift, or Ctrl+Y, it is done again.
@@ -409,6 +410,26 @@ static sr_fixed_t key_time(const sr_3d_animation_clip_t* clip, uint32_t key)
 {
     if (clip->frame_times != NULL) { return clip->frame_times[key]; }
     return SR_FIXED_DIV(SR_INT32_TO_FIXED((int32_t)key), clip->frames_per_second);
+}
+
+// The time to seek to for a key frame: key_time() can be rounded to just before it, where the pose still
+// has the last one's values for what is held.
+static sr_fixed_t key_seek_time(const sr_3d_animation_clip_t* clip, uint32_t key)
+{
+    const sr_fixed_t time = key_time(clip, key);
+    sr_3d_pose_t pose;
+    sr_3d_animation_pose(clip, time, &pose);
+    return pose.frame == clip->first_frame + key ? time : time + 1;
+}
+
+// Makes a clip's pose a key frame's if it is within a step of time of it, as near as a time sought for
+// the key frame can be: just after it, or just before the last of a clip that doesn't loop.
+static void pose_at_key(const sr_3d_animation_clip_t* clip, sr_3d_pose_t* pose)
+{
+    if (clip->frame_times != NULL) { return; }
+    const sr_fixed_t step = clip->frames_per_second / SR_FIXED_1;
+    if (pose->blend >= SR_FIXED_1 - step) { pose->frame = pose->next_frame; }
+    if (pose->blend <= step || pose->blend >= SR_FIXED_1 - step) { pose->blend = 0; }
 }
 
 // A clip's length in seconds, as the animator plays it.
@@ -3403,10 +3424,14 @@ static void inspect_bones(sr_3d_world_node_handle_t handle)
         static const char* const names[] = { "Position", "Rotation", "Scale" };
         static const uint32_t properties[] = { SR_3D_NODE_CHANNEL_TRANSLATION, SR_3D_NODE_CHANNEL_ROTATION, SR_3D_NODE_CHANNEL_SCALE };
         const track_t track = bone_track(mesh, handle, b);
+        sr_3d_pose_t pose = node->pose;
+        const sr_3d_world_node_handle_t by = animated_by(handle);
+        const sr_3d_animator_t* animator = by != SR_3D_WORLD_NODE_NONE ? sr_3d_world_node_animator(world, by) : NULL;
+        if (animator != NULL && animator->blend_duration == 0) { pose_at_key(&mesh->clips[animator->clip], &pose); }
         for (int32_t p = 0; p < 3; ++p)
         {
             sr_fixed_t values[3];
-            track_sample(&track, properties[p], &node->pose, NULL, values);
+            track_sample(&track, properties[p], &pose, NULL, values);
             // One scale does for all three axes.
             const int32_t count = properties[p] == SR_3D_NODE_CHANNEL_SCALE ? 1 : 3;
             property_row(names[p], count);
@@ -3710,6 +3735,11 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
     {
         fill(nearest_x, (int32_t)bounds.y, 1, (int32_t)bounds.h, TIMELINE_TEXT);
         memcpy(shown_values, nearest, sizeof(shown_values));
+        if (nk_input_has_mouse_click_down_in_rect(&nk.input, NK_BUTTON_RIGHT, bounds, nk_true))
+        {
+            sr_3d_animator_seek(animator, key_seek_time(clip, nearest_key));
+            animator->paused = true;
+        }
         char seconds[24];
         decimal_text(to_thousandths(key_time(clip, nearest_key)), seconds, sizeof(seconds));
         nk_labelf(&nk, NK_TEXT_LEFT, "key %u of %u, at %s s", (unsigned)(nearest_key + 1), (unsigned)count, seconds);
@@ -3718,6 +3748,7 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
     {
         sr_3d_pose_t pose;
         sr_3d_animation_pose(clip, time, &pose);
+        pose_at_key(clip, &pose);
         track_sample(track, property, &pose, before_now, shown_values);
         nk_labelf(&nk, NK_TEXT_LEFT, "%s key %u of %u", pose.blend != 0 ? "after" : "at", (unsigned)(pose.frame - clip->first_frame + 1), (unsigned)count);
     }
