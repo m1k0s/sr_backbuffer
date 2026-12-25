@@ -2489,7 +2489,7 @@ static void edit_color(const char* name, sr_3d_color_t* color, color_edit_t* edi
         nk_combo_end(&nk);
     }
     edit->color = *color;
-    if (edit->intensity != SR_FIXED_1) { property_fixed("Intensity", edit->intensity); }
+    property_fixed("Intensity", edit->intensity);   // Even at 1, so that nothing below moves as an animation changes it.
 }
 
 static bool mesh_has_material(const sr_3d_mesh_t* mesh, const sr_3d_material_t* material)
