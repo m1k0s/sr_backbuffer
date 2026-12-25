@@ -197,6 +197,9 @@ run_examples()
     done > "$out"
 }
 
+# Only the examples ship resources.
+[ -z "$examples" ] || "$here/stray_resources.sh"
+
 # Each command printed on a CI runner (CI set, as Actions does).
 [ -z "$CI" ] || set -x
 echo "building $names"

@@ -44,7 +44,7 @@ sys.stdout.reconfigure(line_buffering=True)
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(os.path.dirname(here))
 sys.path.insert(0, os.path.join(repo, 'tools'))
-import pad_function, revision
+import pad_function, pio_lock, revision
 budget_path = os.path.join(here, 'codegen.txt')
 parser = argparse.ArgumentParser(description='Checks the ESP32 build\'s pixel loops against codegen.txt.')
 parser.add_argument('env', nargs='?', default='T-Display-S3-AMOLED-touch')
@@ -132,6 +132,9 @@ if options.sizes:
     sys.exit(0)
 
 if options.build:
+    # Held until this process exits, as the objects are read below.
+    lock = pio_lock.held(repo, 'codegen.py')
+    lock.__enter__()
     if subprocess.run([pio, 'run', '-e', env], cwd=repo, env=build_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         sys.exit(f'codegen: pio run -e {env} failed (run it alone to see why)')
 # The checked functions are in src; a disassembled one can be in a library's objects too.
