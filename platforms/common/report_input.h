@@ -10,6 +10,7 @@
 //     input: touch down 0 120 80              (finger, x, y; move, up and cancel the same)
 //     input: resized 536 240
 //     input: suspended, resumed, focused, unfocused, quit requested
+//     input: command select body_3 #8         (its first 70 characters)
 //
 // Keys are named as tools/board.py --input names them, others as below. Include it once, in the
 // platform's file that defines REPORT_INPUT, and call report_input before app_event. It is
@@ -106,6 +107,7 @@ static void report_input(const app_event_t* event)
     case APP_EVENT_FOCUSED: snprintf(line, sizeof(line), "input: focused\n"); break;
     case APP_EVENT_UNFOCUSED: snprintf(line, sizeof(line), "input: unfocused\n"); break;
     case APP_EVENT_QUIT_REQUESTED: snprintf(line, sizeof(line), "input: quit requested\n"); break;
+    case APP_EVENT_COMMAND: snprintf(line, sizeof(line), "input: command %.70s\n", event->command.text); break;
     default: snprintf(line, sizeof(line), "input: event %d\n", (int)event->type); break;
     }
     platform_log(line);

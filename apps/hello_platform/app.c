@@ -582,6 +582,9 @@ void app_event(const app_event_t* event)
         LOG(event->type, "quit requested");
         platform_quit();
         break;
+    case APP_EVENT_COMMAND:
+        LOG(event->type, "command %s", event->command.text);
+        break;
     }
 }
 

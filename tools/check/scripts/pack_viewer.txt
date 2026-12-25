@@ -110,6 +110,12 @@ wait 60
 click 75 459
 wait 500
 
+# Select a mesh by the name that the hierarchy shows, inside a group, then a group.
+command select body_3 #8
+wait 250
+command select group #3
+wait 250
+
 # The pack fonts.srpack, and each of its fonts in the inspector.
 click 100 53
 wait 200

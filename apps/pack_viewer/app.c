@@ -54,6 +54,9 @@
 // or pinch to move nearer. A finger's drag turns it and its tap selects. A scene with a camera is
 // seen through it until Orbit is ticked.
 //
+// A script (docs/scripting.md) selects a node as a click in the hierarchy does with command select NAME, the
+// name as the hierarchy shows it: the first there that has it, whether those above it are open or not.
+//
 // A frame is drawn only when it could differ from the last: after an input, or while an animation plays
 // or the camera turns.
 //
@@ -4202,6 +4205,40 @@ void app_cleanup(void)
     free_buffers();
 }
 
+// Selects the first node, in the hierarchy's order, that it shows as name: false if there is none.
+static bool select_named(const char* name)
+{
+    if (world == NULL) { return false; }
+    for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
+    {
+        char text[96];
+        node_text(n, text, sizeof(text));
+        if (strcmp(text, name) == 0)
+        {
+            selected = n;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Carries out a script's command. A mistake quits, so that the script doesn't go on without it.
+static void run_command(const char* text)
+{
+    static const char select[] = "select ";
+    const bool selects = strncmp(text, select, sizeof(select) - 1) == 0;
+    if (selects)
+    {
+        text += sizeof(select) - 1;
+        while (*text == ' ') { ++text; }
+        if (select_named(text)) { return; }
+    }
+    char line[160];
+    snprintf(line, sizeof(line), selects ? "pack_viewer: no node is called \"%.100s\"\n" : "pack_viewer: no command \"%.100s\": there is select NAME\n", text);
+    platform_log(line);
+    platform_quit();
+}
+
 void app_event(const app_event_t* event)
 {
     frames_due = SETTLE_FRAMES;
@@ -4281,6 +4318,9 @@ void app_event(const app_event_t* event)
         break;
     case APP_EVENT_QUIT_REQUESTED:
         platform_quit();
+        break;
+    case APP_EVENT_COMMAND:
+        run_command(event->command.text);
         break;
     default:
         break;

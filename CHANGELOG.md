@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A desktop's `--script` has `command TEXT`, which gives the app the rest of the line as an
+  `APP_EVENT_COMMAND`, for commands of the app's own. `pack_viewer` has `command select NAME`, which
+  selects a node by the name that the hierarchy shows.
 - `MeshExporter.cs` exports how a Unity material's shader blends, writes depth and culls: additive
   materials add (`SR_3D_BLEND_ADD`), those that blend by alpha have an alpha pixmap and their colour's
   alpha as their transparency, and `ZWrite Off` and `Cull Off` export too. It warns of blends that

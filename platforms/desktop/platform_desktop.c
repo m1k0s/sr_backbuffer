@@ -620,6 +620,7 @@ typedef enum
     SCRIPT_COMMAND_PRESS,
     SCRIPT_COMMAND_RELEASE,
     SCRIPT_COMMAND_SCROLL,
+    SCRIPT_COMMAND_COMMAND,
     SCRIPT_COMMAND_KEY                  // KEY MS: the first word is the key's name
 } script_command_t;
 
@@ -641,6 +642,7 @@ static const struct
     { "press", 2, true, "press X Y [left|middle|right]" },
     { "release", 2, true, "release X Y [left|middle|right]" },
     { "scroll", 2, false, "scroll DX DY" },
+    { "command", 0, false, "command TEXT" },
     { "KEY", 1, false, "KEY MS" },
 };
 
@@ -795,7 +797,7 @@ static bool script_compile_line(char* text, uint32_t line)
         platform_log("\n");
         return false;
     }
-    if (command == SCRIPT_COMMAND_SNAP)
+    if (command == SCRIPT_COMMAND_SNAP || command == SCRIPT_COMMAND_COMMAND)
     {
         // The rest of the line, spaces and all.
         if (*text == '\0')
@@ -803,7 +805,15 @@ static bool script_compile_line(char* text, uint32_t line)
             script_error(line, "expected ", script_commands[command].usage);
             return false;
         }
-        script_add(&(script_action_t){ .type = SCRIPT_SNAP, .line = line, .path = text });
+        if (command == SCRIPT_COMMAND_SNAP)
+        {
+            script_add(&(script_action_t){ .type = SCRIPT_SNAP, .line = line, .path = text });
+            return true;
+        }
+        // A frame before the next command, so that an app that quits at a mistake in its own does so
+        // before a snap.
+        script_add_event(line, &(app_event_t){ .command = { APP_EVENT_COMMAND, text } });
+        script_add_frames(line, 1);
         return true;
     }
 
@@ -894,7 +904,8 @@ static bool script_compile_line(char* text, uint32_t line)
         script_add_frames(line, held);
         script_add_event(line, &(app_event_t){ .key = { APP_EVENT_KEY_UP, key, false } });
         break;
-    case SCRIPT_COMMAND_SNAP: break;    // above
+    case SCRIPT_COMMAND_SNAP:
+    case SCRIPT_COMMAND_COMMAND: break; // above
     }
     return true;
 }
