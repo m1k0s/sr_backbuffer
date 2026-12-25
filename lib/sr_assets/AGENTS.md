@@ -32,7 +32,9 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   are in the script's docstring; Ruin Dash's meshes' pack is MeshExporter.cs's Export Asset Pack
   (Flattened)..., which `--compare` checks). An app doesn't compile those headers' data, so a header
   changed without rerunning it changes nothing: rerun it and commit both outputs
-  (`check_make_pack.py` fails until then). pack_viewer's `anim_test.srpack` is `ExportTest.cs`'s.
+  (`check_make_pack.py` fails until then). pack_viewer's `anim_test.srpack` is `ExportTest.cs`'s, and its
+  `fonts.srpack` is `make_pack.py --names FONTS`'s, of minogram_6x10, font8x8_basic and
+  proggy_clean_8pt_7b. The clicks in `tools/check/scripts/pack_viewer.txt` go by what both hold.
   A pack holding an OFL font ships the OFL beside it.
   `--view PACK PNG [IDS]` draws a pack to look at; `--dump PACK [IDS]` lists its prefabs' nodes,
   lights and scopes and its assets as text, to ask whether something is in an export. Headers

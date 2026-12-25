@@ -4451,14 +4451,15 @@ namespace Editor
 			}
 		}
 
-		// The pack of roots, each a prefab, and of scenes, each a scene, and its ids header, as
-		// Export Asset Pack writes them with names, for ExportTest.cs, which builds what it exports.
+		// The pack of roots, each a prefab, of scenes, each a scene, and of the sprites of spriteAssets
+		// (CollectSprites), and its ids header, as Export Asset Pack writes them with names, for
+		// ExportTest.cs, which builds what it exports.
 		// A scene's RenderSettings are the active scene's.
-		internal static (byte[] pack, string ids) PackOf(List<(string name, Transform root)> roots, List<(string name, UnityEngine.SceneManagement.Scene scene)> scenes, string packName)
+		internal static (byte[] pack, string ids) PackOf(List<(string name, Transform root)> roots, List<(string name, UnityEngine.SceneManagement.Scene scene)> scenes, List<Object> spriteAssets, string packName)
 		{
 			var meshes = new List<PackMesh>();
-			var sprites = new List<PackSprite>();
 			MeshExporter.ForgetTextures();
+			var sprites = CollectSprites(spriteAssets);
 			var builder = new PrefabBuilder(meshes, sprites) { NamesAll = true };
 			var prefabs = roots.ConvertAll(r => builder.Prefab(r.name, r.root));
 			var packScenes = scenes.ConvertAll(s => builder.Scene(s.name, s.scene));
