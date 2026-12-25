@@ -6628,17 +6628,38 @@ static SR_ALWAYS_INLINE int32_t sr_arc_side_edge(const sr_arc_sides_t* sides, ui
     return sides->cx + (int32_t)((t + (1 << SR_ARC_SLOPE_SHIFT) - 1) >> SR_ARC_SLOPE_SHIFT);
 }
 
-// The four pixels dx and dy out from an ellipse's centres.
-static SR_ALWAYS_INLINE void sr_draw_ellipse_point4(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t dx, int32_t dy, sr_pixel_t color)
+// The four pixels where columns x0 and x1 cross rows y0 and y1, mirrored in a shape's outline: a
+// call for the four rather than each, which on a shape taller than a band mostly draws nothing.
+typedef void (*sr_draw_pixels_mirrored_t)(sr_backbuffer_t* backbuffer, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color);
+
+static void sr_draw_pixels_mirrored_noclip(sr_backbuffer_t* backbuffer, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
-    const int32_t x0_ = cx0 - dx;
-    const int32_t x1_ = cx1 + dx;
-    const int32_t y0_ = cy0 - dy;
-    const int32_t y1_ = cy1 + dy;
-    draw_pixel(backbuffer, flags, x0_, y0_, color);
-    draw_pixel(backbuffer, flags, x1_, y0_, color);
-    draw_pixel(backbuffer, flags, x0_, y1_, color);
-    draw_pixel(backbuffer, flags, x1_, y1_, color);
+    sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, color);
+    sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y0, color);
+    sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y1, color);
+    sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y1, color);
+}
+
+static void sr_draw_pixels_mirrored_clip(sr_backbuffer_t* backbuffer, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
+{
+    const int32_t first_row = backbuffer->scissor_y0;
+    const int32_t last_row = backbuffer->scissor_y1;
+    const bool draw0 = y0 >= first_row && y0 <= last_row;
+    const bool draw1 = y1 >= first_row && y1 <= last_row;
+    if (!draw0 && !draw1) { return; }
+
+    const int32_t first_column = backbuffer->scissor_x0;
+    const int32_t last_column = backbuffer->scissor_x1;
+    if (x0 >= first_column && x0 <= last_column)
+    {
+        if (draw0) { sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, color); }
+        if (draw1) { sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y1, color); }
+    }
+    if (x1 >= first_column && x1 <= last_column)
+    {
+        if (draw0) { sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y0, color); }
+        if (draw1) { sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y1, color); }
+    }
 }
 
 // The largest a2 * b and b2 * a (sr_ellipse_walk_squares) for which the midpoint walk's terms fit
@@ -6665,7 +6686,7 @@ static SR_ALWAYS_INLINE bool sr_ellipse_walk_squares(int32_t a, int32_t b, int32
 // columns, cy0 and cy1 its top and bottom halves' rows) by the midpoint walk, with
 // sr_ellipse_walk_squares' a2, b2 and wide. For a circle (a and b equal, cx0 and cx1, cy0 and
 // cy1 too) these are sr_draw_arc_octant's octants: keep the two in step.
-static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, int32_t a2, int32_t b2, bool wide, sr_pixel_t color)
+static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer, sr_draw_pixels_mirrored_t draw_pixels, int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, int32_t a2, int32_t b2, bool wide, sr_pixel_t color)
 {
     int32_t four_a2 = 4 * a2;
     int32_t four_b2 = 4 * b2;
@@ -6681,7 +6702,7 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer,
     for (; wide ? (int64_t)b2 * x_r1 <= (int64_t)a2 * y_r1 : b2 * x_r1 <= a2 * y_r1; ++x_r1)
     {
         y_tip = y_r1;
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, color);
+        draw_pixels(backbuffer, cx0 - x_r1, cy0 - y_r1, cx1 + x_r1, cy1 + y_r1, color);
         if (wide ? s_wide >= 0 : s >= 0)
         {
             if (wide) { s_wide += (int64_t)four_a2 * (1 - y_r1); } else { s += four_a2 * (1 - y_r1); }
@@ -6698,7 +6719,7 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer,
     for (; wide ? (int64_t)a2 * y_r2 <= (int64_t)b2 * x_r2 : a2 * y_r2 <= b2 * x_r2; ++y_r2)
     {
         x_tip = x_r2;
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r2, y_r2, color);
+        draw_pixels(backbuffer, cx0 - x_r2, cy0 - y_r2, cx1 + x_r2, cy1 + y_r2, color);
         if (wide ? s_wide >= 0 : s >= 0)
         {
             if (wide) { s_wide += (int64_t)four_b2 * (1 - x_r2); } else { s += four_b2 * (1 - x_r2); }
@@ -6714,20 +6735,20 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer,
     if (x_r2 < 0) { x_r2 = 0; }
     for (; y_r2 < y_tip; ++y_r2)
     {
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r2, y_r2, color);
+        draw_pixels(backbuffer, cx0 - x_r2, cy0 - y_r2, cx1 + x_r2, cy1 + y_r2, color);
     }
     if (y_r1 < 0) { y_r1 = 0; }
     for (; x_r1 < x_tip; ++x_r1)
     {
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, color);
+        draw_pixels(backbuffer, cx0 - x_r1, cy0 - y_r1, cx1 + x_r1, cy1 + y_r1, color);
     }
 }
 
 // sr_draw_ellipse_points with its terms in int64_t, out of line so that the int32_t walk keeps
 // its registers.
-static SR_NOINLINE void sr_draw_ellipse_points_wide(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, int32_t a2, int32_t b2, sr_pixel_t color)
+static SR_NOINLINE void sr_draw_ellipse_points_wide(sr_backbuffer_t* backbuffer, sr_draw_pixels_mirrored_t draw_pixels, int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, int32_t a2, int32_t b2, sr_pixel_t color)
 {
-    sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, a2, b2, true, color);
+    sr_draw_ellipse_points(backbuffer, draw_pixels, cx0, cy0, cx1, cy1, a, b, a2, b2, true, color);
 }
 
 static SR_NOINLINE void sr_draw_band_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, int32_t inset, const sr_arc_sides_t* sides, uint32_t clip, sr_pixel_t color);
@@ -6775,15 +6796,7 @@ void sr_draw_circle_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
     uint32_t clip = sr_scissor_test_rect(backbuffer, &flags, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t);
-    if (clip != SR_CLIP_CHECKED_NONE)
-    {
-        draw_pixel = &sr_draw_pixel_clip;
-    }
-    else
-    {
-        draw_pixel = &sr_draw_pixel_noclip;
-    }
+    const sr_draw_pixels_mirrored_t draw_pixels = clip != SR_CLIP_CHECKED_NONE ? &sr_draw_pixels_mirrored_clip : &sr_draw_pixels_mirrored_noclip;
 
     int32_t a = w / 2;
     assert(a >= 1);
@@ -6796,8 +6809,8 @@ void sr_draw_circle_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
     int32_t cy1 = y1 - b;
 
     int32_t a2, b2;
-    if (sr_ellipse_walk_squares(a, b, &a2, &b2)) { sr_draw_ellipse_points_wide(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, a2, b2, color); }
-    else { sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, a2, b2, false, color); }
+    if (sr_ellipse_walk_squares(a, b, &a2, &b2)) { sr_draw_ellipse_points_wide(backbuffer, draw_pixels, cx0, cy0, cx1, cy1, a, b, a2, b2, color); }
+    else { sr_draw_ellipse_points(backbuffer, draw_pixels, cx0, cy0, cx1, cy1, a, b, a2, b2, false, color); }
 }
 
 // The rows of a shape that is symmetric about a vertical and a horizontal line, such
@@ -6811,6 +6824,8 @@ typedef struct
     int16_t x0, y0, x1, y1; // the centres: the left and right halves' columns, the top and bottom halves' rows
     int16_t skip_top;       // the offset of the top half's row that the bottom half draws, or -1
     int16_t skip_bottom;    // the offset of the bottom half's row that the top half draws, or -1
+    int16_t first_row;      // the scissor's rows: a shape taller than a band has most of its own outside them
+    int16_t last_row;
     sr_pixel_t color;
 } sr_mirrored_rows_t;
 
@@ -6832,6 +6847,8 @@ static inline void sr_mirrored_rows_init(
     rows->y0 = y0;
     rows->x1 = x1;
     rows->y1 = y1;
+    rows->first_row = backbuffer->scissor_y0;
+    rows->last_row = backbuffer->scissor_y1;
     rows->skip_top = -1;
     rows->skip_bottom = -1;
     if (y0 == y1) { rows->skip_bottom = 0; }
@@ -6849,8 +6866,10 @@ static inline void sr_fill_mirrored_rows(const sr_mirrored_rows_t* rows, int32_t
     // so a row that reaches no further than them runs backwards.
     if (x0 > x1) { int32_t tmp = x1; x1 = x0; x0 = tmp; }
 
-    if (dy != rows->skip_top) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y0 - dy, x1, rows->color); }
-    if (dy != rows->skip_bottom) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y1 + dy, x1, rows->color); }
+    const int32_t top = rows->y0 - dy;
+    const int32_t bottom = rows->y1 + dy;
+    if (top >= rows->first_row && top <= rows->last_row && dy != rows->skip_top) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, top, x1, rows->color); }
+    if (bottom >= rows->first_row && bottom <= rows->last_row && dy != rows->skip_bottom) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, bottom, x1, rows->color); }
 }
 
 // One row of a sector: the circle's span x0 to x1 on row y, dy from the centre, clipped by the
@@ -7164,7 +7183,10 @@ static SR_NOINLINE void sr_fill_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
 static SR_ALWAYS_INLINE void sr_draw_band_span(const sr_mirrored_rows_t* rows, const sr_arc_sides_t* sides, int32_t x0, int32_t x1, int32_t y, int32_t dy)
 {
     if (x0 > x1) { return; }
-    if (sides == NULL) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, y, x1, rows->color); }
+    if (sides == NULL)
+    {
+        if (y >= rows->first_row && y <= rows->last_row) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, y, x1, rows->color); }
+    }
     else if (y >= sides->first_row && y <= sides->last_row) { sr_fill_arc_row(rows, sides, x0, x1, y, dy); }
 }
 
@@ -7622,18 +7644,18 @@ void sr_draw_rect_rounded_with_args(sr_backbuffer_t* backbuffer, uint16_t flags,
 
     void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
     void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
-    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t);
+    sr_draw_pixels_mirrored_t draw_pixels;
     if (clip != SR_CLIP_CHECKED_NONE)
     {
         draw_line_horizontal = &sr_draw_line_horizontal_clip;
         draw_line_vertical = &sr_draw_line_vertical_clip;
-        draw_pixel = &sr_draw_pixel_clip;
+        draw_pixels = &sr_draw_pixels_mirrored_clip;
     }
     else
     {
         draw_line_horizontal = &sr_draw_line_horizontal_noclip;
         draw_line_vertical = &sr_draw_line_vertical_noclip;
-        draw_pixel = &sr_draw_pixel_noclip;
+        draw_pixels = &sr_draw_pixels_mirrored_noclip;
     }
 
     int32_t radius1 = radius + 1;
@@ -7661,21 +7683,8 @@ void sr_draw_rect_rounded_with_args(sr_backbuffer_t* backbuffer, uint16_t flags,
     int32_t error_term = 3 - 2 * radius;
     for (x = 0, y = radius; x <= y; ++x)
     {
-        int32_t line = y0_ - y;
-        draw_pixel(backbuffer, flags, x0_ - x, line, color);
-        draw_pixel(backbuffer, flags, x1_ + x, line, color);
-
-        line = y1_ + y;
-        draw_pixel(backbuffer, flags, x0_ - x, line, color);
-        draw_pixel(backbuffer, flags, x1_ + x, line, color);
-
-        line = y0_ - x;
-        draw_pixel(backbuffer, flags, x0_ - y, line, color);
-        draw_pixel(backbuffer, flags, x1_ + y, line, color);
-
-        line = y1_ + x;
-        draw_pixel(backbuffer, flags, x0_ - y, line, color);
-        draw_pixel(backbuffer, flags, x1_ + y, line, color);
+        draw_pixels(backbuffer, x0_ - x, y0_ - y, x1_ + x, y1_ + y, color);
+        draw_pixels(backbuffer, x0_ - y, y0_ - x, x1_ + y, y1_ + x, color);
 
         if (error_term >= 0) { error_term += 4 - 4 * (y--); }
         error_term += 4 * x + 6;

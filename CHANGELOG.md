@@ -759,6 +759,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Circles and rounded rects without `SR_DRAW_ANTIALIAS`, filled or outlined, are faster on a banded
+  display, most of all those taller than a band, which skip their rows outside it sooner. On the
+  ESP32 `sr_fill_circle()` 224 pixels across takes 380 us rather than 540, and `sr_draw_circle()`
+  250 rather than 442. The pixels are the same.
 - `sr_pixmap_create()` is a macro over `sr_pixmap_create_with_args()`, which takes its optional
   arguments; calls to it stay as they are. `SR_ATTRIBUTES_MAX_SIZE` is 9 by default, and sr_3d.h needs
   at least that.
