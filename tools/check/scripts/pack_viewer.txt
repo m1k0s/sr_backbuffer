@@ -2,7 +2,7 @@
 # Positions are pixels of its 1024x720 backbuffer, with anim_test.srpack loaded.
 wait 500
 
-# A click on the middle figure selects body_3: its outline, handles and place in the inspector.
+# A click on the middle figure selects the body of grouped: its outline, handles and place in the inspector.
 click 515 400
 wait 250
 
@@ -44,7 +44,7 @@ wait 400
 click 650 67
 wait 200
 
-# Open group #3 in the hierarchy.
+# Open bearer in the hierarchy.
 click 34 459
 wait 100
 
@@ -52,16 +52,16 @@ wait 100
 move 100 250
 scroll 0 -9
 wait 200
-click 24 75
+click 24 97
 wait 200
-click 60 98
+click 60 120
 wait 250
 click 762 381
 wait 200
 
 # Close Meshes, which leaves the lists at their end. Open the sprite tree in the inspector, then the
 # sheet coins, and choose its seventh frame by a click on it.
-click 24 75
+click 24 97
 wait 250
 click 70 253
 wait 200
@@ -84,7 +84,7 @@ wait 200
 click 70 431
 wait 400
 
-# Further down, body/bow: it shows the mesh body, bowing.
+# Further down, body/rest: it shows the mesh body, bearer's, lowering its arm.
 move 100 250
 scroll 0 -6
 wait 200
@@ -98,7 +98,7 @@ drag 400 640 480 600 200
 wait 200
 
 # Back to the scene, seen from its camera: a double click on the middle figure frames it, then one on
-# group #3 in the hierarchy.
+# bearer in the hierarchy.
 click 60 124
 wait 250
 click 515 400
@@ -110,8 +110,11 @@ wait 60
 click 75 459
 wait 500
 
-# Select a mesh by the name that the hierarchy shows, inside a group.
-command select body_3 #8
+# Select a mesh by the name that the hierarchy shows, inside a group: the first, walker's. Then the framed
+# figure by a click, whose bone 3 has a node on it.
+command select body
+wait 250
+click 415 470
 wait 250
 
 # Open its bones, at the end of the inspector, and bone 1, which chooses its line in the timeline. Close
@@ -147,13 +150,13 @@ click 729 456
 wait 100
 
 # Then a group.
-command select group #3
+command select grouped
 wait 250
 
 # The pack fonts.srpack, and each of its fonts in the inspector.
 click 100 53
 wait 200
-click 80 99
+click 80 121
 wait 200
 click 70 171
 wait 200
@@ -163,12 +166,12 @@ click 70 215
 wait 400
 
 # Back to anim_test.srpack and its prefab signs. Minimise Animation, close three of the pack's lists
-# and open the hierarchy's groups to select panel_shrink.
+# and open the hierarchy's groups to select shrink.
 click 100 53
 wait 200
 click 80 77
 wait 500
-click 43 281
+click 43 303
 wait 300
 click 1000 143
 wait 200
