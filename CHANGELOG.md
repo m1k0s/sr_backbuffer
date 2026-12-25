@@ -27,7 +27,8 @@ to the pixels drawn is listed under Changed.
   new compiler shims.
 - `pack_viewer` lists a pack's materials and textures, with or without names. A click opens one in the
   inspector: a material to edit, a texture as a large picture. The inspector also shows how many
-  triangles a mesh has, and whether it has normals, texture coordinates and colours.
+  triangles a mesh has, and whether it has normals, texture coordinates and colours, and edits the
+  scale and offset of a material's texture coordinates, with a picture of the texture as they place it.
 - The desktops' builds can send the probes to [Tracy](https://github.com/wolfpld/tracy), which shows
   each frame's stages on every thread on a timeline, live: `build.sh --tracy DIR` (`build.bat`,
   `run.sh`), where `DIR` is a checkout of Tracy. MSVC's cl can't build it.

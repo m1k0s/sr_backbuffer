@@ -167,6 +167,7 @@ static sr_3d_z_buffer_t* z_buffer;
 #define OUTLINE_WIDTH 2
 #define OUTLINE_COLOR sr_pack_pixel(255, 102, 0)
 static sr_3d_z_buffer_t* outline_z_buffer;
+static sr_3d_z_buffer_t* picture_z_buffer;      // placed_texture's
 static sr_3d_depth_t* outline_depths;   // read from it
 static uint32_t* outline;
 
@@ -188,7 +189,8 @@ static struct nk_context nk;
 static struct nk_user_font nk_font;
 
 // The inspector's number fields: the node they are of, and the text of each while it is typed in.
-enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELD_OFFSET_FACTOR = 9, FIELD_OFFSET_UNITS = 10, FIELDS_COUNT = 11 };
+enum { FIELD_POSITION = 0, FIELD_ROTATION = 3, FIELD_SCALE = 6, FIELD_OFFSET_FACTOR = 9, FIELD_OFFSET_UNITS = 10,
+    FIELD_TEXCOORD_SCALE = 11, FIELD_TEXCOORD_OFFSET = 13, FIELDS_COUNT = 15 };
 #define FIELD_TEXT_MAX 16
 #define POSITION_LIMIT 500000           // how far from 0 a position goes, in thousandths
 static sr_3d_world_node_handle_t inspected;
@@ -275,6 +277,7 @@ static int32_t pick_x, pick_y;
 #define ROW_HEIGHT 18
 #define ROW ((float)ROW_HEIGHT)
 #define PROPERTY_NAME_WIDTH 72
+#define TEXTURE_PICTURE_SIZE 96         // the longer side of a material's texture in the inspector
 
 // The colour of the titles over the inspector's groups of properties.
 #define GROUP_TITLE nk_rgb(150, 200, 255)
@@ -2098,22 +2101,24 @@ static const sr_3d_material_t* undo_or_redo(void)
     return material;
 }
 
-// A property's line of three numbers, x, y and z, each as edit_number has it, by its letter. first
-// is the index of x's field. Returns whether any changed.
-static bool edit_vector(const char* name, int32_t first, sr_fixed_t values[3], int32_t step, int32_t limit)
+// A property's line of count numbers, x, y and z or a texture's u and v, each as edit_number has it,
+// by its letter. first is the index of the first one's field. Returns whether any changed.
+static bool edit_vector(const char* name, int32_t first, sr_fixed_t* values, int32_t count, int32_t step, int32_t limit)
 {
-    static const char* const letters[3] = { "X", "Y", "Z" };
+    static const char* const xyz[3] = { "X", "Y", "Z" };
+    static const char* const uv[2] = { "U", "V" };
+    const char* const* letters = count == 2 ? uv : xyz;
     bool changed = false;
     nk_layout_row_template_begin(&nk, ROW + 2);
     nk_layout_row_template_push_static(&nk, PROPERTY_NAME_WIDTH);
-    for (int32_t k = 0; k < 3; ++k)
+    for (int32_t k = 0; k < count; ++k)
     {
         nk_layout_row_template_push_static(&nk, 10);
         nk_layout_row_template_push_dynamic(&nk);
     }
     nk_layout_row_template_end(&nk);
     nk_label(&nk, name, NK_TEXT_LEFT);
-    for (int32_t k = 0; k < 3; ++k)
+    for (int32_t k = 0; k < count; ++k)
     {
         if (edit_number(letters[k], NK_TEXT_CENTERED, first + k, &values[k], step, limit)) { changed = true; }
     }
@@ -2221,20 +2226,78 @@ static bool power_of_two(uint32_t value)
     return (value & (value - 1)) == 0;
 }
 
-// A texture's size and kind, and a picture of it, its longer side longest pixels, indent from the left.
-static void inspect_picture(const sr_backbuffer_t* map, int32_t longest, int32_t indent)
+// A picture of a material's texture, width by height pixels, as its scale, offset and wrap place it on
+// a square whose texture coordinates go from 0 to 1. It lasts until the next call.
+static const sr_backbuffer_t* placed_texture(const sr_3d_material_t* material, int32_t width, int32_t height)
+{
+    static sr_pixel_t pixels[TEXTURE_PICTURE_SIZE * TEXTURE_PICTURE_SIZE];
+    // Drawn at the top left of a pixmap of the z-buffer's size, of which the picture is a part.
+    static sr_backbuffer_t target = { .buffer = (uint8_t*)pixels, .width = TEXTURE_PICTURE_SIZE, .height = TEXTURE_PICTURE_SIZE,
+        .pitch = TEXTURE_PICTURE_SIZE * sizeof(sr_pixel_t), .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external) };
+    static sr_backbuffer_t picture;
+    static const int16_t positions[] = { -32767, 32767, 0, -32767, -32767, 0, 32767, 32767, 0, 32767, -32767, 0 };
+    static const uint16_t texcoords[] = { 0, 0, 0, 65535, 65535, 0, 65535, 65535 };
+    static const uint16_t strip[] = { 0, 1, 2, 3 };
+    static const uint16_t strip_lengths[] = { 4 };
+    assert(width <= TEXTURE_PICTURE_SIZE && height <= TEXTURE_PICTURE_SIZE);
+    sr_scissor_reset(&target);
+    const struct nk_color behind = nk.style.window.background;
+    sr_clear(&target, sr_pack_pixel(behind.r, behind.g, behind.b));
+
+    const sr_3d_material_t unlit = { .diffuse_map = material->diffuse_map, .texture_blend = SR_3D_TEXTURE_REPLACE,
+        .texture_wrap = material->texture_wrap, .culling = SR_3D_CULL_NONE, .perspective = SR_3D_PERSPECTIVE_AFFINE,
+        .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
+        .texcoord_scale = { material->texcoord_scale[0], material->texcoord_scale[1] },
+        .texcoord_offset = { material->texcoord_offset[0], material->texcoord_offset[1] } };
+    const sr_3d_submesh_t submesh = { .strips = strip, .strips_count = 4, .strip_lengths = strip_lengths, .strip_lengths_count = 1, .material = &unlit };
+    const sr_3d_mesh_t square = { .positions = positions, .vertices_count = 4, .texcoords0 = texcoords, .submeshes = &submesh, .submeshes_count = 1,
+        .color = { 255, 255, 255 } };
+    sr_3d_camera_t view;
+    sr_3d_transform_identity(&view.transform);
+    view.transform.t[2] = SR_FIXED_1;
+    view.half_width = SR_INT32_TO_FIXED(width) / 2;
+    view.half_height = SR_INT32_TO_FIXED(height) / 2;
+    sr_3d_orthographic_init(&view.projection, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(2), 0, SR_INT32_TO_FIXED(2));
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    const sr_3d_lighting_t lighting = { 0 };
+    // The z-buffer is only for its allocator, which the drawing's scratch memory comes from.
+    sr_3d_draw_mesh(&target, picture_z_buffer, &view, &lighting, &square, NULL, &model);
+    picture = target;
+    picture.width = (uint16_t)width;
+    picture.height = (uint16_t)height;
+    sr_scissor_reset(&picture);
+    return &picture;
+}
+
+// Whether a material draws its texture other than as it is stored.
+static bool places_texture(const sr_3d_material_t* material)
+{
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        if (material->texcoord_offset[i] != 0 || (material->texcoord_scale[i] != 0 && material->texcoord_scale[i] != SR_FIXED_1)) { return true; }
+    }
+    return false;
+}
+
+// A texture's size and kind, and a picture of it, its longer side longest pixels, indent from the left:
+// as material places it, or as it is stored if that is NULL.
+static void inspect_picture(const sr_backbuffer_t* map, const sr_3d_material_t* material, int32_t longest, int32_t indent)
 {
     property_row("Size", 1);
     nk_labelf(&nk, NK_TEXT_LEFT, "%u x %u%s", (unsigned)map->width, (unsigned)map->height,
         (map->type & sr_backbuffer_type_bitmap) != 0 ? ", bitmap" : (map->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" :
         (map->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
     const int32_t longer = map->width > map->height ? map->width : map->height;
-    nk_layout_row_template_begin(&nk, (float)clamp(map->height * longest / longer, 1, longest));
+    const int32_t width = clamp(map->width * longest / longer, 1, longest);
+    const int32_t height = clamp(map->height * longest / longer, 1, longest);
+    nk_layout_row_template_begin(&nk, (float)height);
     if (indent > 0) { nk_layout_row_template_push_static(&nk, (float)indent); }
-    nk_layout_row_template_push_static(&nk, (float)clamp(map->width * longest / longer, 1, longest));
+    nk_layout_row_template_push_static(&nk, (float)width);
     nk_layout_row_template_end(&nk);
     if (indent > 0) { nk_label(&nk, "", NK_TEXT_LEFT); }
-    nk_image(&nk, nk_image_ptr((void*)map));
+    const sr_backbuffer_t* picture = material != NULL && places_texture(material) ? placed_texture(material, width, height) : map;
+    nk_image(&nk, nk_image_ptr((void*)picture));
 }
 
 // A material's texture: what it is, a picture of it, and how it is drawn.
@@ -2251,7 +2314,7 @@ static void inspect_texture(sr_3d_material_t* material)
     char name[96];
     texture_text(map, name, sizeof(name));
     property_text("Texture", name);
-    inspect_picture(map, 96, PROPERTY_NAME_WIDTH);
+    inspect_picture(map, material, TEXTURE_PICTURE_SIZE, PROPERTY_NAME_WIDTH);
 
     edit_choice("Tex. blend", blends, 2, &material->texture_blend);
     edit_choice("Persp.", perspectives, 2, &material->perspective);
@@ -2261,6 +2324,16 @@ static void inspect_texture(sr_3d_material_t* material)
     else { nk_label(&nk, "U: clamped", NK_TEXT_LEFT); }
     if (power_of_two(map->height)) { edit_flag("V", &material->texture_wrap, SR_3D_TEXTURE_REPEAT_V, false); }
     else { nk_label(&nk, "V: clamped", NK_TEXT_LEFT); }
+
+    // A scale of 0 stands for 1, so it is shown as 1, and one set to 0 is the smallest above it:
+    // a drag then goes through 0 to the negative scales, which mirror.
+    sr_fixed_t scale[2];
+    for (int32_t i = 0; i < 2; ++i) { scale[i] = material->texcoord_scale[i] != 0 ? material->texcoord_scale[i] : SR_FIXED_1; }
+    if (edit_vector("Scale", FIELD_TEXCOORD_SCALE, scale, 2, 10, 100000))
+    {
+        for (int32_t i = 0; i < 2; ++i) { material->texcoord_scale[i] = scale[i] != 0 ? scale[i] : 1; }
+    }
+    edit_vector("Offset", FIELD_TEXCOORD_OFFSET, material->texcoord_offset, 2, 10, 100000);
 }
 
 // A material's blending. Only adding is a setting of its own: without it, a transparency or a
@@ -2431,7 +2504,7 @@ static void inspect_chosen_asset(bool opened)
     property_text("Name", name);
     property_text("Kind", "texture");
     property_count("Materials", uses);
-    inspect_picture(texture, RIGHT_WIDTH - 40, 0);
+    inspect_picture(texture, NULL, RIGHT_WIDTH - 40, 0);
 }
 
 // What a node holds, a property a line. other is whether it was just chosen.
@@ -2530,7 +2603,7 @@ static void inspector_window(void)
             node_value(node, &before);
             // A drag moves it further the larger what is framed.
             const int32_t move = to_thousandths(radius) / 256;
-            edit_vector("Position", FIELD_POSITION, node->placement.position, move > 0 ? move : 1, POSITION_LIMIT);
+            edit_vector("Position", FIELD_POSITION, node->placement.position, 3, move > 0 ? move : 1, POSITION_LIMIT);
             sr_3d_quaternion_t* rotation = &node->placement.rotation;
             if (other || memcmp(rotation, &angles_rotation, sizeof(angles_rotation)) != 0)
             {
@@ -2543,14 +2616,14 @@ static void inspector_window(void)
                 }
                 angles_rotation = *rotation;
             }
-            if (edit_vector("Rotation", FIELD_ROTATION, angles, 1000, 360000))
+            if (edit_vector("Rotation", FIELD_ROTATION, angles, 3, 1000, 360000))
             {
                 rotation_from_angles(rotation, angles);
                 angles_rotation = *rotation;
             }
             sr_fixed_t scale[3];
             memcpy(scale, node->placement.scale, sizeof(scale));
-            edit_vector("Scale", FIELD_SCALE, scale, 10, 100000);
+            edit_vector("Scale", FIELD_SCALE, scale, 3, 10, 100000);
             for (int32_t k = 0; k < 3; ++k)
             {
                 if (scale[k] != 0) { node->placement.scale[k] = scale[k]; }   // none 0
@@ -3525,10 +3598,12 @@ static void free_buffers(void)
 {
     sr_3d_z_buffer_destroy(z_buffer);
     sr_3d_z_buffer_destroy(outline_z_buffer);
+    sr_3d_z_buffer_destroy(picture_z_buffer);
     if (outline_depths != NULL) { display->allocator.free(display->allocator.data, outline_depths); }
     if (outline != NULL) { display->allocator.free(display->allocator.data, outline); }
     z_buffer = NULL;
     outline_z_buffer = NULL;
+    picture_z_buffer = NULL;
     outline_depths = NULL;
     outline = NULL;
 }
@@ -3538,11 +3613,12 @@ static void resize(const sr_backbuffer_t* backbuffer)
     free_buffers();
     z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
     outline_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, display->allocator);
+    picture_z_buffer = sr_3d_z_buffer_create(TEXTURE_PICTURE_SIZE, TEXTURE_PICTURE_SIZE, display->allocator);
     outline_depths = (sr_3d_depth_t*)display->allocator.allocate(display->allocator.data,
         sizeof(sr_3d_depth_t) * (size_t)backbuffer->width * (size_t)backbuffer->height);
     const size_t outline_size = sizeof(uint32_t) * (size_t)outline_stride(backbuffer->width) * (size_t)(backbuffer->height + 2 * OUTLINE_WIDTH);
     outline = (uint32_t*)display->allocator.allocate(display->allocator.data, outline_size);
-    assert(z_buffer != NULL && outline_z_buffer != NULL && outline_depths != NULL && outline != NULL);
+    assert(z_buffer != NULL && outline_z_buffer != NULL && picture_z_buffer != NULL && outline_depths != NULL && outline != NULL);
     memset(outline, 0, outline_size);
 }
 
