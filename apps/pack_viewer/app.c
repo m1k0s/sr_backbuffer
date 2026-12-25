@@ -2374,25 +2374,39 @@ static void inspect_materials(const sr_3d_mesh_t* mesh, bool opened)
     }
 }
 
-// What a mesh's vertices and triangles have besides their positions.
-static void inspect_attributes(const sr_3d_mesh_t* mesh)
+// How many vertices and triangles a mesh has, and after each what it holds for them.
+static void inspect_geometry(const sr_3d_mesh_t* mesh)
 {
-    bool triangle_colors = false;
-    for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { triangle_colors = triangle_colors || mesh->submeshes[i].triangle_colors != NULL; }
-    const bool vertex_colors = mesh->vertex_colors != NULL;
-    property_text("Normals", mesh->normals != NULL ? "yes" : "none");
-    property_text("UVs", mesh->texcoords0 != NULL ? "yes" : "none");
-    property_row("Colours", 1);
-    if (!triangle_colors && !vertex_colors)
+    const char* const held[3] = { mesh->normals != NULL ? "Normals" : NULL, mesh->texcoords0 != NULL ? "UV0" : NULL, mesh->vertex_colors != NULL ? "Color" : NULL };
+    char attributes[32] = "";
+    size_t length = 0;
+    for (uint32_t i = 0; i < 3; ++i)
     {
-        // White changes nothing.
-        const uint8_t* c = mesh->color;
-        if (c[0] == 255 && c[1] == 255 && c[2] == 255) { nk_label(&nk, "none", NK_TEXT_LEFT); }
-        else { nk_labelf(&nk, NK_TEXT_LEFT, "one: %u, %u, %u", (unsigned)c[0], (unsigned)c[1], (unsigned)c[2]); }
-        return;
+        if (held[i] == NULL) { continue; }
+        length += (size_t)snprintf(attributes + length, sizeof(attributes) - length, "%s%s", length == 0 ? " (" : ", ", held[i]);
     }
-    nk_labelf(&nk, NK_TEXT_LEFT, "%s, palette of %u", triangle_colors && vertex_colors ? "vertex, triangle" : vertex_colors ? "per vertex" : "per triangle",
-        (unsigned)mesh->colors_count);
+    property_row("Vertices", 1);
+    nk_labelf(&nk, NK_TEXT_LEFT, "%u%s%s", (unsigned)mesh->vertices_count, attributes, length > 0 ? ")" : "");
+
+    // Those with a vertex twice only join the parts of a strip.
+    uint32_t triangles = 0;
+    bool colors = false;
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        const sr_3d_submesh_t* submesh = &mesh->submeshes[i];
+        const uint16_t* strip = submesh->strips;
+        colors = colors || submesh->triangle_colors != NULL;
+        for (uint32_t j = 0; j < submesh->strip_lengths_count; ++j)
+        {
+            for (uint32_t k = 2; k < submesh->strip_lengths[j]; ++k)
+            {
+                triangles += strip[k - 2] != strip[k - 1] && strip[k - 1] != strip[k] && strip[k - 2] != strip[k] ? 1u : 0u;
+            }
+            strip += submesh->strip_lengths[j];
+        }
+    }
+    property_row("Triangles", 1);
+    nk_labelf(&nk, NK_TEXT_LEFT, "%u%s", (unsigned)triangles, colors ? " (Color)" : "");
 }
 
 // The material or texture chosen in the pack's lists, and how many of the pack's meshes or materials have it.
@@ -2436,8 +2450,7 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         if (id != 0) { id_text(id, name, sizeof(name)); } else { snprintf(name, sizeof(name), "its own"); }
         property_text("Kind", "mesh");
         property_text("Mesh", name);
-        property_count("Vertices", mesh->vertices_count);
-        inspect_attributes(mesh);
+        inspect_geometry(mesh);
         if (mesh->skin != NULL)
         {
             property_count("Bones", mesh->skin->bones_count);

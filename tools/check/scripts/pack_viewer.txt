@@ -25,7 +25,7 @@ drag 438 411 470 380 300 left
 wait 100
 
 # Turn it about x: drag the X before the inspector's Rotation.
-drag 803 324 840 324 300 left
+drag 803 280 840 280 300 left
 wait 100
 
 # Open the Animation panel's list of clips and choose the second, rest.
@@ -51,7 +51,7 @@ wait 100
 # Show the mesh called cube, then open its material in the inspector.
 click 40 238
 wait 250
-click 762 425
+click 762 381
 wait 200
 
 # Choose the second in the pack's list of materials, which the inspector shows instead.
