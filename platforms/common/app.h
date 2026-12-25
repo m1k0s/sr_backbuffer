@@ -146,7 +146,8 @@ typedef enum
     APP_EVENT_RESUMED,          ///< The app is shown again; the time since the last frame is the time it was hidden.
     APP_EVENT_FOCUSED,          ///< Keys and text come to the app again.
     APP_EVENT_UNFOCUSED,        ///< Keys and text go elsewhere. Keys held now won't report going up, so clear their state.
-    APP_EVENT_QUIT_REQUESTED    ///< The window's close button, Command-Q and the like: call platform_quit to quit, or ignore it to carry on.
+    APP_EVENT_QUIT_REQUESTED,   ///< The window's close button, Command-Q and the like: call platform_quit to quit, or ignore it to carry on.
+    APP_EVENT_COMMAND           ///< command: a script's line for the app (desktop: --script's command TEXT), whose meaning is the app's own.
 } app_event_type_t;
 
 /** APP_EVENT_KEY_DOWN and APP_EVENT_KEY_UP. */
@@ -217,6 +218,13 @@ typedef struct
     uint16_t height;    ///< The backbuffer's new height.
 } app_resize_event_t;
 
+/** APP_EVENT_COMMAND. */
+typedef struct
+{
+    app_event_type_t type;
+    const char* text;   ///< The command as the script has it, without the spaces around it. It is never empty, and is valid until app_event returns.
+} app_command_event_t;
+
 /**
  *  An event (see app_event): type says which member to read (see app_event_type_t). Every
  *  member starts with the type, so it can be read whatever the event is; events that carry
@@ -233,6 +241,7 @@ typedef union
     app_zoom_event_t zoom;
     app_touch_event_t touch;
     app_resize_event_t resize;
+    app_command_event_t command;
 } app_event_t;
 
 /**

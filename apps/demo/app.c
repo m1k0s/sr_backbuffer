@@ -1445,6 +1445,7 @@ void app_event(const app_event_t* event)
     case APP_EVENT_ZOOM:        // nothing here zooms
     case APP_EVENT_SUSPENDED:
     case APP_EVENT_FOCUSED:
+    case APP_EVENT_COMMAND:     // a script has nothing to ask of it
         break;
     }
 }
