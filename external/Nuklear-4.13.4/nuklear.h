@@ -20594,6 +20594,13 @@ nk_panel_end(struct nk_context *ctx)
         } else {
             /* window mouse wheel scrolling */
             scroll_has_scrolling = (window == ctx->active) && layout->has_scrolling;
+            /* ==== sr_backbuffer: local edit begins (not in upstream Nuklear) ==== */
+            /* the wheel is for the window under the mouse: one still active from before the mouse
+             * left it leaves the wheel to that window, which its own nk_begin activates */
+            if (in && (in->mouse.scroll_delta.x != 0 || in->mouse.scroll_delta.y != 0) &&
+                !nk_input_is_mouse_hovering_rect(in, window->bounds))
+                scroll_has_scrolling = nk_false;
+            /* ==== sr_backbuffer: local edit ends ==== */
             if (in && (in->mouse.scroll_delta.y > 0 || in->mouse.scroll_delta.x > 0) && scroll_has_scrolling)
                 window->scrolled = nk_true;
             else window->scrolled = nk_false;
