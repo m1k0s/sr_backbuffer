@@ -123,7 +123,7 @@ namespace Editor
 
 		// A render queue as a layer: less the nearest base, so Geometry+1 is 1 and Transparent-2
 		// is -2. A queue further than 63 from every base is clamped, with a warning.
-		private static int RenderQueueLayer(Material material)
+		internal static int RenderQueueLayer(Material material)
 		{
 			var queue = material.renderQueue;
 			var layer = queue - RenderQueueBases[0];
@@ -185,7 +185,7 @@ namespace Editor
 		// Takes how the material's shader blends, writes depth and culls into simpleMaterial, and
 		// returns what its texture's alpha does. One, OneMinusSrcAlpha is taken as SrcAlpha,
 		// OneMinusSrcAlpha: Unity's own shaders with it (Standard, Sprites) premultiply for themselves.
-		private static TextureAlpha SetCompositing(SimpleMaterial simpleMaterial, Material material)
+		internal static TextureAlpha SetCompositing(SimpleMaterial simpleMaterial, Material material)
 		{
 			var state = DrawnPassState(material);
 			if (state == null)
@@ -383,6 +383,7 @@ namespace Editor
 				if (spriteRenderer.sprite != null) { into.Add(spriteRenderer.sprite.texture); }
 				return;
 			}
+			if (renderer is ParticleSystemRenderer) return; // Read whether or not they are readable (DrawnPixels).
 			foreach (var material in renderer.sharedMaterials) { AddTextures(material, into); }
 		}
 
@@ -460,7 +461,7 @@ namespace Editor
 		}
 
 		// The material's diffuse map, or null if it has none.
-		private static Texture DiffuseTexture(Material material)
+		internal static Texture DiffuseTexture(Material material)
 		{
 			var prop = DiffuseProperty(material);
 			return prop != null ? material.GetTexture(prop) : null;
@@ -588,6 +589,39 @@ namespace Editor
 			}
 			TexturePool[(map, alpha)] = simpleTexture;
 			return simpleTexture;
+		}
+
+		// A texture's pixels, top row first, whether or not it is readable: Unity's own, such as
+		// Default-Particle, never are, so it is drawn into one that is. As CreateSimpleTexture, it
+		// leaves out the alpha of one whose Alpha Source is None.
+		internal static Color32[] DrawnPixels(Texture texture)
+		{
+			Color32[] pixels;
+			if (texture is Texture2D { isReadable: true } map) { pixels = map.GetPixels32(); }
+			else
+			{
+				var target = RenderTexture.GetTemporary(texture.width, texture.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+				var active = RenderTexture.active;
+				var copy = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false);
+				try
+				{
+					Graphics.Blit(texture, target);
+					RenderTexture.active = target;
+					copy.ReadPixels(new Rect(0, 0, texture.width, texture.height), 0, 0);
+					pixels = copy.GetPixels32();
+				}
+				finally
+				{
+					RenderTexture.active = active;
+					RenderTexture.ReleaseTemporary(target);
+					Object.DestroyImmediate(copy);
+				}
+			}
+			if (AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(texture)) is TextureImporter { alphaSource: TextureImporterAlphaSource.None })
+			{
+				for (int i = 0; i < pixels.Length; ++i) { pixels[i].a = 255; }
+			}
+			return TopRowFirst(pixels, texture.width, texture.height);
 		}
 
 		// Gives a texture the mipmaps that Unity has of map, if its import settings generate any
@@ -2314,6 +2348,11 @@ namespace Editor
 			// Its size in world units, and SR_3D_SPRITE_CENTER (0) or SR_3D_SPRITE_BOTTOM (1).
 			public float Width, Height;
 			public byte Anchor;
+			// Particles' alone: sr_3d_sprite_t::compositing, and their material's layer, with whether
+			// it is raised with those after the opaque ones (BuildPack's LayerOf).
+			public byte Compositing;
+			public int Layer;
+			public bool AfterOpaque;
 		}
 
 		// The sprites, sprite textures and sprite atlases selected in the Project window.
@@ -2499,7 +2538,7 @@ namespace Editor
 		}
 
 		// sr_3d_node_t::kind and ::flags.
-		private const byte NodeKindMesh = 1, NodeKindSprite = 2, NodeKindCamera = 3, NodeKindLight = 4;
+		private const byte NodeKindMesh = 1, NodeKindSprite = 2, NodeKindCamera = 3, NodeKindLight = 4, NodeKindParticles = 5;
 		private const byte NodeHidden = 1, NodeOnBone = 4, NodeSkinPosedByAnimation = 8;
 
 		// A prefab's node: sr_3d_node_t, in Unity's space until it is written. User names it in
@@ -2520,6 +2559,8 @@ namespace Editor
 		// A light's and a camera's, which come after a material's: SR_3D_NODE_CHANNEL_LIGHT_COLOR,
 		// _CAMERA_FOVY and _CAMERA_PLANES.
 		private const byte ChannelLightColor = 14, ChannelCameraFovy = 15, ChannelCameraPlanes = 16;
+		// SR_3D_NODE_CHANNEL_PARTICLES_RATE.
+		private const byte ChannelParticlesRate = 17;
 		// SR_3D_NODE_CHANNEL_STEPPED, which a PackAnimation's channel has with its property.
 		private const byte ChannelStepped = 0x80;
 		// How far a fade blended between key frames may be from the clip's, of 255.
@@ -2555,8 +2596,40 @@ namespace Editor
 			public byte Type;
 		}
 
+		// sr_3d_node_particles_t, as Unity's values: vectors are in Unity's space.
+		private sealed class PackParticles
+		{
+			public PackSprite Sprite;
+			public float Rate, Lifetime = 1.0f, LifetimeVariation, ScaleBirth = 1.0f, ScaleDeath = 1.0f, ScaleVariation;
+			public Vector3 PositionVariation, Velocity, VelocityVariation, Acceleration;
+			public byte FadeBirth, FadeDeath;
+			public bool Flips;
+			public int Burst, MaxParticles = 1000;
+			// The most that a clip raises Rate to, or 0.
+			public float MostRate;
+
+			// sr_3d_node_particles_t::capacity: 0, for what its rate and burst need, unless that is
+			// over Max Particles, or a clip raises the rate. One that emits nothing by itself, which
+			// is for the game to do, has room for 64 rather than Max Particles, which is 1000 unless
+			// changed.
+			public int Capacity
+			{
+				get
+				{
+					int most = Mathf.Clamp(MaxParticles, 1, ushort.MaxValue);
+					var rate = Mathf.Max(Rate, MostRate);
+					if (rate <= 0.0f && Burst == 0) return Mathf.Min(most, 64);
+					var needed = System.Math.Ceiling((double)rate * (Lifetime + LifetimeVariation)) + Burst;
+					return needed > most ? most : MostRate > Rate ? (int)needed : 0;
+				}
+			}
+		}
+
+		// The most of sr_3d_particles_emitter_t::rate, and of its lifetime and variation together.
+		private const float MostParticlesRate = 4095.0f, MostParticlesLifetime = 255.0f;
+
 		// A prefab going into a pack: its nodes, the first left all 0 for the instance's group,
-		// the meshes, sprites, cameras and lights they hold, and its animations. A scene's
+		// the meshes, sprites, cameras, lights and particles they hold, and its animations. A scene's
 		// environment has no name, so no id.
 		private sealed class PackPrefab
 		{
@@ -2566,11 +2639,14 @@ namespace Editor
 			public readonly List<PackSprite> Sprites = new ();
 			public readonly List<PackCamera> Cameras = new ();
 			public readonly List<PackLight> Lights = new ();
+			public readonly List<PackParticles> Particles = new ();
 			public readonly List<PackAnimation> Animations = new ();
 			// The camera nodes, with their cameras, for a scene to choose its own from.
 			public readonly List<(int node, Camera camera)> CameraNodes = new ();
 			// The light nodes, with their lights, for clips that animate them.
 			public readonly List<(int node, Light light)> LightNodes = new ();
+			// The particle nodes, with their systems, likewise.
+			public readonly List<(int node, ParticleSystem system)> ParticleNodes = new ();
 			public int Folded;
 		}
 
@@ -2595,7 +2671,8 @@ namespace Editor
 		// and a sprite by those whose SpriteRenderers share its Sprite.
 		//
 		// A GameObject is a node holding its MeshFilter's or SkinnedMeshRenderer's mesh, in its own
-		// space, else its SpriteRenderer's sprite, else its Camera, else its Light; any more of those
+		// space, else its SpriteRenderer's sprite, else its Camera, else its Light, else its
+		// ParticleSystem; any more of those
 		// it has are nodes under it. A disabled renderer or light, which Unity doesn't draw or light
 		// with, is left out; a disabled camera is kept, for the game to switch to. A GameObject with
 		// none of these is a group. Its node's id is the hash of its name if it is tagged, else 0, and
@@ -2963,7 +3040,7 @@ namespace Editor
 				public int[] Tolerances;
 			}
 
-			// A light or a camera, whose Component the clips pose.
+			// A light, a camera or a particle system, whose Component the clips pose.
 			private sealed class AnimatedComponent : AnimatedObject
 			{
 				public Component Posed;
@@ -2998,8 +3075,8 @@ namespace Editor
 
 			// Where each channel's values are among an AnimatedObject's, from ChannelMaterial on: a
 			// material's emissive, diffuse, specular, shininess, transparency, texture scale and
-			// offset, then a light's colour, and a camera's field of view and planes.
-			private static readonly (int first, int count)[] ObjectChannels = { (0, 3), (3, 3), (6, 3), (9, 1), (10, 1), (11, 2), (13, 2), (0, 3), (0, 1), (1, 2) };
+			// offset, then a light's colour, a camera's field of view and planes, and particles' rate.
+			private static readonly (int first, int count)[] ObjectChannels = { (0, 3), (3, 3), (6, 3), (9, 1), (10, 1), (11, 2), (13, 2), (0, 3), (0, 1), (1, 2), (0, 1) };
 			private const int MaterialValueCount = 15, MaterialTexCoordScale = 5, MaterialChannelsCount = 7;
 
 			// The materials that animated's clips change, and the curves that do. Unity gives a
@@ -3066,7 +3143,7 @@ namespace Editor
 				return (materials, curves);
 			}
 
-			// The lights and cameras that animated's clips change. Their values are read from the posed
+			// The lights, cameras and particle systems that animated's clips change. Their values are read from the posed
 			// components, and their curves tell only where they jump. Curves on what isn't exported
 			// are left out, with a warning.
 			private static List<AnimatedComponent> AnimatedComponents(PackPrefab prefab, AnimatedRoot animated)
@@ -3077,12 +3154,15 @@ namespace Editor
 				{
 					foreach (var binding in AnimationUtility.GetCurveBindings(animated.Clips[c]))
 					{
-						if (!(AnimationUtility.GetAnimatedObject(animated.Root.gameObject, binding) is Component posed) || !(posed is Light || posed is Camera)) continue;
-						int node = posed is Light ? prefab.LightNodes.Find(n => n.light == posed).node : prefab.CameraNodes.Find(n => n.camera == posed).node;
+						if (!(AnimationUtility.GetAnimatedObject(animated.Root.gameObject, binding) is Component posed) || !(posed is Light || posed is Camera || posed is ParticleSystem)) continue;
+						int node = posed is Light ? prefab.LightNodes.Find(n => n.light == posed).node : posed is Camera ? prefab.CameraNodes.Find(n => n.camera == posed).node
+							: prefab.ParticleNodes.Find(n => n.system == posed).node;
 						var property = binding.propertyName;
 						bool exported = posed is Light ? property.StartsWith("m_Color.", System.StringComparison.Ordinal) || property == "m_Intensity" || property == "m_Enabled"
+							// One that doesn't loop has its rate in its burst.
+							: posed is ParticleSystem system ? system.main.loop && (property == "EmissionModule.rateOverTime.scalar" || property == "EmissionModule.enabled")
 							: property == "field of view" || property == "orthographic size" || property == "near clip plane" || property == "far clip plane";
-						// A node 0 is none: the light or camera isn't exported.
+						// A node 0 is none: what the clip animates isn't exported.
 						if (!exported || node == 0 || !animated.Moved.Exists(m => m.t == posed.transform))
 						{
 							dropped.Add($"{posed.GetType().Name}.{property.Split('.')[0]} of '{posed.name}'");
@@ -3090,8 +3170,7 @@ namespace Editor
 						}
 						if (!found.TryGetValue(posed, out var o))
 						{
-							bool light = posed is Light;
-							o = new AnimatedComponent(animated.Clips.Count) { Node = node, FirstChannel = light ? ChannelLightColor : ChannelCameraFovy, ChannelsCount = light ? 1 : 2, Posed = posed };
+							o = new AnimatedComponent(animated.Clips.Count) { Node = node, FirstChannel = posed is Light ? ChannelLightColor : posed is Camera ? ChannelCameraFovy : ChannelParticlesRate, ChannelsCount = posed is Camera ? 2 : 1, Posed = posed };
 							o.Tolerances = ComponentTolerances(posed);
 							found.Add(posed, o);
 						}
@@ -3105,19 +3184,21 @@ namespace Editor
 				return found.Values.OrderBy(o => o.Node).ToList();
 			}
 
-			// How far a blend may be from each of a light's or a camera's values: 2 of 255 for a
-			// colour, and 1/500 of the field of view and 1/100 of each plane as they are at rest.
+			// How far a blend may be from each of a light's, a camera's or particles' values: 2 of 255
+			// for a colour, 1/500 of the field of view and 1/100 of each plane as they are at rest, and
+			// 1/10 of a particle a second.
 			private static int[] ComponentTolerances(Component posed)
 			{
 				if (posed is Light) return new[] { 2 * 4096 / 255, 2 * 4096 / 255, 2 * 4096 / 255 };
+				if (posed is ParticleSystem) return new[] { 4096 / 10, 0, 0 };
 				var rest = ComponentValues(posed);
 				return new[] { Mathf.Max(1, rest[0] / 500), Mathf.Max(1, rest[1] / 100), Mathf.Max(1, rest[2] / 100) };
 			}
 
-			// A light's or a camera's values as it is posed now, in fixed point.
+			// A light's, a camera's or a particle system's values as it is posed now, in fixed point.
 			private static int[] ComponentValues(Component posed)
 			{
-				var values = posed is Light light ? LightColor(light) : CameraValues((Camera)posed);
+				var values = posed is Light light ? LightColor(light) : posed is Camera camera ? CameraValues(camera) : new Vector3(ParticlesRate((ParticleSystem)posed, null), 0.0f, 0.0f);
 				var user = $"'{posed.name}' in a clip";
 				return new[] { CheckedFixed(values.x, user), CheckedFixed(values.y, user), CheckedFixed(values.z, user) };
 			}
@@ -3413,6 +3494,11 @@ namespace Editor
 					}
 				}
 				if (channels.Count == 0) return null;
+				// What particles have room for goes by the most that their rate reaches.
+				foreach (var (i, _) in channels.FindAll(c => c.property == ChannelParticlesRate))
+				{
+					prefab.Particles[prefab.Nodes[objects[i].Node].Object].MostRate = clips.Max(c => c.poses.Max(pose => pose.Objects[i][0])) / 4096.0f;
+				}
 				RepeatAnimatedTextures(materials, channels.Where(c => c.property >= ChannelMaterial + MaterialTexCoordScale && c.property < ChannelMaterial + MaterialChannelsCount).Select(c => c.index).Distinct(), clips.SelectMany(c => c.poses).ToList());
 
 				// The channels that only jump. One that changes from clip to clip alone, as a pose does,
@@ -3588,15 +3674,16 @@ namespace Editor
 			}
 
 			// What a GameObject holds that becomes nodes: its MeshFilter's or SkinnedMeshRenderer's
-			// mesh, its SpriteRenderer's sprite, its Camera and its Light. A disabled renderer or
-			// light, which Unity doesn't draw or light with, is left out, and so is a light sr_3d has
-			// none of, with a warning if warn.
+			// mesh, its SpriteRenderer's sprite, its Camera, its Light and its ParticleSystem. A
+			// disabled renderer or light, which Unity doesn't draw or light with, is left out, and so are
+			// a light sr_3d has none of and particles that aren't sprites, with a warning if warn.
 			private readonly struct Objects
 			{
 				public readonly bool Mesh, Skinned;
 				public readonly SpriteRenderer Sprite;
 				public readonly Camera Camera;
 				public readonly Light Light;
+				public readonly ParticleSystem Particles;
 
 				public Objects(Transform t, bool warn)
 				{
@@ -3609,9 +3696,10 @@ namespace Editor
 					Sprite = spriteRenderer != null && spriteRenderer.sprite != null && spriteRenderer.enabled ? spriteRenderer : null;
 					Camera = t.GetComponent<Camera>();
 					Light = ExportedLight(t.GetComponent<Light>(), warn);
+					Particles = ExportedParticles(t.GetComponent<ParticleSystem>(), warn);
 				}
 
-				public bool Any => Mesh || Sprite != null || Camera != null || Light != null;
+				public bool Any => Mesh || Sprite != null || Camera != null || Light != null || Particles != null;
 			}
 
 			// Adds t's node under parent, and a node under it for each of its objects after the first.
@@ -3626,6 +3714,7 @@ namespace Editor
 				if (objects.Sprite != null) { held.Add((NodeKindSprite, SpriteObject(prefab, objects.Sprite))); }
 				if (objects.Camera != null) { held.Add((NodeKindCamera, CameraObject(prefab, objects.Camera))); }
 				if (objects.Light != null) { held.Add((NodeKindLight, LightObject(prefab, objects.Light))); }
+				if (objects.Particles != null && ParticlesObject(prefab, objects.Particles) is var particles && particles >= 0) { held.Add((NodeKindParticles, particles)); }
 				for (int i = 0; i < held.Count; ++i)
 				{
 					int node = i == 0 ? index : AddNode(prefab, t.name, index, Placement.Identity, scope, null, 0);
@@ -3633,6 +3722,7 @@ namespace Editor
 					prefab.Nodes[node].Object = held[i].index;
 					if (held[i].kind == NodeKindCamera) { prefab.CameraNodes.Add((node, objects.Camera)); }
 					if (held[i].kind == NodeKindLight) { prefab.LightNodes.Add((node, objects.Light)); }
+					if (held[i].kind == NodeKindParticles) { prefab.ParticleNodes.Add((node, objects.Particles)); }
 				}
 				if (objects.Skinned && animated != null && prefab.Meshes[held[0].index] is var pm && pm.Mesh.Skinned)
 				{
@@ -3848,6 +3938,398 @@ namespace Editor
 				});
 				return prefab.Lights.Count - 1;
 			}
+
+			// The particle system, or null for none, one that Unity doesn't draw, one whose particles
+			// aren't billboards, or one that another emits from, as each particle of that dies, with a
+			// warning if warn.
+			private static ParticleSystem ExportedParticles(ParticleSystem system, bool warn)
+			{
+				if (system == null) return null;
+				var renderer = system.GetComponent<ParticleSystemRenderer>();
+				if (renderer == null || !renderer.enabled || renderer.renderMode == ParticleSystemRenderMode.None) return null;
+				string why = null;
+				if (renderer.renderMode == ParticleSystemRenderMode.Mesh || renderer.renderMode == ParticleSystemRenderMode.Stretch) { why = $"draws its particles as {renderer.renderMode}, and sr_3d only as sprites facing the camera"; }
+				else if (renderer.sharedMaterial == null) { why = "has no material"; }
+				for (var above = system.transform.parent; above != null && why == null; above = above.parent)
+				{
+					if (!above.TryGetComponent<ParticleSystem>(out var parent) || !parent.subEmitters.enabled) continue;
+					for (int i = 0; i < parent.subEmitters.subEmittersCount; ++i)
+					{
+						if (parent.subEmitters.GetSubEmitterSystem(i) == system) { why = $"is a sub-emitter of '{parent.name}', which sr_3d has none of"; }
+					}
+				}
+				if (why == null) return system;
+				if (warn) { Debug.LogWarning($"Particle system '{system.name}' {why}: it is left out.", system); }
+				return null;
+			}
+
+			// The index in the prefab's particles of a system, with one warning of all that it loses, or
+			// -1 if it can't be exported: particles never stop an export.
+			private int ParticlesObject(PackPrefab prefab, ParticleSystem system)
+			{
+				var lost = new SortedSet<string>(System.StringComparer.Ordinal);
+				PackParticles particles;
+				try
+				{
+					particles = ParticlesOf(system, lost);
+				}
+				catch (System.Exception e)
+				{
+					Debug.LogWarning($"Particle system '{system.name}' can't be exported, and is left out: {e.Message}", system);
+					return -1;
+				}
+				if (lost.Count > 0) { Debug.LogWarning($"Particle system '{system.name}' is exported without what sr_3d has none of: {string.Join("; ", lost)}.", system); }
+				prefab.Particles.Add(particles);
+				return prefab.Particles.Count - 1;
+			}
+
+			// A value and its variation: the middle of a range between two constants, and half of it.
+			// A curve over the system's duration is its mean.
+			private static (float value, float variation) Range(ParticleSystem.MinMaxCurve curve, string what, SortedSet<string> lost)
+			{
+				switch (curve.mode)
+				{
+				case ParticleSystemCurveMode.Constant: return (curve.constant, 0.0f);
+				case ParticleSystemCurveMode.TwoConstants: return ((curve.constantMin + curve.constantMax) / 2.0f, Mathf.Abs(curve.constantMax - curve.constantMin) / 2.0f);
+				}
+				lost?.Add($"the curve of its {what} (its mean is taken)");
+				float low = 0.0f, high = 0.0f;
+				const int Samples = 17;
+				for (int i = 0; i < Samples; ++i)
+				{
+					low += curve.Evaluate(i / (Samples - 1.0f), 0.0f) / Samples;
+					high += curve.Evaluate(i / (Samples - 1.0f), 1.0f) / Samples;
+				}
+				return ((low + high) / 2.0f, Mathf.Abs(high - low) / 2.0f);
+			}
+
+			// The particles that a system has born a second, as it is now.
+			private static float ParticlesRate(ParticleSystem system, SortedSet<string> lost)
+			{
+				var emission = system.emission;
+				if (!emission.enabled) return 0.0f;
+				var (rate, variation) = Range(emission.rateOverTime, "rate", lost);
+				if (variation > 0.0f) { lost?.Add("the variation of its rate"); }
+				rate *= system.main.simulationSpeed;
+				if (rate > MostParticlesRate) { lost?.Add($"its rate over {MostParticlesRate} a second"); }
+				return Mathf.Clamp(rate, 0.0f, MostParticlesRate);
+			}
+
+			// A system as sr_3d_node_particles_t holds it. What that can't hold is named in lost.
+			private PackParticles ParticlesOf(ParticleSystem system, SortedSet<string> lost)
+			{
+				var main = system.main;
+				var renderer = system.GetComponent<ParticleSystemRenderer>();
+				var speedUp = Mathf.Max(main.simulationSpeed, 1e-3f);
+				var particles = new PackParticles { MaxParticles = main.maxParticles };
+
+				var (lifetime, lifetimeVariation) = Range(main.startLifetime, "lifetime", lost);
+				if ((lifetime + lifetimeVariation) / speedUp > MostParticlesLifetime) { lost.Add($"its lifetime over {MostParticlesLifetime} seconds"); }
+				particles.Lifetime = Mathf.Clamp(lifetime / speedUp, 1.0f / 64.0f, MostParticlesLifetime);
+				particles.LifetimeVariation = Mathf.Clamp(lifetimeVariation / speedUp, 0.0f, Mathf.Min(particles.Lifetime - 1.0f / 1024.0f, MostParticlesLifetime - particles.Lifetime));
+
+				// All that a system that stops emits is its burst, at its start.
+				particles.Rate = ParticlesRate(system, lost);
+				var burst = 0.0f;
+				if (!main.loop)
+				{
+					burst = particles.Rate * main.duration / speedUp;
+					if (burst > 0.0f) { lost.Add("its emitting over time, as it doesn't loop (all at once)"); }
+					particles.Rate = 0.0f;
+				}
+				for (int i = 0; system.emission.enabled && i < system.emission.burstCount; ++i)
+				{
+					var b = system.emission.GetBurst(i);
+					if (b.time > 0.0f) { lost.Add("bursts after its start"); continue; }
+					var (count, variation) = Range(b.count, "bursts", lost);
+					if (variation > 0.0f) { lost.Add("the variation of its bursts"); }
+					if (b.probability < 1.0f) { lost.Add("the chance of its bursts"); }
+					if (b.cycleCount != 1 || main.loop) { lost.Add("its bursts' repeating"); }
+					burst += count;
+				}
+				particles.Burst = Mathf.Min(Mathf.RoundToInt(Mathf.Clamp(burst, 0.0f, ushort.MaxValue)), Mathf.Max(main.maxParticles, 1));
+
+				// A node's whole scale applies to its particles: what Scaling Mode leaves out is
+				// divided out.
+				var t = system.transform;
+				var lossy = Mathf.Max(Mathf.Abs(t.lossyScale.x), 1e-4f);
+				var scale = main.scalingMode == ParticleSystemScalingMode.Hierarchy ? 1.0f : main.scalingMode == ParticleSystemScalingMode.Local ? Mathf.Abs(t.localScale.x) / lossy : 1.0f / lossy;
+				var (speed, speedVariation) = Range(main.startSpeed, "speed", lost);
+				ParticlesShape(particles, system.shape, speed * speedUp * scale, speedVariation * speedUp * scale, main.scalingMode == ParticleSystemScalingMode.Shape ? 1.0f : scale, lost);
+
+				particles.Acceleration = Physics.gravity * (Range(main.gravityModifier, "gravity", lost).value * speedUp * speedUp);
+				var force = system.forceOverLifetime;
+				if (force.enabled)
+				{
+					var pull = new Vector3(Range(force.x, "force", lost).value, Range(force.y, "force", lost).value, Range(force.z, "force", lost).value) * (speedUp * speedUp);
+					if (force.space == ParticleSystemSimulationSpace.Local)
+					{
+						lost.Add("its force's turning with it");
+						pull = t.rotation * pull;
+					}
+					particles.Acceleration += pull;
+				}
+
+				var (width, widthVariation) = Range(main.startSize3D ? main.startSizeX : main.startSize, "size", lost);
+				var height = main.startSize3D ? Range(main.startSizeY, "size", lost).value : width;
+				particles.ScaleVariation = width > 0.0f ? Mathf.Clamp01(widthVariation / width) : 0.0f;
+				if (system.sizeOverLifetime.enabled) { ParticlesScales(particles, system.sizeOverLifetime, lost); }
+
+				var color = main.startColor;
+				var tint = (color.Evaluate(0.0f, 0.0f) + color.Evaluate(0.0f, 1.0f)) / 2.0f;
+				if (color.mode != ParticleSystemGradientMode.Color) { lost.Add("its start colours' variation (their mean is taken)"); }
+				if (system.colorOverLifetime.enabled) { tint *= ParticlesFades(particles, system.colorOverLifetime.color, lost); }
+				// A sprite of size 0 would be drawn at its frame's pixel size.
+				particles.Sprite = ParticlesSprite(system, renderer, tint, Mathf.Max(width * scale, 1.0f / 1024.0f), Mathf.Max(height * scale, 1.0f / 1024.0f), lost);
+				particles.Flips = renderer.flip.x > 0.0f || renderer.flip.y > 0.0f;
+
+				foreach (var (used, what) in new[] {
+					(main.simulationSpace != ParticleSystemSimulationSpace.World, "its simulation space (its particles stay where they are as it moves)"),
+					(main.prewarm && main.loop, "prewarm"),
+					(!main.playOnAwake, "Play On Awake's being off (it starts when its node shows)"),
+					(Range(main.startDelay, "delay", null).value > 0.0f, "its start delay"),
+					(main.startRotation3D || Range(main.startRotation, "rotation", null) != (0.0f, 0.0f) || system.rotationOverLifetime.enabled || system.rotationBySpeed.enabled, "rotation"),
+					(Range(system.emission.rateOverDistance, "rate", null).value > 0.0f, "its rate over distance"),
+					(system.velocityOverLifetime.enabled, "velocity over lifetime"),
+					(system.limitVelocityOverLifetime.enabled, "its velocity's limit"),
+					(system.inheritVelocity.enabled, "inherited velocity"),
+					(system.colorBySpeed.enabled || system.sizeBySpeed.enabled, "colour and size by speed"),
+					(system.externalForces.enabled, "external forces"),
+					(system.noise.enabled, "noise"),
+					(system.collision.enabled || system.trigger.enabled, "collision"),
+					(system.subEmitters.enabled && system.subEmitters.subEmittersCount > 0, "sub-emitters"),
+					(system.lights.enabled, "lights"),
+					(system.trails.enabled, "trails"),
+					(renderer.renderMode != ParticleSystemRenderMode.Billboard || renderer.alignment != ParticleSystemRenderSpace.View, "its particles' facing (they face the camera)"),
+					(renderer.pivot != Vector3.zero, "its particles' pivot") })
+				{
+					if (used) { lost.Add(what); }
+				}
+				return particles;
+			}
+
+			// Where a system's particles are born and how fast, as the box nearest its shape: an equal
+			// volume of positions, and of velocities along each axis the range that the shape gives.
+			// speed and variation are along the shape's directions.
+			private static void ParticlesShape(PackParticles particles, ParticleSystem.ShapeModule shape, float speed, float variation, float scale, SortedSet<string> lost)
+			{
+				// Half the sides of a cube of a ball's volume, and of a square of a disc's area.
+				const float Ball = 0.806f, Disc = 0.886f;
+				Vector3 box = Vector3.zero, velocity = new (0.0f, 0.0f, speed), spread = new (0.0f, 0.0f, variation);
+				if (!shape.enabled)
+				{
+					particles.Velocity = velocity;
+					particles.VelocityVariation = spread;
+					return;
+				}
+				var outwards = Mathf.Abs(speed);
+				switch (shape.shapeType)
+				{
+				case ParticleSystemShapeType.Sphere:
+					box = Vector3.one * (shape.radius * Ball);
+					(velocity, spread) = (Vector3.zero, Vector3.one * outwards);
+					break;
+				case ParticleSystemShapeType.Hemisphere:
+					box = Vector3.one * (shape.radius * Ball);
+					(velocity, spread) = (new Vector3(0.0f, 0.0f, speed / 2.0f), new Vector3(outwards, outwards, outwards / 2.0f));
+					break;
+				case ParticleSystemShapeType.Cone:
+				case ParticleSystemShapeType.ConeVolume:
+					box = new Vector3(shape.radius, shape.radius, 0.0f) * Disc;
+					var edge = Mathf.Cos(shape.angle * Mathf.Deg2Rad);
+					var along = new[] { speed - variation, speed + variation, (speed - variation) * edge, (speed + variation) * edge };
+					var across = outwards * Mathf.Sin(shape.angle * Mathf.Deg2Rad) * Disc;
+					velocity.z = (along.Min() + along.Max()) / 2.0f;
+					spread = new Vector3(across, across, (along.Max() - along.Min()) / 2.0f);
+					if (shape.shapeType == ParticleSystemShapeType.ConeVolume) { lost.Add("its cone's length"); }
+					break;
+				case ParticleSystemShapeType.Circle:
+					box = new Vector3(shape.radius, shape.radius, 0.0f) * Disc;
+					(velocity, spread) = (Vector3.zero, new Vector3(outwards, outwards, 0.0f));
+					break;
+				case ParticleSystemShapeType.Box:
+				case ParticleSystemShapeType.BoxShell:
+				case ParticleSystemShapeType.BoxEdge:
+					box = Vector3.one / 2.0f;
+					break;
+				case ParticleSystemShapeType.Rectangle:
+					box = new Vector3(0.5f, 0.5f, 0.0f);
+					break;
+				case ParticleSystemShapeType.SingleSidedEdge:
+					box = new Vector3(shape.radius, 0.0f, 0.0f);
+					(velocity, spread) = (new Vector3(0.0f, speed, 0.0f), new Vector3(0.0f, variation, 0.0f));
+					break;
+				default:
+					lost.Add($"its shape, {shape.shapeType} (its particles are born at a point)");
+					break;
+				}
+				if (shape.position != Vector3.zero) { lost.Add("its shape's position (move its Transform instead)"); }
+				if (shape.randomDirectionAmount > 0.0f || shape.sphericalDirectionAmount > 0.0f || shape.randomPositionAmount > 0.0f) { lost.Add("its shape's random directions and positions"); }
+				if (shape.arc < 360.0f) { lost.Add("its shape's arc"); }
+
+				var turn = Quaternion.Euler(shape.rotation);
+				// The box round a turned box, given half its sides.
+				Vector3 Turned(Vector3 half)
+				{
+					Vector3 x = turn * new Vector3(half.x, 0.0f, 0.0f), y = turn * new Vector3(0.0f, half.y, 0.0f), z = turn * new Vector3(0.0f, 0.0f, half.z);
+					return new Vector3(Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x), Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y), Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z));
+				}
+				particles.PositionVariation = Turned(Vector3.Scale(box, shape.scale)) * scale;
+				particles.Velocity = turn * velocity;
+				particles.VelocityVariation = Turned(spread);
+			}
+
+			// Whether values, evenly spaced, are near a straight line from the first to the last.
+			private static bool Straight(float[] values)
+			{
+				var most = values.Max(Mathf.Abs);
+				for (int i = 1; i < values.Length - 1; ++i)
+				{
+					if (Mathf.Abs(Mathf.Lerp(values[0], values[values.Length - 1], i / (values.Length - 1.0f)) - values[i]) > 0.1f * most) return false;
+				}
+				return true;
+			}
+
+			// The size over lifetime as a straight line from birth to death, or if both are 0, as of
+			// what grows and then shrinks, its mean throughout: two scales of 0 stand for 1.
+			private static void ParticlesScales(PackParticles particles, ParticleSystem.SizeOverLifetimeModule module, SortedSet<string> lost)
+			{
+				var size = module.separateAxes ? module.x : module.size;
+				var sizes = new float[17];
+				for (int i = 0; i < sizes.Length; ++i)
+				{
+					var time = i / (sizes.Length - 1.0f);
+					sizes[i] = Mathf.Max((size.Evaluate(time, 0.0f) + size.Evaluate(time, 1.0f)) / 2.0f, 0.0f);
+				}
+				(particles.ScaleBirth, particles.ScaleDeath) = (sizes[0], sizes[sizes.Length - 1]);
+				if (particles.ScaleBirth < 1.0f / 1024.0f && particles.ScaleDeath < 1.0f / 1024.0f) { particles.ScaleBirth = particles.ScaleDeath = Mathf.Max(sizes.Average(), 1.0f / 1024.0f); }
+				if (!Straight(sizes)) { lost.Add("the curve of its size over lifetime (a straight line from birth to death)"); }
+				if (module.separateAxes) { lost.Add("its size over lifetime's separate axes"); }
+				if (size.mode == ParticleSystemCurveMode.TwoConstants || size.mode == ParticleSystemCurveMode.TwoCurves) { lost.Add("its size over lifetime's variation"); }
+			}
+
+			// The alpha over lifetime as a straight line of fades, from the most it reaches to its end;
+			// returns the colour to bake into the texture for the colours over lifetime: their mean, by
+			// how visible each is.
+			private static Color ParticlesFades(PackParticles particles, ParticleSystem.MinMaxGradient gradient, SortedSet<string> lost)
+			{
+				var colors = new Color[17];
+				for (int i = 0; i < colors.Length; ++i)
+				{
+					var time = i / (colors.Length - 1.0f);
+					colors[i] = (gradient.Evaluate(time, 0.0f) + gradient.Evaluate(time, 1.0f)) / 2.0f;
+				}
+				var alphas = System.Array.ConvertAll(colors, c => Mathf.Clamp01(c.a));
+				var most = alphas.Max();
+				particles.FadeBirth = FadeOf(most);
+				particles.FadeDeath = FadeOf(alphas[alphas.Length - 1]);
+				if (alphas[0] < 0.9f * most) { lost.Add("its fading in"); }
+				if (!Straight(alphas.Skip(System.Array.IndexOf(alphas, most)).ToArray())) { lost.Add("the curve of its alpha over lifetime (a straight line to its end)"); }
+
+				var mean = Color.clear;
+				var weights = 0.0f;
+				foreach (var c in colors)
+				{
+					var weight = Mathf.Clamp01(c.a) + 1e-3f;
+					mean += c * weight;
+					weights += weight;
+				}
+				mean /= weights;
+				if (System.Array.Exists(colors, c => c.a > 0.05f && (Mathf.Abs(c.r - mean.r) > 0.05f || Mathf.Abs(c.g - mean.g) > 0.05f || Mathf.Abs(c.b - mean.b) > 0.05f))) { lost.Add("its colour over lifetime (its mean is taken)"); }
+				mean.a = 1.0f;
+				return mean;
+			}
+
+			// The sprites made for particles, and their textures, by what they are made from.
+			private readonly Dictionary<string, PackSprite> particlesSprites = new ();
+			private readonly Dictionary<string, MeshExporter.SimpleTexture> particlesTextures = new ();
+
+			// The sprite of a system's particles, width by height: its material's texture, multiplied by
+			// tint and by the material's colour, and the frames that its texture sheet plays. Systems
+			// alike in it share one, and those alike in their colour and material share a texture.
+			private PackSprite ParticlesSprite(ParticleSystem system, ParticleSystemRenderer renderer, Color tint, float width, float height, SortedSet<string> lost)
+			{
+				var material = renderer.sharedMaterial;
+				foreach (var property in new[] { "_TintColor", "_BaseColor", "_Color" })
+				{
+					if (!material.HasProperty(property)) continue;
+					// The shaders with _TintColor double it.
+					tint *= material.GetColor(property) * (property == "_TintColor" ? 2.0f : 1.0f);
+					break;
+				}
+				var map = MeshExporter.DiffuseTexture(material);
+				foreach (var property in new[] { "_BaseMap", "_MainTex" })
+				{
+					if (map != null && material.HasTexture(property) && material.GetTexture(property) == map && (material.GetTextureScale(property) != Vector2.one || material.GetTextureOffset(property) != Vector2.zero)) { lost.Add("its texture's tiling and offset"); }
+				}
+				var (columns, rows, first, count) = ParticlesFrames(system.textureSheetAnimation, lost);
+
+				var bytes = new int[4];
+				for (int i = 0; i < 4; ++i) { bytes[i] = Mathf.RoundToInt(Mathf.Clamp(tint[i], 0.0f, 8.0f) * 255.0f); }
+				var textureKey = $"{material.GetInstanceID()} {string.Join(",", bytes)}";
+				var key = $"{textureKey} {columns} {rows} {first} {count} {Exact(width)} {Exact(height)}";
+				if (particlesSprites.TryGetValue(key, out var sprite)) return sprite;
+
+				var simple = new MeshExporter.SimpleMaterial();
+				var alpha = MeshExporter.SetCompositing(simple, material);
+				var (w, h) = map != null ? (map.width, map.height) : (1, 1);
+				if (columns > w || rows > h) { (columns, rows, first, count) = (1, 1, 0, 1); }
+				var name = system.name;
+				if (!particlesTextures.TryGetValue(textureKey, out var texture))
+				{
+					var pixels = map != null ? MeshExporter.DrawnPixels(map) : new Color32[] { new (255, 255, 255, 255) };
+					for (int i = 0; i < pixels.Length; ++i)
+					{
+						byte Tinted(byte v, int channel) => (byte)Mathf.Min((v * bytes[channel] + 127) / 255, 255);
+						var c = pixels[i];
+						pixels[i] = new Color32(Tinted(c.r, 0), Tinted(c.g, 1), Tinted(c.b, 2), Tinted(c.a, 3));
+					}
+					texture = new MeshExporter.SimpleTexture
+					{
+						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"), Width = w, Height = h, Pixels = pixels, Alpha = MeshExporter.ApplyAlpha(pixels, alpha)
+					};
+					particlesTextures.Add(textureKey, texture);
+				}
+				sprite = new PackSprite
+				{
+					Name = name, Texture = texture, X = first % columns * (w / columns), Y = first / columns * (h / rows), W = w / columns, H = h / rows,
+					StrideX = w / columns, StrideY = h / rows, Columns = columns, Count = count, Width = width, Height = height,
+					Compositing = simple.Compositing, Layer = MeshExporter.RenderQueueLayer(material),
+					AfterOpaque = material.renderQueue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast
+				};
+				particlesSprites.Add(key, sprite);
+				Sprites.Add(sprite);
+				return sprite;
+			}
+
+			// The grid of a texture sheet, the first frame of it that particles play, and how many. A
+			// particle plays them once, evenly.
+			private static (int columns, int rows, int first, int count) ParticlesFrames(ParticleSystem.TextureSheetAnimationModule sheet, SortedSet<string> lost)
+			{
+				if (!sheet.enabled) return (1, 1, 0, 1);
+				if (sheet.mode != ParticleSystemAnimationMode.Grid)
+				{
+					lost.Add("its texture sheet of sprites");
+					return (1, 1, 0, 1);
+				}
+				int columns = Mathf.Max(sheet.numTilesX, 1), rows = Mathf.Max(sheet.numTilesY, 1), first = 0, count = columns * rows;
+				if (sheet.animation == ParticleSystemAnimationType.SingleRow)
+				{
+					count = columns;
+					if (sheet.rowMode == ParticleSystemAnimationRowMode.Custom) { first = Mathf.Clamp(sheet.rowIndex, 0, rows - 1) * columns; }
+					else { lost.Add("its texture sheet's random rows (the first is taken)"); }
+				}
+				var frames = sheet.frameOverTime;
+				if (frames.mode == ParticleSystemCurveMode.Constant || frames.mode == ParticleSystemCurveMode.TwoConstants)
+				{
+					if (frames.mode == ParticleSystemCurveMode.TwoConstants) { lost.Add("its random frames (one is taken)"); }
+					return (columns, rows, first + Mathf.Clamp(Mathf.FloorToInt(Range(frames, "frames", null).value * count), 0, count - 1), 1);
+				}
+				var played = new float[17];
+				for (int i = 0; i < played.Length; ++i) { played[i] = frames.Evaluate(i / (played.Length - 1.0f), 1.0f); }
+				if (sheet.cycleCount != 1 || played[0] > 0.1f || played[played.Length - 1] < 0.9f || !Straight(played) || Range(sheet.startFrame, "frames", null).value > 0.0f) { lost.Add("its frames' timing (all are played once, evenly)"); }
+				return (columns, rows, first, count);
+			}
 		}
 
 		// A value as sr_fixed_t, which must fit in its range.
@@ -3921,6 +4403,26 @@ namespace Editor
 					w.Write(l.Scope); w.Write(l.Type); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
 				}
 			}));
+			// sr_assets_file_particles_t. Values out of range are brought within it, as nothing about
+			// particles stops an export.
+			var particles = pack.Array(Bytes(w =>
+			{
+				static float Within(float value, float low, float high) => float.IsNaN(value) ? low : Mathf.Clamp(value, low, high);
+				void Vector(Vector3 v, bool turned)
+				{
+					if (turned) { v = MeshExporter.ToRightHanded(v); }
+					for (int i = 0; i < 3; ++i) { w.Write(FixedOfText(Within(v[i], -500000.0f, 500000.0f))); }
+				}
+				foreach (var p in prefab.Particles)
+				{
+					w.Write((uint)sprites.IndexOf(p.Sprite));
+					w.Write(FixedOfText(Within(p.Rate, 0.0f, MostParticlesRate))); w.Write(FixedOfText(p.Lifetime)); w.Write(FixedOfText(p.LifetimeVariation));
+					Vector(p.PositionVariation, false); Vector(p.Velocity, true); Vector(p.VelocityVariation, false); Vector(p.Acceleration, true);
+					w.Write(FixedOfText(Within(p.ScaleBirth, 0.0f, 1000.0f))); w.Write(FixedOfText(Within(p.ScaleDeath, 0.0f, 1000.0f))); w.Write(FixedOfText(Within(p.ScaleVariation, 0.0f, 1.0f)));
+					w.Write((ushort)p.Capacity); w.Write((ushort)p.Burst);
+					w.Write(p.FadeBirth); w.Write(p.FadeDeath); w.Write((byte)(p.Flips ? 1 : 0)); w.Write(new byte[13]); // SR_3D_PARTICLES_FLIP.
+				}
+			}));
 			// sr_assets_file_animation_t, each one's channels and key frames written first.
 			var animationRecords = new List<byte[]>();
 			foreach (var a in prefab.Animations)
@@ -3939,6 +4441,7 @@ namespace Editor
 			{
 				w.Write(nodes); w.Write(meshIndices); w.Write(spriteIndices); w.Write(cameras); w.Write(lights); w.Write(animations);
 				foreach (var count in new[] { prefab.Nodes.Count, prefab.Meshes.Count, prefab.Sprites.Count, prefab.Cameras.Count, prefab.Lights.Count, prefab.Animations.Count }) { w.Write((ushort)count); }
+				w.Write(particles); w.Write((ushort)prefab.Particles.Count); w.Write((ushort)0);
 			});
 		}
 
@@ -3965,7 +4468,7 @@ namespace Editor
 		// The names section's type, SR_ASSETS_TYPE_NAMES, and its records' size, sr_assets_file_name_t's.
 		private const int PackTypeNames = 9, PackNameSize = 12;
 		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5, PackTypePrefab = 7, PackTypeScene = 8;
-		private static readonly int[] PackRecordSizes = { 16, 20, 20, 80, 88, 16, 28, 36, 28 };
+		private static readonly int[] PackRecordSizes = { 16, 20, 20, 80, 88, 16, 28, 44, 28 };
 		private const uint PackNone = 0xffffffffu;
 
 		// The pack of meshes, sprites, prefabs and scenes, and the ids header's text. The prefabs
@@ -4001,12 +4504,13 @@ namespace Editor
 			{
 				if (m.AfterOpaque) { firstAfter = Mathf.Min(firstAfter, m.Layer); } else { lastOpaque = Mathf.Max(lastOpaque, m.Layer); }
 			}
+			foreach (var sprite in sprites) { if (sprite.AfterOpaque) { firstAfter = Mathf.Min(firstAfter, sprite.Layer); } }
 			int raised = Mathf.Max(0, lastOpaque - firstAfter);
 			if (raised > 0) { Debug.Log($"The pack's materials in render queues after the opaque ones are raised by {raised} layers, to draw after its opaque layer {lastOpaque}."); }
-			int LayerOf(MeshExporter.SimpleMaterial m)
+			int LayerOf(string user, int layer, bool afterOpaque)
 			{
-				var layer = m.AfterOpaque ? m.Layer + raised : m.Layer;
-				if (layer > 63) { Debug.LogWarning($"Material '{m.Name}': its layer {layer}, raised to draw after the opaque ones, is over 63: it is clamped."); }
+				if (afterOpaque) { layer += raised; }
+				if (layer > 63) { Debug.LogWarning($"{user}: its layer {layer}, raised to draw after the opaque ones, is over 63: it is clamped."); }
 				return Mathf.Min(layer, 63);
 			}
 			foreach (var m in materials)
@@ -4207,10 +4711,11 @@ namespace Editor
 				}));
 				pack.Put(records[PackTypeSprite] + (uint)(i * 20), Bytes(w =>
 				{
-					// Depth tested and written; the colour is a bitmap's, which a texture isn't.
+					// The colour is a bitmap's, which a texture isn't. A SpriteRenderer's or a texture's
+					// sprite is depth tested and written, in layer 0.
 					w.Write((uint)i); w.Write(FixedOfText(p.Width)); w.Write(FixedOfText(p.Height));
-					w.Write(p.Anchor); w.Write((byte)0); w.Write((ushort)0);
-					w.Write(0); // Layer 0, and 3 reserved bytes.
+					w.Write(p.Anchor); w.Write(p.Compositing); w.Write((ushort)0);
+					w.Write((sbyte)LayerOf($"Particles '{p.Name}'", p.Layer, p.AfterOpaque)); w.Write(new byte[3]); // And 3 reserved bytes.
 				}));
 			}
 
@@ -4228,7 +4733,7 @@ namespace Editor
 					w.Write((byte)((m.Repeats[0] ? 1 : 0) | (m.Repeats[1] ? 2 : 0))); // SR_3D_TEXTURE_REPEAT_U and _V.
 					w.Write((byte)0); w.Write(m.Culling);
 					w.Write((byte)(m.AffineTextures ? 1 : 0));
-					w.Write((sbyte)LayerOf(m)); w.Write((byte)0); // And a reserved byte.
+					w.Write((sbyte)LayerOf($"Material '{m.Name}'", m.Layer, m.AfterOpaque)); w.Write((byte)0); // And a reserved byte.
 					foreach (var v in m.TexCoordScale) { w.Write(v); }
 					foreach (var v in m.TexCoordOffset) { w.Write(v); }
 				}));
@@ -4257,7 +4762,7 @@ namespace Editor
 
 			for (int i = 0; i < prefabs.Count; ++i)
 			{
-				pack.Put(records[PackTypePrefab] + (uint)(i * 36), PackPrefabRecord(pack, prefabs[i], meshes, sprites));
+				pack.Put(records[PackTypePrefab] + (uint)(i * 44), PackPrefabRecord(pack, prefabs[i], meshes, sprites));
 			}
 			for (int i = 0; i < scenes.Count; ++i)
 			{

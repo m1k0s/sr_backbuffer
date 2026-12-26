@@ -65,6 +65,9 @@ click "Meshes"
 wait 250
 click "tree/Sprites"
 wait 200
+move "tree/Sprites"
+scroll 0 -3
+wait 200
 click "coins/Sprite sheets"
 wait 200
 click "Sheet/6"
@@ -207,3 +210,11 @@ drag "Level" 40 0 300 left
 wait 200
 click "Mipmaps"
 wait 200
+
+# The prefab effects, with its fire, whose rate a clip changes, in the inspector.
+click "Prefabs"
+wait 200
+click "effects" in "Pack"
+wait 300
+command select fire
+wait 600

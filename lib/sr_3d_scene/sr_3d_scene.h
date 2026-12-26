@@ -15,8 +15,8 @@ extern "C" {
 
 /**
  *  @file sr_3d_scene.h
- *  A scene graph for sr_3d.h, in a single header: nodes that place meshes, sprites, cameras and
- *  lights.
+ *  A scene graph for sr_3d.h, in a single header: nodes that place meshes, sprites, cameras, lights
+ *  and particles.
  *
  *  - **Prefabs** (sr_3d_prefab_t) are templates, read-only: the nodes and animations of a game
  *    element, such as a goblin, or of a whole environment.
@@ -44,6 +44,9 @@ extern "C" {
  *    copy of its own (sr_3d_world_node_unshare_light(), sr_3d_world_node_unshare_camera()), to
  *    flicker, change colour or zoom. Animations change a light's colour, and a camera's field of view
  *    and planes.
+ *  - **Particles**: a node can hold an emitter (sr_3d_node_particles_t), for a torch's fire or an
+ *    explosion. Its particles are advanced by sr_3d_world_advance() and drawn by sr_3d_world_draw(),
+ *    in order with what else blends.
  *  - **Drawing**: sr_3d_world_draw() places a world's nodes and draws its meshes and sprites as one
  *    of its cameras sees them, with lighting, fog and fading. It orders them by layer, drawing
  *    opaque objects first, from front to back, and then blended objects from back to front. It can
@@ -116,6 +119,9 @@ extern "C" {
 /** sr_3d_node_t::kind: a light. It holds one of sr_3d_prefab_t::lights, and a world's node a const sr_3d_node_light_t*. */
 #define SR_3D_NODE_KIND_LIGHT 4
 
+/** sr_3d_node_t::kind: particles. It holds one of sr_3d_prefab_t::particles, and a world's node a particle system of its own (sr_3d_world_node_particles()). */
+#define SR_3D_NODE_KIND_PARTICLES 5
+
 /** sr_3d_node_t::flags: the node starts hidden, and its subtree with it. It can still be picked, and costs each draw its placing, unless it is SR_3D_NODE_UNPICKABLE too. */
 #define SR_3D_NODE_HIDDEN 1
 
@@ -146,12 +152,12 @@ typedef struct
     sr_3d_placement_t placement;    ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest. A scale of all 0 is 1, and a rotation of all 0 is none.
     uint32_t id;                    ///< What a game finds it by, such as a hash of its name, or 0 for none. Ids needn't be unique.
     uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. 0 for all (SR_3D_NODE_SCOPE_ALL).
-    uint16_t object;                ///< What it holds: an index in the prefab's meshes, sprites, cameras or lights, as its kind says. Ignored for a group.
+    uint16_t object;                ///< What it holds: an index in the prefab's meshes, sprites, cameras, lights or particles, as its kind says. Ignored for a group.
     uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or 0 for the instance's group.
     uint16_t frame;                 ///< A sprite's frame of its sheet.
     uint16_t animation;             ///< With SR_3D_NODE_SKIN_POSED_BY_ANIMATION, for a mesh with a skin: the prefab's animation that poses the skin (sr_3d_world_advance()). Its mesh has at least as many clips as the animation. 0 without the flag.
     uint8_t bone;                   ///< With SR_3D_NODE_ON_BONE, the bone of its parent's skin that it hangs from. 0 without the flag.
-    uint8_t kind;                   ///< What it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
+    uint8_t kind;                   ///< What it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_PARTICLES.
     uint8_t flags;                  ///< SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE, SR_3D_NODE_ON_BONE and SR_3D_NODE_SKIN_POSED_BY_ANIMATION, or 0.
     uint8_t fade;                   ///< How far it is faded out, from 0 for opaque to 255 for invisible. Its ancestors fade it too: what each leaves of it is multiplied.
     uint32_t reserved;              ///< 0.
@@ -199,6 +205,22 @@ typedef struct
     uint8_t type;                   ///< SR_3D_NODE_LIGHT_AMBIENT (0) to SR_3D_NODE_LIGHT_SPOT.
     uint8_t reserved[3];            ///< 0.
 } sr_3d_node_light_t;
+
+/**
+ *  Particles that a node holds: their emitter, which the node places, and how many there can be.
+ *  @code
+ *  // A fire, and an explosion that is over in a second.
+ *  { .emitter = { .sprite = &flame, .rate = SR_INT32_TO_FIXED(40), .lifetime = SR_FIXED_1, .velocity = { 0, SR_FIXED_1, 0 } } }
+ *  { .emitter = { .sprite = &spark, .lifetime = SR_FIXED_1, .velocity_variation = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } }, .burst = 40 }
+ *  @endcode
+ *  sr_3d_world_advance() says when particles are born, and sr_3d_world_draw() how they are drawn.
+ */
+typedef struct
+{
+    sr_3d_particles_emitter_t emitter;  ///< How particles are born and change, in the node's space. Each world node has a copy of it, but not of its sprite.
+    uint16_t capacity;                  ///< The most particles that can be alive at once. Those that would be born beyond it are left out. 0 for enough for the emitter's rate and one burst: give one where the rate is raised later, or where the game adds bursts of its own.
+    uint16_t burst;                     ///< How many particles are born at once when the node starts, whatever the emitter's rate, or 0 for none.
+} sr_3d_node_particles_t;
 
 /** @} */
 
@@ -260,6 +282,15 @@ typedef struct
 /** sr_3d_node_channel_t::property: the distances to a camera's near and far planes, as sr_3d_node_camera_t::near and far. 2 values, near first, blended. Far is kept at least 1/64 beyond near. */
 #define SR_3D_NODE_CHANNEL_CAMERA_PLANES 16
 
+/** sr_3d_node_channel_t::property: how many particles are born a second, as sr_3d_particles_emitter_t::rate. 1 value, blended. */
+#define SR_3D_NODE_CHANNEL_PARTICLES_RATE 17
+
+/** sr_3d_node_channel_t::property: the velocity that particles are born with, as sr_3d_particles_emitter_t::velocity. 3 values, blended. */
+#define SR_3D_NODE_CHANNEL_PARTICLES_VELOCITY 18
+
+/** sr_3d_node_channel_t::property: particles' scales, as sr_3d_particles_emitter_t::scale_birth and scale_death. 2 values, scale_birth first, blended. */
+#define SR_3D_NODE_CHANNEL_PARTICLES_SCALES 19
+
 /**
  *  sr_3d_node_channel_t::property: a flag to combine with any of the properties above. The channel
  *  then holds each key frame's values until the next key frame, rather than blending them, which is
@@ -270,9 +301,10 @@ typedef struct
 
 /**
  *  What one channel of an animation changes: a property of a node, of one of its mesh's materials
- *  (SR_3D_NODE_CHANNEL_EMISSIVE to SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET), or of the light or the
- *  camera that it holds (SR_3D_NODE_CHANNEL_LIGHT_COLOR to SR_3D_NODE_CHANNEL_CAMERA_PLANES). An
- *  instance's node has a copy of its own of each material, light and camera that a channel changes,
+ *  (SR_3D_NODE_CHANNEL_EMISSIVE to SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET), or of the light, the
+ *  camera or the emitter that it holds (SR_3D_NODE_CHANNEL_LIGHT_COLOR to
+ *  SR_3D_NODE_CHANNEL_PARTICLES_SCALES). Every particle node has an emitter of its own. An instance's
+ *  node has a copy of its own of each material, light and camera that a channel changes,
  *  so neither the prefab nor other instances change with it (sr_3d_world_node_unshare_material(),
  *  sr_3d_world_node_unshare_light(), sr_3d_world_node_unshare_camera()).
  *
@@ -290,8 +322,8 @@ typedef struct
 typedef struct
 {
     uint16_t node;      ///< The node, by its index in the prefab, not 0: the instance's group is the game's to place.
-    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_CAMERA_PLANES, with SR_3D_NODE_CHANNEL_STEPPED or not.
-    uint8_t submesh;    ///< The submesh whose material changes, by its index in the node's mesh. It must have a material. 0 for a property of the node itself, a light or a camera.
+    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_PARTICLES_SCALES, with SR_3D_NODE_CHANNEL_STEPPED or not.
+    uint8_t submesh;    ///< The submesh whose material changes, by its index in the node's mesh. It must have a material. 0 for a property of the node itself, a light, a camera or an emitter.
 } sr_3d_node_channel_t;
 
 /**
@@ -364,12 +396,14 @@ typedef struct
     const sr_3d_node_camera_t* cameras;         ///< The cameras that nodes hold, or NULL for none.
     const sr_3d_node_light_t* lights;           ///< The lights that nodes hold, or NULL for none.
     const sr_3d_prefab_animation_t* animations; ///< The animations, or NULL for none.
+    const sr_3d_node_particles_t* particles;    ///< The particles that nodes hold, or NULL for none.
     uint16_t nodes_count;                       ///< How many nodes there are, the first included. 0 for an empty prefab.
     uint16_t meshes_count;                      ///< How many meshes there are.
     uint16_t sprites_count;                     ///< How many sprites there are.
     uint16_t cameras_count;                     ///< How many cameras there are.
     uint16_t lights_count;                      ///< How many lights there are.
     uint16_t animations_count;                  ///< How many animations there are.
+    uint16_t particles_count;                   ///< How many particles' descriptions there are.
 } sr_3d_prefab_t;
 
 /** sr_3d_scene_t::clear: clears nothing. The caller clears. */
@@ -437,12 +471,12 @@ typedef struct
     uint16_t run;                           ///< Internal: the first index of the run it was made in, 0xffff once it is removed, or in a free run's first place the next free run's.
     uint16_t generation;                    ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
     uint32_t scope;                         ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. 0 for none.
-    const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group. A light's or a camera's is the node's own copy once it has one (sr_3d_world_node_unshare_light(), sr_3d_world_node_unshare_camera()), as one that an animation changes does from the start.
+    const void* object;                     ///< To read: what it holds, by its kind, or NULL for a group. A light's or a camera's is the node's own copy once it has one (sr_3d_world_node_unshare_light(), sr_3d_world_node_unshare_camera()), as one that an animation changes does from the start. A particle node's is its particle system (sr_3d_world_node_particles()).
     sr_3d_placement_t placement;            ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     uint8_t fade;                           ///< How far it is faded out, from 0 for opaque to 255 for invisible. Its ancestors fade it too: what each leaves of it is multiplied.
     bool visible;                           ///< False hides it and its subtree. They can still be picked, so each draw still works out where they are: clear pickable too to save that (sr_3d_world_draw()).
     bool pickable;                          ///< False excludes this node and its subtree from picking, regardless of visibility.
-    uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
+    uint8_t kind;                           ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_PARTICLES.
     uint8_t bone;                           ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_WORLD_NODE_NO_BONE.
     uint8_t drawn_alpha;                    ///< Internal: while the world is drawn, how opaque its fade and its ancestors' leave it, to 255. 0 for a hidden one, and between draws.
     bool placed;                            ///< Internal: whether the last draw set its world transform. Out of date under a node that it didn't.
@@ -493,6 +527,8 @@ typedef struct
     sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
     sr_3d_world_pool_t animators;               ///< Internal: its nodes' animators.
     sr_3d_world_pool_t copies;                  ///< Internal: its nodes' own copies of materials, lights and cameras.
+    sr_3d_world_pool_t particles;               ///< Internal: its nodes' particle systems, and those kept for new nodes.
+    uint32_t particles_started;                 ///< Internal: how many particle nodes it has had, which gives each random numbers of its own.
     uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or 0xffff.
     uint16_t first_light;                       ///< Internal: the lowest index of a light, or 0xffff.
 } sr_3d_world_t;
@@ -507,7 +543,7 @@ typedef struct
  *  @param allocator    the allocator for the world: a small block for itself, then blocks of
  *                      SR_3D_WORLD_CHUNK_NODES nodes and smaller ones of animators and of
  *                      nodes' own materials, lights and cameras, with a table of each, as it
- *                      needs them. It keeps them all until it is destroyed.
+ *                      needs them, and a block for each particle system. It keeps them all until it is destroyed.
  *  @return the world, or NULL if an allocation fails, which leaves nothing allocated.
  */
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator);
@@ -542,8 +578,9 @@ sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_nod
  *  does the group. The animator plays their first clip from the start. The nodes begin as that
  *  clip's first frame has them. Each material, light and camera that those animations change is
  *  copied for its node (sr_3d_world_node_unshare_material()).
+ *  Each particle node gets a particle system, with no particles until sr_3d_world_advance().
  *  It allocates only when the world has no run of free nodes long enough for the prefab's and one
- *  more, or too few free animators or copies.
+ *  more, or too few free animators, copies or particle systems with room enough.
  *  @param world    the world.
  *  @param prefab   the prefab, which must stay valid while the world has nodes of it.
  *  @param parent   the node to put the instance under, as its first child.
@@ -554,11 +591,13 @@ sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr
 
 /**
  *  Adds a node of no prefab: at the identity, visible, pickable, opaque, in every scope and with no
- *  id. Change it through sr_3d_world_node(). It allocates only when the world has no free node.
+ *  id. Change it through sr_3d_world_node(). It allocates only when the world has no free node, or
+ *  for particles no free system with room enough.
  *  @param world    the world.
- *  @param kind     what it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
+ *  @param kind     what it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_PARTICLES.
  *  @param object   what it holds, as its kind says, which must stay valid while the node is there.
- *                  NULL for a group.
+ *                  NULL for a group. For particles it is a const sr_3d_node_particles_t*, which is
+ *                  copied: only its sprite must stay valid.
  *  @param parent   the node to put it under, as its first child.
  *  @return its handle, or SR_3D_WORLD_NODE_NONE with the world as it was if an allocation fails
  *          or the world is full.
@@ -569,7 +608,15 @@ sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t ki
  *  Removes a node and its subtree, with any other instances in it. Their handles name nothing from
  *  then on. Reparent what should stay first. It frees no memory: the world keeps it for other
  *  nodes. An instance's nodes are used again once all of them are removed, any reparented out of
- *  it included.
+ *  it included. A particle node's particles vanish with it. To let them live out their lives, take
+ *  the node out first, stop it, and remove it once it is empty:
+ *  @code
+ *  sr_3d_world_node_reparent(world, trail, world->root, .in_place = true);
+ *  sr_3d_world_node_particles(world, trail)->emitter.rate = 0;
+ *  sr_3d_world_node_remove(world, rocket);
+ *  // Each frame:
+ *  if (sr_3d_world_node_particles(world, trail)->count == 0) { sr_3d_world_node_remove(world, trail); }
+ *  @endcode
  *  @param world    the world.
  *  @param node     the node, which can't be the world's root.
  */
@@ -730,7 +777,7 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
 
 /**
  *  Advances every animator in the world (sr_3d_animator_advance()), then writes each clip's current
- *  values into the nodes it animates. Call it once per frame, before the game makes its own changes
+ *  values into the nodes it animates, then advances the particles. Call it once per frame, before the game makes its own changes
  *  to nodes.
  *  @code
  *  sr_3d_world_advance(world, seconds);
@@ -753,6 +800,14 @@ void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_han
  *    same index at the animator's time, and blends from clip to clip as its animator does.
  *  - **Nodes that were removed** are left out. Reparented ones are still animated, in their new
  *    parent's space, for as long as the node that the animation is played on is there.
+ *  - **Particles** (sr_3d_node_particles_t) move on as sr_3d_particles_advance() does, and are born at
+ *    their node's place at the time of this call. If the game moves the node afterwards, the births
+ *    follow in the next call. Particles stay where they are in the world when their node moves.
+ *  - **A particle node starts** at its first call here while it is visible, with every ancestor
+ *    visible, and has its burst (sr_3d_node_particles_t::burst) then. An instance can therefore be
+ *    placed after it is made. Hiding the node, or an ancestor, removes its particles at the next
+ *    call, and costs next to nothing from then on. Showing it starts it again, burst included, so
+ *    an explosion can be hidden and shown again rather than made anew.
  *
  *  It allocates nothing.
  *  @param world    the world.
@@ -886,6 +941,40 @@ sr_3d_node_camera_t* sr_3d_world_node_unshare_camera(sr_3d_world_t* world, sr_3d
 /** @} */
 
 /**
+ *  @defgroup sr_3d_scene_particles Node particles
+ *  Changing the particles of one node, and adding to them.
+ *  @{
+ */
+
+/**
+ *  Returns a particle node's particle system, to change its emitter or read how many particles are
+ *  alive. It is the node's alone.
+ *  @code
+ *  sr_3d_world_node_particles(world, fire)->emitter.rate = 0;    // it dies down
+ *  @endcode
+ *  The emitter's animated properties are written again by each sr_3d_world_advance(), which also sets
+ *  the system's transform from the node. Don't advance the system, and add to it through
+ *  sr_3d_world_node_burst().
+ *  @param world    the world.
+ *  @param node     the node, which must hold particles.
+ *  @return the system, which stays valid until the node is removed or the world is destroyed.
+ */
+sr_3d_particles_t* sr_3d_world_node_particles(const sr_3d_world_t* world, sr_3d_world_node_handle_t node);
+
+/**
+ *  Adds particles to a particle node at once, as sr_3d_particles_burst() does, at the node's place at
+ *  the time of the call. They are in the next draw. Those of a hidden node are removed at the next
+ *  sr_3d_world_advance(). It allocates nothing.
+ *  @param world    the world.
+ *  @param node     the node, which must hold particles.
+ *  @param count    how many particles to add. Those beyond the system's capacity
+ *                  (sr_3d_node_particles_t::capacity) are left out.
+ */
+void sr_3d_world_node_burst(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t count);
+
+/** @} */
+
+/**
  *  @defgroup sr_3d_scene_drawing Drawing a world
  *  Drawing a world as one of its cameras sees it, and drawing other things with its lights and
  *  nodes.
@@ -905,7 +994,7 @@ typedef struct
 
 /**
  *  Draws a world: works out where its nodes are, clears as sr_3d_world_t::clear says, then draws
- *  its meshes and sprites as sr_3d_draw_mesh() and sr_3d_draw_sprites() do, in its fog.
+ *  its meshes, sprites and particles as sr_3d_draw_mesh() and sr_3d_draw_sprites() do, in its fog.
  *  - **What is drawn**: nodes that are visible, with every ancestor visible, whose scope shares a
  *    bit with the camera's. A node fades out by its fade and its ancestors'. At 255 it
  *    isn't drawn. A hidden camera can still be drawn through.
@@ -922,6 +1011,11 @@ typedef struct
  *    its node and the node's ancestors: its width by the length of the node's x axis in the
  *    world, and its height by the y axis's. Turning the node doesn't turn the sprite, and a
  *    negative scale doesn't mirror it. A sprite drawn at its frame's pixel size keeps that size.
+ *  - **Particles**: a node's particles are drawn together, from the oldest to the newest, at its
+ *    place in the order below: their emitter's sprite gives their layer and whether they blend, and
+ *    the node's origin their distance. A long trail can therefore be drawn in the wrong order with a
+ *    window that it passes. The node's fade and scale apply to them as to a sprite, on top of their
+ *    own. That costs a little more than a node at the scale 1 that isn't faded.
  *  - **The camera**: the viewport is the whole backbuffer. A camera node's scale, and its
  *    ancestors', doesn't change what it sees but for where it puts the camera.
  *  - **The lights**: each mesh is lit by the visible lights whose scope shares a bit with its own
@@ -1054,6 +1148,7 @@ void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_no
  *  @endcode
  *    To take a thing out of the game without removing it, clear both. Hidden alone, it is still
  *    picked, and still costs each draw its placing (sr_3d_world_draw()).
+ *  - **Particles** aren't picked.
  *  - **Where**: as the last draw placed them, through sr_3d_world_t::drawn_camera. Nodes moved since
  *    are picked where they were. A node added since, or that was neither visible nor pickable, isn't
  *    picked until the next draw. Poses and sprites' frames are read as they
@@ -1131,6 +1226,28 @@ typedef struct
     uint8_t submesh;    // A material's. 0 for a light or a camera.
     bool used;          // False for one that is free.
 } sr_3d_world_copy_t;
+
+// How many particle systems each of a world's blocks of them holds.
+#define SR_3D_WORLD_CHUNK_PARTICLES 8
+
+// What a sr_3d_world_particles_t is: free, with a system kept for a node to come or none; taken for a
+// node that is being made, which can still fail; or a node's.
+#define SR_3D_WORLD_PARTICLES_FREE 0
+#define SR_3D_WORLD_PARTICLES_CLAIMED 1
+#define SR_3D_WORLD_PARTICLES_LIVE 2
+
+// A particle node's system, which the node's object points to. The system outlives the node, for
+// another to use.
+typedef struct
+{
+    sr_3d_particles_t* system;  // NULL if none was made yet, while it is free.
+    uint32_t room;              // How many particles the system was made for, at least its capacity.
+    uint16_t node;              // Its node's index, or while it is claimed the index in what is being made.
+    uint16_t burst;             // sr_3d_node_particles_t::burst.
+    uint8_t state;              // SR_3D_WORLD_PARTICLES_FREE to SR_3D_WORLD_PARTICLES_LIVE.
+    bool started;               // Whether its burst was born since its node was last hidden.
+    bool made;                  // While it is claimed, whether its system was made for it.
+} sr_3d_world_particles_t;
 
 // Adds count blocks, zeroed, to a pool. If one can't be allocated the pool is as it was and
 // nothing is kept.
@@ -1386,7 +1503,105 @@ static const sr_3d_material_t* const* sr_3d_world_own_materials(const sr_3d_worl
     return materials;
 }
 
-// Ends a node: its handle names nothing from here on, and its animators and copies are free. Its run is
+static sr_3d_world_particles_t* sr_3d_world_particles_at(const sr_3d_world_t* world, uint32_t index)
+{
+    assert(index / SR_3D_WORLD_CHUNK_PARTICLES < world->particles.chunks_count);
+    return (sr_3d_world_particles_t*)world->particles.chunks[index / SR_3D_WORLD_CHUNK_PARTICLES] + index % SR_3D_WORLD_CHUNK_PARTICLES;
+}
+
+// How many particles a node's system needs room for.
+static uint32_t sr_3d_node_particles_capacity(const sr_3d_node_particles_t* particles)
+{
+    if (particles->capacity != 0) { return particles->capacity; }
+    const sr_3d_particles_emitter_t* emitter = &particles->emitter;
+    const int64_t alive = (int64_t)emitter->rate * (emitter->lifetime + emitter->lifetime_variation);
+    const uint32_t count = (uint32_t)((alive + ((int64_t)1 << (2 * SR_FIXED_SHIFT)) - 1) >> (2 * SR_FIXED_SHIFT)) + particles->burst;
+    return count != 0 ? count : 1;
+}
+
+// Claims a system for a node that is being made, by its index in that: the smallest free one with
+// room, or a new one. False if it can't be allocated: sr_3d_world_release_particles() then.
+static bool sr_3d_world_claim_particles(sr_3d_world_t* world, const sr_3d_node_particles_t* from, uint32_t node)
+{
+    const uint32_t capacity = sr_3d_node_particles_capacity(from);
+    const uint32_t particles_count = world->particles.chunks_count * SR_3D_WORLD_CHUNK_PARTICLES;
+    sr_3d_world_particles_t* best = NULL;
+    sr_3d_world_particles_t* empty = NULL;
+    for (uint32_t i = 0; i < particles_count; ++i)
+    {
+        sr_3d_world_particles_t* particles = sr_3d_world_particles_at(world, i);
+        if (particles->state != SR_3D_WORLD_PARTICLES_FREE) { continue; }
+        if (particles->system == NULL) { empty = particles; }
+        else if (particles->room >= capacity && (best == NULL || particles->room < best->room)) { best = particles; }
+    }
+    if (best == NULL)
+    {
+        if (empty == NULL)
+        {
+            if (!sr_3d_world_pool_grow(&world->particles, world->allocator, 1)) { return false; }
+            empty = sr_3d_world_particles_at(world, particles_count);
+        }
+        empty->system = sr_3d_particles_create(&from->emitter, capacity, 0, world->allocator);
+        if (empty->system == NULL) { return false; }
+        empty->room = capacity;
+        empty->made = true;
+        best = empty;
+    }
+    best->state = SR_3D_WORLD_PARTICLES_CLAIMED;
+    best->node = (uint16_t)node;
+    return true;
+}
+
+// Undoes every claim, and takes the pool back to a number of blocks that it had before them.
+static void sr_3d_world_release_particles(sr_3d_world_t* world, uint32_t chunks_count)
+{
+    const uint32_t particles_count = world->particles.chunks_count * SR_3D_WORLD_CHUNK_PARTICLES;
+    for (uint32_t i = 0; i < particles_count; ++i)
+    {
+        sr_3d_world_particles_t* particles = sr_3d_world_particles_at(world, i);
+        if (particles->state != SR_3D_WORLD_PARTICLES_CLAIMED) { continue; }
+        if (particles->made)
+        {
+            sr_3d_particles_destroy(particles->system);
+            particles->system = NULL;
+            particles->made = false;
+        }
+        particles->state = SR_3D_WORLD_PARTICLES_FREE;
+    }
+    sr_3d_world_pool_shrink(&world->particles, world->allocator, world->particles.chunks_count - chunks_count);
+}
+
+// Gives the systems claimed to their nodes, whose indices are from first on. Each node holds what it
+// was made from until then.
+static void sr_3d_world_settle_particles(sr_3d_world_t* world, uint32_t first)
+{
+    const uint32_t particles_count = world->particles.chunks_count * SR_3D_WORLD_CHUNK_PARTICLES;
+    for (uint32_t i = 0; i < particles_count; ++i)
+    {
+        sr_3d_world_particles_t* particles = sr_3d_world_particles_at(world, i);
+        if (particles->state != SR_3D_WORLD_PARTICLES_CLAIMED) { continue; }
+        particles->node = (uint16_t)(first + particles->node);
+        sr_3d_world_node_t* node = sr_3d_world_at(world, particles->node);
+        assert(node->kind == SR_3D_NODE_KIND_PARTICLES);
+        const sr_3d_node_particles_t* from = (const sr_3d_node_particles_t*)node->object;
+        particles->burst = from->burst;
+        particles->state = SR_3D_WORLD_PARTICLES_LIVE;
+        particles->started = false;
+        particles->made = false;
+        // As sr_3d_particles_create() leaves one, in case it was another node's.
+        sr_3d_particles_t* system = particles->system;
+        system->emitter = from->emitter;
+        sr_3d_transform_identity(&system->transform);
+        system->count = 0;
+        system->capacity = sr_3d_node_particles_capacity(from);
+        system->births = 0;
+        system->random = world->particles_started++;
+        memset(system->remainders, 0, sizeof(system->remainders));
+        node->object = system;
+    }
+}
+
+// Ends a node: its handle names nothing from here on, and its animators, copies and particle system are free. Its run is
 // freed with its last node, so until then no other node takes its place. Unlinking it from the tree is the caller's.
 static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
 {
@@ -1406,6 +1621,12 @@ static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
         uint16_t* link = &world->first_light;
         while (*link != index) { link = &sr_3d_world_at(world, *link)->next_drawn; }
         *link = node->next_drawn;
+    }
+    else if (node->kind == SR_3D_NODE_KIND_PARTICLES)
+    {
+        uint32_t i = 0;
+        while (sr_3d_world_particles_at(world, i)->system != node->object) { ++i; }
+        sr_3d_world_particles_at(world, i)->state = SR_3D_WORLD_PARTICLES_FREE;
     }
     const uint32_t first = node->run;
     node->run = SR_3D_WORLD_NO_RUN; // Its place can outlive it: sr_3d_world_run_node() reads this.
@@ -1436,7 +1657,7 @@ static sr_3d_world_node_t* sr_3d_world_live_node(const sr_3d_world_t* world, sr_
 static void sr_3d_world_init_node(sr_3d_world_t* world, uint32_t index, uint32_t kind, const void* object)
 {
     sr_3d_world_node_t* node = sr_3d_world_at(world, index);
-    assert(kind <= SR_3D_NODE_KIND_LIGHT && (object == NULL) == (kind == SR_3D_NODE_KIND_GROUP));
+    assert(kind <= SR_3D_NODE_KIND_PARTICLES && (object == NULL) == (kind == SR_3D_NODE_KIND_GROUP));
     node->placement.rotation.w = SR_3D_QUATERNION_ONE;
     for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; }
     node->scope = SR_3D_NODE_SCOPE_ALL;
@@ -1493,6 +1714,7 @@ static const void* sr_3d_prefab_object(const sr_3d_prefab_t* prefab, const sr_3d
     case SR_3D_NODE_KIND_SPRITE: assert(node->object < prefab->sprites_count); return prefab->sprites[node->object];
     case SR_3D_NODE_KIND_CAMERA: assert(node->object < prefab->cameras_count); return &prefab->cameras[node->object];
     case SR_3D_NODE_KIND_LIGHT: assert(node->object < prefab->lights_count); return &prefab->lights[node->object];
+    case SR_3D_NODE_KIND_PARTICLES: assert(node->object < prefab->particles_count); return &prefab->particles[node->object];
     default: return NULL;
     }
 }
@@ -1519,23 +1741,30 @@ static inline uint32_t sr_3d_node_channel_property(const sr_3d_node_channel_t* c
 }
 
 // Whether a channel's property is of what a node holds, a material, a light or a camera, which the
-// node then needs a copy of, not of the node itself.
+// node then needs a copy of, not of the node itself. A particle node's emitter is its own already.
 static bool sr_3d_node_channel_needs_copy(const sr_3d_node_channel_t* channel)
 {
-    return sr_3d_node_channel_property(channel) >= SR_3D_NODE_CHANNEL_EMISSIVE;
+    const uint32_t property = sr_3d_node_channel_property(channel);
+    return property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_CAMERA_PLANES;
 }
 
-// A node's own copy of what a channel changes, or NULL if it has none.
+// A node's own copy of what a channel changes, its particle system for its emitter, or NULL if it
+// has none.
 static void* sr_3d_world_find_copy(const sr_3d_world_t* world, const sr_3d_world_node_t* node, const sr_3d_node_channel_t* channel)
 {
     const uint32_t property = sr_3d_node_channel_property(channel);
     if (property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { return sr_3d_world_find_material(world, node, channel->submesh); }
+    if (property >= SR_3D_NODE_CHANNEL_PARTICLES_RATE)
+    {
+        assert(node->kind == SR_3D_NODE_KIND_PARTICLES);
+        return (void*)node->object;
+    }
     assert(node->kind == (property == SR_3D_NODE_CHANNEL_LIGHT_COLOR ? SR_3D_NODE_KIND_LIGHT : SR_3D_NODE_KIND_CAMERA));
     return node->first_copy != SR_3D_WORLD_NO_RUN ? (void*)&sr_3d_world_copy_at(world, node->first_copy)->held : NULL;
 }
 
 // Writes a channel's values, part way from one key frame's to another's, into a node's own copy of a
-// material, a light or a camera, or nothing if it is NULL. Returns how many values the channel has.
+// material, a light or a camera, or its particle system, or nothing if it is NULL. Returns how many values the channel has.
 static uint32_t sr_3d_world_write_copy(void* copy, uint32_t property, const int32_t* from, const int32_t* to, sr_fixed_t blend)
 {
     // From SR_3D_NODE_CHANNEL_EMISSIVE on.
@@ -1551,8 +1780,11 @@ static uint32_t sr_3d_world_write_copy(void* copy, uint32_t property, const int3
         { offsetof(sr_3d_node_light_t, color), 3 },
         { offsetof(sr_3d_node_camera_t, fovy), 1 },
         { offsetof(sr_3d_node_camera_t, near), 2 }, // And far, after it.
+        { offsetof(sr_3d_particles_t, emitter) + offsetof(sr_3d_particles_emitter_t, rate), 1 },
+        { offsetof(sr_3d_particles_t, emitter) + offsetof(sr_3d_particles_emitter_t, velocity), 3 },
+        { offsetof(sr_3d_particles_t, emitter) + offsetof(sr_3d_particles_emitter_t, scale_birth), 2 }, // And scale_death.
     };
-    assert(property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_CAMERA_PLANES);
+    assert(property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_PARTICLES_SCALES);
     const uint32_t field = property - SR_3D_NODE_CHANNEL_EMISSIVE;
     const uint32_t count = fields[field].count;
     if (copy == NULL) { return count; }
@@ -1830,8 +2062,8 @@ static void sr_3d_world_start_animators(sr_3d_world_t* world, const sr_3d_prefab
     }
 }
 
-// Makes an instance, or a group alone with no prefab, linked to no parent. Reserving its animators
-// and copies and taking its run are all that can fail.
+// Makes an instance, or a group alone with no prefab, linked to no parent. Reserving its animators,
+// copies and particle systems and taking its run are all that can fail.
 static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3d_prefab_t* prefab)
 {
     // The group takes the place of the prefab's node 0.
@@ -1848,9 +2080,18 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
     const int32_t animator_chunks = sr_3d_world_reserve_animators(world, animators_count);
     if (animator_chunks < 0) { return SR_3D_WORLD_NODE_NONE; }
     const int32_t copy_chunks = sr_3d_world_reserve_copies(world, prefab != NULL ? sr_3d_prefab_copies_count(prefab) : 0);
-    const uint32_t group = copy_chunks < 0 ? SR_3D_WORLD_NO_RUN : sr_3d_world_take_run(world, nodes_count);
+    const uint32_t particle_chunks = world->particles.chunks_count;
+    bool reserved = copy_chunks >= 0;
+    for (uint32_t i = 1; reserved && i < nodes_count && prefab->particles_count != 0; ++i)
+    {
+        const sr_3d_node_t* node = &prefab->nodes[i];
+        if (node->kind != SR_3D_NODE_KIND_PARTICLES) { continue; }
+        reserved = sr_3d_world_claim_particles(world, (const sr_3d_node_particles_t*)sr_3d_prefab_object(prefab, node), i);
+    }
+    const uint32_t group = !reserved ? SR_3D_WORLD_NO_RUN : sr_3d_world_take_run(world, nodes_count);
     if (group == SR_3D_WORLD_NO_RUN)
     {
+        sr_3d_world_release_particles(world, particle_chunks);
         if (copy_chunks > 0) { sr_3d_world_pool_shrink(&world->copies, world->allocator, (uint32_t)copy_chunks); }
         sr_3d_world_pool_shrink(&world->animators, world->allocator, (uint32_t)animator_chunks);
         return SR_3D_WORLD_NODE_NONE;
@@ -1886,6 +2127,8 @@ static sr_3d_world_node_handle_t sr_3d_world_make_instance(sr_3d_world_t* world,
         const uint32_t bone = (from->flags & SR_3D_NODE_ON_BONE) != 0 ? from->bone : SR_3D_WORLD_NODE_NO_BONE;
         sr_3d_world_link(world, sr_3d_world_handle(world, group + i), sr_3d_world_handle(world, group + from->parent), bone);
     }
+    // Before the animators, which write into them.
+    if (prefab != NULL && prefab->particles_count != 0) { sr_3d_world_settle_particles(world, group); }
     if (animators_count != 0) { sr_3d_world_start_animators(world, prefab, group); }
     return sr_3d_world_handle(world, group);
 }
@@ -1901,9 +2144,16 @@ sr_3d_world_node_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr
 sr_3d_world_node_handle_t sr_3d_world_node_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_world_node_handle_t parent)
 {
     assert(sr_3d_world_node(world, parent) != NULL);
-    const uint32_t index = sr_3d_world_take_run(world, 1);
-    if (index == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NODE_NONE; }
+    const uint32_t particle_chunks = world->particles.chunks_count;
+    const bool reserved = kind != SR_3D_NODE_KIND_PARTICLES || sr_3d_world_claim_particles(world, (const sr_3d_node_particles_t*)object, 0);
+    const uint32_t index = reserved ? sr_3d_world_take_run(world, 1) : SR_3D_WORLD_NO_RUN;
+    if (index == SR_3D_WORLD_NO_RUN)
+    {
+        sr_3d_world_release_particles(world, particle_chunks);
+        return SR_3D_WORLD_NODE_NONE;
+    }
     sr_3d_world_init_node(world, index, kind, object);
+    if (kind == SR_3D_NODE_KIND_PARTICLES) { sr_3d_world_settle_particles(world, index); }
     const sr_3d_world_node_handle_t node = sr_3d_world_handle(world, index);
     sr_3d_world_link(world, node, parent, SR_3D_WORLD_NODE_NO_BONE);
     return node;
@@ -2209,6 +2459,49 @@ void sr_3d_world_node_reparent_to_bone_with_args(sr_3d_world_t* world, sr_3d_wor
     sr_3d_world_move_node(world, node, parent, args.bone, args.in_place);
 }
 
+// Moves every particle node's system on, once the animations have placed the nodes. A hidden one is
+// emptied, and starts again when it is shown.
+static void sr_3d_world_advance_particles(sr_3d_world_t* world, sr_fixed_t seconds)
+{
+    const uint32_t particles_count = world->particles.chunks_count * SR_3D_WORLD_CHUNK_PARTICLES;
+    for (uint32_t i = 0; i < particles_count; ++i)
+    {
+        sr_3d_world_particles_t* particles = sr_3d_world_particles_at(world, i);
+        if (particles->state != SR_3D_WORLD_PARTICLES_LIVE) { continue; }
+        sr_3d_particles_t* system = particles->system;
+        const sr_3d_world_node_t* node = sr_3d_world_at(world, particles->node);
+        while (node->visible && node->parent != SR_3D_WORLD_NODE_NONE) { node = sr_3d_world_at(world, node->parent & 0xffff); }
+        if (!node->visible)
+        {
+            system->count = 0;
+            system->births = 0;
+            particles->started = false;
+            continue;
+        }
+        sr_3d_world_node_transform(world, sr_3d_world_handle(world, particles->node), &system->transform);
+        sr_3d_particles_advance(system, seconds);
+        if (!particles->started)
+        {
+            particles->started = true;
+            sr_3d_particles_burst(system, particles->burst);
+        }
+    }
+}
+
+sr_3d_particles_t* sr_3d_world_node_particles(const sr_3d_world_t* world, sr_3d_world_node_handle_t node)
+{
+    const sr_3d_world_node_t* live = sr_3d_world_live_node(world, node);
+    assert(live->kind == SR_3D_NODE_KIND_PARTICLES);
+    return (sr_3d_particles_t*)live->object;
+}
+
+void sr_3d_world_node_burst(sr_3d_world_t* world, sr_3d_world_node_handle_t node, uint32_t count)
+{
+    sr_3d_particles_t* system = sr_3d_world_node_particles(world, node);
+    sr_3d_world_node_transform(world, node, &system->transform);
+    sr_3d_particles_burst(system, count);
+}
+
 void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds)
 {
     assert(world != NULL);
@@ -2221,6 +2514,7 @@ void sr_3d_world_advance(sr_3d_world_t* world, sr_fixed_t seconds)
         sr_3d_animator_advance(&animator->animator, seconds);
         sr_3d_world_write_animator(world, animator);
     }
+    sr_3d_world_advance_particles(world, seconds);
     SR_PROBE_END(world_advance);
 }
 
@@ -2618,23 +2912,24 @@ static uint32_t sr_3d_world_node_camera(const sr_3d_world_t* world, const sr_bac
     return sr_3d_node_scope(held->scope);
 }
 
-// What is drawn is in parts: one for a sprite, and for a mesh one for each layer and kind, opaque or
+// What is drawn is in parts: one for a sprite or a node's particles, and for a mesh one for each layer and kind, opaque or
 // blended, that its submeshes' materials have. A part's rank is its layer and kind as one number,
 // in the order they are drawn: 2 or more, as layers start at -63, and odd if it blends.
 #define SR_3D_WORLD_RANK(layer, blends) ((uint32_t)((layer) + 64) * 2 + ((blends) ? 1 : 0))
 
 // Gives the next part of what a node holds, by rank: the first whose rank is over after. Returns
 // its rank, or 0 if there is none, and sets submeshes to sr_3d_draw_mesh_args_t::submeshes for it:
-// 0 if it is the only part, a sprite's too. Sets unsorted to whether the z-buffer alone doesn't
+// 0 if it is the only part, a sprite's or particles' too. Sets unsorted to whether the z-buffer alone doesn't
 // settle what shows of the part, so that an opaque one can't be sorted by depth.
 static uint32_t sr_3d_world_next_part(const sr_3d_world_t* world, const sr_3d_world_node_t* node, uint32_t after, uint32_t* submeshes, bool* unsorted)
 {
     const uint32_t order_shows = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF | SR_3D_COLOR_WRITE_OFF;
     *submeshes = 0;
     *unsorted = false;
-    if (node->kind == SR_3D_NODE_KIND_SPRITE)
+    if (node->kind == SR_3D_NODE_KIND_SPRITE || node->kind == SR_3D_NODE_KIND_PARTICLES)
     {
-        const sr_3d_sprite_t* sprite = (const sr_3d_sprite_t*)node->object;
+        const sr_3d_sprite_t* sprite = node->kind == SR_3D_NODE_KIND_SPRITE ? (const sr_3d_sprite_t*)node->object
+            : ((const sr_3d_particles_t*)node->object)->emitter.sprite;
         assert(sprite->layer >= -63 && sprite->layer <= 63);
         const bool blends = (sprite->compositing & SR_3D_BLEND_ADD) != 0 || (sprite->sheet->image->type & sr_backbuffer_type_alpha) != 0;
         const uint32_t rank = SR_3D_WORLD_RANK(sprite->layer, blends);
@@ -2712,7 +3007,8 @@ static uint32_t sr_3d_world_list_drawn(sr_3d_world_t* world, uint32_t scope, boo
         // Most nodes are groups, so what isn't drawn is told first by what is already in the cache.
         uint32_t submeshes;
         bool unsorted = false;
-        const bool draws = node->kind == SR_3D_NODE_KIND_MESH || node->kind == SR_3D_NODE_KIND_SPRITE;
+        const bool draws = node->kind == SR_3D_NODE_KIND_MESH || node->kind == SR_3D_NODE_KIND_SPRITE
+            || (node->kind == SR_3D_NODE_KIND_PARTICLES && ((const sr_3d_particles_t*)node->object)->count != 0);
         const uint32_t rank = draws && (node->scope & scope) != 0 ? sr_3d_world_next_part(world, node, 0, &submeshes, &unsorted) : 0;
         if (rank == 0)
         {
@@ -2870,6 +3166,45 @@ void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_no
 // How many sprites are handed to sr_3d_draw_sprites() at a time, which copies them.
 #define SR_3D_WORLD_STAGED_SPRITES 8
 
+// Draws a node's particles as they are, or with its alpha and its scale as copies.
+static void sr_3d_world_draw_particles(const sr_3d_world_t* world, const sr_3d_world_node_t* node, uint32_t alpha, sr_backbuffer_t* backbuffer, const sr_3d_world_draw_args_t* args)
+{
+    const sr_3d_particles_t* particles = (const sr_3d_particles_t*)node->object;
+    sr_fixed_t scale[2];
+    bool scaled = false;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        scale[i] = sr_3d_world_axis_length(&node->world, i);
+        // A rotation rounds to a length a little off 1, which wouldn't show.
+        scaled = scaled || scale[i] < SR_FIXED_1 - 8 || scale[i] > SR_FIXED_1 + 8;
+    }
+    if (alpha == 255 && !scaled)
+    {
+        sr_3d_draw_sprites(backbuffer, args->z_buffer, &world->drawn_camera, particles->sprites, particles->count, .run = args->run, .fog = world->fog);
+        return;
+    }
+    sr_3d_sprite_instance_t sprites[SR_3D_WORLD_STAGED_SPRITES];
+    for (uint32_t drawn = 0; drawn < particles->count;)
+    {
+        uint32_t count = particles->count - drawn;
+        if (count > SR_3D_WORLD_STAGED_SPRITES) { count = SR_3D_WORLD_STAGED_SPRITES; }
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            sr_3d_sprite_instance_t* sprite = &sprites[i];
+            *sprite = particles->sprites[drawn + i];
+            sprite->fade = (uint8_t)(255 - ((255u - sprite->fade) * alpha + 127) / 255);
+            for (uint32_t k = 0; scaled && k < 2; ++k)
+            {
+                // Rounded to nothing it would stand for 1.
+                const sr_fixed_t size = SR_FIXED_MUL(sprite->scale[k], scale[k]);
+                sprite->scale[k] = size != 0 ? size : 1;
+            }
+        }
+        sr_3d_draw_sprites(backbuffer, args->z_buffer, &world->drawn_camera, sprites, count, .run = args->run, .fog = world->fog);
+        drawn += count;
+    }
+}
+
 void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffer, sr_3d_world_draw_args_t args)
 {
     assert(world != NULL && backbuffer != NULL);
@@ -2908,7 +3243,8 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
         const sr_3d_world_node_t* node = sr_3d_world_at(world, order.node);
         const uint32_t alpha = node->drawn_alpha;
         const bool is_mesh = node->kind == SR_3D_NODE_KIND_MESH;
-        if (sprites_count == SR_3D_WORLD_STAGED_SPRITES || (is_mesh && sprites_count != 0))
+        const bool is_sprite = node->kind == SR_3D_NODE_KIND_SPRITE;
+        if (sprites_count == SR_3D_WORLD_STAGED_SPRITES || (!is_sprite && sprites_count != 0))
         {
             sr_3d_draw_sprites(backbuffer, args.z_buffer, &world->drawn_camera, sprites, sprites_count, .run = args.run, .fog = world->fog);
             sprites_count = 0;
@@ -2927,6 +3263,10 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
             sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, &lighting,
                 mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world, .materials = sr_3d_world_own_materials(world, node, materials),
                 .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255, .submeshes = order.submeshes);
+        }
+        else if (!is_sprite)
+        {
+            sr_3d_world_draw_particles(world, node, alpha, backbuffer, &args);
         }
         else
         {
@@ -2989,6 +3329,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     world->nodes.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_node_t));
     world->animators.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_ANIMATORS * sizeof(sr_3d_world_animator_t));
     world->copies.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_COPIES * sizeof(sr_3d_world_copy_t));
+    world->particles.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_PARTICLES * sizeof(sr_3d_world_particles_t));
     world->free_run = SR_3D_WORLD_NO_RUN;
     world->first_light = SR_3D_WORLD_NO_RUN;
     if (scene != NULL)
@@ -3020,6 +3361,9 @@ void sr_3d_world_destroy(sr_3d_world_t* world)
     sr_3d_world_pool_free(&world->nodes, allocator);
     sr_3d_world_pool_free(&world->animators, allocator);
     sr_3d_world_pool_free(&world->copies, allocator);
+    const uint32_t particles_count = world->particles.chunks_count * SR_3D_WORLD_CHUNK_PARTICLES;
+    for (uint32_t i = 0; i < particles_count; ++i) { sr_3d_particles_destroy(sr_3d_world_particles_at(world, i)->system); }
+    sr_3d_world_pool_free(&world->particles, allocator);
     allocator.free(allocator.data, world);
 }
 

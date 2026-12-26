@@ -1,5 +1,6 @@
 #include "tests.h"
 #include "sr_3d.h"
+#include "sr_3d_scene.h"
 #include "cube.h"
 #include <string.h>
 
@@ -179,42 +180,53 @@ static void particles_advance_to(sr_allocator_t allocator, uint32_t frame)
     }
 }
 
-void test_3d_particles(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy)
+// Makes the z-buffer, again when the backbuffer's size changes.
+static void particles_z_buffer_fit(const sr_backbuffer_t* backbuffer)
 {
-    assert(backbuffer != NULL);
-    const sr_allocator_t allocator = backbuffer->display->allocator;
-    particles_images(allocator);
-    particles_advance_to(allocator, frame);
-    if (particles_z_buffer == NULL || particles_z_buffer->width != backbuffer->width || particles_z_buffer->height != backbuffer->height)
-    {
-        sr_3d_z_buffer_destroy(particles_z_buffer);
-        particles_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, allocator);
-        assert(particles_z_buffer != NULL);
-    }
+    if (particles_z_buffer != NULL && particles_z_buffer->width == backbuffer->width && particles_z_buffer->height == backbuffer->height) { return; }
+    sr_3d_z_buffer_destroy(particles_z_buffer);
+    particles_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
+    assert(particles_z_buffer != NULL);
+}
 
+// The camera that circles with the angle.
+static void particles_camera(const sr_backbuffer_t* backbuffer, sr_3d_camera_t* camera, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
     // The backbuffer's height in pixels per unit at a unit's distance. Panning moves the eye and
     // what it looks at, roughly by ox and oy pixels at the centre.
-    sr_3d_camera_t camera;
-    memset(&camera, 0, sizeof(camera));
-    camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
-    camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
+    memset(camera, 0, sizeof(*camera));
+    camera->half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
+    camera->half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
     const sr_fixed_t focal = SR_INT32_TO_FIXED(backbuffer->height);
-    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, SR_FLOAT_TO_FIXED(0.5f), SR_INT32_TO_FIXED(100));
-    camera.projection.x_scale = SR_FIXED_DIV(focal, camera.half_width);
-    camera.projection.y_scale = SR_FIXED_DIV(focal, camera.half_height);
+    sr_3d_perspective_init(&camera->projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, SR_FLOAT_TO_FIXED(0.5f), SR_INT32_TO_FIXED(100));
+    camera->projection.x_scale = SR_FIXED_DIV(focal, camera->half_width);
+    camera->projection.y_scale = SR_FIXED_DIV(focal, camera->half_height);
     const sr_fixed_t pixels_per_unit = focal / SR_FIXED_TO_INT32(PARTICLES_EYE_DISTANCE);
     const sr_fixed_t pan_x = SR_FIXED_DIV(-ox, pixels_per_unit);
     const sr_fixed_t pan_y = SR_FIXED_DIV(oy, pixels_per_unit);
     const sr_fixed_t eye[3] = { SR_FIXED_MUL(sina, PARTICLES_EYE_DISTANCE) + SR_FIXED_MUL(cosa, pan_x), SR_INT32_TO_FIXED(3) + pan_y, SR_FIXED_MUL(cosa, PARTICLES_EYE_DISTANCE) - SR_FIXED_MUL(sina, pan_x) };
     const sr_fixed_t target[3] = { SR_FIXED_MUL(cosa, pan_x), SR_FLOAT_TO_FIXED(1.6f) + pan_y, -SR_FIXED_MUL(sina, pan_x) };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&camera.transform, eye, target, up);
+    sr_3d_transform_look_at(&camera->transform, eye, target, up);
+}
+
+void test_3d_particles(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    const sr_allocator_t allocator = backbuffer->display->allocator;
+    particles_images(allocator);
+    particles_advance_to(allocator, frame);
+    particles_z_buffer_fit(backbuffer);
+
+    sr_3d_camera_t camera;
+    particles_camera(backbuffer, &camera, sina, cosa, ox, oy);
 
     // A dim light from above.
     sr_3d_lighting_t lighting;
     memset(&lighting, 0, sizeof(lighting));
     lighting.lights[0].color = (sr_3d_color_t){ SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 };
     const sr_fixed_t light_position[3] = { SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(5), SR_INT32_TO_FIXED(3) };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     const sr_fixed_t origin[3] = { 0, 0, 0 };
     sr_3d_transform_look_at(&lighting.lights[0].transform, light_position, origin, up);
 
@@ -240,4 +252,146 @@ void test_3d_particles(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         const sr_3d_particles_t* particles = particles_systems[i];
         sr_3d_draw_sprites(backbuffer, particles_z_buffer, &camera, particles->sprites, particles->count, .fog = i == PARTICLES_COMET ? &particles_fog : NULL);
     }
+}
+
+/*
+ * test_scene_particles: particles that nodes of a world (sr_3d_scene.h) hold, seen from the same
+ * camera:
+ *
+ * - A brazier: a crate with the fire and the smoke above, from one prefab. A second one, at half
+ *   the scale, turned and faded, whose particles are too.
+ * - A pane of glass before the first: what is behind it as the camera circles is drawn before it.
+ * - A comet whose animation moves it and changes its rate, velocity and scales.
+ * - An explosion that is hidden and shown again, which starts it again.
+ */
+
+enum { BRAZIER_GROUP, BRAZIER_CRATE, BRAZIER_FIRE, BRAZIER_SMOKE, BRAZIER_COUNT };
+enum { SPARKLE_GROUP, SPARKLE_COMET, SPARKLE_BURST, SPARKLE_COUNT };
+enum { HELD_FIRE, HELD_SMOKE, HELD_COMET, HELD_BURST, HELD_COUNT };
+
+#define SPARKLE_VALUES 9
+#define SPARKLE_AT(x, y, z) { { SR_FLOAT_TO_FIXED(x), SR_FLOAT_TO_FIXED(y), SR_FLOAT_TO_FIXED(z) }, { 0, 0, 0, 0 }, { 0, 0, 0 } }
+
+static sr_3d_node_particles_t scene_particles_held[HELD_COUNT];
+static const sr_3d_mesh_t* const scene_particles_meshes[1] = { &cube_mesh };
+static const sr_3d_node_t brazier_nodes[BRAZIER_COUNT] =
+{
+    [BRAZIER_CRATE] = { .placement = SPARKLE_AT(0.0f, 0.5f, 0.0f), .kind = SR_3D_NODE_KIND_MESH },
+    [BRAZIER_FIRE] = { .placement = SPARKLE_AT(0.0f, 1.3f, 0.0f), .object = HELD_FIRE, .kind = SR_3D_NODE_KIND_PARTICLES },
+    [BRAZIER_SMOKE] = { .placement = SPARKLE_AT(0.0f, 2.2f, 0.0f), .object = HELD_SMOKE, .kind = SR_3D_NODE_KIND_PARTICLES },
+};
+static const sr_3d_prefab_t brazier_prefab = { .nodes = brazier_nodes, .meshes = scene_particles_meshes, .particles = scene_particles_held,
+    .nodes_count = BRAZIER_COUNT, .meshes_count = 1, .particles_count = HELD_COUNT };
+
+static const sr_3d_node_t sparkle_nodes[SPARKLE_COUNT] =
+{
+    [SPARKLE_COMET] = { .object = HELD_COMET, .kind = SR_3D_NODE_KIND_PARTICLES },
+    [SPARKLE_BURST] = { .placement = SPARKLE_AT(3.0f, 1.6f, -1.0f), .object = HELD_BURST, .kind = SR_3D_NODE_KIND_PARTICLES },
+};
+static const sr_3d_node_channel_t sparkle_channels[4] =
+{
+    { SPARKLE_COMET, SR_3D_NODE_CHANNEL_TRANSLATION, 0 },
+    { SPARKLE_COMET, SR_3D_NODE_CHANNEL_PARTICLES_RATE, 0 },
+    { SPARKLE_COMET, SR_3D_NODE_CHANNEL_PARTICLES_VELOCITY, 0 },
+    { SPARKLE_COMET, SR_3D_NODE_CHANNEL_PARTICLES_SCALES, 0 },
+};
+static const int32_t sparkle_frames[4 * SPARKLE_VALUES] =
+{
+    SR_FLOAT_TO_FIXED(-2.5f), SR_FLOAT_TO_FIXED(2.6f), SR_FLOAT_TO_FIXED(-2.5f), SR_INT32_TO_FIXED(40), 0, 0, 0, SR_FIXED_1 / 2, SR_FIXED_1 / 8,
+    SR_FLOAT_TO_FIXED(2.5f), SR_FLOAT_TO_FIXED(2.6f), SR_FLOAT_TO_FIXED(-2.5f), SR_INT32_TO_FIXED(10), 0, SR_FIXED_1, 0, SR_FIXED_1, SR_FIXED_1 / 8,
+    SR_FLOAT_TO_FIXED(2.5f), SR_FLOAT_TO_FIXED(2.6f), SR_FLOAT_TO_FIXED(2.5f), SR_INT32_TO_FIXED(40), 0, 0, 0, SR_FIXED_1 / 2, SR_FIXED_1 / 8,
+    SR_FLOAT_TO_FIXED(-2.5f), SR_FLOAT_TO_FIXED(2.6f), SR_FLOAT_TO_FIXED(2.5f), SR_INT32_TO_FIXED(20), 0, -SR_FIXED_1, 0, SR_FIXED_1 / 4, SR_FIXED_1,
+};
+static const sr_3d_animation_clip_t sparkle_clip = { .frames_per_second = SR_FIXED_1, .frames_count = 4, .loops = true };
+static const sr_3d_prefab_animation_t sparkle_animation = { .channels = sparkle_channels, .frames = sparkle_frames, .clips = &sparkle_clip,
+    .channels_count = 4, .values_count = SPARKLE_VALUES, .frames_count = 4, .clips_count = 1 };
+static const sr_3d_prefab_t sparkle_prefab = { .nodes = sparkle_nodes, .animations = &sparkle_animation, .particles = scene_particles_held,
+    .nodes_count = SPARKLE_COUNT, .animations_count = 1, .particles_count = HELD_COUNT };
+
+static const sr_3d_node_light_t scene_particles_sun = { .color = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 }, .type = SR_3D_NODE_LIGHT_DIRECTIONAL };
+
+static sr_3d_world_t* scene_particles_world;
+static sr_3d_world_node_handle_t scene_particles_burst;
+static uint32_t scene_particles_steps;
+
+// A node of the cube, its half size given, centred at a height.
+static sr_3d_world_node_t* scene_particles_box(sr_fixed_t height, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z, sr_3d_world_node_handle_t* handle)
+{
+    *handle = sr_3d_world_node_add(scene_particles_world, SR_3D_NODE_KIND_MESH, &cube_mesh, scene_particles_world->root);
+    sr_3d_world_node_t* node = sr_3d_world_node(scene_particles_world, *handle);
+    assert(node != NULL);
+    const sr_fixed_t half[3] = { x, y, z };
+    for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_DIV(half[i], cube_mesh.positions_extents[i]); }
+    node->placement.position[1] = height;
+    return node;
+}
+
+static void scene_particles_make(sr_allocator_t allocator)
+{
+    static const uint32_t emitters[HELD_COUNT] = { PARTICLES_FIRE, PARTICLES_SMOKES, PARTICLES_COMET, PARTICLES_BURSTS };
+    for (uint32_t i = 0; i < HELD_COUNT; ++i) { scene_particles_held[i] = (sr_3d_node_particles_t){ .emitter = particles_emitters[emitters[i]].emitter }; }
+    scene_particles_held[HELD_COMET].capacity = 64;
+    scene_particles_held[HELD_BURST].burst = 40;
+
+    sr_3d_world_destroy(scene_particles_world);
+    scene_particles_world = sr_3d_world_create(NULL, allocator);
+    sr_3d_world_t* world = scene_particles_world;
+    assert(world != NULL);
+    world->clear = SR_3D_SCENE_CLEAR_COLOR;
+    world->background_color[0] = 16;
+    world->background_color[1] = 20;
+    world->background_color[2] = 34;
+    world->fog = &particles_fog;
+
+    const sr_3d_world_node_handle_t sun = sr_3d_world_node_add(world, SR_3D_NODE_KIND_LIGHT, &scene_particles_sun, world->root);
+    // Pitched down by 60 degrees.
+    sr_3d_world_node(world, sun)->placement.rotation = (sr_3d_quaternion_t){ -SR_3D_QUATERNION_ONE / 2, 0, 0, SR_3D_QUATERNION_ONE / 1000 * 866 };
+
+    sr_3d_world_node_handle_t box;
+    scene_particles_box(-SR_FIXED_1 / 10, SR_INT32_TO_FIXED(5), SR_FIXED_1 / 10, SR_INT32_TO_FIXED(5), &box);
+    sr_3d_world_node_t* pane = scene_particles_box(SR_FLOAT_TO_FIXED(1.5f), SR_FLOAT_TO_FIXED(1.2f), SR_FLOAT_TO_FIXED(1.5f), SR_FIXED_1 / 32, &box);
+    pane->placement.position[2] = SR_FLOAT_TO_FIXED(1.5f);
+    sr_3d_material_t* glass = sr_3d_world_node_unshare_material(world, box, 0);
+    assert(glass != NULL);
+    glass->transparency = SR_FIXED_1 / 2;
+    glass->compositing |= SR_3D_DEPTH_WRITE_OFF;
+
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        const sr_3d_world_node_handle_t brazier = sr_3d_world_instantiate(world, &brazier_prefab, world->root);
+        assert(brazier != SR_3D_WORLD_NODE_NONE);
+        sr_3d_world_node_t* crate = sr_3d_world_node(world, sr_3d_world_instance_node(world, brazier, BRAZIER_CRATE));
+        for (uint32_t k = 0; k < 3; ++k) { crate->placement.scale[k] = SR_FIXED_DIV(SR_FIXED_1 / 2, cube_mesh.positions_extents[1]); }
+        if (i == 0) { continue; }
+        sr_3d_world_node_t* small = sr_3d_world_node(world, brazier);
+        small->placement = (sr_3d_placement_t){ { SR_INT32_TO_FIXED(-3), 0, SR_INT32_TO_FIXED(1) }, { 0, SR_3D_QUATERNION_ONE / 2, 0, SR_3D_QUATERNION_ONE / 1000 * 866 },
+            { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+        small->fade = 100;
+    }
+    const sr_3d_world_node_handle_t sparkle = sr_3d_world_instantiate(world, &sparkle_prefab, world->root);
+    assert(sparkle != SR_3D_WORLD_NODE_NONE);
+    scene_particles_burst = sr_3d_world_instance_node(world, sparkle, SPARKLE_BURST);
+}
+
+void test_scene_particles(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+    const sr_allocator_t allocator = backbuffer->display->allocator;
+    particles_images(allocator);
+    const uint32_t steps = frame + PARTICLES_FIRST_STEP;
+    if (scene_particles_world == NULL || steps < scene_particles_steps || steps - scene_particles_steps > PARTICLES_MAX_STEPS)
+    {
+        scene_particles_make(allocator);
+        scene_particles_steps = steps > PARTICLES_MAX_STEPS ? steps - PARTICLES_MAX_STEPS : 0;
+    }
+    for (; scene_particles_steps < steps; ++scene_particles_steps)
+    {
+        // Hidden for a step, and then shown.
+        sr_3d_world_node(scene_particles_world, scene_particles_burst)->visible = scene_particles_steps % BURST_PERIOD != 0;
+        sr_3d_world_advance(scene_particles_world, PARTICLES_STEP);
+    }
+    particles_z_buffer_fit(backbuffer);
+    sr_3d_camera_t camera;
+    particles_camera(backbuffer, &camera, sina, cosa, ox, oy);
+    sr_3d_world_draw(scene_particles_world, backbuffer, particles_z_buffer, .camera = &camera);
 }

@@ -60,6 +60,9 @@ What a change can break:
   What draws or orders a mesh node must read them through `sr_3d_world_own_materials()`, not the
   mesh's submeshes alone: a copy can differ in layer and in whether it blends. Picking reads the
   mesh's own.
+- A particle node's `object` is its live `sr_3d_particles_t`, not the prefab's `sr_3d_node_particles_t`,
+  which it is only from `sr_3d_world_init_node()` until `sr_3d_world_settle_particles()`. A system
+  outlives its node, for the next that fits: reset there whatever a node can leave in it.
 - What allocates is all or nothing: a failure leaves the world as it was.
 - `tools/check/check_scene.c` builds an implementation of its own to reach the static functions: a
   new public function is renamed at its top, or the check driver links it twice.

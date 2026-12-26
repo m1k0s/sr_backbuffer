@@ -203,6 +203,7 @@ static void draw_3d_sprites_picking(const frame_t* f) { test_3d_sprites_picking(
 static void draw_3d_sprites_bands1(const frame_t* f) { draw_3d_sprites_bands(f, 1); }
 static void draw_3d_sprites_bands3(const frame_t* f) { draw_3d_sprites_bands(f, 3); }
 static void draw_3d_sprites_bands8(const frame_t* f) { draw_3d_sprites_bands(f, 8); }
+static void draw_scene_particles(const frame_t* f) { test_scene_particles(f->bb, f->s, f->c, (uint32_t)f->degrees / 5u, f->ox, f->oy); }
 static void draw_3d_particles(const frame_t* f) { test_3d_particles(f->bb, f->s, f->c, (uint32_t)f->degrees / 5u, f->ox, f->oy); }
 static void draw_3d_blending(const frame_t* f) { test_3d_blending(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
 static void draw_3d_blending_bands1(const frame_t* f) { draw_3d_blending_bands(f, 1); }
@@ -322,6 +323,8 @@ static const scene_t scene_list[] =
     // Nodes' own materials, animated and the game's, against .materials.
     { "scene_materials", draw_scene_materials, false, NULL },
     { "scene_materials_by_hand", draw_scene_materials_by_hand, false, "scene_materials" },
+    // Nodes' particles, a step a frame, as 3d_particles.
+    { "scene_particles", draw_scene_particles, false, NULL },
 };
 enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 

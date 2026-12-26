@@ -61,10 +61,10 @@ static void expect(bool right, const char* what)
 #define UPRIGHT { 0, 0, 0, SR_3D_QUATERNION_ONE }
 #define AT(x, y, z) { { F(x), F(y), F(z) }, UPRIGHT, { SR_FIXED_1, F(2.0f), F(-0.5f) } }
 
-enum { NODE_INSTANCE, NODE_GROUP, NODE_BOX, NODE_BODY, NODE_SPRITE, NODE_CAMERA, NODE_ORTHOGRAPHIC, NODE_LIGHT, NODE_CAMERA_AGAIN, NODES_COUNT };
+enum { NODE_INSTANCE, NODE_GROUP, NODE_BOX, NODE_BODY, NODE_SPRITE, NODE_CAMERA, NODE_ORTHOGRAPHIC, NODE_LIGHT, NODE_CAMERA_AGAIN, NODE_FIRE, NODES_COUNT };
 enum { CHANNEL_TRANSLATION, CHANNEL_ROTATION, CHANNEL_SCALE, CHANNEL_VISIBLE, CHANNEL_FADE, CHANNEL_FRAME, CHANNEL_PICKABLE, CHANNEL_TEXCOORD_SCALE, CHANNEL_EMISSIVE, CHANNEL_TEXCOORD_OFFSET,
-    CHANNEL_LIGHT_COLOR, CHANNEL_CAMERA_FOVY, CHANNEL_CAMERA_PLANES, CHANNEL_FLAT_PLANES, CHANNELS_COUNT };
-enum { VALUE_ROTATION = 3, VALUE_SCALE = 7, VALUE_FADE = 11, VALUE_FRAME = 12, VALUE_TEXCOORD_SCALE = 14, VALUE_FOVY = 24, VALUE_PLANES = 25, VALUE_FLAT_PLANES = 27, VALUES_COUNT = 29, FRAMES_COUNT = 3 };
+    CHANNEL_LIGHT_COLOR, CHANNEL_CAMERA_FOVY, CHANNEL_CAMERA_PLANES, CHANNEL_FLAT_PLANES, CHANNEL_RATE, CHANNEL_VELOCITY, CHANNEL_SCALES, CHANNELS_COUNT };
+enum { VALUE_ROTATION = 3, VALUE_SCALE = 7, VALUE_FADE = 11, VALUE_FRAME = 12, VALUE_TEXCOORD_SCALE = 14, VALUE_FOVY = 24, VALUE_PLANES = 25, VALUE_FLAT_PLANES = 27, VALUE_RATE = 29, VALUE_VELOCITY = 30, VALUE_SCALES = 33, VALUES_COUNT = 35, FRAMES_COUNT = 3 };
 
 static uint8_t star_bits[8] = { 0x18, 0x18, 0xff, 0x7e, 0x3c, 0x7e, 0xe7, 0xc3 };
 static sr_pixel_t sky_pixels[4];
@@ -86,6 +86,15 @@ static const sr_3d_node_light_t light = { .color = { F(0.1f), F(0.2f), F(0.3f) }
 enum { MESH_BODY, MESH_BOX, MESHES_COUNT };
 static const sr_3d_mesh_t* const meshes[MESHES_COUNT] = { &body, &box };
 static const sr_3d_sprite_t* const sprites[1] = { &star };
+// The second's sprite is no node's, so that it is in the pack for its particles alone.
+static const sr_3d_sprite_t spark = { .sheet = &star_sheet, .size = { SR_FIXED_1 / 2, SR_FIXED_1 / 4 }, .compositing = SR_3D_BLEND_ADD, .layer = 3 };
+enum { PARTICLES_FIRE, PARTICLES_POP, PARTICLES_COUNT };
+static const sr_3d_node_particles_t particles[PARTICLES_COUNT] =
+{
+    { .emitter = { .sprite = &star, .rate = 1, .lifetime = 20, .lifetime_variation = 3, .position_variation = { 4, 5, 6 }, .velocity = { 7, -8, 9 }, .velocity_variation = { 10, 11, 12 },
+        .acceleration = { -13, 14, 15 }, .scale_birth = 16, .scale_death = 17, .scale_variation = 18, .fade_birth = 19, .fade_death = 20, .flags = SR_3D_PARTICLES_FLIP }, .capacity = 21, .burst = 22 },
+    { .emitter = { .sprite = &spark, .lifetime = SR_FIXED_1 }, .burst = 5 },
+};
 
 #define NODE(kind_, object_, parent_, ...) .placement = __VA_ARGS__, .object = (object_), .scope = SR_3D_NODE_SCOPE_ALL, .parent = (parent_), .kind = (kind_)
 static const sr_3d_node_t nodes[NODES_COUNT] =
@@ -98,6 +107,7 @@ static const sr_3d_node_t nodes[NODES_COUNT] =
     { NODE(SR_3D_NODE_KIND_CAMERA, CAMERA_ORTHOGRAPHIC, NODE_CAMERA, AT(0.0f, 0.0f, 0.0f)) },
     { .placement.position[1] = F(9.0f), .kind = SR_3D_NODE_KIND_LIGHT }, // The rest left to its defaults.
     { NODE(SR_3D_NODE_KIND_CAMERA, CAMERA_PERSPECTIVE, NODE_INSTANCE, AT(9.0f, 0.0f, 0.0f)) },
+    { NODE(SR_3D_NODE_KIND_PARTICLES, PARTICLES_POP, NODE_BOX, AT(0.0f, 0.0f, 0.0f)) },
 };
 
 static const sr_3d_node_channel_t channels[CHANNELS_COUNT] =
@@ -108,15 +118,16 @@ static const sr_3d_node_channel_t channels[CHANNELS_COUNT] =
     { NODE_BOX, SR_3D_NODE_CHANNEL_TEXCOORD_SCALE, 0 }, { NODE_BODY, SR_3D_NODE_CHANNEL_EMISSIVE, 0 }, { NODE_BOX, SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET, 0 },
     { NODE_LIGHT, SR_3D_NODE_CHANNEL_LIGHT_COLOR, 0 }, { NODE_CAMERA, SR_3D_NODE_CHANNEL_CAMERA_FOVY, 0 }, { NODE_CAMERA, SR_3D_NODE_CHANNEL_CAMERA_PLANES, 0 },
     { NODE_ORTHOGRAPHIC, SR_3D_NODE_CHANNEL_CAMERA_PLANES, 0 },
+    { NODE_FIRE, SR_3D_NODE_CHANNEL_PARTICLES_RATE, 0 }, { NODE_FIRE, SR_3D_NODE_CHANNEL_PARTICLES_VELOCITY, 0 }, { NODE_FIRE, SR_3D_NODE_CHANNEL_PARTICLES_SCALES, 0 },
 };
 static const int32_t frames[FRAMES_COUNT * VALUES_COUNT] =
 {
     0, 0, 0,            0, 0, 0, SR_3D_QUATERNION_ONE,  SR_FIXED_1, SR_FIXED_1, SR_FIXED_1, 1, 255, 0, 0,  SR_FIXED_1, SR_FIXED_1,     0, 0, 0,            0, 0,
-        SR_FIXED_1, 0, F(-1.0f),    F(60.0f), F(0.5f), F(100.0f),   0, F(50.0f),
+        SR_FIXED_1, 0, F(-1.0f),    F(60.0f), F(0.5f), F(100.0f),   0, F(50.0f),    0, 0, 0, 0,             0, 0,
     F(1.0f), 0, 0,      0, SR_3D_QUATERNION_ONE, 0, 0,  F(2.0f), SR_FIXED_1, SR_FIXED_1,    0, 128, 1, 1,  F(2.0f), F(-1.0f),          SR_FIXED_1, 0, 0,   F(-5.0f), F(0.5f),
-        0, F(20.0f), 0,             F(20.0f), F(1.0f), F(200.0f),   0, F(25.0f),
+        0, F(20.0f), 0,             F(20.0f), F(1.0f), F(200.0f),   0, F(25.0f),    F(9.0f), 1, -2, 3,      F(2.0f), 0,
     F(2.0f), 0, 0,      -SR_3D_QUATERNION_ONE, 0, 0, 0, F(3.0f), SR_FIXED_1, SR_FIXED_1,    1, 0, 3, 0,    1, F(4.0f),                 0, F(0.5f), 0,      0, SR_FIXED_1,
-        0, 0, 0,                    F(90.0f), F(2.0f), F(300.0f),   F(1.0f), F(50.0f),
+        0, 0, 0,                    F(90.0f), F(2.0f), F(300.0f),   F(1.0f), F(50.0f), F(4095.0f), 0, 0, 0, 0, F(3.0f),
 };
 static const sr_fixed_t times[2] = { 0, SR_FIXED_1 };
 static const sr_3d_animation_clip_t clips[2] =
@@ -131,8 +142,8 @@ static const sr_3d_prefab_animation_t animations[2] =
     // One that only poses a skin.
     { .clips = &posed_clip, .frames_count = 6, .clips_count = 1, .node = NODE_BODY },
 };
-static const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .sprites = sprites, .cameras = cameras, .lights = &light, .animations = animations,
-    .nodes_count = NODES_COUNT, .meshes_count = MESHES_COUNT, .sprites_count = 1, .cameras_count = CAMERAS_COUNT, .lights_count = 1, .animations_count = 2 };
+static const sr_3d_prefab_t prefab = { .nodes = nodes, .meshes = meshes, .sprites = sprites, .cameras = cameras, .lights = &light, .animations = animations, .particles = particles,
+    .nodes_count = NODES_COUNT, .meshes_count = MESHES_COUNT, .sprites_count = 1, .cameras_count = CAMERAS_COUNT, .lights_count = 1, .animations_count = 2, .particles_count = PARTICLES_COUNT };
 static const sr_3d_fog_t fog = { { 10, 20, 30 }, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(20) };
 static const sr_3d_scene_t scene = { .environment = &prefab, .background_image = &sky_image, .fog = &fog, .camera = NODE_CAMERA, .clear = SR_3D_SCENE_CLEAR_COLOR, .background_color = { 1, 2, 3 } };
 // Two skins posed by an animation with no clips, so it plays those of the first, which are fewer.
@@ -198,7 +209,8 @@ static void check_loaded(const sr_assets_t* assets)
 
     const sr_3d_prefab_t* environment = loaded->environment;
     const bool counted = environment != NULL && environment->nodes_count == NODES_COUNT && environment->meshes_count == MESHES_COUNT && environment->sprites_count == 1 &&
-        environment->cameras_count == CAMERAS_COUNT && environment->lights_count == 1 && environment->animations_count == 2;
+        environment->cameras_count == CAMERAS_COUNT && environment->lights_count == 1 && environment->animations_count == 2 &&
+        environment->particles_count == PARTICLES_COUNT;
     expect(counted, "a scene's environment");
     if (!counted) { return; }
     expect(memcmp(environment->nodes, nodes, sizeof(nodes)) == 0, "a prefab's nodes");
@@ -208,6 +220,21 @@ static void check_loaded(const sr_assets_t* assets)
     expect(mesh->vertices_count == body.vertices_count && mesh->skin != NULL && mesh->clips_count == 1 && clips_equal(mesh->clips, body.clips), "a prefab's mesh");
     expect(environment->meshes[MESH_BOX]->vertices_count == box.vertices_count && environment->meshes[MESH_BOX]->skin == NULL, "a prefab's other mesh");
     expect(environment->sprites[0]->sheet->count == 4, "a prefab's sprite");
+    for (uint32_t i = 0; i < PARTICLES_COUNT; ++i)
+    {
+        // The same but for its sprite's address.
+        sr_3d_node_particles_t held = environment->particles[i];
+        const sr_3d_sprite_t* sprite = held.emitter.sprite;
+        expect(sprite->sheet->count == 4 && sprite->size[1] == particles[i].emitter.sprite->size[1] && sprite->layer == particles[i].emitter.sprite->layer, "particles' sprite");
+        expect((sprite == environment->sprites[0]) == (i == PARTICLES_FIRE), "a sprite that particles don't share with a node");
+        held.emitter.sprite = particles[i].emitter.sprite;
+        const sr_3d_particles_emitter_t* a = &held.emitter;
+        const sr_3d_particles_emitter_t* b = &particles[i].emitter;
+        expect(a->rate == b->rate && a->lifetime == b->lifetime && a->lifetime_variation == b->lifetime_variation && memcmp(a->position_variation, b->position_variation, sizeof(a->position_variation)) == 0 &&
+            memcmp(a->velocity, b->velocity, sizeof(a->velocity)) == 0 && memcmp(a->velocity_variation, b->velocity_variation, sizeof(a->velocity_variation)) == 0 &&
+            memcmp(a->acceleration, b->acceleration, sizeof(a->acceleration)) == 0 && a->scale_birth == b->scale_birth && a->scale_death == b->scale_death && a->scale_variation == b->scale_variation &&
+            a->fade_birth == b->fade_birth && a->fade_death == b->fade_death && a->flags == b->flags && held.capacity == particles[i].capacity && held.burst == particles[i].burst, "a prefab's particles");
+    }
     // Read in place.
     const uintptr_t at = (uintptr_t)environment->nodes;
     expect(at >= (uintptr_t)pack && at < (uintptr_t)pack + pack_size, "a prefab's nodes copied out of the pack");
@@ -414,6 +441,35 @@ static void check_names(void)
     assets_free((sr_handle_t){ NULL }, named);
 }
 
+// A pack written before particles, whose prefabs' records are shorter: it loads, its prefabs with no
+// particles, and its nodes can hold none.
+static void check_short_prefabs(void)
+{
+    uint8_t* const saved = pack;
+    pack = (uint8_t*)malloc(pack_size);
+    if (pack == NULL) { pack = saved; expect(false, "no memory for a pack"); return; }
+    memcpy(pack, saved, pack_size);
+    sr_assets_file_section_t* section = pack_section(SR_ASSETS_TYPE_PREFAB);
+    uint8_t* records = (uint8_t*)pack_at(section->records_offset);
+    for (uint32_t i = 1; i < section->count; ++i) { memmove(records + (size_t)i * SR_ASSETS_PREFAB_SIZE_NO_PARTICLES, records + (size_t)i * section->record_size, SR_ASSETS_PREFAB_SIZE_NO_PARTICLES); }
+    section->record_size = SR_ASSETS_PREFAB_SIZE_NO_PARTICLES;
+    sr_assets_file_prefab_t* file = (sr_assets_file_prefab_t*)(void*)records;
+    sr_3d_node_t* node = (sr_3d_node_t*)pack_at(file->nodes_offset);
+    file->animations_count = 0;     // They change the particles, and pose the body.
+    node[NODE_BODY].animation = 0;
+    node[NODE_BODY].flags = 0;
+    refused_type = SR_ASSETS_TYPE_PREFAB;
+    REFUSED(node[NODE_FIRE].scope, uint32_t, 1);
+    node[NODE_FIRE].kind = SR_3D_NODE_KIND_GROUP;
+    node[NODE_FIRE].object = 0;
+    sr_assets_t* assets = sr_assets_load(pack, pack_size, assets_allocator);
+    const sr_3d_scene_t* loaded = assets != NULL ? (const sr_3d_scene_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SCENE, sr_assets_hash("scene")) : NULL;
+    expect(loaded != NULL && loaded->environment->particles_count == 0 && loaded->environment->nodes_count == NODES_COUNT, "a pack from before particles");
+    sr_assets_unload(assets);
+    free(pack);
+    pack = saved;
+}
+
 // Each check of a load, by a pack that fails it alone, and what is just within some.
 static void check_damaged(void)
 {
@@ -457,6 +513,27 @@ static void check_damaged(void)
     REFUSED(file->animations_offset, uint32_t, 0);
     REFUSED(file->animations_offset, uint32_t, pack_size - 4);
 
+    REFUSED(file->particles_offset, uint32_t, 0);
+    REFUSED(file->particles_offset, uint32_t, pack_size - 4);
+
+    // Particles.
+    sr_assets_file_particles_t* emitting = (sr_assets_file_particles_t*)pack_at(file->particles_offset);
+    REFUSED(emitting[1].sprite, uint32_t, sprites_count);
+    LOADED(emitting[0].rate, int32_t, SR_INT32_TO_FIXED(4096) - 1);
+    REFUSED(emitting[0].rate, int32_t, SR_INT32_TO_FIXED(4096));
+    REFUSED(emitting[0].rate, int32_t, -1);
+    LOADED(emitting[0].lifetime, int32_t, 4);
+    REFUSED(emitting[0].lifetime, int32_t, 3);
+    LOADED(emitting[0].lifetime, int32_t, SR_INT32_TO_FIXED(256) - 4);
+    REFUSED(emitting[0].lifetime, int32_t, SR_INT32_TO_FIXED(256) - 3);
+    REFUSED(emitting[0].lifetime, int32_t, INT32_MAX);
+    REFUSED(emitting[0].lifetime_variation, int32_t, -1);
+    REFUSED(emitting[0].scale_birth, int32_t, -1);
+    REFUSED(emitting[0].scale_death, int32_t, -1);
+    LOADED(emitting[0].scale_variation, int32_t, SR_FIXED_1);
+    REFUSED(emitting[0].scale_variation, int32_t, SR_FIXED_1 + 1);
+    REFUSED(emitting[0].scale_variation, int32_t, -1);
+
     // The first node, which is the instance's group's.
     REFUSED(node[NODE_INSTANCE].id, uint32_t, 1);
     REFUSED(node[NODE_INSTANCE].kind, uint8_t, SR_3D_NODE_KIND_LIGHT);
@@ -477,7 +554,8 @@ static void check_damaged(void)
     REFUSED(node[NODE_GROUP].flags, uint8_t, SR_3D_NODE_ON_BONE);
 
     // Objects.
-    REFUSED(node[NODE_GROUP].kind, uint8_t, SR_3D_NODE_KIND_LIGHT + 1);
+    REFUSED(node[NODE_GROUP].kind, uint8_t, SR_3D_NODE_KIND_PARTICLES + 1);
+    REFUSED(node[NODE_FIRE].object, uint16_t, PARTICLES_COUNT);
     REFUSED(mesh[MESH_BOX], uint32_t, meshes_count);
     REFUSED(mesh[MESH_BOX], uint32_t, SR_ASSETS_NONE);
     REFUSED(sprite[0], uint32_t, sprites_count);
@@ -551,10 +629,17 @@ static void check_damaged(void)
     REFUSED(clip[1].first_frame, uint16_t, 2);
     REFUSED(channel[CHANNEL_TRANSLATION].node, uint16_t, NODES_COUNT);
     REFUSED(channel[CHANNEL_TRANSLATION].node, uint16_t, NODE_INSTANCE);
-    REFUSED(channel[CHANNEL_FLAT_PLANES].property, uint8_t, SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1);
+    REFUSED(channel[CHANNEL_FLAT_PLANES].property, uint8_t, SR_3D_NODE_CHANNEL_PARTICLES_SCALES + 1);
+    REFUSED(channel[CHANNEL_RATE].node, uint16_t, NODE_LIGHT);
+    REFUSED(channel[CHANNEL_VELOCITY].node, uint16_t, NODE_SPRITE);
+    REFUSED(value[VALUE_RATE], int32_t, -1);
+    REFUSED(value[VALUE_RATE], int32_t, SR_INT32_TO_FIXED(4096));
+    LOADED(value[VALUE_VELOCITY], int32_t, INT32_MIN);
+    REFUSED(value[VALUE_SCALES], int32_t, -1);
+    REFUSED(value[VALUE_SCALES + 1], int32_t, -1);
     // Stepped, each is as good, and its values are checked as they are blended.
     for (uint32_t i = 0; i < CHANNELS_COUNT; ++i) { LOADED(channel[i].property, uint8_t, channels[i].property | SR_3D_NODE_CHANNEL_STEPPED); }
-    REFUSED(channel[CHANNEL_FLAT_PLANES].property, uint8_t, (SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1) | SR_3D_NODE_CHANNEL_STEPPED);
+    REFUSED(channel[CHANNEL_FLAT_PLANES].property, uint8_t, (SR_3D_NODE_CHANNEL_PARTICLES_SCALES + 1) | SR_3D_NODE_CHANNEL_STEPPED);
     REFUSED(channel[CHANNEL_FRAME].property, uint8_t, SR_3D_NODE_CHANNEL_TRANSLATION | SR_3D_NODE_CHANNEL_STEPPED);
     REFUSED(channel[CHANNEL_FADE].property, uint8_t, SR_3D_NODE_CHANNEL_SHININESS + 0x40);
     REFUSED(channel[CHANNEL_LIGHT_COLOR].node, uint16_t, NODE_CAMERA);
@@ -748,6 +833,7 @@ bool check_assets(void)
         sr_assets_unload(assets);
         check_errors();
         check_damaged();
+    check_short_prefabs();
         check_names();
         check_mipmaps_packed();
 

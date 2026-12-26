@@ -1898,13 +1898,8 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
  *  oldest to the newest, not by distance, and in 565 many faint ones over each other darken: make
  *  smoke of a few dense puffs.
  *
- *  With sr_3d_scene.h, a fire can follow a node. Draw it after its world, with the world's camera:
- *  @code
- *  sr_3d_world_draw(world, backbuffer, z_buffer);
- *  fire->transform = sr_3d_world_node(world, torch)->world;
- *  sr_3d_particles_advance(fire, seconds);
- *  sr_3d_draw_sprites(backbuffer, z_buffer, &world->drawn_camera, fire->sprites, fire->count, .fog = world->fog);
- *  @endcode
+ *  In a world of sr_3d_scene.h a node can hold an emitter (sr_3d_node_particles_t): the world then
+ *  makes, places, advances and draws the system, in order with what else blends.
  *  @{
  */
 

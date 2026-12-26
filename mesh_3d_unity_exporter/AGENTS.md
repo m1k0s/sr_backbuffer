@@ -74,6 +74,11 @@ Unity attaches none from an Editor folder.
   do: whatever else `CreateSimpleMesh` comes to read of a skin goes in the key.
 - Lights and cameras are read as `SampleAnimationClip` poses them (`AnimatedComponents`), not from
   their curves, which only tell where they jump. A light that a clip disables is black.
+- A particle system never stops an export: `ParticlesOf` maps what `sr_3d_particles_emitter_t` can
+  hold and names the rest in `lost`, for one warning a system, and `PackPrefabRecord` brings values
+  within what `sr_assets.h` checks. Its texture is read whether or not it is readable (`DrawnPixels`),
+  as Unity's own never are, and has the start, material and lifetime's mean colours baked in. A clip's
+  curve on its emission reaches it as `EmissionModule.rateOverTime.scalar`.
 - `ExportTest.cs` can run while the user's project is open: copy it, the exporter and `SrFade.cs` into
   an empty project whose TagManager has the tag `hand_right`.
 - A change to the mesh data's layout is made here too, and applied by script to every generated

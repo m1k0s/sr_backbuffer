@@ -383,9 +383,9 @@ static void texture_text(const sr_backbuffer_t* texture, char* text, size_t size
 // else its kind, its index and its id.
 static void node_text(sr_3d_world_node_handle_t handle, char* text, size_t size)
 {
-    static const char* const kinds[] = { "group", "mesh", "sprite", "camera", "light" };
+    static const char* const kinds[] = { "group", "mesh", "sprite", "camera", "light", "particles" };
     const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
-    const char* kind = node->kind <= SR_3D_NODE_KIND_LIGHT ? kinds[node->kind] : "node";
+    const char* kind = node->kind <= SR_3D_NODE_KIND_PARTICLES ? kinds[node->kind] : "node";
     const uint32_t index = handle & 0xffffu;
     const char* name = node->id != 0 ? sr_assets_name(assets, node->id) : NULL;
     const uint32_t mesh = name == NULL && node->kind == SR_3D_NODE_KIND_MESH ? asset_id(SR_ASSETS_TYPE_MESH, node->object) : 0;
@@ -554,6 +554,19 @@ static void rotation_from_angles(sr_3d_quaternion_t* q, const sr_fixed_t degrees
 // ---------------------------------------------------------------------------------------------
 // The camera
 
+// The box that a particle node's particles are born in and cross in their lives, in its space, with
+// a sprite's size round it. What accelerates them is left out.
+static void particles_box(const sr_3d_particles_emitter_t* emitter, sr_fixed_t* center, sr_fixed_t* extents)
+{
+    const sr_fixed_t* size = emitter->sprite->size;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        const sr_fixed_t variation = emitter->position_variation[k];
+        center[k] = SR_FIXED_MUL(emitter->velocity[k], emitter->lifetime) / 2;
+        extents[k] = (center[k] < 0 ? -center[k] : center[k]) + (variation < 0 ? -variation : variation) + (size[0] > size[1] ? size[0] : size[1]) / 2;
+    }
+}
+
 // The box, along the world's axes, round the meshes and sprites of a node and those under it, without
 // what is hidden under it if visible_only. Returns false if there are none.
 static bool node_bounds(sr_3d_world_node_handle_t within, bool visible_only, sr_fixed_t low[3], sr_fixed_t high[3])
@@ -586,6 +599,7 @@ static bool node_bounds(sr_3d_world_node_handle_t within, bool visible_only, sr_
             for (int32_t k = 0; k < 3; ++k) { extents[k] = half; }
             if (sprite->anchor == SR_3D_SPRITE_BOTTOM) { center[1] = sprite->size[1] / 2; }
         }
+        else if (node->kind == SR_3D_NODE_KIND_PARTICLES) { particles_box(&sr_3d_world_node_particles(world, n)->emitter, center, extents); }
         else { continue; }
         sr_3d_transform_t transform;
         sr_3d_world_node_transform(world, n, &transform);
@@ -3197,6 +3211,19 @@ static void inspect_object(const sr_3d_world_node_t* node, bool other)
         note_edit(EDIT_LIGHT, color, &before, &after);
         break;
     }
+    case SR_3D_NODE_KIND_PARTICLES:
+    {
+        const sr_3d_particles_t* system = sr_3d_world_node_particles(world, selected);
+        char name[96];
+        sprite_text(system->emitter.sprite, name, sizeof(name));
+        property_text("Kind", "particles");
+        property_text("Sprite", name);
+        property_fixed("Rate", system->emitter.rate);
+        property_fixed("Lifetime", system->emitter.lifetime);
+        property_count("Alive", system->count);
+        property_count("Capacity", system->capacity);
+        break;
+    }
     default:
         break;
     }
@@ -3321,14 +3348,14 @@ static void inspector_window(void)
 // The animation's key frames
 
 // What an animation's channels change of a node, of a submesh's material
-// (SR_3D_NODE_CHANNEL_EMISSIVE to SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET), or of the light or camera
-// that a node holds: what each is called, how many values a key frame has for it, and what they
+// (SR_3D_NODE_CHANNEL_EMISSIVE to SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET), or of the light, camera or
+// particles that a node holds: what each is called, how many values a key frame has for it, and what they
 // are called.
-#define PROPERTIES_COUNT (SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1)
+#define PROPERTIES_COUNT (SR_3D_NODE_CHANNEL_PARTICLES_SCALES + 1)
 static const char* const property_names[PROPERTIES_COUNT] = { "position", "rotation", "scale", "visible", "fade", "frame", "pickable",
-    "emissive", "diffuse", "specular", "shininess", "transparency", "tex. scale", "tex. offset", "colour", "FOV", "near, far" };
-static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2 };
-static const char property_letters[PROPERTIES_COUNT][4] = { "xyz", "xyz", "xyz", "", "", "", "", "rgb", "rgb", "rgb", "", "", "uv", "uv", "rgb", "", "nf" };
+    "emissive", "diffuse", "specular", "shininess", "transparency", "tex. scale", "tex. offset", "colour", "FOV", "near, far", "rate", "velocity", "birth, death" };
+static const uint8_t property_sizes[PROPERTIES_COUNT] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2, 1, 3, 2 };
+static const char property_letters[PROPERTIES_COUNT][4] = { "xyz", "xyz", "xyz", "", "", "", "", "rgb", "rgb", "rgb", "", "", "uv", "uv", "rgb", "", "nf", "", "xyz", "bd" };
 
 // Those that a key frame always holds until the next, as bits: the rest are blended from one to the
 // next, unless their channel is stepped (track_t::held has both).
@@ -4367,12 +4394,18 @@ void app_init(sr_display_t* app_display)
     input_begin();                          // for the input before the first frame
 }
 
-// Whether an animation in the world moves on with time, shown or not, as its timeline does too.
+// Whether an animation in the world moves on with time, shown or not, as its timeline does too, or
+// particles do.
 static bool world_plays(void)
 {
     if (world == NULL) { return false; }
     for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, world->root, n, false))
     {
+        if (sr_3d_world_node(world, n)->kind == SR_3D_NODE_KIND_PARTICLES)
+        {
+            const sr_3d_particles_t* system = sr_3d_world_node_particles(world, n);
+            if (system->count != 0 || system->emitter.rate != 0) { return true; }
+        }
         const sr_3d_animator_t* animator = sr_3d_world_node_animator(world, n);
         if (animator == NULL || animator->clips_count == 0 || animator->paused || animator->speed == 0) { continue; }
         if (animator->blend_duration > 0) { return true; }
