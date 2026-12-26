@@ -784,6 +784,20 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Triangles are faster, most of all small ones and those in several bands: an edge is set up only where
+  it is drawn, and the rows of a triangle that needs no clipping no longer test for it. The pixels are
+  the same.
+- Triangle lists drawn on threads, as all that sr_3d draws on a display with threads is, start the band
+  with the most triangles first, so that cores wait less for each other at the end of each band of the
+  display.
+- `ruin_dash` runs at a higher frame rate on the ESP32: its scenery's sprites are trimmed to what they show,
+  rather than squares that are mostly empty.
+- Untextured triangles of one colour are faster in triangle lists, and so in all that sr_3d draws, most of
+  all large ones and those without depth: they are filled two pixels at a time, and step no colour from
+  row to row. The pixels are the same.
+- Sprites of pixmaps drawn with `.fog` are faster: a frame of `ruin_dash`, whose scenery is such sprites,
+  takes 5% less time on the ESP32. On 565 a sprite fades into the fog in 32 steps, so its pixels can be
+  up to 8 of 255 lighter or darker than they were.
 - Blending with alpha or transparency rounds each channel to the nearest value, where it rounded down:
   `sr_draw_image()` with alpha pixmaps, `sr_3d.h`'s blended materials and sprites, and
   `sr_spread_scale()`. Many faint layers over each other, such as smoke, no longer turn dark green

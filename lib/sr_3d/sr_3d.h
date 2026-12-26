@@ -2649,6 +2649,7 @@ typedef struct
 typedef struct
 {
     const sr_3d_interpolation_context_t* context;
+    const sr_fixed_t* values;       // Its 1/z, r, g and b at its top vertex: r, g and b are every pixel's.
     uint32_t packed;                // Bit y & 3 set: pixels[y & 3] holds row y's pixels.
     sr_pixel_t pixels[4][8];        // By row mod 4, the pixel for each column mod 4, twice over, so that a span from column x takes pixel i from pixels[y & 3] + (x & 3) at [i & 3], as sr_dither_offsets' rows are read.
 } sr_3d_flat_triangle_t;
@@ -3033,6 +3034,36 @@ static SR_ALWAYS_INLINE void sr_3d_pack_flat(sr_pixel_t* pixels, const sr_fixed_
     {
         pixels[i] = sr_3d_pack_pixel(r + dither[i], g + (dither[i] >> SR_DITHER_GREEN_SHIFT), b + dither[i], false, false);
     }
+}
+
+// Fills count pixels from dst with four that repeat: pixel i takes pixels[i & 3]. 16-bit pixels go
+// two to a 32-bit store from the first 4-byte boundary on, as sr_fill_span's do.
+static inline void sr_3d_fill_flat(sr_pixel_t* dst, int32_t count, const sr_pixel_t* pixels)
+{
+    uint32_t first = 0;                 // The pixel of the four that dst takes.
+    if (sizeof(sr_pixel_t) == 2 && count >= 8)
+    {
+        typedef uint32_t SR_MAY_ALIAS sr_pixel_pair_t;
+        if (((uintptr_t)dst & 2) != 0)
+        {
+            *dst++ = pixels[0];
+            --count;
+            first = 1;
+        }
+        // Every platform is little-endian: a pair's first pixel is its low half.
+        const uint32_t pair0 = (uint32_t)pixels[first] | (uint32_t)pixels[first + 1] << 16;
+        const uint32_t pair1 = (uint32_t)pixels[first + 2] | (uint32_t)pixels[(first + 3) & 3] << 16;
+        sr_pixel_pair_t* pairs = (sr_pixel_pair_t*)(void*)dst;
+        const uint32_t fours = (uint32_t)count >> 2;
+        for (uint32_t i = 0; i < fours; ++i, pairs += 2)
+        {
+            pairs[0] = pair0;
+            pairs[1] = pair1;
+        }
+        dst += fours << 2;
+        count &= 3;
+    }
+    for (int32_t i = 0; i < count; ++i) { dst[i] = pixels[(first + (uint32_t)i) & 3]; }
 }
 
 // The count pixels of a span from color_buffer, which starts skip pixels before them (the
@@ -3453,9 +3484,15 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     else if (flat)
     {
         // 1/z, r, g, b: one colour, packed once; dithered, four, one for each offset, unless
-        // flat_pixels has them.
-        assert(n >= 4);
+        // flat_pixels has them. With them, a has 1/z alone, or without depth nothing
+        // (sr_3d_triangle_list_draw_flat).
+        assert(flat_pixels != NULL || n >= 4);
         SR_UNUSED(n);
+        if (SR_DITHERING && flat_pixels != NULL && !test && !write && !blend)
+        {
+            sr_3d_fill_flat(color_buffer, count, flat_pixels);
+            return;
+        }
         sr_fixed_t one_over_z = SR_3D_START(0);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         if (SR_DITHERING)
@@ -3760,7 +3797,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         sr_pixel_t* pixels = triangle->pixels[row];
         if ((triangle->packed & (1u << row)) == 0)
         {
-            sr_3d_pack_flat(pixels, a, sr_dither_offsets[row]);
+            sr_3d_pack_flat(pixels, triangle->values, sr_dither_offsets[row]);
             for (int32_t i = 0; i < 4; ++i) { pixels[4 + i] = pixels[i]; }
             triangle->packed |= 1u << row;
         }
@@ -3784,8 +3821,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 
     const int32_t dx = x1 - x0;
     assert(dx > 0);
-    assert(a != NULL);
-    assert(a_step != NULL);
+    assert((a != NULL && a_step != NULL) || (cached && !test && !write));
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.spans;
     sr_3d_profile_counters.pixels += (uint32_t)dx;
@@ -4368,7 +4404,8 @@ static SR_ALWAYS_INLINE uint32_t sr_3d_fog_share(const sr_3d_fog_t* fog, uint32_
     return ((uint32_t)(distance - fog->near_distance) * scale) >> 22;
 }
 
-// A pixel blended towards the fog's colour by a share of 0 to 255, 255 for the fog's alone.
+// A pixel blended towards the fog's colour by a share of 0 to 255, 255 for the fog's alone: a
+// bitmap sprite's one colour. A pixmap's texels take sr_3d_fog_texel.
 static SR_NOINLINE sr_pixel_t sr_3d_fog_pixel(sr_pixel_t pixel, sr_pixel_t fog, uint32_t share)
 {
     if (share == 255) { return fog; }
@@ -4382,6 +4419,52 @@ static SR_NOINLINE sr_pixel_t sr_3d_fog_pixel(sr_pixel_t pixel, sr_pixel_t fog, 
     sr_unpack_pixel(fog, &fog_r, &fog_g, &fog_b);
     const uint32_t keep = 255 - share;
     return sr_pack_pixel((uint8_t)((r * keep + fog_r * share + 127) / 255), (uint8_t)((g * keep + fog_g * share + 127) / 255), (uint8_t)((b * keep + fog_b * share + 127) / 255));
+}
+
+// What every pixel of a fogged sprite's span shares (sr_3d_fog_texel): the texel's weight, and the
+// fog's part of each pixel, still spread, with the half that rounds the sum to the nearest.
+typedef struct
+{
+    uint32_t keep;                      // 0 to 1 << SR_3D_FOG_BITS for the texel as it is.
+    uint32_t fog;
+    uint32_t fog_g;                     // XRGB8888's green, which is weighed on its own.
+} sr_3d_fog_weights_t;
+
+// The bits of a fogged texel's weight: on 565 as many as a spread colour has room for, so a sprite
+// fades into the fog in 32 steps, as many as a pixel's red or blue has.
+#define SR_3D_FOG_BITS (sizeof(sr_pixel_t) == 2 ? SR_COVERAGE_BITS : 8)
+
+static SR_ALWAYS_INLINE sr_3d_fog_weights_t sr_3d_fog_weights(sr_pixel_t fog, uint32_t share)
+{
+    // The share from 0-255 to the weight's range, to the nearest.
+    const uint32_t full = 1u << SR_3D_FOG_BITS;
+    const uint32_t fog_weight = (share * full + 127) / 255;
+    const uint32_t spread = sr_coverage_spread(fog);
+    sr_3d_fog_weights_t weights;
+    weights.keep = full - fog_weight;
+#if defined(SR_PIXEL_XRGB8888)
+    weights.fog = (spread & SR_COVERAGE_MASK_RB) * fog_weight + ((SR_COVERAGE_MASK_RB & ~(SR_COVERAGE_MASK_RB << 1)) << (SR_3D_FOG_BITS - 1));
+    weights.fog_g = (spread & SR_COVERAGE_MASK_G) * fog_weight + ((SR_COVERAGE_MASK_G & ~(SR_COVERAGE_MASK_G << 1)) << (SR_3D_FOG_BITS - 1));
+#else
+    weights.fog = spread * fog_weight + ((SR_COVERAGE_MASK & ~(SR_COVERAGE_MASK << 1)) << (SR_3D_FOG_BITS - 1));
+    weights.fog_g = 0;
+#endif
+    return weights;
+}
+
+// A texel blended towards the fog's colour: sr_3d_fog_pixel for a span's pixels, in one multiply on
+// 565. The two weights add up to 1, so no channel passes its top.
+static SR_ALWAYS_INLINE sr_pixel_t sr_3d_fog_texel(sr_pixel_t texel, uint32_t keep, uint32_t fog, uint32_t fog_g)
+{
+    const uint32_t spread = sr_coverage_spread(texel);
+#if defined(SR_PIXEL_XRGB8888)
+    return (sr_pixel_t)((((spread & SR_COVERAGE_MASK_RB) * keep + fog) >> SR_3D_FOG_BITS & SR_COVERAGE_MASK_RB) |
+        (((spread & SR_COVERAGE_MASK_G) * keep + fog_g) >> SR_3D_FOG_BITS & SR_COVERAGE_MASK_G));
+#else
+    SR_UNUSED(fog_g);
+    // Added to nothing, which only packs it.
+    return sr_spread_add((spread * keep + fog) >> SR_3D_FOG_BITS & SR_COVERAGE_MASK, 0);
+#endif
 }
 
 // What a sprite's image is, for its scanline function: a keyed pixmap, a bitmap with the first
@@ -4410,20 +4493,30 @@ static uint32_t sr_3d_sprite_format(const sr_backbuffer_t* image)
 // image, and the row's first bit row_bit) from U on, depth testing and writing as test and write
 // say. The loop of sr_backbuffer.h's image scanlines and blits, which can't take a depth test: a
 // keyed pixmap's key and a bitmap's clear bits aren't drawn. A fogged pixmap (a bitmap's colour
-// is fogged already) blends each pixel in a loop of its own, as the blend in the one loop cost
-// every sprite's its zero-overhead loop and registers on the ESP32. depth_alone, a constant as
-// test and write are, draws the depth of those pixels alone, unfogged: color_buffer isn't used.
+// is fogged already) blends each pixel (sr_3d_fog_texel) in a loop of its own, as the blend in the
+// one loop cost every sprite's its zero-overhead loop and registers on the ESP32. depth_alone, a
+// constant as test and write are, draws the depth of those pixels alone, unfogged: color_buffer
+// isn't used.
 static SR_ALWAYS_INLINE void sr_3d_sprite_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* depth_buffer, int32_t count, const uint8_t* row, uint32_t row_bit, sr_fixed_t u, sr_fixed_t u_step, sr_pixel_t color, sr_3d_depth_t depth, sr_pixel_t fog, uint32_t fog_share, uint32_t format, bool test, bool write, bool depth_alone)
 {
     if ((format == SR_3D_SPRITE_KEYED || format == SR_3D_SPRITE_PIXMAP) && fog_share != 0)
     {
+        const sr_3d_fog_weights_t weights = sr_3d_fog_weights(fog, fog_share);
+        const uint32_t keep = weights.keep;
+        const uint32_t fog_part = weights.fog;
+        const uint32_t fog_part_g = weights.fog_g;
         for (int32_t i = 0; i < count; ++i, u += u_step)
         {
-            const sr_pixel_t pixel = ((const sr_pixel_t*)row)[SR_FIXED_TO_INT32(u)];
+            sr_pixel_t pixel = ((const sr_pixel_t*)row)[SR_FIXED_TO_INT32(u)];
             if (format == SR_3D_SPRITE_KEYED && pixel == color) { continue; }
             if (test && depth < depth_buffer[i]) { continue; }
             if (write) { depth_buffer[i] = depth; }
-            color_buffer[i] = sr_3d_fog_pixel(pixel, fog, fog_share);
+#if defined(__GNUC__) || defined(__clang__)
+            // Hidden from GCC, which otherwise blends each texel before it compares it with the key,
+            // and most of a cut-out sprite's are.
+            __asm__("" : "+r"(pixel));
+#endif
+            color_buffer[i] = sr_3d_fog_texel(pixel, keep, fog_part, fog_part_g);
         }
         return;
     }
@@ -7997,6 +8090,32 @@ static bool sr_3d_triangle_list_sort_bands(const sr_3d_triangle_list_t* list, sr
     return true;
 }
 
+// Draws a set-up untextured triangle of one colour, packing its pixels as its spans need them: on
+// this thread's stack, for this band. It is stepped without its colour, whose gradients are 0, and
+// without depth, by its edges alone: a small triangle's rows cost more than its pixels.
+static void sr_3d_triangle_list_draw_flat(sr_backbuffer_t* backbuffer, uint16_t checked, const sr_3d_triangle_list_batch_t* batch, const sr_fixed_t* triangle, uint32_t depth_mode)
+{
+    sr_3d_flat_triangle_t flat;
+    flat.context = &batch->context.mesh;
+    flat.values = triangle + SR_3D_VERTEX_Z;
+    flat.packed = 0;
+    // As sr_set_up_triangle lays it out: the top vertex, the others' x and y, then the gradients.
+    const sr_fixed_t* others = triangle + batch->vertex_size;
+    sr_fixed_t edges[SR_3D_VERTEX_SIZE_Z + 4 + 2];
+    uint16_t n = 0;
+    edges[n++] = triangle[0];
+    edges[n++] = triangle[1];
+    const bool depth = depth_mode != (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF);
+    if (depth) { edges[n++] = triangle[SR_3D_VERTEX_Z]; }
+    for (uint32_t i = 0; i < 4; ++i) { edges[n + i] = others[i]; }
+    if (depth)
+    {
+        edges[n + 4] = others[4];
+        edges[n + 5] = others[4 + batch->vertex_size - 2];
+    }
+    sr_interpolate_set_up_triangle(backbuffer, checked, n, edges, sr_3d_interpolate_scanlines_flat_cached[depth_mode], (sr_handle_t){ .ptr = &flat });
+}
+
 // Draws the triangle at offset in a segment, in the batch at batch_offset, with the batch's
 // clip mask anded with mask: with the batch's flat scanline if it has one and the triangle's
 // colour is the same across it. Checked here rather than as the triangles are prepared: in
@@ -8023,11 +8142,7 @@ static void sr_3d_triangle_list_draw_triangle(const sr_3d_triangle_list_segment_
     {
         if (interpolate_scanline == sr_3d_interpolate_scanlines[0][SR_3D_SCANLINE_ZRGB_FLAT][depth_mode])
         {
-            // Its pixels, packed as its spans need them: on this thread's stack, for this band.
-            sr_3d_flat_triangle_t flat;
-            flat.context = &batch->context.mesh;
-            flat.packed = 0;
-            sr_interpolate_set_up_triangle(backbuffer, checked, batch->vertex_size, triangle, sr_3d_interpolate_scanlines_flat_cached[depth_mode], (sr_handle_t){ .ptr = &flat });
+            sr_3d_triangle_list_draw_flat(backbuffer, checked, batch, triangle, depth_mode);
             return;
         }
     }
@@ -8042,7 +8157,33 @@ typedef struct
     uint32_t first_segment;             // The segments it draws: first_segment to before end_segment.
     uint32_t end_segment;
     const sr_3d_clear_args_t* clear;    // Or NULL: each band clears its rows of the scissor so before drawing them (sr_3d_clear_backbuffer).
+    const uint8_t* order;               // The band, from first_band, that each job draws, or NULL for them in turn.
 } sr_3d_triangle_list_draw_t;
+
+// The most bands drawn at once that are put in order (sr_3d_triangle_list_order_bands).
+#define SR_3D_TRIANGLE_LIST_ORDER_MAX 32
+
+// Orders bands for threads that each take the next when they are done with one: those with the most
+// triangles first, so that a long one doesn't start last and leave the other threads waiting for it.
+static void sr_3d_triangle_list_order_bands(const sr_3d_triangle_list_t* list, uint32_t first, uint32_t count, uint32_t first_segment, uint32_t end_segment, uint8_t* order)
+{
+    assert(count <= SR_3D_TRIANGLE_LIST_ORDER_MAX);
+    uint32_t triangles[SR_3D_TRIANGLE_LIST_ORDER_MAX];
+    for (uint32_t i = 0; i < count; ++i) { triangles[i] = 0; }
+    for (uint32_t s = first_segment; s < end_segment; ++s)
+    {
+        const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
+        if (segment->entry_count == 0) { continue; }
+        const uint32_t* start = segment->band_start + first;
+        for (uint32_t i = 0; i < count; ++i) { triangles[i] += start[i + 1] - start[i]; }
+    }
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint32_t at = i;
+        for (; at > 0 && triangles[order[at - 1]] < triangles[i]; --at) { order[at] = order[at - 1]; }
+        order[at] = (uint8_t)i;
+    }
+}
 
 // Clears a backbuffer within its scissor as sr_3d_clear does: to the colour, then the image.
 static void sr_3d_clear_backbuffer(sr_backbuffer_t* backbuffer, const sr_3d_clear_args_t* clear)
@@ -8071,7 +8212,7 @@ static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
 {
     const sr_3d_triangle_list_draw_t* draw = (const sr_3d_triangle_list_draw_t*)data;
     const sr_3d_triangle_list_t* list = draw->list;
-    const uint32_t band = draw->first_band + index;
+    const uint32_t band = draw->first_band + (draw->order != NULL ? draw->order[index] : index);
     sr_backbuffer_t backbuffer = *draw->backbuffer;
     const int32_t top = sr_3d_triangle_list_band_top(list, band);
     const int32_t bottom = sr_3d_triangle_list_band_top(list, band + 1) - 1;
@@ -8147,10 +8288,16 @@ static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backb
     SR_PROBE_BEGIN(draw_triangles);
     if (sr_3d_triangle_list_sort(list))
     {
-        sr_3d_triangle_list_draw_t draw = { list, backbuffer, first, first_segment, end_segment, clear };
+        sr_3d_triangle_list_draw_t draw = { list, backbuffer, first, first_segment, end_segment, clear, NULL };
         const uint32_t count = last - first + 1;
         if (run != NULL)
         {
+            uint8_t order[SR_3D_TRIANGLE_LIST_ORDER_MAX];
+            if (count > 2 && count <= SR_3D_TRIANGLE_LIST_ORDER_MAX)
+            {
+                sr_3d_triangle_list_order_bands(list, first, count, first_segment, end_segment, order);
+                draw.order = order;
+            }
             run(&sr_3d_triangle_list_draw_band, &draw, count);
         }
         else

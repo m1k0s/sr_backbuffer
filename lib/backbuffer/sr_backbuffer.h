@@ -8258,7 +8258,7 @@ static SR_HOT void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, 
 // Kept in one buffer, both are reached from one register (the gradients take two). With
 // clip, spans are cut down to the scissor's columns (the caller keeps to its rows). Without
 // sort, left is never right of right; with it, either can be (edges that cross).
-static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+static SR_ALWAYS_INLINE_LARGE void sr_interpolate_dda_pair_as(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(height > 0);
@@ -8345,6 +8345,30 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
     left->error_term = lerr;
     right->x = rx;
     right->error_term = rerr;
+}
+
+// sr_interpolate_dda_pair_as for each kind of pair: the tests in every row, and the values they need
+// kept in registers, cost most triangles, which need neither.
+static SR_HOT SR_NOINLINE void sr_interpolate_dda_pair_within(sr_backbuffer_t* backbuffer, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    sr_interpolate_dda_pair_as(backbuffer, false, false, y, height, left, right, attributes, row, da_dx, da_dy, interpolate_scanline, data);
+}
+
+static SR_HOT SR_NOINLINE void sr_interpolate_dda_pair_clipped(sr_backbuffer_t* backbuffer, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    sr_interpolate_dda_pair_as(backbuffer, true, false, y, height, left, right, attributes, row, da_dx, da_dy, interpolate_scanline, data);
+}
+
+static SR_NOINLINE void sr_interpolate_dda_pair_sorted(sr_backbuffer_t* backbuffer, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    sr_interpolate_dda_pair_as(backbuffer, true, true, y, height, left, right, attributes, row, da_dx, da_dy, interpolate_scanline, data);
+}
+
+static SR_ALWAYS_INLINE void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    if (SR_UNLIKELY(sort)) { sr_interpolate_dda_pair_sorted(backbuffer, y, height, left, right, attributes, row, da_dx, da_dy, interpolate_scanline, data); }
+    else if (clip) { sr_interpolate_dda_pair_clipped(backbuffer, y, height, left, right, attributes, row, da_dx, da_dy, interpolate_scanline, data); }
+    else { sr_interpolate_dda_pair_within(backbuffer, y, height, left, right, attributes, row, da_dx, da_dy, interpolate_scanline, data); }
 }
 
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
@@ -8492,18 +8516,16 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
     {
         return;
     }
-    int32_t upper_height = sr_dda_initialize(&top_to_middle, v0, v1);
-    int32_t lower_height = sr_dda_initialize(&middle_to_bottom, v1, v2);
-    assert(full_height == upper_height + lower_height);
-    SR_UNUSED(lower_height);
 
     sr_dda_t* long_left = handedness > 0 ? &top_to_middle : &top_to_bottom;
     sr_dda_t* long_right = handedness > 0 ? &top_to_bottom : &top_to_middle;
 
     // The scanlines of the upper half are [y_top, y_middle), of the lower [y_middle, y_bottom),
     // and the ones to draw [y_min, y_max).
+    // Each half's own edge is set up only if some of the half is drawn: of a triangle in several bands,
+    // most draw a part of one.
     int32_t y_top = top_to_bottom.y;
-    int32_t y_middle = y_top + upper_height;
+    int32_t y_middle = sr_dda_row(v1[1]);
     int32_t y_bottom = top_to_bottom.y_end;
     int32_t y_min = y_top;
     int32_t y_max = y_bottom;
@@ -8528,6 +8550,7 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
     int32_t y_end = y_middle < y_max ? y_middle : y_max;
     if (y_min < y_end)
     {
+        sr_dda_initialize(&top_to_middle, v0, v1);
         if (y_min > y_top) { sr_dda_skip(&top_to_middle, y_min - y_top); }
         sr_interpolate_dda_pair(backbuffer, clip, false, y_min, y_end - y_min, long_left, long_right, attributes, row, da_dx, da_dy, interpolate_scanline, data);
     }
@@ -8535,6 +8558,7 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
     int32_t y_start = y_middle > y_min ? y_middle : y_min;
     if (y_start < y_max)
     {
+        sr_dda_initialize(&middle_to_bottom, v1, v2);
         if (y_start > y_middle) { sr_dda_skip(&middle_to_bottom, y_start - y_middle); }
         sr_dda_t* left = handedness > 0 ? &middle_to_bottom : &top_to_bottom;
         sr_dda_t* right = handedness > 0 ? &top_to_bottom : &middle_to_bottom;
