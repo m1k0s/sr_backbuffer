@@ -69,6 +69,8 @@ static char app_name[256];              // desktop_app_name
     CALayer* image;                     // shows the surfaces, laid out by layoutImage
     uint32_t chosen_pixel_size;         // the config's or the View menu's, 0 for automatic: see pixelSize
     NSEventModifierFlags modifiers;     // the last flagsChanged's
+    int32_t mouse_x;                    // the last APP_EVENT_MOUSE_MOVE's
+    int32_t mouse_y;
 }
 @property (nonatomic, strong) CADisplayLink* display_link;
 - (void)applySize:(sr_display_t*)display;
@@ -245,6 +247,14 @@ static void set_suspended(bool hidden)
     image.minificationFilter = kCAFilterLinear;
     [self.layer addSublayer:image];
     [self layoutImage];
+
+    // Moves over the view, while its window is key. The window's acceptsMouseMovedEvents would give
+    // it moves anywhere on the screen, behind other windows too, and an app that draws only after an
+    // event would draw at each.
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                       options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                                                         owner:self
+                                                      userInfo:nil]];
     return self;
 }
 
@@ -622,23 +632,34 @@ static int32_t key_digit(unsigned short code)
 
 // Mouse
 
+// Tells the app where the mouse is, unless it was told so last. Clicks, scrolls and pinches do it
+// too: they reach a window that isn't key, which gets no moves, and an app may take their place
+// from the last move.
+- (void)moveMouse:(NSEvent*)event
+{
+    int32_t x, y;
+    [self eventPoint:event x:&x y:&y];
+    if (x == mouse_x && y == mouse_y) { return; }
+    mouse_x = x;
+    mouse_y = y;
+    desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
+}
+
 - (void)mouse:(NSEvent*)event button:(app_mouse_button_t)button down:(bool)down
 {
+    [self moveMouse:event];
     int32_t x, y;
     [self eventPoint:event x:&x y:&y];
     desktop_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, x, y, button, (uint32_t)event.clickCount } });
 }
 
-- (void)mouseMoved:(NSEvent*)event
-{
-    int32_t x, y;
-    [self eventPoint:event x:&x y:&y];
-    desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
-}
-
-- (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
-- (void)rightMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
-- (void)otherMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)mouseMoved:(NSEvent*)event { [self moveMouse:event]; }
+- (void)mouseEntered:(NSEvent*)event { [self moveMouse:event]; }
+// Outside the view, so that what was under the mouse is no longer lit.
+- (void)mouseExited:(NSEvent*)event { [self moveMouse:event]; }
+- (void)mouseDragged:(NSEvent*)event { [self moveMouse:event]; }
+- (void)rightMouseDragged:(NSEvent*)event { [self moveMouse:event]; }
+- (void)otherMouseDragged:(NSEvent*)event { [self moveMouse:event]; }
 - (void)mouseDown:(NSEvent*)event { [self mouse:event button:APP_MOUSE_LEFT down:true]; }
 - (void)mouseUp:(NSEvent*)event { [self mouse:event button:APP_MOUSE_LEFT down:false]; }
 - (void)rightMouseDown:(NSEvent*)event { [self mouse:event button:APP_MOUSE_RIGHT down:true]; }
@@ -662,6 +683,7 @@ static int32_t key_digit(unsigned short code)
 
 - (void)scrollWheel:(NSEvent*)event
 {
+    [self moveMouse:event];
     // In lines: a trackpad's precise deltas are in points, about a tenth of a line (as SDL
     // takes them). AppKit has already turned them for the user's scrolling direction.
     const CGFloat scale = event.hasPreciseScrollingDeltas ? 0.1 : 1.0;
@@ -670,6 +692,7 @@ static int32_t key_digit(unsigned short code)
 
 - (void)magnifyWithEvent:(NSEvent*)event
 {
+    [self moveMouse:event];
     // A trackpad's pinch: magnification is the change, a fraction to add to 1. Clamp it, as a
     // fast pinch in can pass -1 and the scale must stay above 0.
     const CGFloat scale = 1.0 + event.magnification;
@@ -722,7 +745,6 @@ static sr_display_t* create_display(const app_config_t* config)
     // Down to half a screen pixel per backbuffer pixel, or with APP_RESIZE_FOLLOW, 160x120
     // points.
     window.contentMinSize = follow ? NSMakeSize(160, 120) : NSMakeSize(width * 0.5 / window.backingScaleFactor, height * 0.5 / window.backingScaleFactor);
-    window.acceptsMouseMovedEvents = YES;
     window.delegate = app_delegate;
     [view fitWindow];                   // for the screen it's on, which may not be the main one
     [window center];
