@@ -1021,6 +1021,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_scene_order(backbuffer, sina, ox, oy); // what a world draws in order: trees through a car's windows, layers and a fading crate
     // test_scene_over(backbuffer, sina, cosa, ox, oy); // a world over a background image, and a 3D HUD over it
     // test_scene_animation(backbuffer, sina, ox, oy); // a world's animations: a door that opens and shuts, and two characters
+    // test_scene_particles(backbuffer, sina, cosa, platform_millis() / 33, ox, oy); // particles that a world's nodes hold: fires, a pane of glass, a comet and explosions
     // test_scene_materials(backbuffer, sina, ox, oy); // crates of one mesh whose textures scroll and whose sides fade and glow, each its own way
 #endif
 #endif

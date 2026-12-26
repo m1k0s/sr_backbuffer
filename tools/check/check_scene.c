@@ -24,6 +24,8 @@
 #define sr_3d_world_node_material check_scene_world_node_material
 #define sr_3d_world_node_unshare_light check_scene_world_node_unshare_light
 #define sr_3d_world_node_unshare_camera check_scene_world_node_unshare_camera
+#define sr_3d_world_node_particles check_scene_world_node_particles
+#define sr_3d_world_node_burst check_scene_world_node_burst
 #define sr_3d_world_draw_with_args check_scene_world_draw_with_args
 #define sr_3d_world_lighting check_scene_world_lighting
 #define sr_3d_world_node_sprite_instance check_scene_world_node_sprite_instance
@@ -2741,6 +2743,204 @@ static void check_held(void)
     sr_3d_world_destroy(world);
     expect(live_blocks == 0, "a destroyed world left lights or cameras allocated");
 }
+
+// Particle nodes: when they are born, where and how many, that hiding empties a system and showing
+// starts it again, that what allocates is all or nothing and used again, their channels, and that
+// what is drawn is what sr_3d_draw_sprites() draws of them in their place in the order.
+
+enum { EMITTING_GROUP, EMITTING_PIVOT, EMITTING_FIRE, EMITTING_POP, EMITTING_NODES };
+#define EMITTING_VALUES 6
+
+static sr_pixel_t emitting_pixels[4];
+static sr_backbuffer_t emitting_image = { .buffer = (uint8_t*)emitting_pixels, .width = 2, .height = 2, .pitch = 2 * sizeof(sr_pixel_t), .scissor_x1 = 1, .scissor_y1 = 1,
+    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external) };
+static const sr_sprite_sheet_t emitting_sheet = { .image = &emitting_image };
+static const sr_3d_sprite_t emitting_sprite = { .sheet = &emitting_sheet, .size = { ONE / 2, ONE / 2 }, .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
+static const sr_3d_node_particles_t emitting_particles[2] =
+{
+    { .emitter = { .sprite = &emitting_sprite, .rate = 10 * ONE, .lifetime = ONE, .velocity = { ONE, 0, 0 } } },
+    { .emitter = { .sprite = &emitting_sprite, .lifetime = ONE, .position_variation = { ONE, ONE, 0 }, .fade_birth = 40, .fade_death = 200 }, .burst = 7 },
+};
+static const sr_3d_node_t emitting_nodes[EMITTING_NODES] =
+{
+    [EMITTING_PIVOT] = { .placement.position = { 0, 2 * ONE, 0 } },
+    [EMITTING_FIRE] = { .placement.position = { 0, ONE, 0 }, .parent = EMITTING_PIVOT, .kind = SR_3D_NODE_KIND_PARTICLES },
+    [EMITTING_POP] = { .parent = EMITTING_PIVOT, .object = 1, .kind = SR_3D_NODE_KIND_PARTICLES },
+};
+static const sr_3d_node_channel_t emitting_channels[3] =
+{
+    { EMITTING_FIRE, SR_3D_NODE_CHANNEL_PARTICLES_RATE, 0 },
+    { EMITTING_FIRE, SR_3D_NODE_CHANNEL_PARTICLES_VELOCITY, 0 },
+    { EMITTING_FIRE, SR_3D_NODE_CHANNEL_PARTICLES_SCALES | SR_3D_NODE_CHANNEL_STEPPED, 0 },
+};
+static const int32_t emitting_frames[2 * EMITTING_VALUES] = { 10 * ONE, ONE, 0, 0, ONE, 2 * ONE, 20 * ONE, 0, 4 * ONE, 0, 3 * ONE, 0 };
+static const sr_3d_prefab_animation_t emitting_animation = { .channels = emitting_channels, .frames = emitting_frames, .clips = &material_clip,
+    .channels_count = 3, .values_count = EMITTING_VALUES, .frames_count = 2, .clips_count = 1 };
+static const sr_3d_prefab_t emitting_prefab = { .nodes = emitting_nodes, .particles = emitting_particles, .nodes_count = EMITTING_NODES, .particles_count = 2 };
+
+static void check_particle_nodes(void)
+{
+    enum { WIDTH = 64, HEIGHT = 48 };
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    // An instance that can't be allocated leaves the world as it was: with nothing free, then with
+    // the nodes free and the systems not.
+    sr_3d_world_node_handle_t instance = SR_3D_WORLD_NODE_NONE;
+    for (int32_t allocation = 0; allocation < 4; ++allocation)
+    {
+        const sr_3d_world_t before = *world;
+        const int32_t blocks = live_blocks;
+        countdown = allocation;
+        expect(sr_3d_world_instantiate(world, &emitting_prefab, world->root) == SR_3D_WORLD_NODE_NONE && live_blocks == blocks && memcmp(&before, world, sizeof(before)) == 0,
+            "a failed instance of particles changed the world");
+        countdown = allocation;
+        expect(allocation == 3 || (sr_3d_world_node_add(world, SR_3D_NODE_KIND_PARTICLES, &emitting_particles[0], world->root) == SR_3D_WORLD_NODE_NONE && live_blocks == blocks),
+            "a failed node of particles changed the world");
+    }
+    countdown = INT32_MAX;
+    instance = sr_3d_world_instantiate(world, &emitting_prefab, world->root);
+    if (instance == SR_3D_WORLD_NODE_NONE)
+    {
+        expect(false, "no instance of particles");
+        return;
+    }
+    const sr_3d_world_node_handle_t fire = sr_3d_world_instance_node(world, instance, EMITTING_FIRE);
+    const sr_3d_world_node_handle_t pop = sr_3d_world_instance_node(world, instance, EMITTING_POP);
+    sr_3d_particles_t* burning = sr_3d_world_node_particles(world, fire);
+    sr_3d_particles_t* popping = sr_3d_world_node_particles(world, pop);
+    expect(burning->capacity == 10 && popping->capacity == 7 && burning->count == 0 && popping->count == 0, "a capacity other than the rate and burst need, or born too soon");
+
+    // Placed after it is made, the burst is where it was placed.
+    sr_3d_world_node(world, instance)->placement.position[0] = 5 * ONE;
+    const int32_t allocations = countdown;
+    sr_3d_world_advance(world, ONE / 2);
+    expect(popping->count == 7 && burning->count == 5, "other births than the burst and the rate");
+    for (uint32_t i = 0; i < popping->count; ++i)
+    {
+        const sr_fixed_t* position = popping->sprites[i].position;
+        expect(position[0] >= 4 * ONE && position[0] <= 6 * ONE && position[1] >= ONE && position[1] <= 3 * ONE, "a burst other than at its node");
+    }
+    expect(burning->sprites[burning->count - 1].position[1] == 3 * ONE && burning->sprites[0].position[0] > 5 * ONE, "births other than at their node");
+    sr_3d_world_advance(world, ONE / 4);
+    expect(popping->count == 7, "a burst born twice");
+    // The game's own, at the node's place at the time.
+    sr_3d_world_advance(world, ONE);
+    expect(popping->count == 0, "a burst that lives on");
+    sr_3d_world_node(world, instance)->placement.position[0] = -5 * ONE;
+    sr_3d_world_node_burst(world, pop, 100);
+    expect(popping->count == 7 && popping->sprites[0].position[0] <= -4 * ONE, "a burst of the game's past the capacity, or at the node's last place");
+
+    // Hidden by an ancestor, it is emptied. Shown, it starts again.
+    sr_3d_world_node_t* pivot = sr_3d_world_node(world, sr_3d_world_instance_node(world, instance, EMITTING_PIVOT));
+    pivot->visible = false;
+    sr_3d_world_advance(world, ONE / 2);
+    expect(popping->count == 0 && burning->count == 0, "a hidden node's particles");
+    pivot->visible = true;
+    sr_3d_world_advance(world, ONE / 2);
+    expect(popping->count == 7 && burning->count == 5, "a node shown again that doesn't start again");
+
+    // Taken out of what is removed, what is alive lives on where it is.
+    sr_3d_world_node_reparent(world, fire, world->root, .in_place = true);
+    burning->emitter.rate = 0;
+    const sr_fixed_t height = burning->sprites[0].position[1];
+    sr_3d_world_node_remove(world, instance);
+    sr_3d_world_advance(world, ONE / 4);
+    expect(sr_3d_world_node(world, fire) != NULL && burning->count > 0 && burning->count <= 5 && burning->sprites[0].position[1] == height, "particles gone with what their node was taken out of");
+    sr_3d_world_advance(world, ONE);
+    expect(burning->count == 0 && countdown == allocations, "a stopped fire that burns on, or an allocation as particles move");
+    sr_3d_world_node_remove(world, fire);
+
+    // Removed nodes' systems serve new ones, each as if made anew and with random numbers of its own.
+    const int32_t blocks = live_blocks;
+    sr_fixed_t last = 0;
+    for (uint32_t i = 0; i < 50; ++i)
+    {
+        instance = sr_3d_world_instantiate(world, &emitting_prefab, world->root);
+        sr_3d_world_advance(world, ONE / 2);
+        const sr_3d_particles_t* again = sr_3d_world_node_particles(world, sr_3d_world_instance_node(world, instance, EMITTING_POP));
+        expect(again->count == 7 && again->capacity == 7 && again->sprites[0].position[0] != last, "a system used again other than as made anew");
+        expect(sr_3d_world_node_particles(world, sr_3d_world_instance_node(world, instance, EMITTING_FIRE))->count == 5, "a fire used again other than as made anew");
+        last = again->sprites[0].position[0];
+        sr_3d_world_node_remove(world, instance);
+    }
+    expect(live_blocks == blocks, "particle systems not used again");
+
+    // Channels, blended and stepped.
+    sr_3d_prefab_t animated = emitting_prefab;
+    animated.animations = &emitting_animation;
+    animated.animations_count = 1;
+    instance = sr_3d_world_instantiate(world, &animated, world->root);
+    const sr_3d_particles_emitter_t* emitter = &sr_3d_world_node_particles(world, sr_3d_world_instance_node(world, instance, EMITTING_FIRE))->emitter;
+    expect(emitter->rate == 10 * ONE && emitter->velocity[0] == ONE && emitter->scale_death == 2 * ONE, "a new instance's emitter");
+    sr_3d_world_advance(world, ONE / 2);
+    expect(emitter->rate == 15 * ONE && emitter->velocity[0] == ONE / 2 && emitter->velocity[1] == 2 * ONE && emitter->scale_birth == ONE, "an emitter half way");
+    sr_3d_world_advance(world, ONE);
+    expect(emitter->rate == 20 * ONE && emitter->velocity[1] == 4 * ONE && emitter->scale_birth == 3 * ONE && emitter->scale_death == 0, "an emitter at a clip's end");
+    expect(world->copies.chunks_count == 0, "a copy made for an emitter, which is a node's own");
+    sr_3d_world_node_remove(world, instance);
+
+    // Drawn as by hand: two systems around a cube, each as it is, then faded and scaled.
+    for (uint32_t i = 0; i < 4; ++i) { emitting_pixels[i] = sr_pack_pixel(90, 60, 30); }
+    sr_backbuffer_t* pixmaps[2];
+    for (uint32_t i = 0; i < 2; ++i) { pixmaps[i] = sr_pixmap_create(WIDTH, HEIGHT, NULL, scene_allocator, scene_allocator); }
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, scene_allocator);
+    static const sr_3d_node_camera_t lens = { .fovy = 60 * ONE, .near = ONE, .far = 100 * ONE };
+    world->clear = SR_3D_SCENE_CLEAR_COLOR;
+    world->camera = sr_3d_world_node_add(world, SR_3D_NODE_KIND_CAMERA, &lens, world->root);
+    sr_3d_world_node(world, world->camera)->placement.position[2] = 6 * ONE;
+    sr_3d_world_node_add(world, SR_3D_NODE_KIND_MESH, &cube_mesh, world->root);
+    sr_3d_world_node_handle_t pops[2];
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        pops[i] = sr_3d_world_node_add(world, SR_3D_NODE_KIND_PARTICLES, &emitting_particles[1], world->root);
+        sr_3d_world_node(world, pops[i])->placement.position[2] = i == 0 ? 2 * ONE : -2 * ONE;
+    }
+    sr_3d_world_advance(world, 0);
+    sr_3d_world_advance(world, ONE / 3);
+    for (uint32_t pass = 0; pass < 2; ++pass)
+    {
+        const uint32_t alpha = pass == 0 ? 255 : 128;
+        sr_3d_world_node_t* near = sr_3d_world_node(world, pops[0]);
+        near->fade = (uint8_t)(255 - alpha);
+        near->placement.scale[0] = pass == 0 ? ONE : 2 * ONE;
+        near->placement.scale[1] = pass == 0 ? ONE : ONE / 2;
+        sr_3d_world_draw(world, pixmaps[0], z_buffer);
+        sr_3d_lighting_t lighting;
+        sr_3d_world_lighting(world, near->world.t, ONE, SR_3D_NODE_SCOPE_ALL, &lighting);
+        sr_3d_transform_t origin;
+        sr_3d_transform_identity(&origin);
+        sr_3d_clear(pixmaps[1], z_buffer, 0);
+        sr_3d_draw_mesh(pixmaps[1], z_buffer, &world->drawn_camera, &lighting, &cube_mesh, NULL, &origin);
+        const sr_3d_particles_t* far = sr_3d_world_node_particles(world, pops[1]);
+        sr_3d_draw_sprites(pixmaps[1], z_buffer, &world->drawn_camera, far->sprites, far->count);
+        const sr_3d_particles_t* drawn = sr_3d_world_node_particles(world, pops[0]);
+        for (uint32_t i = 0; i < drawn->count; ++i)
+        {
+            sr_3d_sprite_instance_t sprite = drawn->sprites[i];
+            expect(sprite.scale[0] == ONE, "a particle whose own scale isn't 1");
+            for (uint32_t k = 0; k < 2; ++k) { sprite.scale[k] = near->placement.scale[k]; }
+            sprite.fade = (uint8_t)(255 - ((255u - sprite.fade) * alpha + 127) / 255);
+            sr_3d_draw_sprites(pixmaps[1], z_buffer, &world->drawn_camera, &sprite, 1);
+        }
+        uint32_t differ = 0;
+        uint32_t shown = 0;
+        for (int32_t y = 0; y < HEIGHT; ++y)
+        {
+            const sr_pixel_t* rows[2] = { (const sr_pixel_t*)sr_backbuffer_row(pixmaps[0], y), (const sr_pixel_t*)sr_backbuffer_row(pixmaps[1], y) };
+            for (int32_t x = 0; x < WIDTH; ++x)
+            {
+                differ += rows[0][x] != rows[1][x] ? 1 : 0;
+                shown += rows[0][x] != 0 ? 1 : 0;
+            }
+        }
+        expect(differ == 0 && shown > 50, pass == 0 ? "particles drawn otherwise than by hand" : "faded and scaled particles drawn otherwise than by hand");
+    }
+    expect(sr_3d_world_pick(world, SR_3D_NODE_SCOPE_ALL, 0, 0, NULL) == SR_3D_WORLD_NODE_NONE, "a particle picked");
+    sr_3d_z_buffer_destroy(z_buffer);
+    for (uint32_t i = 0; i < 2; ++i) { sr_backbuffer_destroy(pixmaps[i]); }
+    sr_3d_world_destroy(world);
+    expect(live_blocks == 0, "a destroyed world left particles allocated");
+}
 #undef ONE
 
 bool check_scene(void)
@@ -2770,5 +2970,6 @@ bool check_scene(void)
     check_materials();
     check_stepped();
     check_held();
+    check_particle_nodes();
     return !failed;
 }

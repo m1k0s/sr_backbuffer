@@ -14,6 +14,11 @@ to the pixels drawn is listed under Changed.
   An emitter (`sr_3d_particles_emitter_t`) says how they are born, move, grow and fade;
   `sr_3d_particles_advance()` moves a system of them on, `sr_3d_particles_burst()` adds many at once,
   and `sr_3d_draw_sprites()` draws them. All its memory is allocated by `sr_3d_particles_create()`.
+- `sr_3d_scene.h`: a node can hold particles (`SR_3D_NODE_KIND_PARTICLES`, `sr_3d_node_particles_t`), so a
+  prefab can have a fire or an explosion. `sr_3d_world_advance()` advances them from the node's place,
+  and `sr_3d_world_draw()` draws them in order with what else blends. Hiding a node empties it, and
+  showing it starts it again. `sr_3d_world_node_particles()` gives a node's system to change,
+  `sr_3d_world_node_burst()` adds to it, and animations change an emitter's rate, velocity and scales.
 - `apps/particle_fountain`: a fountain of sparks that sways and changes colour, with bursts where asked.
 - Textures can have mipmaps, so that far or slanted surfaces no longer shimmer.
   `sr_pixmap_create(w, h, NULL, allocator, pixel_allocator, .mipmapped = true)` makes a pixmap whose

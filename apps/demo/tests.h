@@ -184,6 +184,9 @@ void test_3d_blending_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // Particles (tests_3d_particles.c): a fire with smoke on a cube, a fountain, bursts and a comet that
 // leaves a trail, the camera circling with the angle. Each frame is a thirtieth of a second.
 void test_3d_particles(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
+// Particles that a world's nodes hold (tests_3d_particles.c): fires with smoke, one of them small and
+// faded, around a pane of glass, a comet that an animation moves and an explosion shown again and again.
+void test_scene_particles(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
 // A world of sr_3d_scene.h's (tests_scene_graph.c): a turning box and stars on a floor in fog, and
 // two characters with swords on their arms' bones, one faded, seen from a boom that swings with
 // the angle. test_scene_graph_by_hand draws the same pixels with sr_3d's own calls: directly, or

@@ -1684,6 +1684,16 @@ static void perf_op_particles_advance(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_3d_particles_advance(perf_particles, SR_FIXED_1 / 60);
 }
 
+// The same, held by a node of a world, which works out where it is first.
+static sr_3d_world_t* perf_particles_world;
+
+static void perf_op_particles_node_advance(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
+    sr_3d_world_advance(perf_particles_world, SR_FIXED_1 / 60);
+}
+
 static void perf_op_particles_draw(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
@@ -1724,6 +1734,20 @@ static void perf_particles_suite(sr_backbuffer_t* backbuffer)
         perf_run(backbuffer, name, &perf_op_particles_advance, 1);
         sr_3d_particles_destroy(perf_particles);
         perf_particles = NULL;
+    }
+    perf_particles_world = sr_3d_world_create(NULL, allocator);
+    if (perf_particles_world != NULL)
+    {
+        const sr_3d_node_particles_t held = { .emitter = emitter, .capacity = PERF_PARTICLES };
+        if (sr_3d_world_node_add(perf_particles_world, SR_3D_NODE_KIND_PARTICLES, &held, perf_particles_world->root) != SR_3D_WORLD_NODE_NONE)
+        {
+            sr_3d_world_advance(perf_particles_world, SR_INT32_TO_FIXED(3));
+            char name[48];
+            snprintf(name, sizeof(name), "particles node advance %u", (unsigned)PERF_PARTICLES);
+            perf_run(backbuffer, name, &perf_op_particles_node_advance, 1);
+        }
+        sr_3d_world_destroy(perf_particles_world);
+        perf_particles_world = NULL;
     }
     sr_backbuffer_destroy(image);
 }

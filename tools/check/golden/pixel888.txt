@@ -74,6 +74,7 @@ frame scene_animation 86952d4a130103fb
 frame scene_animation_by_hand 86952d4a130103fb
 frame scene_materials 6968ac013e88f3a7
 frame scene_materials_by_hand 6968ac013e88f3a7
+frame scene_particles 13b512a87e5067fb
 scissors shapes 8527dac3fad4e53a
 scissors bitmap d99122eb8d3109b8
 scissors pixmap 74e35f8fa1d8f370
@@ -150,6 +151,7 @@ scissors scene_animation 615ae6cce1788ff7
 scissors scene_animation_by_hand 615ae6cce1788ff7
 scissors scene_materials 9f03f3d23a988f37
 scissors scene_materials_by_hand 9f03f3d23a988f37
+scissors scene_particles 8d78a238d4b511fd
 banded32 shapes 2e02bbc1fbf8c8cd
 banded32 bitmap 402f39f8fee00f67
 banded32 pixmap aaa993f8e54055bc
@@ -207,6 +209,7 @@ banded32 scene_animation 80ca1f9927f29a3b
 banded32 scene_animation_by_hand 80ca1f9927f29a3b
 banded32 scene_materials 6bc0f699b48f79a4
 banded32 scene_materials_by_hand 6bc0f699b48f79a4
+banded32 scene_particles e70a9fd1fbeb626a
 banded7 shapes 7ccbe5ec7944a88e
 banded7 bitmap 4979fdbba2d288e9
 banded7 pixmap ccf86c019b0123a6
@@ -264,6 +267,7 @@ banded7 scene_animation 617877bb7edd8355
 banded7 scene_animation_by_hand 617877bb7edd8355
 banded7 scene_materials 33596140416b0a15
 banded7 scene_materials_by_hand 33596140416b0a15
+banded7 scene_particles 82a6ec6ff451c2b0
 resized shapes d6188fa6ca738726
 resized bitmap f7928664f1320725
 resized pixmap f7928664f1320725
@@ -340,6 +344,7 @@ resized scene_animation 4df5b58fd7b332bf
 resized scene_animation_by_hand 4df5b58fd7b332bf
 resized scene_materials 06448d0bb12320e5
 resized scene_materials_by_hand 06448d0bb12320e5
+resized scene_particles a907f9479752d14f
 resized_banded32 shapes d861c1200b51f25c
 resized_banded32 bitmap 8aa54d32030819d5
 resized_banded32 pixmap 8aa54d32030819d5
@@ -397,4 +402,5 @@ resized_banded32 scene_animation f13b2ed3984d6d73
 resized_banded32 scene_animation_by_hand f13b2ed3984d6d73
 resized_banded32 scene_materials 0c9f6ce612f9c8b6
 resized_banded32 scene_materials_by_hand 0c9f6ce612f9c8b6
+resized_banded32 scene_particles 6bd2015ef79abe4c
 nuklear demo 936d84e490568128
