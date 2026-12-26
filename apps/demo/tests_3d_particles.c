@@ -124,8 +124,8 @@ static void particles_images(sr_allocator_t allocator)
         }
     }
 
-    // The smoke: an alpha pixmap, a pale disc, few and dense, as faint layers over each
-    // other darken in 565.
+    // The smoke: an alpha pixmap, a pale disc, few and dense, as 565 rounds each faint layer to
+    // one of its steps.
     for (int32_t y = 0; y < PARTICLES_SMOKE; ++y)
     {
         for (int32_t x = 0; x < PARTICLES_SMOKE; ++x)

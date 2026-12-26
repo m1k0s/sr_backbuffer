@@ -784,6 +784,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Blending with alpha or transparency rounds each channel to the nearest value, where it rounded down:
+  `sr_draw_image()` with alpha pixmaps, `sr_3d.h`'s blended materials and sprites, and
+  `sr_spread_scale()`. Many faint layers over each other, such as smoke, no longer turn dark green
+  on 565.
 - Textures, colours and depth on a triangle that reaches far off the screen, as a beam or a wall that
   passes the camera does, are drawn where they belong: the texture could jump by hundreds of texels
   from one frame to the next. `sr_interpolate_triangle()` and `sr_set_up_triangle()` step attributes
