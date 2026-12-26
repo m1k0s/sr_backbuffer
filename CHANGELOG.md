@@ -1128,6 +1128,9 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- On macOS an app gets the mouse's moves only while they are over its window and the window has the focus. It
+  got every move on the screen, behind other windows too, so that one drawing only after an event, such as
+  `pack_viewer`, kept drawing. A click or scroll in a window without the focus sends its place as a move first.
 - Perspective-correct textures stay in place far from the camera and on large triangles. Each
   triangle's 1/z, colours and texture coordinates are interpolated with as much precision as fits
   them, and corrected with a more precise reciprocal. With a 1024-texel texture 500 units away,
