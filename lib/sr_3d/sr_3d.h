@@ -1895,8 +1895,9 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
  *  sr_3d_particles_destroy(fire);
  *  @endcode
  *  Added sprites (SR_3D_BLEND_ADD) look the same in any order. Alpha pixmaps are drawn from the
- *  oldest to the newest, not by distance, and in 565 many faint ones over each other darken: make
- *  smoke of a few dense puffs.
+ *  oldest to the newest, not by distance. In 565 each blend rounds to a step of the format, so many
+ *  very faint ones over each other shift the colour behind them: a few denser puffs make smoother
+ *  smoke, and draw faster.
  *
  *  In a world of sr_3d_scene.h a node can hold an emitter (sr_3d_node_particles_t): the world then
  *  makes, places, advances and draws the system, in order with what else blends.
@@ -3097,13 +3098,21 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     // 1 - blend_keep, or as it is if it adds (blend_add). The weight is dithered with the colour's
     // offsets (see sr_alpha_dither_offsets).
     #define SR_3D_BLEND_OFFSET(i) (SR_DITHERING ? (uint32_t)(dither[(i) & 3] >> (SR_FIXED_SHIFT - 2)) : 0u)
+    // A material's opacity is the same over the span, so 1 - blend_keep is worked out before the
+    // loop. An alpha texel's isn't, and the pixel less what the texel covers of it takes fewer
+    // instructions.
+    #define SR_3D_BLEND_OVER(src, i) \
+        do \
+        { \
+            const uint32_t behind = sr_coverage_spread(*color_buffer); \
+            *color_buffer = sr_spread_add((src), blend_add ? behind : sr_spread_scale(behind, (1u << 8) - blend_keep, SR_3D_BLEND_OFFSET(i))); \
+        } while (0)
     #define SR_3D_BLEND_OVER_BY(src, opacity, i) \
         do \
         { \
             const uint32_t behind = sr_coverage_spread(*color_buffer); \
-            *color_buffer = sr_spread_add((src), blend_add ? behind : sr_spread_scale(behind, (1u << 8) - (opacity), SR_3D_BLEND_OFFSET(i))); \
+            *color_buffer = sr_spread_add((src), blend_add ? behind : behind - sr_spread_scale(behind, (opacity), SR_3D_BLEND_OFFSET(i))); \
         } while (0)
-    #define SR_3D_BLEND_OVER(src, i) SR_3D_BLEND_OVER_BY(src, blend_keep, i)
     // A textured pixel: the texel at(&map, ...) drawn by draw, a macro of the texel, where it
     // passes the depth test, or blended by draw##_BLENDED. Keyed (keyed), a texel that is the key
     // leaves the colour and the depth as they were: it is read and tested first, so that the depth
@@ -4627,10 +4636,12 @@ static SR_ALWAYS_INLINE void sr_3d_sprite_blend_pixels(sr_pixel_t* color_buffer,
         {
             // sr_alpha_texel_fade without fog, whose weight is 0, and without folding the colour
             // only to spread it again: the same pixels.
+            // Faded, the alpha is under 255, so it is weighed as sr_blend_alpha_store weighs it.
             const uint32_t a = (SR_ALPHA_TEXEL_ALPHA(texel) * keep) >> 8;
+            const uint32_t cover = sizeof(sr_pixel_t) == 2 ? a : a + (a >> 7);
             const uint32_t color = sr_spread_scale(sr_coverage_spread((sr_pixel_t)texel), keep, offset);
             const uint32_t behind = sr_coverage_spread(color_buffer[i]);
-            color_buffer[i] = sr_spread_add(color, add ? behind : sr_spread_scale(behind, (1u << 8) - (a + (a >> 7)), offset));
+            color_buffer[i] = sr_spread_add(color, add ? behind : behind - sr_spread_scale(behind, cover, offset));
         }
         else if (add) { color_buffer[i] = sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), sr_coverage_spread(color_buffer[i])); }
         else if (fogged) { color_buffer[i] = sr_blend_alpha_texel(texel, color_buffer[i], offset); }

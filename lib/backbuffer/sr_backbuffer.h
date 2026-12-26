@@ -1101,7 +1101,7 @@ static SR_ALWAYS_INLINE uint32_t sr_coverage_spread(sr_pixel_t color)
 }
 
 /**
- *  Weighs a spread colour, truncating each channel. On 565 the weight is cut to
+ *  Weighs a spread colour, rounding each channel to the nearest. On 565 the weight is cut to
  *  SR_COVERAGE_BITS bits after offset is added to it, so that dithered offsets average to the
  *  weight given. Weights of 0 and 256 are exact whatever the offset. XRGB8888 weighs with all 8
  *  bits and ignores the offset.
@@ -1115,10 +1115,18 @@ static SR_ALWAYS_INLINE uint32_t sr_spread_scale(uint32_t spread, uint32_t weigh
     assert(weight <= 256 && offset < 32);
 #if defined(SR_PIXEL_XRGB8888)
     SR_UNUSED(offset);
-    return (((spread & SR_COVERAGE_MASK_RB) * weight >> 8) & SR_COVERAGE_MASK_RB) | (((spread & SR_COVERAGE_MASK_G) * weight >> 8) & SR_COVERAGE_MASK_G);
+    // Half of each channel's lowest bit, in the product.
+    const uint32_t half_rb = (SR_COVERAGE_MASK_RB & ~(SR_COVERAGE_MASK_RB << 1)) << 7;
+    const uint32_t half_g = (SR_COVERAGE_MASK_G & ~(SR_COVERAGE_MASK_G << 1)) << 7;
+    return (((spread & SR_COVERAGE_MASK_RB) * weight + half_rb) >> 8 & SR_COVERAGE_MASK_RB) | (((spread & SR_COVERAGE_MASK_G) * weight + half_g) >> 8 & SR_COVERAGE_MASK_G);
 #else
     const uint32_t w = ((weight << 2) + offset) >> (8 + 2 - SR_COVERAGE_BITS);
-    return (spread * w >> SR_COVERAGE_BITS) & SR_COVERAGE_MASK;
+    // Half of each channel's lowest bit, in the product, which has room for it. Truncated, every
+    // blend took up to a step off the pixel behind, and many faint ones turned it dark green.
+    // Not dithered: a pixel takes the same offset in every blend, so its errors would add up
+    // to a coarse pattern.
+    const uint32_t half = (SR_COVERAGE_MASK & ~(SR_COVERAGE_MASK << 1)) << (SR_COVERAGE_BITS - 1);
+    return (spread * w + half) >> SR_COVERAGE_BITS & SR_COVERAGE_MASK;
 #endif
 }
 
@@ -1201,16 +1209,17 @@ static SR_ALWAYS_INLINE void sr_alpha_dither_offsets(int32_t x, int32_t y, uint3
  */
 static SR_ALWAYS_INLINE sr_pixel_t sr_blend_alpha_texel(sr_alpha_texel_t texel, sr_pixel_t pixel, uint32_t offset)
 {
-    // The alpha goes from 0-255 to 0-256, so that 255 weighs the pixel 0 exactly.
+    // The alpha goes from 0-255 to 0-256, so that 255 covers the pixel exactly. The pixel less
+    // what the texel covers of it takes fewer instructions than weighing it by 1 - alpha.
     const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
-    const uint32_t weight = (1u << 8) - (a + (a >> 7));
-    return sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), sr_spread_scale(sr_coverage_spread(pixel), weight, offset));
+    const uint32_t behind = sr_coverage_spread(pixel);
+    return sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), behind - sr_spread_scale(behind, a + (a >> 7), offset));
 }
 
 /**
  *  Draws an alpha texel over a pixel as sr_draw_image() does. A texel of alpha 0 isn't drawn,
  *  and one of 255 is copied without reading the pixel. The rest blend as
- *  sr_blend_alpha_texel() blends them.
+ *  sr_blend_alpha_texel() blends them, but on 565 a pixel can come out a step apart.
  *  @param[in,out] dst  the pixel.
  *  @param texel        the texel.
  *  @param offset       the pixel's dither offset, from sr_alpha_dither_offsets().
@@ -1226,7 +1235,15 @@ static SR_ALWAYS_INLINE void sr_blend_alpha_store(sr_pixel_t* dst, sr_alpha_texe
 #else
     uint32_t pixel = texel;
 #endif
-    if (a != 0xffu) { pixel = sr_blend_alpha_texel(texel, *dst, offset); }
+    if (a != 0xffu)
+    {
+        // As sr_blend_alpha_texel, but on 565 the alpha isn't taken to 0-256: 255 doesn't come
+        // here, and the 256th that the others lose is an eighth of a step of the weight. The two
+        // instructions it saves pay for rounding in loops that have no register to spare.
+        const uint32_t behind = sr_coverage_spread(*dst);
+        const uint32_t cover = sizeof(sr_pixel_t) == 2 ? a : a + (a >> 7);
+        pixel = sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), behind - sr_spread_scale(behind, cover, offset));
+    }
     *dst = (sr_pixel_t)pixel;
 }
 
