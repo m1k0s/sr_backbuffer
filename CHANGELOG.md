@@ -784,6 +784,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Triangle lists drawn on threads, as all that sr_3d draws on a display with threads is, start the band
+  with the most triangles first, so that cores wait less for each other at the end of each band of the
+  display.
 - `ruin_dash` runs at a higher frame rate on the ESP32: its scenery's sprites are trimmed to what they show,
   rather than squares that are mostly empty.
 - Untextured triangles of one colour are faster in triangle lists, and so in all that sr_3d draws, most of

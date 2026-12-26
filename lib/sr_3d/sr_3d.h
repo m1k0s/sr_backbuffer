@@ -8157,7 +8157,33 @@ typedef struct
     uint32_t first_segment;             // The segments it draws: first_segment to before end_segment.
     uint32_t end_segment;
     const sr_3d_clear_args_t* clear;    // Or NULL: each band clears its rows of the scissor so before drawing them (sr_3d_clear_backbuffer).
+    const uint8_t* order;               // The band, from first_band, that each job draws, or NULL for them in turn.
 } sr_3d_triangle_list_draw_t;
+
+// The most bands drawn at once that are put in order (sr_3d_triangle_list_order_bands).
+#define SR_3D_TRIANGLE_LIST_ORDER_MAX 32
+
+// Orders bands for threads that each take the next when they are done with one: those with the most
+// triangles first, so that a long one doesn't start last and leave the other threads waiting for it.
+static void sr_3d_triangle_list_order_bands(const sr_3d_triangle_list_t* list, uint32_t first, uint32_t count, uint32_t first_segment, uint32_t end_segment, uint8_t* order)
+{
+    assert(count <= SR_3D_TRIANGLE_LIST_ORDER_MAX);
+    uint32_t triangles[SR_3D_TRIANGLE_LIST_ORDER_MAX];
+    for (uint32_t i = 0; i < count; ++i) { triangles[i] = 0; }
+    for (uint32_t s = first_segment; s < end_segment; ++s)
+    {
+        const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
+        if (segment->entry_count == 0) { continue; }
+        const uint32_t* start = segment->band_start + first;
+        for (uint32_t i = 0; i < count; ++i) { triangles[i] += start[i + 1] - start[i]; }
+    }
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint32_t at = i;
+        for (; at > 0 && triangles[order[at - 1]] < triangles[i]; --at) { order[at] = order[at - 1]; }
+        order[at] = (uint8_t)i;
+    }
+}
 
 // Clears a backbuffer within its scissor as sr_3d_clear does: to the colour, then the image.
 static void sr_3d_clear_backbuffer(sr_backbuffer_t* backbuffer, const sr_3d_clear_args_t* clear)
@@ -8186,7 +8212,7 @@ static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
 {
     const sr_3d_triangle_list_draw_t* draw = (const sr_3d_triangle_list_draw_t*)data;
     const sr_3d_triangle_list_t* list = draw->list;
-    const uint32_t band = draw->first_band + index;
+    const uint32_t band = draw->first_band + (draw->order != NULL ? draw->order[index] : index);
     sr_backbuffer_t backbuffer = *draw->backbuffer;
     const int32_t top = sr_3d_triangle_list_band_top(list, band);
     const int32_t bottom = sr_3d_triangle_list_band_top(list, band + 1) - 1;
@@ -8262,10 +8288,16 @@ static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backb
     SR_PROBE_BEGIN(draw_triangles);
     if (sr_3d_triangle_list_sort(list))
     {
-        sr_3d_triangle_list_draw_t draw = { list, backbuffer, first, first_segment, end_segment, clear };
+        sr_3d_triangle_list_draw_t draw = { list, backbuffer, first, first_segment, end_segment, clear, NULL };
         const uint32_t count = last - first + 1;
         if (run != NULL)
         {
+            uint8_t order[SR_3D_TRIANGLE_LIST_ORDER_MAX];
+            if (count > 2 && count <= SR_3D_TRIANGLE_LIST_ORDER_MAX)
+            {
+                sr_3d_triangle_list_order_bands(list, first, count, first_segment, end_segment, order);
+                draw.order = order;
+            }
             run(&sr_3d_triangle_list_draw_band, &draw, count);
         }
         else
