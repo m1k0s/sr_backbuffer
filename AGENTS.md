@@ -34,7 +34,7 @@ same shared code behind a thin platform layer:
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `hello_platform/`, `orbit_camera/`,
-  `animation_viewer/`, `animated_crate/`, `procedural_worlds/`: one-file examples; `scene_raid/`
+  `animation_viewer/`, `animated_crate/`, `particle_fountain/`, `procedural_worlds/`: one-file examples; `scene_raid/`
   one file and its pack; `pack_viewer/` the desktops' viewer of the packs in its `resources/`.
   `alien_march/`, `alien_march_3d/` (one game, `game.h`, in 2D and 3D) and `ruin_dash/`: games.
   `power_test/`: a board's current on a USB meter.

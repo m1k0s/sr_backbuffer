@@ -28,6 +28,12 @@ animated_crate 2s 7b62c3c89861eed5
 animated_crate 3s beda8bda9af52ea9
 animated_crate 4s 6671158c76c1a140
 animated_crate 5s 121eebca4f429cc8
+particle_fountain 0s c196a2722ba46ec5
+particle_fountain 1s 22e8ef17110d1830
+particle_fountain 2s c13916f072c59093
+particle_fountain 3s 15426bc52075dfb7
+particle_fountain 4s ef4fb3a771a8d2b0
+particle_fountain 5s f81d085945200ee0
 alien_march 0s 274a77684b374665
 alien_march 1s fd3817bf7e2aa268
 alien_march 2s e525da976a7158fb

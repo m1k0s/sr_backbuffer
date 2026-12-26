@@ -68,6 +68,7 @@ Start with the hello worlds: each is one short file that shows the least an app 
 | `orbit_camera` | A camera turned round a mesh by dragging, scrolling, pinching and keys. |
 | `animation_viewer` | An animated character's clips, played, blended, slowed, paused and stepped. |
 | `animated_crate` | The animator on placements and a light: a crate that squashes, hops and spins when tapped. |
+| `particle_fountain` | `sr_3d.h`'s particles: a fountain of sparks that changes colour and sways, and a burst of them when you tap. |
 | `alien_march` | A fixed shooter in the arcade classics' manner: 1-bit sprites, shields that wear away, buttons or touch. |
 | `alien_march_3d` | The same game in 3D: low-poly figures animated by key frames, shields that crumble in stages, on a floor seen from behind the cannon. |
 | `ruin_dash` | A one-button runner: the animated character jumps, slides and kicks through a Kenney forest past archers, picking up relics. |

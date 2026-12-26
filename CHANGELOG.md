@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d.h` has simple particles, for fire, smoke, sparks and fountains.
+  An emitter (`sr_3d_particles_emitter_t`) says how they are born, move, grow and fade;
+  `sr_3d_particles_advance()` moves a system of them on, `sr_3d_particles_burst()` adds many at once,
+  and `sr_3d_draw_sprites()` draws them. All its memory is allocated by `sr_3d_particles_create()`.
+- `apps/particle_fountain`: a fountain of sparks that sways and changes colour, with bursts where asked.
 - Textures can have mipmaps, so that far or slanted surfaces no longer shimmer.
   `sr_pixmap_create(w, h, NULL, allocator, pixel_allocator, .mipmapped = true)` makes a pixmap whose
   smaller levels follow its rows in the same buffer, `sr_pixmap_update_mipmaps()` averages them from

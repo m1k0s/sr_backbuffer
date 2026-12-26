@@ -203,6 +203,7 @@ static void draw_3d_sprites_picking(const frame_t* f) { test_3d_sprites_picking(
 static void draw_3d_sprites_bands1(const frame_t* f) { draw_3d_sprites_bands(f, 1); }
 static void draw_3d_sprites_bands3(const frame_t* f) { draw_3d_sprites_bands(f, 3); }
 static void draw_3d_sprites_bands8(const frame_t* f) { draw_3d_sprites_bands(f, 8); }
+static void draw_3d_particles(const frame_t* f) { test_3d_particles(f->bb, f->s, f->c, (uint32_t)f->degrees / 5u, f->ox, f->oy); }
 static void draw_3d_blending(const frame_t* f) { test_3d_blending(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
 static void draw_3d_blending_bands1(const frame_t* f) { draw_3d_blending_bands(f, 1); }
 static void draw_3d_blending_bands3(const frame_t* f) { draw_3d_blending_bands(f, 3); }
@@ -290,6 +291,8 @@ static const scene_t scene_list[] =
     { "3d_blending_bands1", draw_3d_blending_bands1, true, "3d_blending" },
     { "3d_blending_bands3", draw_3d_blending_bands3, true, "3d_blending_bands1" },
     { "3d_blending_bands8", draw_3d_blending_bands8, true, "3d_blending_bands1" },
+    // Particles, which sr_3d_draw_sprites draws: a step a frame, each a thirtieth of a second.
+    { "3d_particles", draw_3d_particles, false, NULL },
     // Picking sprites (sr_3d_pick_sprite) with the meshes: dots, as over the 3D scene.
     { "3d_sprites_picking", draw_3d_sprites_picking, false, NULL },
     // Assets from an asset pack draw as the structs it was written from do.
@@ -2138,6 +2141,148 @@ static void check_sprite_picking(sr_allocator_t a)
     sr_backbuffer_destroy(pixmap);
     sr_backbuffer_destroy(black);
     sr_backbuffer_destroy(target);
+}
+
+// What check_particles and create_particles emit: a sheet of four frames, whose image nothing reads.
+static sr_backbuffer_t particles_check_image;
+static const sr_sprite_sheet_t particles_check_sheet = { .image = &particles_check_image, .w = 1, .h = 1, .count = 4 };
+static const sr_3d_sprite_t particles_check_sprite = { .sheet = &particles_check_sheet, .size = { SR_FIXED_1, SR_FIXED_1 } };
+static const sr_3d_particles_emitter_t particles_check_emitter = { .sprite = &particles_check_sprite, .rate = 10 * SR_FIXED_1, .lifetime = SR_FIXED_1 };
+
+static void expect_particles(const char* what, bool holds)
+{
+    if (!holds)
+    {
+        fprintf(stderr, "particles: %s\n", what);
+        check.failed = true;
+    }
+}
+
+static bool near_to(sr_fixed_t a, sr_fixed_t b, sr_fixed_t tolerance) { return a - b <= tolerance && b - a <= tolerance; }
+
+// Particle systems (sr_3d_particles_t): how many are born and die, that how time is divided hardly
+// changes where they go, and what they look like over their lives.
+static void check_particles(sr_allocator_t a)
+{
+    expect_particles("a system with no capacity was made", sr_3d_particles_create(&particles_check_emitter, 0, 0, a) == NULL);
+    expect_particles("a system too large was made", sr_3d_particles_create(&particles_check_emitter, UINT32_MAX, 0, a) == NULL);
+    sr_3d_particles_destroy(NULL);
+
+    // As many as the rate gives in a life, whatever the steps: thousandths of a second (4 of
+    // 1/4096), sixtieths, a second, and one step of far more than a life. The rate is a whole number
+    // a second, so between the births and the deaths in a step there may be one more or less.
+    static const sr_fixed_t steps[] = { 4, SR_FIXED_1 / 60, SR_FIXED_1, 1000 * SR_FIXED_1 };
+    for (uint32_t i = 0; i < sizeof(steps) / sizeof(*steps); ++i)
+    {
+        sr_3d_particles_t* particles = sr_3d_particles_create(&particles_check_emitter, 20, 7, a);
+        for (sr_fixed_t time = 0; time < 3 * SR_FIXED_1; time += steps[i]) { sr_3d_particles_advance(particles, steps[i]); }
+        expect_particles("not a life's births alive", particles->count >= 9 && particles->count <= 11);
+        for (uint32_t k = 1; k < particles->count; ++k)
+        {
+            expect_particles("not from the oldest to the newest", particles->sprites[k - 1].frame >= particles->sprites[k].frame);
+        }
+        sr_3d_particles_destroy(particles);
+    }
+
+    // A rate so low that a step's share of a birth rounds to nothing still gives births.
+    sr_3d_particles_emitter_t emitter = particles_check_emitter;
+    emitter.rate = SR_FIXED_1 / 10;
+    emitter.lifetime = 100 * SR_FIXED_1;
+    sr_3d_particles_t* slow = sr_3d_particles_create(&emitter, 20, 0, a);
+    for (uint32_t i = 0; i < 25 * 1024; ++i) { sr_3d_particles_advance(slow, 4); }
+    expect_particles("a low rate rounded away", slow->count == 2);
+    sr_3d_particles_destroy(slow);
+
+    // A throw under gravity, against its formula, in long and short steps. Slowly sideways, less than
+    // the smallest distance in each short step.
+    emitter = particles_check_emitter;
+    emitter.rate = 0;
+    emitter.lifetime = 5 * SR_FIXED_1;
+    emitter.velocity[0] = SR_FIXED_1 / 16;
+    emitter.velocity[1] = 8 * SR_FIXED_1;
+    emitter.velocity[2] = -SR_FIXED_1 / 16;
+    emitter.acceleration[1] = -10 * SR_FIXED_1;
+    static const sr_fixed_t throw_steps[] = { 4, 64, SR_FIXED_1 / 4, 2 * SR_FIXED_1 };
+    for (uint32_t i = 0; i < sizeof(throw_steps) / sizeof(*throw_steps); ++i)
+    {
+        sr_3d_particles_t* particles = sr_3d_particles_create(&emitter, 1, 0, a);
+        sr_3d_particles_burst(particles, 5);
+        expect_particles("a burst past the capacity", particles->count == 1);
+        for (sr_fixed_t time = 0; time < 2 * SR_FIXED_1; time += throw_steps[i]) { sr_3d_particles_advance(particles, throw_steps[i]); }
+        // 8 * 2 - 10 * 2 * 2 / 2 = -4 up, and an eighth sideways.
+        const sr_fixed_t* position = particles->sprites[0].position;
+        expect_particles("a throw missed", particles->count == 1 && near_to(position[0], SR_FIXED_1 / 8, 2) && near_to(position[1], -4 * SR_FIXED_1, 16) && near_to(position[2], -SR_FIXED_1 / 8, 2));
+        sr_3d_particles_destroy(particles);
+    }
+
+    // The transform places, turns and scales what is born, and leaves it there.
+    sr_3d_particles_t* placed = sr_3d_particles_create(&emitter, 4, 0, a);
+    placed->emitter.acceleration[1] = 0;
+    sr_3d_transform_translate(&placed->transform, 3 * SR_FIXED_1, 0, 0);
+    sr_3d_transform_rotate_z(&placed->transform, SR_FIXED_1, 0);
+    sr_3d_transform_scale(&placed->transform, 2 * SR_FIXED_1, 2 * SR_FIXED_1, 2 * SR_FIXED_1);
+    sr_3d_particles_burst(placed, 1);
+    sr_3d_transform_identity(&placed->transform);
+    sr_3d_particles_advance(placed, SR_FIXED_1);
+    // Its up is -x: 3 - 8 * 2, and 2 / 16 up.
+    expect_particles("not where its transform put it", near_to(placed->sprites[0].position[0], -13 * SR_FIXED_1, 2) && near_to(placed->sprites[0].position[1], SR_FIXED_1 / 8, 2));
+    placed->count = 0;
+    sr_3d_particles_advance(placed, SR_FIXED_1);
+    expect_particles("not removed", placed->count == 0);
+    sr_3d_particles_destroy(placed);
+
+    // Over a life of 4 seconds: its frames in turn, its fade and its scale, from 0, which isn't an
+    // instance's 0 for 1. Gone at its end.
+    emitter = particles_check_emitter;
+    emitter.rate = 0;
+    emitter.lifetime = 4 * SR_FIXED_1;
+    emitter.scale_death = 4 * SR_FIXED_1;
+    emitter.fade_birth = 200;
+    emitter.fade_death = 0;
+    sr_3d_particles_t* aging = sr_3d_particles_create(&emitter, 1, 0, a);
+    sr_3d_particles_burst(aging, 1);
+    for (int32_t second = 0; second < 4; ++second)
+    {
+        const sr_3d_sprite_instance_t* sprite = aging->sprites;
+        expect_particles("the wrong look for its age", aging->count == 1 && sprite->frame == second && sprite->fade == 200 - 50 * second &&
+            sprite->scale[0] == (second == 0 ? 1 : second * SR_FIXED_1) && sprite->scale[1] == sprite->scale[0]);
+        sr_3d_particles_advance(aging, SR_FIXED_1);
+    }
+    expect_particles("alive after its life", aging->count == 0);
+    sr_3d_particles_destroy(aging);
+
+    // Variations stay in range and reach most of it, on each axis apart. The same seed gives the same
+    // particles, and another others.
+    emitter = particles_check_emitter;
+    emitter.position_variation[0] = SR_FIXED_1;
+    emitter.position_variation[1] = 2 * SR_FIXED_1;
+    emitter.scale_variation = SR_FIXED_1 / 2;
+    emitter.lifetime_variation = SR_FIXED_1 / 2;
+    emitter.flags = SR_3D_PARTICLES_FLIP;
+    enum { MANY = 400 };
+    sr_3d_particles_t* varied[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        varied[i] = sr_3d_particles_create(&emitter, MANY, i / 2, a);
+        sr_3d_particles_burst(varied[i], MANY);
+    }
+    uint32_t flips[4] = { 0, 0, 0, 0 };
+    uint32_t quadrants[4] = { 0, 0, 0, 0 };
+    bool in_range = true;
+    for (uint32_t i = 0; i < MANY; ++i)
+    {
+        const sr_3d_sprite_instance_t* sprite = &varied[0]->sprites[i];
+        in_range = in_range && near_to(sprite->position[0], 0, SR_FIXED_1) && near_to(sprite->position[1], 0, 2 * SR_FIXED_1) && sprite->position[2] == 0 && near_to(sprite->scale[0], SR_FIXED_1, SR_FIXED_1 / 2);
+        ++flips[sprite->flags & 3u];
+        ++quadrants[(sprite->position[0] < 0 ? 1u : 0u) | (sprite->position[1] < 0 ? 2u : 0u)];
+    }
+    expect_particles("a variation out of its range", in_range);
+    for (uint32_t i = 0; i < 4; ++i) { expect_particles("not spread at random", flips[i] > MANY / 8 && quadrants[i] > MANY / 8); }
+    for (uint32_t i = 0; i < 2; ++i) { sr_3d_particles_advance(varied[i], SR_FIXED_1); }
+    expect_particles("lives that don't vary", varied[0]->count > MANY / 4 && varied[0]->count < MANY * 3 / 4);
+    expect_particles("a seed's particles differ", varied[0]->count == varied[1]->count && memcmp(varied[0]->sprites, varied[1]->sprites, sizeof(sr_3d_sprite_instance_t) * varied[0]->count) == 0);
+    expect_particles("two seeds' particles are the same", varied[0]->sprites[0].position[0] != varied[2]->sprites[0].position[0]);
+    for (uint32_t i = 0; i < 3; ++i) { sr_3d_particles_destroy(varied[i]); }
 }
 
 // A sprite instance's scale: the same as a sprite of the scaled size, or nothing drawn, and no
@@ -4202,10 +4347,12 @@ static void* create_mipmapped_pixmap(void) { return sr_pixmap_create(32, 8, NULL
 static void* create_display(void) { return sr_display_create(64, 48, 0, failing_allocator, NULL, &ignore_send, NULL, failing_allocator); }
 static void* create_banded_display(void) { return sr_display_create(64, 48, 16, failing_allocator, NULL, &ignore_send, NULL, failing_allocator); }
 static void* create_z_buffer(void) { return sr_3d_z_buffer_create(64, 48, failing_allocator); }
+static void* create_particles(void) { return sr_3d_particles_create(&particles_check_emitter, 20, 0, failing_allocator); }
 static void* create_triangle_list(void) { return sr_3d_triangle_list_create(failing_allocator, 2); }
 static void destroy_backbuffer(void* backbuffer) { sr_backbuffer_destroy((sr_backbuffer_t*)backbuffer); }
 static void destroy_display(void* display) { sr_display_destroy((sr_display_t*)display); }
 static void destroy_z_buffer(void* z_buffer) { sr_3d_z_buffer_destroy((sr_3d_z_buffer_t*)z_buffer); }
+static void destroy_particles(void* particles) { sr_3d_particles_destroy((sr_3d_particles_t*)particles); }
 static void destroy_triangle_list(void* list) { sr_3d_triangle_list_destroy((sr_3d_triangle_list_t*)list); }
 
 // Whether an animator's pose is the one expected, as frames and a blend in 1/4096ths.
@@ -5102,6 +5249,7 @@ static void library_checks(void)
     check_allocation_failures("sr_display_create, banded", &create_banded_display, &destroy_display);
     check_allocation_failures("sr_3d_z_buffer_create", &create_z_buffer, &destroy_z_buffer);
     check_allocation_failures("sr_3d_triangle_list_create", &create_triangle_list, &destroy_triangle_list);
+    check_allocation_failures("sr_3d_particles_create", &create_particles, &destroy_particles);
 
     // Sizes the library can't hold: a pixmap or display too wide for its pitch comes back NULL
     // (or isn't resized) with nothing left allocated, and the widest it can hold is made.
@@ -5438,6 +5586,7 @@ int main(int argc, char** argv)
     check_polygon_triangles(a);
     check_sprite_picking(a);
     check_sprite_scale(a);
+    check_particles(a);
     check_opaque_images(a);
     check_blended_sprites(a);
     check_hit_texcoords();
