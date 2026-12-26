@@ -147,16 +147,18 @@ extern "C" {
 #endif
 
 /**
- *  The interval, in pixels, between perspective-correction divisions along a span (32 by
- *  default). Colours and texture coordinates are corrected at each division and stepped linearly
- *  between them, as in Quake. At a step of 32, 1/z changes by less than one eighth across the
- *  interval, and texel edges usually land within about a pixel of their per-pixel-corrected
- *  positions. The error grows on large, nearly edge-on triangles near their far end; reducing
- *  the step reduces it. The value must be a power of two. A value of 1 corrects every pixel.
- *  Depth remains exact at every step.
+ *  The most pixels between perspective-correction divisions along a span (64 by default).
+ *  Colours and texture coordinates are corrected at each division. Between two divisions, colours
+ *  are stepped linearly, as in Quake, and so are texture coordinates where that draws no texel more
+ *  than an eighth of a pixel from its per-pixel-corrected position. Elsewhere, as on a near surface
+ *  that is almost edge-on, texture coordinates follow a quadratic curve, and the divisions are as
+ *  close together as keep that within an eighth of a pixel too, but no closer than 8 pixels. The
+ *  value must be a power of two. A value of 1 corrects every pixel, and values up to 8 only step
+ *  linearly, which leaves the curves' pixel loops out of the build: about 165 KB of flash on the
+ *  ESP32. Depth remains exact at every step.
  */
 #ifndef SR_3D_PERSPECTIVE_STEP
-#define SR_3D_PERSPECTIVE_STEP 32
+#define SR_3D_PERSPECTIVE_STEP 64
 #endif
 
 /**
@@ -463,11 +465,11 @@ typedef uint16_t sr_3d_depth_t;
 /**
  *  sr_3d_material_t::perspective: interpolate texture coordinates and colours with perspective
  *  correction. This is the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)) and
- *  costs one division per SR_3D_PERSPECTIVE_STEP pixels along a span. Materials without textures
- *  always use SR_3D_PERSPECTIVE_AFFINE, regardless of this setting, because colour interpolation
- *  alone is nearly affine. Orthographic projections also always use affine interpolation, which
- *  is exact for them. If SR_3D_PERSPECTIVE_CORRECTION is 0, all materials use affine
- *  interpolation.
+ *  costs at least one division per SR_3D_PERSPECTIVE_STEP pixels along a span. Materials without
+ *  textures always use SR_3D_PERSPECTIVE_AFFINE, regardless of this setting, because colour
+ *  interpolation alone is nearly affine. Orthographic projections also always use affine
+ *  interpolation, which is exact for them. If SR_3D_PERSPECTIVE_CORRECTION is 0, all materials use
+ *  affine interpolation.
  */
 #define SR_3D_PERSPECTIVE_CORRECT 0
 
@@ -556,10 +558,11 @@ struct sr_3d_z_buffer_t
  *
  *  A diffuse map with mipmaps (sr_backbuffer_t::mipmaps_count) is drawn from its smaller copies where
  *  it is far away or seen at a slant, so that its details do not shimmer. With perspective
- *  correction, the level is chosen for each run of SR_3D_PERSPECTIVE_STEP pixels. With affine
- *  interpolation, it is chosen for each triangle. That is exact under an orthographic projection,
- *  but under a perspective one, neighbouring SR_3D_PERSPECTIVE_AFFINE triangles can visibly differ in
- *  level. Levels are not blended into each other. A map without mipmaps costs nothing extra.
+ *  correction, the level is chosen for each run of 32 pixels, or of SR_3D_PERSPECTIVE_STEP if that
+ *  is less. With affine interpolation, it is chosen for each triangle. That is exact under an
+ *  orthographic projection, but under a perspective one, neighbouring SR_3D_PERSPECTIVE_AFFINE
+ *  triangles can visibly differ in level. Levels are not blended into each other. A map without
+ *  mipmaps costs nothing extra.
  *
  *  A material blends over what is behind it if it has non-zero transparency, uses SR_3D_BLEND_ADD
  *  or has an alpha pixmap (sr_backbuffer_type_alpha) as its diffuse map. Every material also
@@ -2664,21 +2667,25 @@ static inline sr_3d_depth_t sr_3d_depth_from_one_over_z(sr_fixed_t one_over_z)
 
 // Depth tests and/or writes a pixel: false if it is hidden. A pixel in front of, or level
 // with, what the z-buffer holds passes. test and write are constants in each scanline
-// function, so a material that turns both off doesn't touch the z-buffer.
-static SR_ALWAYS_INLINE bool sr_3d_depth_pass(sr_3d_depth_t* z_buffer, sr_fixed_t one_over_z, bool test, bool write)
+// function, so a material that turns both off doesn't touch the z-buffer. So is wide: the depth is
+// then kept in 32 bits rather than an sr_3d_depth_t, which GCC masks to 16 again at each pixel. The
+// pixels are the same.
+static SR_ALWAYS_INLINE bool sr_3d_depth_pass(sr_3d_depth_t* z_buffer, sr_fixed_t one_over_z, bool test, bool write, bool wide)
 {
     if (!test && !write)
     {
         return true;
     }
-    sr_3d_depth_t depth = sr_3d_depth_from_one_over_z(one_over_z);
-    if (test && depth < *z_buffer)
+    const uint32_t scaled = (uint32_t)one_over_z >> SR_3D_DEPTH_SHIFT;
+    const uint32_t depth = scaled < SR_3D_DEPTH_MAX ? scaled : SR_3D_DEPTH_MAX;
+    const sr_3d_depth_t narrow = sr_3d_depth_from_one_over_z(one_over_z);
+    if (test && (wide ? depth < *z_buffer : narrow < *z_buffer))
     {
         return false;
     }
     if (write)
     {
-        *z_buffer = depth;
+        *z_buffer = wide ? (sr_3d_depth_t)depth : narrow;
     }
     return true;
 }
@@ -3066,6 +3073,46 @@ static inline void sr_3d_fill_flat(sr_pixel_t* dst, int32_t count, const sr_pixe
     for (int32_t i = 0; i < count; ++i) { dst[i] = pixels[(first + (uint32_t)i) & 3]; }
 }
 
+// Whether a pixel takes its dither offset, one of a row's four, or its flat colour's pixel by its address
+// (SR_3D_DITHER_COLUMN), or else by its number in the span: by address, a loop needs no count of its
+// pixels beside the pointer, which on the ESP32 leaves it a register. It makes perspective runs and
+// affine spans that only test or write depth faster, but took 4 to 25% longer in the other affine ones,
+// where GCC then lays the loops out worse.
+static SR_ALWAYS_INLINE bool sr_3d_dithers_by_address(bool run, bool test, bool write, bool keyed, bool blend)
+{
+    return run || ((test || write) && !keyed && !blend);
+}
+
+#define SR_3D_DITHER_COLUMN(pixel) ((uint32_t)((uintptr_t)(pixel) / sizeof(sr_pixel_t)) & 3u)
+
+// A row of dither offsets moved so that the pixel in column x, at pixel in memory, takes its own at
+// [SR_3D_DITHER_COLUMN(pixel)], and so do those after it.
+static SR_ALWAYS_INLINE const sr_fixed_t* sr_3d_dither_from(const sr_fixed_t* row, int32_t x, const sr_pixel_t* pixel)
+{
+    if (!SR_DITHERING) { return NULL; }
+    const sr_fixed_t* from = row + (((uint32_t)x - SR_3D_DITHER_COLUMN(pixel)) & 3u);
+#if defined(__GNUC__) || defined(__clang__)
+    // Hidden from GCC, which otherwise adds the move to each pixel's index: two instructions a pixel
+    // on the ESP32.
+    __asm__("" : "+r"(from));
+#endif
+    return from;
+}
+
+// How a curved perspective run's u and v step: as a quadratic, whose steps change by as much at each
+// pixel (sr_3d_curve_run).
+typedef struct sr_3d_curve_t
+{
+    uint32_t start[2];  // u and v at the first pixel, in texels with SR_FIXED_SHIFT + SR_3D_CURVE_SHIFT fraction bits, on a repeated axis in its first tile;
+    int32_t step[2];    // the step to the second pixel;
+    int32_t bend[2];    // how much each step differs from the last;
+    bool within[2];     // and whether u and v stay inside the map.
+} sr_3d_curve_t;
+
+// The fraction bits that a curve has more than an sr_fixed_t: rounded to an sr_fixed_t's, bend, added
+// up twice over 64 pixels, put the last half a texel from its place.
+#define SR_3D_CURVE_SHIFT 7
+
 // The count pixels of a span from color_buffer, which starts skip pixels before them (the
 // attributes in a are the span's start's), with every attribute stepped linearly (affine). A
 // pixel loop for each combination of textured, flat, specular (a textured material's, added
@@ -3074,26 +3121,41 @@ static inline void sr_3d_fill_flat(sr_pixel_t* dst, int32_t count, const sr_pixe
 // it, not divided by z, so its gradients are 0): it is read once per span and not stepped.
 // With shade false (SR_3D_COLOR_WRITE_OFF, and SR_3D_PROFILE's depth stage) only the depth is
 // tested and/or written, and only a[0] is read, or with keyed 1/z, u, v to cut out the key:
-// the pixels that pass are counted. With SR_DITHERING, pixel i of the span takes the dither
-// offset dither[i & 3] (see sr_dither_offsets); dither is unused without. A dithered flat
-// untextured span takes pixel i from flat_pixels[i & 3], packed already, unless it is NULL (see
-// sr_3d_flat_triangle_t).
+// the pixels that pass are counted. With SR_DITHERING, a pixel takes the dither offset
+// dither[SR_3D_DITHER_COLUMN(pixel)] (see sr_3d_dither_from); dither is unused without. A dithered
+// flat untextured span takes its pixels from flat_pixels in the same way, packed already, unless it
+// is NULL (see sr_3d_flat_triangle_t). Unless sr_3d_dithers_by_address, pixel i of the span takes
+// [i & 3] of either.
 // A textured span's lit colour is held within plus or minus SR_3D_LIT_MAX (_SPECULAR) (see
 // SR_3D_HOLD_COLOR) in the loops that clamp it, unless run says the attributes are a
 // perspective run's, whose ends are held already (sr_3d_hold_corrected). The texture
 // coordinate and its step are in texels (times the map's width and height), an affine
-// triangle's from its vertices (sr_3d_uv) and a run's from its correction.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run, bool keyed, bool alpha, bool blend, uint32_t blend_keep, uint32_t blend_cover)
+// triangle's from its vertices (sr_3d_uv) and a run's from its correction. With curved, a constant
+// too, they are curve's instead (sr_3d_curve_t); without it curve is NULL.
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, const sr_3d_curve_t* curve, bool curved, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run, bool keyed, bool alpha, bool blend, uint32_t blend_keep, uint32_t blend_cover)
 {
     assert(count > 0);
     assert(skip >= 0);
+    // A loop over the pixels, counted down or up: on the ESP32, GCC makes a zero-overhead loop of most
+    // that test the depth only counted down, but of an unlit textured one only counted up.
+    const bool by_address = sr_3d_dithers_by_address(run, test, write, keyed, blend);
+    const bool down = by_address && test && !replace;
+    // On the ESP32 a depth kept in 32 bits (sr_3d_depth_pass) makes these up to 4% faster, and the
+    // others, blended or keyed, mostly slower, by up to 7%.
+    const bool wide = !blend && (!keyed || (run && shade));
+    #define SR_3D_DITHER_INDEX() (by_address ? SR_3D_DITHER_COLUMN(color_buffer) : i & 3u)
+    #define SR_3D_EACH_PIXEL() for (uint32_t i = down ? (uint32_t)count : 0u; down ? i != 0 : (int32_t)i < count; i = down ? i - 1u : i + 1u, ++color_buffer, ++z_buffer)
+    // Texel coordinate v as the texel functions take it, and the change in a curve's steps.
+    #define SR_3D_TEXELS(v) (curved ? (v) >> SR_3D_CURVE_SHIFT : (v))
+    #define SR_3D_BEND() if (curved) { x_step += x_bend; y_step += y_bend; }
     // An attribute at the first pixel. skip is a constant 0 except in a split span.
     #define SR_3D_START(i) (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i])
     // Whether the texel coordinates x and y, stepping by x_step and y_step, stay inside the
     // map over the span; and the lit colour r, g, b within 0 to SR_3D_COLOR_MAX_R, _G and
     // _B, so that neither it nor its dithered value needs clamping.
     #define SR_3D_TEXELS_WITHIN() \
-        (sr_3d_span_within((sr_fixed_t)x, (sr_fixed_t)x_step, count, ((uint32_t)map.width << SR_FIXED_SHIFT) - 1) && \
+        (curved ? curve->within[0] && curve->within[1] : \
+         sr_3d_span_within((sr_fixed_t)x, (sr_fixed_t)x_step, count, ((uint32_t)map.width << SR_FIXED_SHIFT) - 1) && \
          sr_3d_span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
     #define SR_3D_COLOR_WITHIN() \
         (sr_3d_span_within(r, (sr_fixed_t)r_step, count, SR_3D_COLOR_MAX_R) && \
@@ -3123,14 +3185,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             g = sr_3d_held_start(g, lit_max); \
             b = sr_3d_held_start(b, lit_max); \
         }
-    // Pixel i's dither offset for red and blue (0 without dithering), and for green; and the
+    // A pixel's dither offset for red and blue (0 without dithering), and for green; and the
     // same, with the SR_FIXED_SHIFT + 8 fraction bits of a modulated texel. (Taken from the
     // table: a word of four offsets rotated a byte each pixel needs none, but cost these
     // loops their zero-overhead loops on the ESP32, which made smooth spans slower.)
-    #define SR_3D_DITHER_RB(i) (SR_DITHERING ? dither[(i) & 3] : 0)
-    #define SR_3D_DITHER_G(i) (SR_3D_DITHER_RB(i) >> SR_DITHER_GREEN_SHIFT)
-    #define SR_3D_DITHER_RB_MODULATED(i) (SR_3D_DITHER_RB(i) * 256)
-    #define SR_3D_DITHER_G_MODULATED(i) (SR_3D_DITHER_G(i) * 256)
+    #define SR_3D_DITHER_RB() (SR_DITHERING ? dither[SR_3D_DITHER_INDEX()] : 0)
+    #define SR_3D_DITHER_G() (SR_3D_DITHER_RB() >> SR_DITHER_GREEN_SHIFT)
+    #define SR_3D_DITHER_RB_MODULATED() (SR_3D_DITHER_RB() * 256)
+    #define SR_3D_DITHER_G_MODULATED() (SR_3D_DITHER_G() * 256)
     // A textured pixel: its texel sample drawn by draw, a macro of the texel, where it passes
     // the depth test. Keyed (keyed), a texel that is the key leaves the colour and the depth as
     // they were: it is read and tested first, so that the depth test and write stay one, as
@@ -3144,21 +3206,21 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     // 1 - blend_cover: blend_keep, or 0 if it adds, whose weight of 1 leaves the pixel behind
     // exactly as it is, so that the loops test nothing. The weight is dithered with the colour's
     // offsets (see sr_alpha_dither_offsets).
-    #define SR_3D_BLEND_OFFSET(i) (SR_DITHERING ? (uint32_t)(dither[(i) & 3] >> (SR_FIXED_SHIFT - 2)) : 0u)
+    #define SR_3D_BLEND_OFFSET() (SR_DITHERING ? (uint32_t)(dither[SR_3D_DITHER_INDEX()] >> (SR_FIXED_SHIFT - 2)) : 0u)
     // A material's opacity is the same over the span, so 1 - blend_cover is worked out before the
     // loop. An alpha texel's isn't, and the pixel less what the texel covers of it takes fewer
     // instructions.
-    #define SR_3D_BLEND_OVER(src, i) \
+    #define SR_3D_BLEND_OVER(src) \
         do \
         { \
             const uint32_t behind = sr_coverage_spread(*color_buffer); \
-            *color_buffer = sr_spread_add((src), sr_spread_scale(behind, sr_3d_dither_weight((1u << 8) - blend_cover, SR_3D_DITHER_RB(i)), 0)); \
+            *color_buffer = sr_spread_add((src), sr_spread_scale(behind, sr_3d_dither_weight((1u << 8) - blend_cover, SR_3D_DITHER_RB()), 0)); \
         } while (0)
-    #define SR_3D_BLEND_OVER_BY(src, opacity, i) \
+    #define SR_3D_BLEND_OVER_BY(src, opacity) \
         do \
         { \
             const uint32_t behind = sr_coverage_spread(*color_buffer); \
-            *color_buffer = sr_spread_add((src), behind - sr_spread_scale(behind, (opacity), SR_3D_BLEND_OFFSET(i))); \
+            *color_buffer = sr_spread_add((src), behind - sr_spread_scale(behind, (opacity), SR_3D_BLEND_OFFSET())); \
         } while (0)
     // A textured pixel: the texel at(&map, ...) drawn by draw, a macro of the texel, where it
     // passes the depth test, or blended by draw##_BLENDED. Keyed (keyed), a texel that is the key
@@ -3176,7 +3238,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             { \
                 const sr_alpha_texel_t texel = at##_alpha(&map, __VA_ARGS__); \
                 const uint32_t texel_alpha = SR_ALPHA_TEXEL_ALPHA(texel); \
-                if (texel_alpha != 0 && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+                if (texel_alpha != 0 && sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) \
                 { \
                     draw##_ALPHA(texel, texel_alpha + (texel_alpha >> 7)); \
                 } \
@@ -3184,7 +3246,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             else \
             { \
                 const sr_pixel_t texel = at(&map, __VA_ARGS__); \
-                if ((!keyed || texel != map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+                if ((!keyed || texel != map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) \
                 { \
                     draw##_BLENDED(texel); \
                 } \
@@ -3193,12 +3255,12 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         else if (SR_NEVER_TAKEN(keyed)) \
         { \
             const sr_pixel_t texel = at(&map, __VA_ARGS__); \
-            if (!SR_UNLIKELY(texel == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+            if (!SR_UNLIKELY(texel == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) \
             { \
                 draw(texel); \
             } \
         } \
-        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) \
         { \
             draw(at(&map, __VA_ARGS__)); \
         }
@@ -3207,31 +3269,31 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #define SR_3D_PUT_PIXEL(pixel) \
         if (SR_NEVER_TAKEN(blend)) \
         { \
-            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { SR_3D_BLEND_OVER(sr_coverage_spread(pixel), i); } \
+            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) { SR_3D_BLEND_OVER(sr_coverage_spread(pixel)); } \
         } \
-        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) \
         { \
             *color_buffer = (pixel); \
         }
     #define SR_3D_PUT_COLOR(color) \
         if (SR_NEVER_TAKEN(blend)) \
         { \
-            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { SR_3D_BLEND_OVER(sr_3d_spread_color(color), i); } \
+            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) { SR_3D_BLEND_OVER(sr_3d_spread_color(color)); } \
         } \
-        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) \
         { \
             sr_3d_store_pixel(color_buffer, (color)); \
         }
     #define SR_3D_DRAW_TEXEL(texel) *color_buffer = (texel)
-    #define SR_3D_DRAW_SPECULAR(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true))
-    #define SR_3D_DRAW_MODULATED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false))
-    #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true))
+    #define SR_3D_DRAW_SPECULAR(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(), s * specular_g + SR_3D_DITHER_G_MODULATED(), s * specular_b + SR_3D_DITHER_RB_MODULATED(), true))
+    #define SR_3D_DRAW_MODULATED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(), SR_3D_DITHER_G_MODULATED(), SR_3D_DITHER_RB_MODULATED(), false))
+    #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(), SR_3D_DITHER_G_MODULATED(), SR_3D_DITHER_RB_MODULATED(), true))
     // A texel as it is (SR_3D_TEXTURE_REPLACE) blended is scaled by blend_keep: unlit, it has no
     // colour to scale it in.
-    #define SR_3D_DRAW_TEXEL_BLENDED(texel) SR_3D_BLEND_OVER(sr_spread_scale(sr_coverage_spread(texel), sr_3d_dither_weight(blend_keep, SR_3D_DITHER_RB(i)), 0), i)
-    #define SR_3D_DRAW_SPECULAR_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), i)
-    #define SR_3D_DRAW_MODULATED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false)), i)
-    #define SR_3D_DRAW_MODULATED_CLAMPED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true)), i)
+    #define SR_3D_DRAW_TEXEL_BLENDED(texel) SR_3D_BLEND_OVER(sr_spread_scale(sr_coverage_spread(texel), sr_3d_dither_weight(blend_keep, SR_3D_DITHER_RB()), 0))
+    #define SR_3D_DRAW_SPECULAR_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(), s * specular_g + SR_3D_DITHER_G_MODULATED(), s * specular_b + SR_3D_DITHER_RB_MODULATED(), true)))
+    #define SR_3D_DRAW_MODULATED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(), SR_3D_DITHER_G_MODULATED(), SR_3D_DITHER_RB_MODULATED(), false)))
+    #define SR_3D_DRAW_MODULATED_CLAMPED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(), SR_3D_DITHER_G_MODULATED(), SR_3D_DITHER_RB_MODULATED(), true)))
     // An alpha texel of the given opacity (0 to 256): its colour is premultiplied already, so it
     // is lit, or as it is scaled by blend_keep, as an opaque texel blended is; the pixel behind
     // keeps 1 - opacity * blend_cover. The specular highlight is weighed by the opacity, so that a
@@ -3239,22 +3301,22 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     // no pixel: their loops have the most to keep in registers, and without the branch GCC kept
     // up to 8 more values on the stack, 2.3% slower on the ESP32.
     #define SR_3D_ALPHA_COLOR(texel) ((sr_pixel_t)((texel) & SR_3D_ALPHA_TEXEL_COLOR))
-    #define SR_3D_ALPHA_OVER(src, opacity) SR_3D_BLEND_OVER_BY(src, ((opacity) * blend_cover) >> 8, i)
-    #define SR_3D_DRAW_TEXEL_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_spread_scale(sr_coverage_spread(SR_3D_ALPHA_COLOR(texel)), blend_keep, SR_3D_BLEND_OFFSET(i)), opacity)
+    #define SR_3D_ALPHA_OVER(src, opacity) SR_3D_BLEND_OVER_BY(src, ((opacity) * blend_cover) >> 8)
+    #define SR_3D_DRAW_TEXEL_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_spread_scale(sr_coverage_spread(SR_3D_ALPHA_COLOR(texel)), blend_keep, SR_3D_BLEND_OFFSET()), opacity)
     #define SR_3D_ALPHA_OVER_TESTED(src, opacity) \
         do \
         { \
             const uint32_t behind = sr_coverage_spread(*color_buffer); \
-            *color_buffer = sr_spread_add((src), blend_cover == 0 ? behind : behind - sr_spread_scale(behind, ((opacity) * blend_cover) >> 8, SR_3D_BLEND_OFFSET(i))); \
+            *color_buffer = sr_spread_add((src), blend_cover == 0 ? behind : behind - sr_spread_scale(behind, ((opacity) * blend_cover) >> 8, SR_3D_BLEND_OFFSET())); \
         } while (0)
     #define SR_3D_DRAW_SPECULAR_ALPHA(texel, opacity) \
         do \
         { \
             const sr_fixed_t shine = (s * (int32_t)(opacity)) >> 8; \
-            SR_3D_ALPHA_OVER_TESTED(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), shine * specular_r + SR_3D_DITHER_RB_MODULATED(i), shine * specular_g + SR_3D_DITHER_G_MODULATED(i), shine * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), opacity); \
+            SR_3D_ALPHA_OVER_TESTED(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), shine * specular_r + SR_3D_DITHER_RB_MODULATED(), shine * specular_g + SR_3D_DITHER_G_MODULATED(), shine * specular_b + SR_3D_DITHER_RB_MODULATED(), true)), opacity); \
         } while (0)
-    #define SR_3D_DRAW_MODULATED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false)), opacity)
-    #define SR_3D_DRAW_MODULATED_CLAMPED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true)), opacity)
+    #define SR_3D_DRAW_MODULATED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(), SR_3D_DITHER_G_MODULATED(), SR_3D_DITHER_RB_MODULATED(), false)), opacity)
+    #define SR_3D_DRAW_MODULATED_CLAMPED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(), SR_3D_DITHER_G_MODULATED(), SR_3D_DITHER_RB_MODULATED(), true)), opacity)
 
     // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
     // overhead, and with one copy of the pixel code the compiler still inlines the
@@ -3271,34 +3333,37 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             assert(material->diffuse_map != NULL);
             const sr_3d_texture_t map = sr_3d_texture_of(material);
             SR_UNUSED(n);
-            uint32_t x = (uint32_t)SR_3D_START(1);
-            uint32_t y = (uint32_t)SR_3D_START(2);
+            uint32_t x = curved ? curve->start[0] : (uint32_t)SR_3D_START(1);
+            uint32_t y = curved ? curve->start[1] : (uint32_t)SR_3D_START(2);
             const uint32_t one_over_z_step = (uint32_t)a_step[0];
-            const uint32_t x_step = (uint32_t)a_step[1];
-            const uint32_t y_step = (uint32_t)a_step[2];
-            if (map.wrap_x != 0) { x &= map.wrap_x; }
-            if (map.wrap_y != 0) { y &= map.wrap_y; }
+            uint32_t x_step = curved ? (uint32_t)curve->step[0] : (uint32_t)a_step[1];
+            uint32_t y_step = curved ? (uint32_t)curve->step[1] : (uint32_t)a_step[2];
+            const uint32_t x_bend = curved ? (uint32_t)curve->bend[0] : 0u;
+            const uint32_t y_bend = curved ? (uint32_t)curve->bend[1] : 0u;
+            if (!curved && map.wrap_x != 0) { x &= map.wrap_x; }
+            if (!curved && map.wrap_y != 0) { y &= map.wrap_y; }
             #define SR_3D_DEPTH_TEXEL(at, ...) \
-                if (!SR_UNLIKELY(alpha ? SR_ALPHA_TEXEL_ALPHA(at##_alpha(&map, __VA_ARGS__)) == 0 : at(&map, __VA_ARGS__) == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { ++passed; } \
+                if (!SR_UNLIKELY(alpha ? SR_ALPHA_TEXEL_ALPHA(at##_alpha(&map, __VA_ARGS__)) == 0 : at(&map, __VA_ARGS__) == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) { ++passed; } \
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
                 x += x_step; \
-                y += y_step
+                y += y_step; \
+                SR_3D_BEND()
             if (SR_3D_TEXELS_WITHIN())
             {
                 // The same loop counted two ways: GCC makes a zero-overhead loop of a perspective
                 // run's with an alpha map only counted down, and of some of the others only counted up.
                 if (alpha && run)
                 {
-                    for (uint32_t i = (uint32_t)count; i != 0; --i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                    for (uint32_t i = (uint32_t)count; i != 0; --i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, SR_3D_TEXELS(x), SR_3D_TEXELS(y)); }
                 }
                 else
                 {
-                    for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, x, y); }
+                    for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at, SR_3D_TEXELS(x), SR_3D_TEXELS(y)); }
                 }
             }
             else
             {
-                for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_sample_texels, (sr_fixed_t)x, (sr_fixed_t)y); }
+                for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_sample_texels, SR_3D_TEXELS((sr_fixed_t)x), SR_3D_TEXELS((sr_fixed_t)y)); }
             }
             #undef SR_3D_DEPTH_TEXEL
         }
@@ -3306,7 +3371,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++z_buffer, one_over_z = (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)a_step[0]))
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { ++passed; }
+                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write, wide)) { ++passed; }
             }
         }
 #if SR_3D_PROFILE
@@ -3326,48 +3391,53 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         // only for the depth test or write; with neither, the compiler drops it.
         SR_UNUSED(n);
         sr_fixed_t one_over_z = SR_3D_START(0);
-        uint32_t x = (uint32_t)SR_3D_START(1);
-        uint32_t y = (uint32_t)SR_3D_START(2);
+        uint32_t x = curved ? curve->start[0] : (uint32_t)SR_3D_START(1);
+        uint32_t y = curved ? curve->start[1] : (uint32_t)SR_3D_START(2);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t x_step = (uint32_t)a_step[1];
-        const uint32_t y_step = (uint32_t)a_step[2];
+        uint32_t x_step = curved ? (uint32_t)curve->step[0] : (uint32_t)a_step[1];
+        uint32_t y_step = curved ? (uint32_t)curve->step[1] : (uint32_t)a_step[2];
+        const uint32_t x_bend = curved ? (uint32_t)curve->bend[0] : 0u;
+        const uint32_t y_bend = curved ? (uint32_t)curve->bend[1] : 0u;
         // A repeated axis starts in its first tile (the same texels, its size being a power
         // of two), so that a span inside one tile needs no wrapping either.
-        if (map.wrap_x != 0) { x &= map.wrap_x; }
-        if (map.wrap_y != 0) { y &= map.wrap_y; }
+        if (!curved && map.wrap_x != 0) { x &= map.wrap_x; }
+        if (!curved && map.wrap_y != 0) { y &= map.wrap_y; }
 
         // When x and y are inside the map at both ends of the span, no pixel needs clamping or
         // wrapping.
         if (SR_3D_TEXELS_WITHIN())
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_TEXEL, sr_3d_texel_at, x, y)
+                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_TEXEL, sr_3d_texel_at, SR_3D_TEXELS(x), SR_3D_TEXELS(y))
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
+                SR_3D_BEND()
             }
         }
-        else if (map.wrap_x != 0 && sr_3d_span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
+        else if (map.wrap_x != 0 && (curved ? curve->within[1] : sr_3d_span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1)))
         {
             // Only u leaves the tile it starts in (as along a run of repeated tiles), and it
             // repeats: a mask instead of clamping.
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_TEXEL, sr_3d_texel_at, x & map.wrap_x, y)
+                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_TEXEL, sr_3d_texel_at, SR_3D_TEXELS(x) & map.wrap_x, SR_3D_TEXELS(y))
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
+                SR_3D_BEND()
             }
         }
         else
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_TEXEL, sr_3d_sample_texels, (sr_fixed_t)x, (sr_fixed_t)y)
+                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_TEXEL, sr_3d_sample_texels, SR_3D_TEXELS((sr_fixed_t)x), SR_3D_TEXELS((sr_fixed_t)y))
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
+                SR_3D_BEND()
             }
         }
     }
@@ -3390,17 +3460,19 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         sr_fixed_t g = flat ? a[2] : SR_3D_START(2);
         sr_fixed_t b = flat ? a[3] : SR_3D_START(3);
         sr_fixed_t s = flat ? a[4] : SR_3D_START(4);
-        uint32_t x = (uint32_t)SR_3D_START(5);
-        uint32_t y = (uint32_t)SR_3D_START(6);
+        uint32_t x = curved ? curve->start[0] : (uint32_t)SR_3D_START(5);
+        uint32_t y = curved ? curve->start[1] : (uint32_t)SR_3D_START(6);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
         uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
         uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
         const uint32_t s_step = flat ? 0 : (uint32_t)a_step[4];
-        const uint32_t x_step = (uint32_t)a_step[5];
-        const uint32_t y_step = (uint32_t)a_step[6];
-        if (map.wrap_x != 0) { x &= map.wrap_x; }
-        if (map.wrap_y != 0) { y &= map.wrap_y; }
+        uint32_t x_step = curved ? (uint32_t)curve->step[0] : (uint32_t)a_step[5];
+        uint32_t y_step = curved ? (uint32_t)curve->step[1] : (uint32_t)a_step[6];
+        const uint32_t x_bend = curved ? (uint32_t)curve->bend[0] : 0u;
+        const uint32_t y_bend = curved ? (uint32_t)curve->bend[1] : 0u;
+        if (!curved && map.wrap_x != 0) { x &= map.wrap_x; }
+        if (!curved && map.wrap_y != 0) { y &= map.wrap_y; }
         SR_3D_HOLD_COLOR(SR_3D_LIT_MAX_SPECULAR)
         #define SR_3D_STEP() \
             one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
@@ -3409,20 +3481,21 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             b = (sr_fixed_t)((uint32_t)b + b_step); \
             s = (sr_fixed_t)((uint32_t)s + s_step); \
             x += x_step; \
-            y += y_step
+            y += y_step; \
+            SR_3D_BEND()
         if (SR_3D_TEXELS_WITHIN())
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_SPECULAR, sr_3d_texel_at, x, y)
+                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_SPECULAR, sr_3d_texel_at, SR_3D_TEXELS(x), SR_3D_TEXELS(y))
                 SR_3D_STEP();
             }
         }
         else
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_SPECULAR, sr_3d_sample_texels, (sr_fixed_t)x, (sr_fixed_t)y)
+                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_SPECULAR, sr_3d_sample_texels, SR_3D_TEXELS((sr_fixed_t)x), SR_3D_TEXELS((sr_fixed_t)y))
                 SR_3D_STEP();
             }
         }
@@ -3444,38 +3517,41 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         sr_fixed_t r = flat ? a[1] : SR_3D_START(1);
         sr_fixed_t g = flat ? a[2] : SR_3D_START(2);
         sr_fixed_t b = flat ? a[3] : SR_3D_START(3);
-        uint32_t x = (uint32_t)SR_3D_START(4);
-        uint32_t y = (uint32_t)SR_3D_START(5);
+        uint32_t x = curved ? curve->start[0] : (uint32_t)SR_3D_START(4);
+        uint32_t y = curved ? curve->start[1] : (uint32_t)SR_3D_START(5);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
         uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
         uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
-        const uint32_t x_step = (uint32_t)a_step[4];
-        const uint32_t y_step = (uint32_t)a_step[5];
+        uint32_t x_step = curved ? (uint32_t)curve->step[0] : (uint32_t)a_step[4];
+        uint32_t y_step = curved ? (uint32_t)curve->step[1] : (uint32_t)a_step[5];
+        const uint32_t x_bend = curved ? (uint32_t)curve->bend[0] : 0u;
+        const uint32_t y_bend = curved ? (uint32_t)curve->bend[1] : 0u;
         // As for the unlit spans.
-        if (map.wrap_x != 0) { x &= map.wrap_x; }
-        if (map.wrap_y != 0) { y &= map.wrap_y; }
+        if (!curved && map.wrap_x != 0) { x &= map.wrap_x; }
+        if (!curved && map.wrap_y != 0) { y &= map.wrap_y; }
         #define SR_3D_STEP() \
             one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
             r = (sr_fixed_t)((uint32_t)r + r_step); \
             g = (sr_fixed_t)((uint32_t)g + g_step); \
             b = (sr_fixed_t)((uint32_t)b + b_step); \
             x += x_step; \
-            y += y_step
+            y += y_step; \
+            SR_3D_BEND()
         if (SR_3D_COLOR_WITHIN() && SR_3D_TEXELS_WITHIN())
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_MODULATED, sr_3d_texel_at, x, y)
+                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_MODULATED, sr_3d_texel_at, SR_3D_TEXELS(x), SR_3D_TEXELS(y))
                 SR_3D_STEP();
             }
         }
         else
         {
             SR_3D_HOLD_COLOR(SR_3D_LIT_MAX)
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_MODULATED_CLAMPED, sr_3d_sample_texels, (sr_fixed_t)x, (sr_fixed_t)y)
+                SR_3D_TEXEL_PIXEL(SR_3D_DRAW_MODULATED_CLAMPED, sr_3d_sample_texels, SR_3D_TEXELS((sr_fixed_t)x), SR_3D_TEXELS((sr_fixed_t)y))
                 SR_3D_STEP();
             }
         }
@@ -3513,16 +3589,16 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
                 __asm__("" : "+r"(pixels));
 #endif
             }
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_PUT_PIXEL(pixels[i & 3])
+                SR_3D_PUT_PIXEL(pixels[SR_3D_DITHER_INDEX()])
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
             }
         }
         else
         {
             const sr_pixel_t pixel = sr_3d_pack_pixel(a[1], a[2], a[3], true, true);
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
                 SR_3D_PUT_PIXEL(pixel)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
@@ -3555,9 +3631,9 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         if (SR_3D_COLOR_WITHIN())
         {
             SR_3D_SCALE_GREEN();
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), false, false))
+                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(), false, false))
                 SR_3D_STEP();
             }
         }
@@ -3565,24 +3641,28 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             // Over 255 somewhere (where the lighting saturates), but never below 0.
             SR_3D_SCALE_GREEN();
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, false))
+                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(), true, false))
                 SR_3D_STEP();
             }
         }
         else
         {
             SR_3D_SCALE_GREEN();
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            SR_3D_EACH_PIXEL()
             {
-                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, true))
+                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(), true, true))
                 SR_3D_STEP();
             }
         }
         #undef SR_3D_SCALE_GREEN
         #undef SR_3D_STEP
     }
+    #undef SR_3D_EACH_PIXEL
+    #undef SR_3D_DITHER_INDEX
+    #undef SR_3D_TEXELS
+    #undef SR_3D_BEND
     #undef SR_3D_START
     #undef SR_3D_TEXELS_WITHIN
     #undef SR_3D_COLOR_WITHIN
@@ -3618,45 +3698,59 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
 #error "SR_3D_PERSPECTIVE_STEP must be a power of two"
 #endif
 
-// The perspective-correct values from values interpolated divided by z, from first up to count,
-// where values[count] is the 1/z that they were scaled with (sr_3d_emit_polygon_adding): the
-// ratio of the two, in which the triangle's scale cancels out. From first_texcoord, u and v come out
-// in texels, times material's map's width and height. They are multiplied before the scale is
-// removed, which keeps a texel coordinate to 1/4096 of a texel rather than of the map: stepped
-// between corrections, a step rounded to 1/4096 of the map put a run's end up to half the run's
-// length of those from where it belongs, a quarter of a texel at 32 on a map 64 wide, and on a near
-// surface whose texels are tens of pixels wide, edges bent by up to 14 pixels.
-static SR_ALWAYS_INLINE void sr_3d_correct_perspective(sr_fixed_t* corrected, const sr_fixed_t* values, uint32_t first, uint32_t first_texcoord, uint32_t count, const sr_3d_material_t* material)
+// The low bits that sr_3d_correct_perspective drops of its reciprocal.
+#define SR_3D_RECIPROCAL_SHIFT (61 - (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT) - 32)
+
+// The perspective-correct values at a pixel of a span, at pixels from its start: corrected takes them
+// from first up to count, from a, which are divided by z, and its 0 takes the 1/z that depth is made
+// from. a[count] is the 1/z that they were scaled with (sr_3d_emit_polygon_adding): the ratio of the
+// two, in which the triangle's scale cancels out. Returns it at the pixel, at least 1. From
+// first_texcoord, u and v come out in texels, times map's width and height. They are multiplied
+// before the scale is removed, which keeps a texel coordinate to 1/4096 of a texel rather than of the
+// map: stepped between corrections, a step rounded to 1/4096 of the map put a run's end up to half
+// the run's length of those from where it belongs, a quarter of a texel at 32 on a map 64 wide, and on
+// a near surface whose texels are tens of pixels wide, edges bent by up to 14 pixels.
+static SR_ALWAYS_INLINE uint32_t sr_3d_correct_perspective(sr_fixed_t* corrected, const sr_fixed_t* a, const sr_fixed_t* a_step, int32_t at, uint32_t first, uint32_t first_texcoord, uint32_t count, const sr_backbuffer_t* map)
 {
+    #define SR_3D_VALUE_AT(i) ((sr_fixed_t)((uint32_t)a[i] + (uint32_t)at * (uint32_t)a_step[i]))
     // The reciprocal of 1/z with 32-bit divisions (the ESP32's is an instruction; a 64-bit one is
     // a library call several times as long): of its top 16 bits, to about 1 part in 2^15, then a
     // Newton-Raphson step, r * (2 - d * r), which doubles that. Without the step a coordinate
     // tens of tiles from 0 jumped by a texel or more from one correction to the next. 1/z is
     // positive for anything in front of the eye; keep a stray 0 from dividing.
-    const uint32_t one_over_z = values[count] < 1 ? 1u : (uint32_t)values[count];
+    const sr_fixed_t scaled_with = SR_3D_VALUE_AT(count);
+    const uint32_t one_over_z = scaled_with < 1 ? 1u : (uint32_t)scaled_with;
     const int32_t zeros = (int32_t)SR_CLZ32(one_over_z);
-    const uint32_t d = one_over_z << zeros;                             // 2^31 to 2^32.
-    const uint32_t estimate = (((uint32_t)1 << 31) / (d >> 16)) << 15;  // About 2^62 / d.
+    const uint32_t d = one_over_z << zeros;                                 // 2^31 to 2^32.
+    const uint32_t estimate = (((uint32_t)1 << 31) / (d >> 16)) << 15;      // About 2^62 / d.
     const uint32_t product = (uint32_t)(((uint64_t)d * estimate) >> 32);    // About 2^30.
-    const int32_t reciprocal = (int32_t)(((uint64_t)estimate * (((uint32_t)1 << 31) - product)) >> 31);  // 2^61 / d: at most 2^30, for a power of two.
-    // A value divided by 1/z is the value times the reciprocal, over 2^(61 - zeros). It was
-    // multiplied by a 1/z in which 2^(SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT) stands for 1, so it
-    // takes that many bits back: a colour comes out as an sr_fixed_t, and u and v with
-    // SR_3D_ONE_OVER_Z_SHIFT more fraction bits than one.
-    const int32_t shift = 61 - (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT) - zeros;
+    // 2^61 / d, at most 2^30 for a power of two, then 24 bits of it.
+    const uint32_t refined = (uint32_t)(((uint64_t)estimate * (((uint32_t)1 << 31) - product)) >> 31);
+    const int32_t reciprocal = (int32_t)(refined >> SR_3D_RECIPROCAL_SHIFT);
+    // A value divided by 1/z is the value times the reciprocal, over
+    // 2^(61 - SR_3D_RECIPROCAL_SHIFT - zeros). It was multiplied by a 1/z in which
+    // 2^(SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT) stands for 1, so it takes that many bits back: a
+    // colour comes out as an sr_fixed_t, and u and v with SR_3D_ONE_OVER_Z_SHIFT more fraction bits
+    // than one. SR_3D_RECIPROCAL_SHIFT makes what is left 32 - zeros, a shift of the product's two
+    // halves that the ESP32 has an instruction for.
+    corrected[0] = SR_3D_VALUE_AT(0);
+    SR_UNROLL
     for (uint32_t i = first; i < count; ++i)
     {
-        const sr_fixed_t value = (sr_fixed_t)(((int64_t)values[i] * reciprocal) >> shift);
+        const int64_t scaled = (int64_t)SR_3D_VALUE_AT(i) * reciprocal;
+        const sr_fixed_t value = (sr_fixed_t)(((uint32_t)(scaled >> 32) << zeros) | ((uint32_t)scaled >> (32 - zeros)));
         if (i < first_texcoord)
         {
             corrected[i] = value;
         }
         else
         {
-            const int32_t size = i == first_texcoord ? material->diffuse_map->width : material->diffuse_map->height;
+            const int32_t size = i == first_texcoord ? map->width : map->height;
             corrected[i] = (sr_fixed_t)(((int64_t)value * size) >> SR_3D_ONE_OVER_Z_SHIFT);
         }
     }
+    return one_over_z;
+    #undef SR_3D_VALUE_AT
 }
 
 // Holds the corrected colour at a perspective run's end (r, g, b in corrected[1] to [3], and s
@@ -3682,11 +3776,125 @@ static SR_ALWAYS_INLINE void sr_3d_hold_corrected(sr_fixed_t* corrected, bool li
     }
 }
 
+// The attributes that a perspective run's pixels are drawn from, 1/z first.
+#define SR_3D_RUN_VALUES (SR_3D_VERTEX_SIZE_MAX - 2)
+
+// The steps of a perspective run's values, from first up to count, from the corrected ones at its
+// first pixel to those reach pixels on: rounded to nearest, as rounded towards 0 a run's end fell short
+// by up to a step, which moves a texel edge a pixel where texels are wide. reciprocal is
+// sr_3d_run_reciprocal's.
+static SR_ALWAYS_INLINE void sr_3d_step_run(sr_fixed_t* step, const sr_fixed_t* from, const sr_fixed_t* to, int32_t reach, int32_t reciprocal, uint32_t first, uint32_t count)
+{
+    const uint32_t half = (uint32_t)reach >> 1;
+    SR_UNROLL
+    for (uint32_t i = first; i < count; ++i)
+    {
+        const uint32_t difference = (uint32_t)to[i] - (uint32_t)from[i];
+        step[i] = reach > 1 ? (sr_fixed_t)(((int64_t)(sr_fixed_t)(difference + half) * reciprocal) >> 32) : (sr_fixed_t)difference;
+    }
+}
+
+// 2^32 / reach, rounded up, so that a power of two divides exactly: the one division for all of a run's
+// steps. Up to 2 it doesn't fit: 2 has just under a half, and 1 and 0 don't use it.
+static SR_ALWAYS_INLINE int32_t sr_3d_run_reciprocal(int32_t reach)
+{
+    return (int32_t)(reach > 2 ? 0xFFFFFFFFu / (uint32_t)reach + 1u : 0x7FFFFFFFu);
+}
+
+// The shortest and the longest curved run.
+#define SR_3D_CURVE_MIN 8
+#define SR_3D_CURVE_MAX 64
+
+// How many of the reach pixels from where 1/z is one_over_z, changing by step a pixel, a curved run
+// can take, or 0 if a straight one can take them all: neither may draw a texel over an eighth of a
+// pixel from its place. Over n pixels where 1/z changes by e of its least, a straight run is up to
+// n * e / 4 pixels out, and a curved one about 0.048 * n * e * e, whose greatest e, in 2^32ths, is in
+// changes for runs of up to 64, 32 and 16 pixels. A run of SR_3D_CURVE_MIN is taken whatever its e.
+static SR_ALWAYS_INLINE int32_t sr_3d_curve_reach(uint32_t one_over_z, sr_fixed_t step, int32_t reach)
+{
+    static const uint32_t changes[] = { 866371708u, 1225234620u, 1732743417u };
+    #define SR_3D_LEAST() (step >= 0 ? one_over_z : change < one_over_z ? one_over_z - change : 1u)
+    const uint32_t slope = step < 0 ? 0u - (uint32_t)step : (uint32_t)step;
+    uint32_t change = slope * (uint32_t)reach;
+    uint32_t least = SR_3D_LEAST();
+    // reach is at most SR_3D_PERSPECTIVE_STEP, so shifted by its bits the product fits.
+    const int32_t bits = (int32_t)SR_CTZ32(SR_3D_PERSPECTIVE_STEP);
+    if (!SR_UNLIKELY((change >> bits) * (uint32_t)reach > least >> (bits + 1))) { return 0; }
+    if (SR_3D_PERSPECTIVE_STEP > SR_3D_CURVE_MAX && reach > SR_3D_CURVE_MAX)
+    {
+        reach = SR_3D_CURVE_MAX;
+        change = slope * (uint32_t)reach;
+        least = SR_3D_LEAST();
+    }
+    const uint32_t* most = changes;
+    for (int32_t size = SR_3D_CURVE_MAX / 2; size >= SR_3D_CURVE_MIN; size >>= 1, ++most)
+    {
+        if (reach <= size) { continue; }
+        if (change <= (uint32_t)(((uint64_t)least * *most) >> 32)) { break; }
+        reach = size;
+        change = slope * (uint32_t)reach;
+        least = SR_3D_LEAST();
+    }
+    return reach;
+    #undef SR_3D_LEAST
+}
+
+// One axis of sr_3d_curve_run, u (0) or v (1), which goes from from to to in the run's reach pixels and
+// is drawn to pixel last. wrap and size are its map's, and k is sr_3d_curve_run's, in 2^32ths.
+static SR_ALWAYS_INLINE bool sr_3d_curve_axis(sr_3d_curve_t* curve, uint32_t axis, uint32_t from, uint32_t to, uint32_t wrap, uint32_t size, int32_t k, int32_t reciprocal, uint32_t last)
+{
+    const uint32_t limit = (uint32_t)1 << (30 - SR_3D_CURVE_SHIFT);
+    const uint32_t first = wrap != 0 ? from & wrap : from;
+    const uint32_t change = to - from;
+    if (first + limit >= 2u * limit || first + change + limit >= 2u * limit) { return false; }
+    const uint32_t start = first << SR_3D_CURVE_SHIFT;
+    const int32_t chord = (int32_t)(((int64_t)(int32_t)(change << SR_3D_CURVE_SHIFT) * reciprocal) >> 32);
+    // Straight where it moves so little that the steps, rounded, could turn it back: a curve would
+    // move it by under a 600th of a texel.
+    const int32_t turn = (uint32_t)(chord + 128) < 256u ? 0 : (int32_t)(((int64_t)chord * k) >> 32);
+    const int32_t bend = -(int32_t)(((int64_t)(turn * 4) * reciprocal) >> 32);
+    const int32_t step = chord + 2 * turn + (bend >> 1);
+    const int32_t last_step = step + bend * (int32_t)(last - 1u);
+    const uint32_t end = start + last * (uint32_t)step + last * (last - 1u) / 2u * (uint32_t)bend;
+    curve->start[axis] = start;
+    curve->step[axis] = step;
+    curve->bend[axis] = bend;
+    // Its steps lie between the first and the last: if those go the same way, every pixel is between
+    // the ends.
+    curve->within[axis] = start < (size << SR_3D_CURVE_SHIFT) && end < (size << SR_3D_CURVE_SHIFT) && (step ^ last_step) >= 0;
+    return true;
+}
+
+// The curve of u and v over a run of count pixels, between their corrected values from and to, where
+// 1/z is from_z and to_z. Along t, 0 to 1, each is
+//   from + (to - from) * ((1 + 2 * k) * t - 2 * k * t * t), k = (to_z - from_z) / (to_z + from_z),
+// which is right at both ends and in the middle. k is held to a half, where the curve is level at one
+// end: past it, it would turn back, and leave the map between two ends inside it. reciprocal is
+// sr_3d_run_reciprocal's. Returns false where u or v is over 2048 texels from the map's corner, too far
+// for a curve's fraction bits: the run is then straight. Not inlined, which leaves the pixel loops more
+// registers.
+static SR_NOINLINE bool sr_3d_curve_run(sr_3d_curve_t* curve, const sr_fixed_t* from, const sr_fixed_t* to, uint32_t from_z, uint32_t to_z, int32_t reciprocal, int32_t count, const sr_3d_material_t* material)
+{
+    const sr_3d_texture_t map = sr_3d_texture_of(material);
+    // k in 2^15ths, from 14 bits of the two.
+    const int32_t excess = 18 - (int32_t)SR_CLZ32(from_z | to_z);
+    const int32_t down = excess > 0 ? excess : 0;
+    const int32_t z0 = (int32_t)(from_z >> down) + 1;
+    const int32_t z1 = (int32_t)(to_z >> down) + 1;
+    const int32_t ratio = (z1 - z0) * (1 << 15) / (z1 + z0);
+    const int32_t most = (1 << 14) - 1;
+    const int32_t k = (ratio > most ? most : ratio < -most ? -most : ratio) * (1 << 17);
+    const uint32_t last = (uint32_t)count - 1u;
+    return sr_3d_curve_axis(curve, 0, (uint32_t)from[0], (uint32_t)to[0], map.wrap_x, (uint32_t)map.width << SR_FIXED_SHIFT, k, reciprocal, last) &&
+           sr_3d_curve_axis(curve, 1, (uint32_t)from[1], (uint32_t)to[1], map.wrap_y, (uint32_t)map.height << SR_FIXED_SHIFT, k, reciprocal, last);
+}
+
 // The count pixels of a span from color_buffer, which starts skip pixels before them (the
 // attributes in a are the span's start's). With perspective, a's colour and texture coordinate
-// are divided by z: they are corrected at the ends of runs of SR_3D_PERSPECTIVE_STEP pixels
-// from the span's start (so a span split by the z-buffer has the same runs as a whole one), and
-// each run drawn by the affine loops, stepping linearly between its ends. A run ends at the
+// are divided by z: they are corrected at the ends of runs and each run drawn by the affine loops,
+// stepping linearly between its ends, or where that would bend texel edges, with u and v on a curve
+// (sr_3d_curve_reach). No run crosses a multiple of SR_3D_PERSPECTIVE_STEP pixels from the span's
+// start, whether the z-buffer splits the span or not. A run ends at the
 // pixel after it, but the last at its own last pixel: the pixel after the span can be past the
 // triangle's far edge, beyond the horizon where 1/z is 0 or less, and correcting there
 // (saturating z) took the whole run's texture coordinate far off. 1/z steps as it
@@ -3697,71 +3905,78 @@ static SR_ALWAYS_INLINE void sr_3d_hold_corrected(sr_fixed_t* corrected, bool li
 // sr_3d_flat_triangle_t::pixels.
 static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool keyed, bool alpha, bool blend, uint32_t blend_keep, uint32_t blend_cover)
 {
-    #define SR_3D_DITHER_FROM(column) (SR_DITHERING ? dither_row + ((column) & 3) : NULL)
     if (!perspective || (!shade && !keyed) || (flat && !textured))
     {
-        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false, keyed, alpha, blend, blend_keep, blend_cover);
+        const bool by_address = sr_3d_dithers_by_address(false, test, write, keyed, blend);
+        const uint32_t column = ((uint32_t)x - (by_address ? SR_3D_DITHER_COLUMN(color_buffer) : 0u)) & 3u;
+        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, by_address ? sr_3d_dither_from(dither_row, x, color_buffer) : SR_DITHERING ? dither_row + column : NULL, flat_row != NULL ? flat_row + column : NULL, material, specular_color, NULL, false, textured, replace, flat, specular, test, write, shade, false, keyed, alpha, blend, blend_keep, blend_cover);
         return;
     }
 
+    const sr_fixed_t* const dither = sr_3d_dither_from(dither_row, x, color_buffer);
     // 1/z; the colour (r, g, b, and s with specular) unless replace; u, v if textured; then, not
     // counted, the 1/z they were scaled with. A flat triangle's colour isn't divided by z, and
     // isn't stepped.
     const uint32_t values = replace ? 3u : specular ? 7u : textured ? 6u : 4u;
     const uint32_t first_divided = flat ? (specular ? 5u : 4u) : 1u;
     const uint32_t first_texcoord = textured ? values - 2u : values;
+    const bool lit = textured && !replace && !flat;
     assert(n > values);
-    sr_fixed_t start[SR_3D_VERTEX_SIZE_MAX - 1];      // At the run's first pixel, divided by z.
-    sr_fixed_t corrected[SR_3D_VERTEX_SIZE_MAX - 2];  // The same, corrected.
-    sr_fixed_t end[SR_3D_VERTEX_SIZE_MAX - 1];        // At the run's end, divided by z,
-    sr_fixed_t end_corrected[SR_3D_VERTEX_SIZE_MAX - 2]; // and corrected.
-    sr_fixed_t run[SR_3D_VERTEX_SIZE_MAX - 2];        // The run's attributes for the affine loops,
-    sr_fixed_t run_step[SR_3D_VERTEX_SIZE_MAX - 2];   // and their steps.
-    for (uint32_t i = 0; i < values; ++i)
+    // The corrected attributes at the run's first pixel and at its end, by turns: a run's end is the next's
+    // first pixel.
+    sr_fixed_t corrected[2][SR_3D_RUN_VALUES];
+    sr_fixed_t step[SR_3D_RUN_VALUES];
+    sr_3d_curve_t curve;
+    sr_fixed_t* from = corrected[0];
+    sr_fixed_t* to = corrected[1];
+    for (uint32_t i = 1; i < first_divided; ++i)
     {
-        start[i] = (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i]);
-        run[i] = a[i];
-        run_step[i] = 0;
+        corrected[0][i] = a[i];
+        corrected[1][i] = a[i];
     }
-    start[values] = (sr_fixed_t)((uint32_t)a[values] + (uint32_t)skip * (uint32_t)a_step[values]);
-    run_step[0] = a_step[0];
-    sr_3d_correct_perspective(corrected, start, first_divided, first_texcoord, values, material);
-    sr_3d_hold_corrected(corrected, textured && !replace && !flat, specular);
-
-    int32_t done = 0;
-    while (done < count)
+    step[0] = a_step[0];
+    const int32_t last = skip + count - 1;
+    int32_t at = skip;
+    uint32_t from_z = sr_3d_correct_perspective(from, a, a_step, at, first_divided, first_texcoord, values, material->diffuse_map);
+    sr_3d_hold_corrected(from, lit, specular);
+    do
     {
-        int32_t length = SR_3D_PERSPECTIVE_STEP - ((skip + done) & (SR_3D_PERSPECTIVE_STEP - 1));
-        if (length > count - done) { length = count - done; }
         // How many pixels the run's end is past its first: the pixel after it, or the last run's
         // own last pixel.
-        const int32_t reach = done + length == count ? length - 1 : length;
-        for (uint32_t i = 0; i <= values; ++i)
+        const int32_t boundary = (at | (SR_3D_PERSPECTIVE_STEP - 1)) + 1;
+        int32_t reach = (boundary < last ? boundary : last) - at;
+        bool curved = false;
+        if (textured && SR_3D_PERSPECTIVE_STEP > SR_3D_CURVE_MIN && reach >= SR_3D_CURVE_MIN)
         {
-            end[i] = (sr_fixed_t)((uint32_t)start[i] + (uint32_t)reach * (uint32_t)a_step[i]);
+            const int32_t curve_reach = sr_3d_curve_reach(from_z, a_step[values], reach);
+            curved = curve_reach != 0;
+            if (SR_UNLIKELY(curved)) { reach = curve_reach; }
         }
-        sr_3d_correct_perspective(end_corrected, end, first_divided, first_texcoord, values, material);
-        sr_3d_hold_corrected(end_corrected, textured && !replace && !flat, specular);
-        run[0] = start[0];
-        for (uint32_t i = first_divided; i < values; ++i)
+        const uint32_t to_z = sr_3d_correct_perspective(to, a, a_step, at + reach, first_divided, first_texcoord, values, material->diffuse_map);
+        sr_3d_hold_corrected(to, lit, specular);
+        // An int16_t so that GCC knows that it is short enough for zero-overhead loops.
+        const int32_t length = (int16_t)(at + reach == last ? reach + 1 : reach);
+        const int32_t reciprocal = sr_3d_run_reciprocal(reach);
+        sr_3d_step_run(step, from, to, reach, reciprocal, first_divided, first_texcoord);
+        if (SR_UNLIKELY(curved)) { curved = sr_3d_curve_run(&curve, from + first_texcoord, to + first_texcoord, from_z, to_z, reciprocal, length, material); }
+        if (!SR_UNLIKELY(curved)) { sr_3d_step_run(step, from, to, reach, reciprocal, first_texcoord, values); }
+        sr_pixel_t* const pixels = shade ? color_buffer + (at - skip) : NULL;
+        sr_3d_depth_t* const depths = z_buffer + (at - skip);
+        // Two copies of the loops: straight runs' don't pay for the curve.
+        if (SR_UNLIKELY(curved))
         {
-            const sr_fixed_t difference = end_corrected[i] - corrected[i];
-            run[i] = corrected[i];
-            // A whole run's divides by a constant power of two, rounded to nearest: rounded
-            // towards 0, a run's end fell short by up to a step, which moves a texel edge a pixel
-            // where texels are wide.
-            run_step[i] = reach == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : reach > 0 ? difference / reach : 0;
+            sr_3d_interpolate_pixels_affine(pixels, depths, length, 0, n, from, step, dither, NULL, material, specular_color, &curve, true, textured, replace, flat, specular, test, write, shade, true, keyed, alpha, blend, blend_keep, blend_cover);
         }
-        sr_3d_interpolate_pixels_affine(shade ? color_buffer + done : NULL, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, true, keyed, alpha, blend, blend_keep, blend_cover);
-        for (uint32_t i = 0; i < values; ++i)
+        else
         {
-            start[i] = end[i];
-            corrected[i] = end_corrected[i];
+            sr_3d_interpolate_pixels_affine(pixels, depths, length, 0, n, from, step, dither, NULL, material, specular_color, NULL, false, textured, replace, flat, specular, test, write, shade, true, keyed, alpha, blend, blend_keep, blend_cover);
         }
-        start[values] = end[values];
-        done += length;
-    }
-    #undef SR_3D_DITHER_FROM
+        sr_fixed_t* const next = to;
+        to = from;
+        from = next;
+        from_z = to_z;
+        at += length;
+    } while (at <= last);
 }
 
 // A scanline of a material, textured or not, depth tested and/or written or not (all
@@ -4145,9 +4360,10 @@ static uint32_t sr_3d_mipmap_level_of_run(sr_fixed_t texels, sr_fixed_t start, s
 // that draws the material without mipmaps, from a copy of the material that has the level as its map.
 // So the pixel loops, those of every other material too, know nothing of levels. The last attribute
 // is what chooses them (sr_3d_emit_polygon_adding): for an affine triangle, the level itself.
-// Perspective-correct, a level is chosen for each run of SR_3D_PERSPECTIVE_STEP pixels, and runs in
+// Perspective-correct, a level is chosen for each run of SR_3D_MIPMAP_RUN pixels, and runs in
 // a row that have the same one are drawn together. 1/z only grows along a span or only shrinks, so if
 // its first and last runs have the same level, those between do too and aren't looked at.
+#define SR_3D_MIPMAP_RUN (SR_3D_PERSPECTIVE_STEP < 32 ? SR_3D_PERSPECTIVE_STEP : 32)
 static void sr_3d_interpolate_scanline_mipmapped(SR_3D_SCANLINE_PARAMETERS)
 {
     const sr_3d_mipmap_context_t* mipmapped = (const sr_3d_mipmap_context_t*)data.ptr;
@@ -4164,15 +4380,15 @@ static void sr_3d_interpolate_scanline_mipmapped(SR_3D_SCANLINE_PARAMETERS)
     // The level of the run from pixel first of the span.
     #define SR_3D_LEVEL_FROM(first) \
         sr_3d_mipmap_level_of_run(chooses, (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)(first) * one_over_z_step), \
-            (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)(width - (first) > SR_3D_PERSPECTIVE_STEP ? (first) + SR_3D_PERSPECTIVE_STEP : width - 1) * one_over_z_step), map)
+            (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)(width - (first) > SR_3D_MIPMAP_RUN ? (first) + SR_3D_MIPMAP_RUN : width - 1) * one_over_z_step), map)
     uint32_t level = mipmapped->perspective ? SR_3D_LEVEL_FROM(0) : (uint32_t)chooses;
-    const int32_t last_run = (width - 1) / SR_3D_PERSPECTIVE_STEP * SR_3D_PERSPECTIVE_STEP;
+    const int32_t last_run = (width - 1) / SR_3D_MIPMAP_RUN * SR_3D_MIPMAP_RUN;
     const bool one_level = !mipmapped->perspective || last_run == 0 || SR_3D_LEVEL_FROM(last_run) == level;
     for (int32_t done = 0; done < width;)
     {
-        int32_t end = one_level ? width : done + SR_3D_PERSPECTIVE_STEP;
+        int32_t end = one_level ? width : done + SR_3D_MIPMAP_RUN;
         uint32_t next = level;
-        while (end < width && (next = SR_3D_LEVEL_FROM(end)) == level) { end += SR_3D_PERSPECTIVE_STEP; }
+        while (end < width && (next = SR_3D_LEVEL_FROM(end)) == level) { end += SR_3D_MIPMAP_RUN; }
         if (end > width) { end = width; }
 
         const sr_fixed_t* from = a;

@@ -375,6 +375,20 @@ extern "C" {
 #endif
 
 /**
+ *  @def SR_UNROLL
+ *  Written before a loop of up to 8 iterations, their number a constant once the function is inlined,
+ *  has the compiler write them out one after another: GCC's unroll pragma. Elsewhere it is empty, and
+ *  the compiler decides. Define it to spell it for another compiler.
+ */
+#ifndef SR_UNROLL
+#if defined(__GNUC__) && !defined(__clang__)
+#define SR_UNROLL _Pragma("GCC unroll 8")
+#else
+#define SR_UNROLL
+#endif
+#endif
+
+/**
  *  @def SR_UNLIKELY
  *  A condition the compiler lays out code as if it were seldom true: GCC's and clang's
  *  __builtin_expect. Elsewhere the condition as it is. Define it to spell it for another
