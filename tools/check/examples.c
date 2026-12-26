@@ -37,6 +37,7 @@ static struct
     sr_pixel_t* screen;         // what the display sent, kept as a panel keeps it
     bool sent;                  // the frame sent something
     bool quitting;              // the app called platform_quit
+    uint32_t frame;             // the frame being drawn, from 0
     sr_display_rotation_t rotation;
 } example;
 
@@ -122,6 +123,12 @@ static bool dump(const char* dir, const char* id)
     }
     fclose(file);
     return true;
+}
+
+// Prints a widget that has no name for a script, of those that app_config_t::list_targets lists.
+static void print_unnamed(const char* text)
+{
+    if (strstr(text, "(no name)") != NULL) { printf("script: frame %u: %s", (unsigned)example.frame, text); }
 }
 
 void platform_quit(void)
@@ -220,7 +227,7 @@ int main(int argc, char* argv[])
     {
         fclose(script_file);
         const char* const options[] = { argv[0], "--script", script };
-        if (!desktop_snapshot(display, 3, options))
+        if (!desktop_snapshot(display, &config, 3, options))
         {
             fprintf(stderr, "%s: a mistake in tools/check/scripts/%s.txt (the lines are in the output)\n", example.name, example.name);
             return 1;
@@ -242,7 +249,15 @@ int main(int argc, char* argv[])
             press_keys(frames);
         }
         example.sent = false;
+        example.frame = frames;
         app_frame();
+        // Every widget that the script shows needs a name, so that a script can use it.
+        if (scripted && config.list_targets != NULL && config.list_targets(NULL) != 0)
+        {
+            printf("script: widgets without a name: name them, or say that they aren't clicked (nk_backbuffer_name_widget)\n");
+            config.list_targets(&print_unnamed);
+            return 1;
+        }
         // The script's: moves the clock on and gives the next frame's input.
         desktop_frame_end();
         if (example.sent)

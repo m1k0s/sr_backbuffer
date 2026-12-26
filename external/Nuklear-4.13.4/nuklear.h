@@ -20400,6 +20400,12 @@ nk_panel_begin(struct nk_context *ctx, const char *title, enum nk_panel_type pan
                 header.x += button.w + style->window.header.spacing.x + style->window.header.padding.x;
             }
 
+            /* ==== sr_backbuffer: local edit begins (not in upstream Nuklear) ==== */
+            /* as in nk_widget, which the header's buttons don't go through */
+#ifdef NK_WIDGET_HOOK
+            NK_WIDGET_HOOK(ctx, button, "close");
+#endif
+            /* ==== sr_backbuffer: local edit ends ==== */
             if (nk_do_button_symbol(&ws, &win->buffer, button,
                 style->window.header.close_symbol, NK_BUTTON_DEFAULT,
                 &style->window.header.close_button, in, style->font) && !(win->flags & NK_WINDOW_ROM))
@@ -20423,6 +20429,12 @@ nk_panel_begin(struct nk_context *ctx, const char *title, enum nk_panel_type pan
                 button.x = header.x;
                 header.x += button.w + style->window.header.spacing.x + style->window.header.padding.x;
             }
+            /* ==== sr_backbuffer: local edit begins (not in upstream Nuklear) ==== */
+            /* as for the close button */
+#ifdef NK_WIDGET_HOOK
+            NK_WIDGET_HOOK(ctx, button, "minimize");
+#endif
+            /* ==== sr_backbuffer: local edit ends ==== */
             if (nk_do_button_symbol(&ws, &win->buffer, button, (layout->flags & NK_WINDOW_MINIMIZED)?
                 style->window.header.maximize_symbol: style->window.header.minimize_symbol,
                 NK_BUTTON_DEFAULT, &style->window.header.minimize_button, in, style->font) && !(win->flags & NK_WINDOW_ROM))
@@ -23304,6 +23316,12 @@ nk_tree_element_image_push_hashed_base(struct nk_context *ctx, enum nk_tree_type
     sym.w = sym.h = style->font->height;
     sym.y = header.y + style->tab.padding.y;
     sym.x = header.x + style->tab.padding.x;
+    /* ==== sr_backbuffer: local edit begins (not in upstream Nuklear) ==== */
+    /* as in nk_widget: the arrow is clicked by itself, and only this knows where it is */
+#ifdef NK_WIDGET_PART_HOOK
+    NK_WIDGET_PART_HOOK(ctx, sym, "expand");
+#endif
+    /* ==== sr_backbuffer: local edit ends ==== */
     if (nk_do_button_symbol(&ws, &win->buffer, sym, symbol, NK_BUTTON_DEFAULT, button, in, style->font))
         *state = (*state == NK_MAXIMIZED) ? NK_MINIMIZED : NK_MAXIMIZED;}
 
@@ -23897,6 +23915,12 @@ nk_widget(struct nk_rect *bounds, const struct nk_context *ctx)
     c.w = (float)((int)c.w);
     c.h = (float)((int)c.h);
 
+    /* ==== sr_backbuffer: local edit begins (not in upstream Nuklear) ==== */
+    /* tells nuklear_backbuffer.c where each widget is, so that scripts can find it by name */
+#ifdef NK_WIDGET_HOOK
+    NK_WIDGET_HOOK(ctx, *bounds, 0);
+#endif
+    /* ==== sr_backbuffer: local edit ends ==== */
     nk_unify(&v, &c, bounds->x, bounds->y, bounds->x + bounds->w, bounds->y + bounds->h);
     if (!NK_INTERSECT(c.x, c.y, c.w, c.h, bounds->x, bounds->y, bounds->w, bounds->h))
         return NK_WIDGET_INVALID;

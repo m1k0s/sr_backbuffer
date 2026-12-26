@@ -10,5 +10,8 @@ The renderer's modes are documented in `nuklear_backbuffer.h` (`NK_BACKBUFFER_RE
   with no new divisions.
 - The UI is drawn opaque. Blending costs about 14 times an opaque pixel on the ESP32 (the demo
   ran 4 times slower with it), so `NK_BACKBUFFER_BLEND` stays 0 by default.
+- `NK_BACKBUFFER_WIDGETS` finds text by where it is in the frame's commands, so names are joined in
+  `nk_backbuffer_render`, before `nk_clear`. A widget that Nuklear lays out without `nk_widget` needs
+  an `NK_WIDGET_HOOK` of its own in `nuklear.h`, and a part clicked by itself an `NK_WIDGET_PART_HOOK`.
 - `test_nuklear_strokes` and `test_nuklear_scissor` (`apps/demo/tests_nuklear_backend.c`) are the
   scenes that check it.

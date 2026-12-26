@@ -36,9 +36,17 @@ typedef enum
     APP_ORIENTATION_LANDSCAPE   ///< Wider than tall, or square.
 } app_orientation_t;
 
+/** Where something that a desktop's script names is, as app_config_t::find_target gives it. */
+typedef struct
+{
+    int32_t x;          ///< The position to click: its column, in the backbuffer's pixels.
+    int32_t y;          ///< Its row.
+    char error[256];    ///< Why there is none, when find_target returns false. Null-terminated.
+} app_target_t;
+
 /**
- *  How the app wants its display and motion sensors, which app_configure fills in. The
- *  platform sets every field to its default first and uses what it can: a board's display is
+ *  How the app wants its display and motion sensors, and what a script can name in it, which
+ *  app_configure fills in. The platform sets every field to its default first and uses what it can: a board's display is
  *  its panel, so of the display's fields it takes only the rotation, orientation, rotatable,
  *  vsync and the allocator.
  */
@@ -56,6 +64,8 @@ typedef struct
     bool vsync;                     ///< true to draw a frame per refresh of the screen at most (a board: 30 a second by default), the core idling between; false to draw them as fast as they can be drawn. true by default.
     uint16_t motion_rate;           ///< How many samples a second the motion sensors take (platform_motion), or the nearest rate they have: 0, the default, leaves them off.
     sr_allocator_t allocator;       ///< The allocator the display comes from.
+    bool (*find_target)(const char* name, const char* window, app_target_t* target); ///< Finds what a desktop's script names in a click, move or drag (docs/scripting.md). Called between frames. window is NULL if the script names none. Returns false with target's error set if there is no such target. NULL, the default, for an app whose scripts can only use positions.
+    uint32_t (*list_targets)(void (*write)(const char* text)); ///< Calls write, unless it is NULL, with a line for each thing in view that a script can name, and returns how many of those wholly in view have no name. NULL, the default, for none.
 } app_config_t;
 
 /**

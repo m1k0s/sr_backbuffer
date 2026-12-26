@@ -1752,7 +1752,7 @@ int main(int argc, char* argv[])
                  x.desktop_scale, (unsigned)pixel_size(), x.chosen_pixel_size == 0 ? " (automatic)" : "");
         platform_log(line);
     }
-    desktop_snapshot(display, argc, (const char* const*)argv);
+    desktop_snapshot(display, &config, argc, (const char* const*)argv);
     desktop_trace(argc, (const char* const*)argv);
     app_init(display);
 

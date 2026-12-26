@@ -1474,6 +1474,8 @@ static void esp32_start(void)
     config.vsync = true;
     config.motion_rate = 0;
     config.allocator = { { NULL }, &default_allocate, &default_free, &default_usage };
+    config.find_target = NULL;
+    config.list_targets = NULL;
     app_configure(&config);
 
 #if REPORT_MEMORY

@@ -1051,7 +1051,7 @@ int main(int argc, char* argv[])
         platform_log(line);
     }
     // argv is in the ANSI code page, as fopen takes its paths.
-    desktop_snapshot(display, argc, (const char* const*)argv);
+    desktop_snapshot(display, &config, argc, (const char* const*)argv);
     desktop_trace(argc, (const char* const*)argv);
     app_init(display);
     // The window got the focus as it was shown: the app hears of it now.

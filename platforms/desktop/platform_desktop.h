@@ -189,7 +189,7 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // focus are ignored: a script makes the same frames every run. All of it is read before the first
 // frame, and if a line isn't a command, the app says which and quits without running any.
 //
-// Call once the display is made, before the first frame. Without --snap, --record or --script it
+// Call once the display is made, with the app's config, before the first frame. Without --snap, --record or --script it
 // changes nothing; with one, it takes over the display's send, passing every frame on. Other arguments
 // are left for the platform. A path is relative to the working directory, which for a Mac app
 // started with open is /. What went wrong (no file name, a file it can't read or write, two
@@ -199,7 +199,7 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // Returns whether it takes a snapshot or a recording or runs a script. A platform whose wait for the screen or
 // for a hidden window may never end, as on a Mac whose screen is asleep, then runs frames without
 // it: the fixed clock makes the same frames however fast they run.
-bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
+bool desktop_snapshot(sr_display_t* display, const app_config_t* config, int argc, const char* const argv[]);
 
 // With --snap-size WxH, makes the backbuffer W by H as the app starts and keeps it so, whatever
 // the window and the display it is on: the config's size, and APP_RESIZE_FIXED. Pass it whenever

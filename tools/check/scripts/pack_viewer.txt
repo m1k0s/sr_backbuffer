@@ -1,5 +1,5 @@
 # pack_viewer's input for examples.c: --script's commands (docs/scripting.md).
-# Positions are pixels of its 1024x720 backbuffer, with anim_test.srpack loaded.
+# Widgets go by name and the world by pixels of its 1024x720 backbuffer, with anim_test.srpack loaded.
 wait 500
 
 # A click on the middle figure selects the body of grouped: its outline, handles and place in the inspector.
@@ -7,7 +7,7 @@ click 515 400
 wait 250
 
 # Tick Orbit: from the scene's camera to the viewer's.
-click 21 77
+click "Orbit"
 wait 250
 
 # Turn the camera, move nearer, and move it across.
@@ -25,17 +25,17 @@ drag 420 366 450 340 300 left
 wait 100
 
 # Turn it about x: drag the X before the inspector's Rotation.
-drag 803 280 840 280 300 left
+drag "Rotation X/label" 37 0 300 left
 wait 100
 
 # Open the Animation panel's list of clips and choose the second, grouped_rest.
-click 860 432
+click "grouped_swing"
 wait 100
-click 760 470
+click "grouped_rest"
 wait 400
 
 # Seek in the timeline's seconds.
-drag 830 502 930 502 300 left
+drag "Seconds" 60 0 300 left
 wait 100
 
 # The camera gizmo: its y cone turns the camera to the top, its cube makes it isometric.
@@ -45,51 +45,52 @@ click 650 67
 wait 200
 
 # Open bearer in the hierarchy.
-click 34 459
+click "bearer/expand"
 wait 100
 
 # Scroll the pack's lists to Meshes, open it and show cube_4, then open its material in the inspector.
-move 100 250
+move "Prefabs"
 scroll 0 -9
 wait 200
-click 24 97
+click "Meshes"
 wait 200
-click 60 120
+click "cube_4"
 wait 250
-click 762 381
+click "slider"
 wait 200
 
 # Close Meshes, which leaves the lists at their end. Open the sprite tree in the inspector, then the
 # sheet coins, and choose its seventh frame by a click on it.
-click 24 97
+click "Meshes"
 wait 250
-click 70 253
+click "tree/Sprites"
 wait 200
-click 70 507
+click "coins/Sprite sheets"
 wait 200
-click 890 400
+click "Sheet/6"
 wait 200
 
 # Open Materials, choose the second, which the inspector shows instead, and close it.
-click 24 324
+click "Materials"
 wait 200
-click 100 370
+click "steel"
 wait 200
-click 24 324
+click "Materials"
 wait 200
 
 # Open Clips and play sprites/bob: it shows the prefab sprites, selected and framed.
-click 24 299
+click "Clips"
 wait 200
-click 70 431
+click "sprites/bob"
 wait 400
 
 # Further down, body/rest: it shows the mesh body, bearer's, lowering its arm.
-move 100 250
+move "Clips"
 scroll 0 -6
 wait 200
-click 70 502
+click "body/rest"
 wait 400
+move "minimize" in "Pack"
 scroll 0 60
 wait 200
 
@@ -99,15 +100,15 @@ wait 200
 
 # Back to the scene, seen from its camera: a double click on the middle figure frames it, then one on
 # bearer in the hierarchy.
-click 60 124
+click "anim_test"
 wait 250
 click 515 400
 wait 60
 click 515 400
 wait 500
-click 75 459
+click "bearer" in "Hierarchy"
 wait 60
-click 75 459
+click "bearer" in "Hierarchy"
 wait 500
 
 # Select a mesh by the name that the hierarchy shows, inside a group: the first, walker's. Then the framed
@@ -119,34 +120,34 @@ wait 250
 
 # Open its bones, at the end of the inspector, and bone 1, which chooses its line in the timeline. Close
 # them and choose bone 3's line there, which opens them again at that bone, as it blends to another clip.
-move 860 300
+move "Scale X"
 scroll 0 -20
 wait 200
-click 760 280
+click "Bones"
 wait 200
 scroll 0 -20
 wait 200
-click 760 239
+click "bone 1" in "Inspector"
 wait 100
 scroll 0 -20
 wait 200
-click 760 104
+click "Bones"
 wait 200
-click 750 569
+click "bone 3" in "Animation"
 wait 100
-move 860 300
+move "bone 0" in "Inspector"
 scroll 0 -20
 wait 300
-click 860 432
+click "swing"
 wait 100
-click 760 470
+click "rest"
 wait 100
 
 # Pause at a key frame of that clip, by a right click in the graph, and play on.
 wait 300
-click 880 660 right
+click "Graph" right
 wait 200
-click 729 456
+click "pause"
 wait 100
 
 # Then a group.
@@ -154,55 +155,55 @@ command select grouped
 wait 250
 
 # The pack fonts.srpack, and each of its fonts in the inspector.
-click 100 53
+click "anim_test.srpack"
 wait 200
-click 80 121
+click "fonts.srpack"
 wait 200
-click 70 171
+click "minogram_6x10"
 wait 200
-click 70 193
+click "proggy_clean_8pt_7b"
 wait 200
-click 70 215
+click "font8x8_basic"
 wait 400
 
 # Back to anim_test.srpack and its prefab signs. Minimise Animation, close three of the pack's lists
 # and open the hierarchy's groups to select shrink.
-click 100 53
+click "fonts.srpack"
 wait 200
-click 80 77
+click "anim_test.srpack"
 wait 500
-click 43 303
+click "signs" in "Pack"
 wait 300
-click 1000 143
+click "minimize" in "Animation"
 wait 200
-click 24 148
+click "Prefabs"
 wait 200
-click 24 198
+click "Sprites"
 wait 200
-click 24 223
+click "Clips"
 wait 200
-click 34 587
+click "group #1/expand"
 wait 200
-click 44 612
+click "signs/expand"
 wait 200
-click 100 634
+click "shrink"
 wait 300
 
 # The wheel turns in the frame that the pointer reaches the inspector, while the hierarchy is still
 # the active window: it scrolls the inspector, and the click opens the material.
-move 860 300
+move "Visible"
 scroll 0 -9
 wait 300
-click 800 330
+click "shrink (animated)"
 wait 300
 
 # The texture quarters in the inspector: tick Mipmaps, which the pack has none of, drag to one of the
 # levels made for it, then draw without them again.
-click 75 340
+click "quarters"
 wait 200
-click 804 66
+click "Mipmaps"
 wait 200
-drag 800 88 870 88 300 left
+drag "Level" 40 0 300 left
 wait 200
-click 804 66
+click "Mipmaps"
 wait 200
