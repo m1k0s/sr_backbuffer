@@ -2649,6 +2649,7 @@ typedef struct
 typedef struct
 {
     const sr_3d_interpolation_context_t* context;
+    const sr_fixed_t* values;       // Its 1/z, r, g and b at its top vertex: r, g and b are every pixel's.
     uint32_t packed;                // Bit y & 3 set: pixels[y & 3] holds row y's pixels.
     sr_pixel_t pixels[4][8];        // By row mod 4, the pixel for each column mod 4, twice over, so that a span from column x takes pixel i from pixels[y & 3] + (x & 3) at [i & 3], as sr_dither_offsets' rows are read.
 } sr_3d_flat_triangle_t;
@@ -3033,6 +3034,36 @@ static SR_ALWAYS_INLINE void sr_3d_pack_flat(sr_pixel_t* pixels, const sr_fixed_
     {
         pixels[i] = sr_3d_pack_pixel(r + dither[i], g + (dither[i] >> SR_DITHER_GREEN_SHIFT), b + dither[i], false, false);
     }
+}
+
+// Fills count pixels from dst with four that repeat: pixel i takes pixels[i & 3]. 16-bit pixels go
+// two to a 32-bit store from the first 4-byte boundary on, as sr_fill_span's do.
+static inline void sr_3d_fill_flat(sr_pixel_t* dst, int32_t count, const sr_pixel_t* pixels)
+{
+    uint32_t first = 0;                 // The pixel of the four that dst takes.
+    if (sizeof(sr_pixel_t) == 2 && count >= 8)
+    {
+        typedef uint32_t SR_MAY_ALIAS sr_pixel_pair_t;
+        if (((uintptr_t)dst & 2) != 0)
+        {
+            *dst++ = pixels[0];
+            --count;
+            first = 1;
+        }
+        // Every platform is little-endian: a pair's first pixel is its low half.
+        const uint32_t pair0 = (uint32_t)pixels[first] | (uint32_t)pixels[first + 1] << 16;
+        const uint32_t pair1 = (uint32_t)pixels[first + 2] | (uint32_t)pixels[(first + 3) & 3] << 16;
+        sr_pixel_pair_t* pairs = (sr_pixel_pair_t*)(void*)dst;
+        const uint32_t fours = (uint32_t)count >> 2;
+        for (uint32_t i = 0; i < fours; ++i, pairs += 2)
+        {
+            pairs[0] = pair0;
+            pairs[1] = pair1;
+        }
+        dst += fours << 2;
+        count &= 3;
+    }
+    for (int32_t i = 0; i < count; ++i) { dst[i] = pixels[(first + (uint32_t)i) & 3]; }
 }
 
 // The count pixels of a span from color_buffer, which starts skip pixels before them (the
@@ -3453,9 +3484,15 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     else if (flat)
     {
         // 1/z, r, g, b: one colour, packed once; dithered, four, one for each offset, unless
-        // flat_pixels has them.
-        assert(n >= 4);
+        // flat_pixels has them. With them, a has 1/z alone, or without depth nothing
+        // (sr_3d_triangle_list_draw_flat).
+        assert(flat_pixels != NULL || n >= 4);
         SR_UNUSED(n);
+        if (SR_DITHERING && flat_pixels != NULL && !test && !write && !blend)
+        {
+            sr_3d_fill_flat(color_buffer, count, flat_pixels);
+            return;
+        }
         sr_fixed_t one_over_z = SR_3D_START(0);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         if (SR_DITHERING)
@@ -3760,7 +3797,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         sr_pixel_t* pixels = triangle->pixels[row];
         if ((triangle->packed & (1u << row)) == 0)
         {
-            sr_3d_pack_flat(pixels, a, sr_dither_offsets[row]);
+            sr_3d_pack_flat(pixels, triangle->values, sr_dither_offsets[row]);
             for (int32_t i = 0; i < 4; ++i) { pixels[4 + i] = pixels[i]; }
             triangle->packed |= 1u << row;
         }
@@ -3784,8 +3821,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 
     const int32_t dx = x1 - x0;
     assert(dx > 0);
-    assert(a != NULL);
-    assert(a_step != NULL);
+    assert((a != NULL && a_step != NULL) || (cached && !test && !write));
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.spans;
     sr_3d_profile_counters.pixels += (uint32_t)dx;
@@ -8054,6 +8090,32 @@ static bool sr_3d_triangle_list_sort_bands(const sr_3d_triangle_list_t* list, sr
     return true;
 }
 
+// Draws a set-up untextured triangle of one colour, packing its pixels as its spans need them: on
+// this thread's stack, for this band. It is stepped without its colour, whose gradients are 0, and
+// without depth, by its edges alone: a small triangle's rows cost more than its pixels.
+static void sr_3d_triangle_list_draw_flat(sr_backbuffer_t* backbuffer, uint16_t checked, const sr_3d_triangle_list_batch_t* batch, const sr_fixed_t* triangle, uint32_t depth_mode)
+{
+    sr_3d_flat_triangle_t flat;
+    flat.context = &batch->context.mesh;
+    flat.values = triangle + SR_3D_VERTEX_Z;
+    flat.packed = 0;
+    // As sr_set_up_triangle lays it out: the top vertex, the others' x and y, then the gradients.
+    const sr_fixed_t* others = triangle + batch->vertex_size;
+    sr_fixed_t edges[SR_3D_VERTEX_SIZE_Z + 4 + 2];
+    uint16_t n = 0;
+    edges[n++] = triangle[0];
+    edges[n++] = triangle[1];
+    const bool depth = depth_mode != (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF);
+    if (depth) { edges[n++] = triangle[SR_3D_VERTEX_Z]; }
+    for (uint32_t i = 0; i < 4; ++i) { edges[n + i] = others[i]; }
+    if (depth)
+    {
+        edges[n + 4] = others[4];
+        edges[n + 5] = others[4 + batch->vertex_size - 2];
+    }
+    sr_interpolate_set_up_triangle(backbuffer, checked, n, edges, sr_3d_interpolate_scanlines_flat_cached[depth_mode], (sr_handle_t){ .ptr = &flat });
+}
+
 // Draws the triangle at offset in a segment, in the batch at batch_offset, with the batch's
 // clip mask anded with mask: with the batch's flat scanline if it has one and the triangle's
 // colour is the same across it. Checked here rather than as the triangles are prepared: in
@@ -8080,11 +8142,7 @@ static void sr_3d_triangle_list_draw_triangle(const sr_3d_triangle_list_segment_
     {
         if (interpolate_scanline == sr_3d_interpolate_scanlines[0][SR_3D_SCANLINE_ZRGB_FLAT][depth_mode])
         {
-            // Its pixels, packed as its spans need them: on this thread's stack, for this band.
-            sr_3d_flat_triangle_t flat;
-            flat.context = &batch->context.mesh;
-            flat.packed = 0;
-            sr_interpolate_set_up_triangle(backbuffer, checked, batch->vertex_size, triangle, sr_3d_interpolate_scanlines_flat_cached[depth_mode], (sr_handle_t){ .ptr = &flat });
+            sr_3d_triangle_list_draw_flat(backbuffer, checked, batch, triangle, depth_mode);
             return;
         }
     }
