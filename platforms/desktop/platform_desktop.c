@@ -603,7 +603,7 @@ static struct
     uint32_t frames;                    // app_frame calls so far
     desktop_clicks_t clicks;
     bool (*find_target)(const char* name, const char* window, app_target_t* target); // the app's
-    uint32_t (*list_targets)(void);
+    uint32_t (*list_targets)(void (*write)(const char* text));
     int32_t target_x;                   // the last target found
     int32_t target_y;
 } script;
@@ -1154,7 +1154,7 @@ static bool script_targets(const script_action_t* action)
     char line[64];
     snprintf(line, sizeof(line), "script: targets, frame %u:\n", (unsigned)script.frames);
     platform_log(line);
-    const uint32_t unnamed = script.list_targets();
+    const uint32_t unnamed = script.list_targets(&platform_log);
     snprintf(line, sizeof(line), "script: %u targets without a name\n", (unsigned)unnamed);
     platform_log(line);
     return true;

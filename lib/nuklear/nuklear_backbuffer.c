@@ -758,6 +758,7 @@ typedef struct nk_backbuffer_widgets
     uint32_t names_count;
     unsigned int seq;           /* The context's, of the frame in building. */
     uint32_t pending;           /* The name for the next widget, 0 for none. */
+    bool leave_out;             /* The next widget isn't recorded. */
     uint32_t last;              /* The last widget's index plus 1, 0 if it isn't in view. */
     uint32_t window;            /* The last widget's window. */
     bool popup;
@@ -843,6 +844,7 @@ static void nk_backbuffer_widgets_frame(nk_backbuffer_widgets_t* widgets)
     if (widgets->seq == widgets->context->seq) { return; }
     widgets->seq = widgets->context->seq;
     widgets->pending = 0;
+    widgets->leave_out = false;
     widgets->last = 0;
     widgets->window = 0;
     widgets->popup = false;
@@ -894,6 +896,7 @@ static void nk_backbuffer_widget_laid_out(const struct nk_context* context, stru
     widget.commands = context->memory.allocated;
     widget.window = widgets->window;
     widget.popup = widgets->popup;
+    bool recorded = widget.visible.w > 0;
     if (name != NULL)
     {
         widget.ids[0] = nk_backbuffer_name_id(widgets, name);
@@ -901,19 +904,21 @@ static void nk_backbuffer_widget_laid_out(const struct nk_context* context, stru
     }
     else
     {
+        /* A line that separates others (nk_rule_horizontal) is laid out as they are, but isn't clicked. */
+        recorded = recorded && !widgets->leave_out && bounds.w >= 2 && bounds.h >= 2;
+        widgets->leave_out = false;
         widget.ids[0] = widgets->pending;
         widget.named = widgets->pending != 0;
         widgets->pending = 0;
     }
     widgets->last = 0;
-    /* A line that separates others (nk_rule_horizontal) is laid out as they are, but isn't clicked. */
-    const bool line = bounds.w < 2 || bounds.h < 2;
-    if (!line && widget.visible.w > 0 && nk_backbuffer_widgets_push(&widgets->building, &widget, sizeof(widget)))
+    if (recorded && nk_backbuffer_widgets_push(&widgets->building, &widget, sizeof(widget)))
     {
         nk_backbuffer_widgets_array(&widgets->building, &widgets->last);
     }
 }
 #define NK_WIDGET_HOOK(context, bounds, name) nk_backbuffer_widget_laid_out(context, bounds, name)
+#define NK_WIDGET_PART_HOOK(context, bounds, part) nk_backbuffer_name_part(context, part, bounds)
 
 /* Names a widget by a text command, if it is the widget's own or the label to the left of the next. */
 static void nk_backbuffer_widgets_join_text(nk_backbuffer_widgets_t* widgets, nk_backbuffer_widget_t* array, uint32_t count, nk_size offset, const struct nk_command_text* text)
@@ -1041,7 +1046,8 @@ NK_API void nk_backbuffer_name_widget(struct nk_context* context, const char* na
     nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_of(context);
     if (widgets == NULL) { return; }
     nk_backbuffer_widgets_frame(widgets);
-    widgets->pending = nk_backbuffer_name_id(widgets, name);
+    widgets->pending = name != NULL ? nk_backbuffer_name_id(widgets, name) : 0;
+    widgets->leave_out = name == NULL;
 }
 
 NK_API void nk_backbuffer_name_part(struct nk_context* context, const char* part, struct nk_rect bounds)
@@ -1053,7 +1059,7 @@ NK_API void nk_backbuffer_name_part(struct nk_context* context, const char* part
     const nk_backbuffer_widget_t* array = nk_backbuffer_widgets_array(&widgets->building, &count);
     if (widgets->last == 0 || widgets->last > count) { return; }
     nk_backbuffer_widget_t widget = array[widgets->last - 1];
-    widget.visible = nk_backbuffer_intersect(bounds, widget.visible);
+    widget.visible = nk_backbuffer_intersect(bounds, context->current->layout->clip);
     if (widget.visible.w <= 0) { return; }
     widget.bounds = bounds;
     widget.commands = context->memory.allocated;

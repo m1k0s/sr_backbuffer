@@ -38,7 +38,7 @@ to the pixels drawn is listed under Changed.
   as `pack_viewer` does. For Nuklear's widgets, `nk_backbuffer_widgets_init()` records where they are,
   `nk_backbuffer_find_widget()` finds one by its text or the label to its left,
   `nk_backbuffer_list_widgets()` lists them, and `nk_backbuffer_name_widget()` and
-  `nk_backbuffer_name_part()` name those without a text. It is built in with `NK_BACKBUFFER_WIDGETS`, which
+  `nk_backbuffer_name_part()` name those without a text. A tree's arrow is `NAME/expand`. It is built in with `NK_BACKBUFFER_WIDGETS`, which
   builds with `REPORT_SNAPSHOT` set.
 - `sr_hash_string()` returns the hash of a string that `sr_assets_hash()` gives as an asset's id.
 - `MeshExporter.cs` exports how a Unity material's shader blends, writes depth and culls: additive

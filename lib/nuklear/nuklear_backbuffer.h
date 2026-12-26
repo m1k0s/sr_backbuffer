@@ -163,20 +163,22 @@ NK_API bool nk_backbuffer_widgets_init(struct nk_context* context);
 NK_API void nk_backbuffer_widgets_free(struct nk_context* context);
 
 /**
- *  Names the next widget, for one that has no text in it or beside it. The name replaces any that
- *  the widget would have had from its text.
+ *  Names the next widget, for one that has no text in it or beside it, or whose text changes. The
+ *  name replaces any that the widget would have had from its text.
  *  @code
  *  nk_backbuffer_name_widget(&nk, "Timeline");
  *  const enum nk_widget_layout_states state = nk_widget(&bounds, &nk);
  *  @endcode
  *  @param context  the context.
- *  @param name     the name, null-terminated. It is copied.
+ *  @param name     optional. The name, null-terminated. It is copied. Pass NULL if the widget isn't
+ *                  clicked, such as a picture: it is then left out of the record.
  */
 NK_API void nk_backbuffer_name_widget(struct nk_context* context, const char* name);
 
 /**
- *  Names a part of the last widget that is clicked by itself, such as the arrow that opens a tree's
- *  node. The part is found as the widget's name, a slash and the part's: "bearer/expand".
+ *  Names a part of the last widget that is clicked by itself, or a label that goes with it and can be
+ *  dragged. The part is found as the widget's name, a slash and the part's: "Speed/label". The arrow
+ *  that opens a tree's node has a name already: "bearer/expand".
  *  @param context  the context.
  *  @param part     the part's name, null-terminated. It is copied.
  *  @param bounds   where the part is, in the backbuffer's pixels.

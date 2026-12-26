@@ -23316,6 +23316,12 @@ nk_tree_element_image_push_hashed_base(struct nk_context *ctx, enum nk_tree_type
     sym.w = sym.h = style->font->height;
     sym.y = header.y + style->tab.padding.y;
     sym.x = header.x + style->tab.padding.x;
+    /* ==== sr_backbuffer: local edit begins (not in upstream Nuklear) ==== */
+    /* as in nk_widget: the arrow is clicked by itself, and only this knows where it is */
+#ifdef NK_WIDGET_PART_HOOK
+    NK_WIDGET_PART_HOOK(ctx, sym, "expand");
+#endif
+    /* ==== sr_backbuffer: local edit ends ==== */
     if (nk_do_button_symbol(&ws, &win->buffer, sym, symbol, NK_BUTTON_DEFAULT, button, in, style->font))
         *state = (*state == NK_MAXIMIZED) ? NK_MINIMIZED : NK_MAXIMIZED;}
 

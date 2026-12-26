@@ -2043,6 +2043,16 @@ static bool list_begin(const char* title, sr_assets_type_t type, uint32_t count)
     return nk_tree_push_id(&nk, NK_TREE_TAB, title, count > OPEN_MAX ? NK_MINIMIZED : NK_MAXIMIZED, (int)key);
 }
 
+// An asset's line to choose. As several lists can have the same name, a script can also call it
+// "text/list", such as "coins/Textures". list is NULL for a line that isn't in one.
+static bool asset_line(const char* list, const char* text, nk_bool* chosen)
+{
+    const struct nk_rect bounds = nk_widget_bounds(&nk);
+    const bool clicked = nk_selectable_label(&nk, text, NK_TEXT_LEFT, chosen);
+    if (list != NULL) { nk_backbuffer_name_part(&nk, list, bounds); }
+    return clicked;
+}
+
 // One type's assets, each a line that shows it when clicked.
 static void asset_list(const char* title, sr_assets_type_t type)
 {
@@ -2057,7 +2067,7 @@ static void asset_list(const char* title, sr_assets_type_t type)
             char text[96];
             id_text(id, text, sizeof(text));
             nk_bool chosen = shown && shown_type == type && shown_id == id;
-            if (nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen) && chosen) { show(type, id); }
+            if (asset_line(title, text, &chosen) && chosen) { show(type, id); }
         }
         nk_tree_pop(&nk);
     }
@@ -2079,28 +2089,29 @@ static struct nk_image frame_image(const sr_sprite_sheet_t* sheet, uint32_t fram
 }
 
 // A line to choose, after a small picture, or if that is NULL a swatch of a colour. chosen is whether
-// it is, before and after. Returns whether it was clicked.
-static bool pictured_row(const struct nk_image* picture, const sr_3d_color_t* color, const char* text, nk_bool* chosen)
+// it is, before and after, and list the list that it is in or NULL (asset_line). Returns whether it was clicked.
+static bool pictured_row(const char* list, const struct nk_image* picture, const sr_3d_color_t* color, const char* text, nk_bool* chosen)
 {
     nk_layout_row_template_begin(&nk, ROW);
     nk_layout_row_template_push_static(&nk, ROW);
     nk_layout_row_template_push_dynamic(&nk);
     nk_layout_row_template_end(&nk);
+    nk_backbuffer_name_widget(&nk, NULL);
     if (picture != NULL) { nk_image(&nk, *picture); }
     else
     {
         struct nk_rect swatch;
         if (nk_widget(&swatch, &nk) != NK_WIDGET_INVALID) { nk_fill_rect(nk_window_get_canvas(&nk), swatch, 0, swatch_color(color)); }
     }
-    return nk_selectable_label(&nk, text, NK_TEXT_LEFT, chosen);
+    return asset_line(list, text, chosen);
 }
 
 // A material's line to choose, with a picture of its texture or a swatch of its diffuse colour.
-static bool material_row(const sr_3d_material_t* material, const char* text, nk_bool* chosen)
+static bool material_row(const char* list, const sr_3d_material_t* material, const char* text, nk_bool* chosen)
 {
-    if (material->diffuse_map == NULL) { return pictured_row(NULL, &material->diffuse, text, chosen); }
+    if (material->diffuse_map == NULL) { return pictured_row(list, NULL, &material->diffuse, text, chosen); }
     const struct nk_image picture = nk_image_ptr((void*)material->diffuse_map);
-    return pictured_row(&picture, NULL, text, chosen);
+    return pictured_row(list, &picture, NULL, text, chosen);
 }
 
 // Shows one of the pack's assets in the inspector, in place of the node selected.
@@ -2177,13 +2188,13 @@ static void inspected_list(const char* title, sr_assets_type_t type, const pack_
         {
         case SR_ASSETS_TYPE_MATERIAL:
             material_text((const sr_3d_material_t*)object, text, sizeof(text));
-            clicked = material_row((const sr_3d_material_t*)object, text, &chosen);
+            clicked = material_row(title, (const sr_3d_material_t*)object, text, &chosen);
             break;
         case SR_ASSETS_TYPE_TEXTURE:
         {
             const struct nk_image picture = nk_image_ptr((void*)object);
             texture_text((const sr_backbuffer_t*)object, text, sizeof(text));
-            clicked = pictured_row(&picture, NULL, text, &chosen);
+            clicked = pictured_row(title, &picture, NULL, text, &chosen);
             break;
         }
         case SR_ASSETS_TYPE_SHEET:
@@ -2193,14 +2204,14 @@ static void inspected_list(const char* title, sr_assets_type_t type, const pack_
             const sr_sprite_sheet_t* sheet = sprite != NULL ? sprite->sheet : (const sr_sprite_sheet_t*)object;
             const struct nk_image picture = frame_image(sheet, 0);
             if (sprite != NULL) { sprite_text(sprite, text, sizeof(text)); } else { sheet_text(sheet, text, sizeof(text)); }
-            clicked = pictured_row(&picture, NULL, text, &chosen);
+            clicked = pictured_row(title, &picture, NULL, text, &chosen);
             break;
         }
         default:
             if (type == SR_ASSETS_TYPE_CLIP) { pack_clip_text((const sr_3d_animation_clip_t*)object, text, sizeof(text)); }
             else { id_text(asset_id(type, object), text, sizeof(text)); }
             nk_layout_row_dynamic(&nk, ROW, 1);
-            clicked = nk_selectable_label(&nk, text, NK_TEXT_LEFT, &chosen);
+            clicked = asset_line(title, text, &chosen);
             break;
         }
         if (!clicked) { continue; }
@@ -2343,8 +2354,8 @@ static void group_title(const char* title)
 
 // A number and the label before it, typed in its field or changed by dragging the label: by step
 // thousandths a pixel, and to within limit thousandths of 0. f is its field. Returns whether it
-// changed.
-static bool edit_number(const char* label, nk_flags align, int32_t f, sr_fixed_t* value, int32_t step, int32_t limit)
+// changed. A script calls the field name, and the label "name/label".
+static bool edit_number(const char* name, const char* label, nk_flags align, int32_t f, sr_fixed_t* value, int32_t step, int32_t limit)
 {
     bool changed = false;
     const struct nk_rect bounds = nk_widget_bounds(&nk);
@@ -2363,8 +2374,10 @@ static bool edit_number(const char* label, nk_flags align, int32_t f, sr_fixed_t
     char was[FIELD_TEXT_MAX];
     if (!field_active[f]) { decimal_text(to_thousandths(*value), field_text[f], FIELD_TEXT_MAX); }
     memcpy(was, field_text[f], sizeof(was));
+    nk_backbuffer_name_widget(&nk, name);
     const nk_flags state = nk_edit_string_zero_terminated(&nk, (nk_flags)NK_EDIT_FIELD | (nk_flags)NK_EDIT_SIG_ENTER | (nk_flags)NK_EDIT_AUTO_SELECT,
         field_text[f], FIELD_TEXT_MAX, nk_filter_float);
+    nk_backbuffer_name_part(&nk, "label", bounds);
     field_active[f] = (state & NK_EDIT_ACTIVE) != 0;
     int32_t typed;
     if (strcmp(was, field_text[f]) != 0 && decimal_parse(field_text[f], limit, &typed))
@@ -2495,7 +2508,9 @@ static bool edit_vector(const char* name, int32_t first, sr_fixed_t* values, int
     nk_label(&nk, name, NK_TEXT_LEFT);
     for (int32_t k = 0; k < count; ++k)
     {
-        if (edit_number(letters[k], NK_TEXT_CENTERED, first + k, &values[k], step, limit)) { changed = true; }
+        char field_name[64];
+        snprintf(field_name, sizeof(field_name), "%s %s", name, letters[k]);
+        if (edit_number(field_name, letters[k], NK_TEXT_CENTERED, first + k, &values[k], step, limit)) { changed = true; }
     }
     return changed;
 }
@@ -2562,6 +2577,7 @@ static void edit_color(const char* name, sr_3d_color_t* color, color_edit_t* edi
     if (open)
     {
         nk_layout_row_dynamic(&nk, 150, 1);
+        nk_backbuffer_name_widget(&nk, "Color picker");
         edit->picked = nk_color_picker(&nk, edit->picked, NK_RGB);
         const struct nk_color picked = nk_rgb_cf(edit->picked);
         nk_layout_row_dynamic(&nk, ROW, 1);
@@ -2703,6 +2719,7 @@ static void inspect_picture(const sr_backbuffer_t* map, const sr_3d_material_t* 
     texture_size(map);
     const struct nk_vec2i size = picture_row(map->width, map->height, longest, indent);
     const sr_backbuffer_t* picture = material != NULL && places_texture(material) ? placed_texture(material, size.x, size.y) : map;
+    nk_backbuffer_name_widget(&nk, NULL);
     nk_image(&nk, nk_image_ptr((void*)picture));
 }
 
@@ -2796,8 +2813,8 @@ static void inspect_material(const sr_3d_material_t* material, const sr_3d_mater
     nk_layout_row_dynamic(&nk, ROW, 1);
     nk_label(&nk, "Depth offset", NK_TEXT_LEFT);
     nk_layout_row_dynamic(&nk, ROW + 2, 4);
-    edit_number("Factor", NK_TEXT_LEFT, FIELD_OFFSET_FACTOR, &edited->depth_offset_factor, 100, 100000);
-    edit_number("Units", NK_TEXT_LEFT, FIELD_OFFSET_UNITS, &edited->depth_offset_units, 100, 100000);
+    edit_number("Factor", "Factor", NK_TEXT_LEFT, FIELD_OFFSET_FACTOR, &edited->depth_offset_factor, 100, 100000);
+    edit_number("Units", "Units", NK_TEXT_LEFT, FIELD_OFFSET_UNITS, &edited->depth_offset_units, 100, 100000);
     edited->layer = (int8_t)edit_slider("Layer", -63, edited->layer, 63);
 
     // Without normals it can only be lit flat.
@@ -2842,7 +2859,7 @@ static void inspect_materials(sr_3d_world_node_handle_t handle, bool opened)
             continue;
         }
         nk_bool chosen = material == inspected_material;
-        if (material_row(material, text, &chosen))
+        if (material_row(NULL, material, text, &chosen))
         {
             stop_typing();
             inspected_material = chosen ? material : NULL;
@@ -2907,6 +2924,7 @@ static void inspect_frames(const sr_sprite_sheet_t* sheet, int32_t* frame, struc
     property_row("Frame size", 1);
     nk_labelf(&nk, NK_TEXT_LEFT, "%d x %d", (int)w, (int)h);
     picture_row(w, h, TEXTURE_PICTURE_SIZE, PROPERTY_NAME_WIDTH);
+    nk_backbuffer_name_widget(&nk, NULL);
     nk_image_color(&nk, frame_image(sheet, (uint32_t)*frame), color);
 
     separator();
@@ -2918,7 +2936,18 @@ static void inspect_frames(const sr_sprite_sheet_t* sheet, int32_t* frame, struc
     const struct nk_vec2i size = picture_row(image->width, image->height, WIDE_PICTURE_SIZE, 0);
     const struct nk_rect bounds = nk_widget_bounds(&nk);
     const bool clicked = nk_widget_is_mouse_clicked(&nk, NK_BUTTON_LEFT);
+    nk_backbuffer_name_widget(&nk, "Sheet");
     nk_image_color(&nk, nk_image_ptr((void*)image), color);
+    // A script calls the first frame "Sheet/0".
+    for (int32_t i = 0; i < count; ++i)
+    {
+        char part[12];
+        snprintf(part, sizeof(part), "%d", (int)i);
+        sr_sprite_sheet_frame(sheet, (uint32_t)i, &x, &y, &w, &h);
+        nk_backbuffer_name_part(&nk, part, nk_rect(bounds.x + (float)(x * size.x / image->width), bounds.y + (float)(y * size.y / image->height),
+            (float)(w * size.x / image->width), (float)(h * size.y / image->height)));
+    }
+    sr_sprite_sheet_frame(sheet, (uint32_t)*frame, &x, &y, &w, &h);
     if (clicked)
     {
         const int32_t image_x = ((int32_t)nk.input.mouse.pos.x - (int32_t)bounds.x) * image->width / size.x;
@@ -2974,6 +3003,7 @@ static void font_line(const struct nk_user_font* held, const char* text, int32_t
 {
     nk_layout_row_dynamic(&nk, held->height, 1);
     struct nk_rect bounds;
+    nk_backbuffer_name_widget(&nk, NULL);
     if (nk_widget(&bounds, &nk) == NK_WIDGET_INVALID) { return; }
     // Text wider than its rect would be cut as if it were UTF-8.
     const float width = held->width(held->userdata, held->height, text, (int)length);
@@ -3626,6 +3656,7 @@ static void scrub(sr_3d_animator_t* animator, const time_axis_t* axis, struct nk
 static void ruler(sr_3d_animator_t* animator, const time_axis_t* axis)
 {
     struct nk_rect bounds;
+    nk_backbuffer_name_widget(&nk, "Seconds");
     const enum nk_widget_layout_states state = nk_widget(&bounds, &nk);
     if (state == NK_WIDGET_INVALID) { return; }
     if (state == NK_WIDGET_VALID) { scrub(animator, axis, bounds); }
@@ -3724,6 +3755,7 @@ static void graph(const track_t* track, sr_3d_animator_t* animator, const time_a
 
     nk_layout_row_dynamic(&nk, GRAPH_HEIGHT, 1);
     struct nk_rect bounds;
+    nk_backbuffer_name_widget(&nk, "Graph");
     const enum nk_widget_layout_states state = nk_widget(&bounds, &nk);
     int32_t pointer = -1;
     if (state == NK_WIDGET_VALID)
@@ -4302,9 +4334,9 @@ static bool find_target(const char* name, const char* window, app_target_t* foun
     return true;
 }
 
-static uint32_t list_targets(void)
+static uint32_t list_targets(void (*write)(const char* text))
 {
-    return nk_backbuffer_list_widgets(&nk, &platform_log);
+    return nk_backbuffer_list_widgets(&nk, write);
 }
 
 void app_configure(app_config_t* config)

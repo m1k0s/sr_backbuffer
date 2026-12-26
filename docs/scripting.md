@@ -126,7 +126,10 @@ drag "Speed" -60 0 200 left
 | `drag "NAME" [in "WINDOW"] DX DY MS [BUTTON]` | Drags from the middle of the control, `DX` pixels to the right and `DY` pixels down. As with positions, `drag` uses a finger if you leave out the button. |
 
 A control's name is the text in it, or the label to its left, exactly as the app shows it. The buttons in
-the title bar of a window are called `close` and `minimize`. To see all the names, add the line `targets`
+the title bar of a window are called `close` and `minimize`. A part of a control has the control's name, a
+slash and its own: `bearer/expand` is the arrow that opens `bearer` in a tree. In `pack_viewer`,
+`Position X/label` is the label that you drag to change the number, `Sheet/6` is a frame of a sprite sheet,
+and `coins/Textures` is `coins` in the list of textures, as other lists have a `coins` too. To see all the names, add the line `targets`
 to your script. It prints a line for each control, with its window, its position and size, and its names:
 
 ```

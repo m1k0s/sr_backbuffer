@@ -171,10 +171,12 @@ board (`power_test`).
 
 A script has the commands of the desktops' `--script` (`docs/scripting.md`), so
 `platforms/macos/run.sh release <example> -DREPORT_SNAPSHOT=1` can try one out. Leave `snap` out
-of it: it logs a line, which fails the check, and `--dump` writes the frames. Positions are
-pixels at the size the app asks for (536x240 if none), so a click can miss without an error once
-the app's layout changes: when a scripted example's hashes change, look with `--compare` that each
-input still does what the comment above it says, and move those that don't. `--compare` gives
+of it: it logs a line, which fails the check, and `--dump` writes the frames. Name what it
+clicks where the app has names (`docs/scripting.md`): one that isn't in view fails the check, and so
+does a widget without a name in any frame of the script. Positions are pixels at the size the app asks
+for (536x240 if none), so a click by position can miss without an error once the app's layout changes:
+when a scripted example's hashes change, look with `--compare` that each such input still does what the
+comment above it says, and move those that don't. `--compare` gives
 both revisions the working tree's script.
 
 ## Coverage

@@ -65,7 +65,7 @@ typedef struct
     uint16_t motion_rate;           ///< How many samples a second the motion sensors take (platform_motion), or the nearest rate they have: 0, the default, leaves them off.
     sr_allocator_t allocator;       ///< The allocator the display comes from.
     bool (*find_target)(const char* name, const char* window, app_target_t* target); ///< Finds what a desktop's script names in a click, move or drag (docs/scripting.md). Called between frames. window is NULL if the script names none. Returns false with target's error set if there is no such target. NULL, the default, for an app whose scripts can only use positions.
-    uint32_t (*list_targets)(void); ///< Logs every target for a script's targets command, and returns how many of those wholly in view have no name. NULL, the default, for none.
+    uint32_t (*list_targets)(void (*write)(const char* text)); ///< Calls write, unless it is NULL, with a line for each thing in view that a script can name, and returns how many of those wholly in view have no name. NULL, the default, for none.
 } app_config_t;
 
 /**
