@@ -2967,11 +2967,14 @@ static SR_ALWAYS_INLINE void sr_3d_store_pixel(sr_pixel_t* to, uint32_t color)
 }
 
 // A colour as sr_3d_store_pixel takes it, before SR_PIXEL_FIX_BYTE_ORDER, spread out for
-// blending as sr_coverage_spread spreads a pixel (the masks are the unswapped pixel's).
+// blending as sr_coverage_spread spreads a pixel.
 static SR_ALWAYS_INLINE uint32_t sr_3d_spread_color(uint32_t color)
 {
 #if defined(SR_PIXEL_XRGB8888)
     return color & SR_COVERAGE_MASK;
+#elif defined(SR_PIXEL_RGB565_SWAPPED)
+    // Red goes down 10 bits, green up 6 and blue up 22: the two copies rotated left by 6.
+    return sr_rotate_right(color | (color << 16), 26) & SR_COVERAGE_MASK;
 #else
     return (color | (color << 16)) & SR_COVERAGE_MASK;
 #endif
@@ -3240,7 +3243,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     // up to 8 more values on the stack, 2.3% slower on the ESP32.
     #define SR_3D_ALPHA_COLOR(texel) ((sr_pixel_t)((texel) & SR_3D_ALPHA_TEXEL_COLOR))
     #define SR_3D_ALPHA_OVER(src, opacity) SR_3D_BLEND_OVER_BY(src, ((opacity) * blend_cover) >> 8, i)
-    #define SR_3D_DRAW_TEXEL_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_spread_scale(sr_coverage_spread(SR_3D_ALPHA_COLOR(texel)), blend_keep, SR_3D_BLEND_OFFSET(i)), opacity)
+    #define SR_3D_DRAW_TEXEL_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_spread_scale(sr_coverage_spread(texel), blend_keep, SR_3D_BLEND_OFFSET(i)), opacity)
     #define SR_3D_ALPHA_OVER_TESTED(src, opacity) \
         do \
         { \
@@ -4757,11 +4760,11 @@ static SR_ALWAYS_INLINE void sr_3d_sprite_blend_pixels(sr_pixel_t* color_buffer,
             // Faded, the alpha is under 255, so it is weighed as sr_blend_alpha_store weighs it.
             const uint32_t a = (SR_ALPHA_TEXEL_ALPHA(texel) * keep) >> 8;
             const uint32_t cover = sizeof(sr_pixel_t) == 2 ? a : a + (a >> 7);
-            const uint32_t color = sr_spread_scale(sr_coverage_spread((sr_pixel_t)texel), keep, offset);
+            const uint32_t color = sr_spread_scale(sr_coverage_spread(texel), keep, offset);
             const uint32_t behind = sr_coverage_spread(color_buffer[i]);
             color_buffer[i] = sr_spread_add(color, add ? behind : behind - sr_spread_scale(behind, cover, offset));
         }
-        else if (add) { color_buffer[i] = sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), sr_coverage_spread(color_buffer[i])); }
+        else if (add) { color_buffer[i] = sr_spread_add(sr_coverage_spread(texel), sr_coverage_spread(color_buffer[i])); }
         else if (fogged) { color_buffer[i] = sr_blend_alpha_texel(texel, color_buffer[i], offset); }
         else { sr_blend_alpha_store(&color_buffer[i], texel, offset); }
     }
