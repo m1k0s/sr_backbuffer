@@ -1,0 +1,5 @@
+# The sources this app builds from outside its folder, one repo-relative path a line, for every
+# platform's build: tools/build/build.c (the desktops), PlatformIO's platforms/esp32/app.py
+# and tools/check.
+apps/shared/sr_backbuffer_implementation.c
+apps/shared/sr_3d_implementation.c

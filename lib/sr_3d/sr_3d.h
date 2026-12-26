@@ -62,6 +62,8 @@ extern "C" {
  *    sr_3d_prepare_sprites()). Alpha pixmaps blend by their alpha; additive sprites add their
  *    colour (SR_3D_BLEND_ADD). Each sprite can fade out (sr_3d_sprite_instance_t::fade) and have
  *    a scale of its own (sr_3d_sprite_instance_t::scale).
+ *  - **Particles** (sr_3d_particles_t): fire, smoke, sparks and fountains, simulated from an
+ *    emitter (sr_3d_particles_emitter_t) and drawn as sprites.
  *  - **Fog** (sr_3d_fog_t): fades objects towards a colour with distance along the view. Pass fog
  *    to a mesh or sprite draw call (sr_3d_draw_mesh_args_t::fog).
  *  - **Depth:** a z-buffer (sr_3d_z_buffer_t) stores 1/z, or evenly spaced depth values under an
@@ -1867,6 +1869,142 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
  */
 #define sr_3d_draw_sprites(backbuffer, z_buffer, camera, sprites, ...) \
     sr_3d_draw_sprites_with_args(backbuffer, z_buffer, camera, sprites, SR_ARGS(sr_3d_draw_sprites_args_t){ .count = __VA_ARGS__ })
+
+/** @} */
+
+/**
+ *  @defgroup sr_3d_particle_systems Particles
+ *  Fire, smoke, sparks and fountains. An emitter says how particles are born and how they change; a
+ *  particle system holds an emitter, its place in the world and the particles that are alive, as an
+ *  array of sprites for sr_3d_draw_sprites():
+ *  @code
+ *  static const sr_3d_sprite_t flame = { .sheet = &flame_sheet,
+ *      .size = { SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) },
+ *      .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
+ *  static const sr_3d_particles_emitter_t fire_emitter = { .sprite = &flame,
+ *      .rate = SR_INT32_TO_FIXED(40), .lifetime = SR_FIXED_1,
+ *      .velocity = { 0, SR_FIXED_1, 0 },
+ *      .velocity_variation = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 },
+ *      .fade_death = 255 };
+ *  sr_3d_particles_t* fire = sr_3d_particles_create(&fire_emitter, 50, 1, allocator);
+ *
+ *  // Each frame, after the objects that the fire is in front of:
+ *  sr_3d_particles_advance(fire, seconds);
+ *  sr_3d_draw_sprites(backbuffer, z_buffer, &camera, fire->sprites, fire->count);
+ *
+ *  sr_3d_particles_destroy(fire);
+ *  @endcode
+ *  Added sprites (SR_3D_BLEND_ADD) look the same in any order. Alpha pixmaps are drawn from the
+ *  oldest to the newest, not by distance, and in 565 many faint ones over each other darken: make
+ *  smoke of a few dense puffs.
+ *
+ *  With sr_3d_scene.h, a fire can follow a node. Draw it after its world, with the world's camera:
+ *  @code
+ *  sr_3d_world_draw(world, backbuffer, z_buffer);
+ *  fire->transform = sr_3d_world_node(world, torch)->world;
+ *  sr_3d_particles_advance(fire, seconds);
+ *  sr_3d_draw_sprites(backbuffer, z_buffer, &world->drawn_camera, fire->sprites, fire->count, .fog = world->fog);
+ *  @endcode
+ *  @{
+ */
+
+/**
+ *  sr_3d_particles_emitter_t::flags flag: mirror each particle at random when it is born, left to
+ *  right, top to bottom, both or neither. Particles that share an image then look less alike.
+ */
+#define SR_3D_PARTICLES_FLIP 0x1
+
+/**
+ *  How particles are born and how they change. A field of 0 asks for nothing, unless it says
+ *  otherwise.
+ *
+ *  Each particle takes a value of its own, chosen at random when it is born, from the range that a
+ *  field and its variation give: from the field less the variation to the field plus the variation.
+ *  Each axis is chosen separately.
+ *
+ *  Distances are in world units and times in seconds. An emitter has a space of its own, which
+ *  sr_3d_particles_t::transform places in the world.
+ */
+typedef struct
+{
+    const sr_3d_sprite_t* sprite;       ///< What each particle is drawn as. The frames of its sheet play once, evenly, over a particle's life. It must stay valid while particles born with it are alive.
+    sr_fixed_t rate;                    ///< How many particles are born a second, from 0 to under 4096. With 0 they come from sr_3d_particles_burst() alone.
+    sr_fixed_t lifetime;                ///< How long a particle lives, more than lifetime_variation.
+    sr_fixed_t lifetime_variation;      ///< The variation of lifetime, at least 0. The two must add up to less than 256 seconds.
+    sr_fixed_t position_variation[3];   ///< Half the size of the box that particles are born in, in the emitter's space. The box is centred on the emitter.
+    sr_fixed_t velocity[3];             ///< The velocity that a particle is born with, in the emitter's space.
+    sr_fixed_t velocity_variation[3];   ///< The variation of velocity.
+    sr_fixed_t acceleration[3];         ///< The acceleration of every particle, in world space, such as gravity and wind.
+    sr_fixed_t scale_birth;             ///< What the sprite's size is multiplied by when a particle is born, at least 0. If scale_birth and scale_death are both 0, the scale is 1 throughout. A sprite drawn at its frame's pixel size isn't scaled.
+    sr_fixed_t scale_death;             ///< What the sprite's size is multiplied by at the end of a particle's life, at least 0. The scale changes evenly between the two.
+    sr_fixed_t scale_variation;         ///< The variation of a particle's size, as a share of it, from 0 to 1: a quarter makes particles from 3/4 to 5/4 of the size that the scales give.
+    uint8_t fade_birth;                 ///< The fade (sr_3d_sprite_instance_t::fade) when a particle is born: 0 is fully visible and 255 invisible.
+    uint8_t fade_death;                 ///< The fade at the end of a particle's life. The fade changes evenly between the two, so 0 then 255 fades particles out.
+    uint8_t flags;                      ///< SR_3D_PARTICLES_FLIP, or 0.
+} sr_3d_particles_emitter_t;
+
+/**
+ *  A particle system: an emitter and its live particles. Make one with sr_3d_particles_create().
+ *
+ *  Particles stay where they are in the world when the emitter moves, so a moving emitter leaves a
+ *  trail. The particles born in a time step all come from the emitter's place at the end of it: an
+ *  emitter that moves far in each step leaves them in clumps.
+ */
+typedef struct
+{
+    sr_3d_particles_emitter_t emitter;  ///< The emitter, which can be changed at any time. Every particle takes a change to its acceleration, scale_birth, scale_death and fades at the next sr_3d_particles_advance(). The other fields apply to the particles born afterwards.
+    sr_3d_transform_t transform;        ///< The emitter's place in the world, which can be changed at any time. It starts as the identity. It places and turns the particles born afterwards, and its scale applies to their positions and velocities, not to their sprites' size.
+    sr_3d_sprite_instance_t* sprites;   ///< The live particles, from the oldest to the newest, for sr_3d_draw_sprites(). They are written by the functions here. Read-only.
+    uint32_t count;                     ///< How many particles are alive. Set it to 0 to remove them all; don't change it otherwise.
+    uint32_t capacity;                  ///< The most particles that can be alive at once. Read-only.
+    struct sr_3d_particle_motion_t* motions;    ///< Internal: what sprites doesn't hold of each particle.
+    uint32_t births;                    ///< Internal: the fraction of a particle due to be born, in 1/2^24ths.
+    uint32_t random;                    ///< Internal: the state of the random numbers.
+    uint16_t remainders[3];             ///< Internal: what the last change of velocity rounded off.
+    sr_allocator_t allocator;           ///< Internal: the allocator it was created with.
+} sr_3d_particles_t;
+
+/**
+ *  Creates a particle system, with no particles.
+ *  @param emitter      the emitter, which is copied. Its sprite isn't.
+ *  @param capacity     the most particles that can be alive at once. Particles that would be born
+ *                      beyond it are left out. An emitter needs up to its rate times its longest
+ *                      lifetime, rounded up.
+ *  @param seed         where the random numbers start, any value. Two systems with the same seed and
+ *                      emitter, advanced by the same steps, hold the same particles. Give fires side
+ *                      by side different seeds.
+ *  @param allocator    the allocator for the system: a single block, about 56 bytes a particle on the
+ *                      ESP32. Nothing is allocated later.
+ *  @return the particle system, or NULL if capacity is 0 or too large, or if the allocation fails.
+ */
+sr_3d_particles_t* sr_3d_particles_create(const sr_3d_particles_emitter_t* emitter, uint32_t capacity, uint32_t seed, sr_allocator_t allocator);
+
+/**
+ *  Destroys a particle system. Its sprites may have been queued for drawing, as
+ *  sr_3d_draw_sprites() copies them.
+ *  @param particles    the particle system, or NULL.
+ */
+void sr_3d_particles_destroy(sr_3d_particles_t* particles);
+
+/**
+ *  Moves a particle system on: ages and moves its particles, removes those at the end of their
+ *  lives, then adds those born. Births are spread over the step, so that a low frame rate doesn't
+ *  group them.
+ *
+ *  The motion hardly depends on how time is divided into steps. A step longer than the particles'
+ *  lives replaces them all.
+ *  @param particles    the particle system.
+ *  @param seconds      the time since the last call, at least 0.
+ */
+void sr_3d_particles_advance(sr_3d_particles_t* particles, sr_fixed_t seconds);
+
+/**
+ *  Adds particles at once, as for an explosion or a splash. They can be drawn straight away. They
+ *  are born as the emitter says, whatever its rate, at its place at the time of the call.
+ *  @param particles    the particle system.
+ *  @param count        how many particles to add. Those beyond the system's capacity are left out.
+ */
+void sr_3d_particles_burst(sr_3d_particles_t* particles, uint32_t count);
 
 /** @} */
 
@@ -13224,6 +13362,254 @@ void sr_3d_prepare_sprites_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_
     sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, z_buffer, 1);
     if (segment == NULL) { return; }
     sr_3d_emit_sprites(list, segment, backbuffer, z_buffer, camera, sprites, args.count, args.fog);
+}
+
+// What a particle's sprite instance doesn't hold. The two are apart so that the instances are an
+// array sr_3d_draw_sprites() takes.
+typedef struct sr_3d_particle_motion_t
+{
+    sr_fixed_t velocity[3];
+    // What the last step rounded off the position, in 1/4096ths of its smallest step: a slow
+    // particle at a high frame rate would otherwise stand still.
+    uint16_t remainders[3];
+    uint16_t scale;                     // Its share of the emitter's scale, up to 2.
+    sr_fixed_t age;
+    sr_fixed_t lifetime;
+} sr_3d_particle_motion_t;
+
+// The longest life, 2^20 in sr_fixed_t's units. Products below stay in 32 bits by it, as 64-bit
+// arithmetic is slow on the ESP32: a time up to it times a fraction (12 bits).
+#define SR_3D_PARTICLES_MAX_LIFETIME SR_INT32_TO_FIXED(256)
+// The fraction bits of a rate times a time.
+#define SR_3D_PARTICLES_BIRTH_SHIFT (2 * SR_FIXED_SHIFT)
+
+// The next random number, by splitmix: a counter whose bits are mixed, so that any seed will do and
+// seeds next to each other have nothing in common.
+static uint32_t sr_3d_particles_random(sr_3d_particles_t* particles)
+{
+    uint32_t n = particles->random += 0x9e3779b9u;
+    n = (n ^ (n >> 16)) * 0x85ebca6bu;
+    n = (n ^ (n >> 13)) * 0xc2b2ae35u;
+    return n ^ (n >> 16);
+}
+
+// n * share, for a share from -2 to 2, rounded down: SR_FIXED_MUL() in 32 bits, n's whole and
+// fraction parts multiplied apart.
+static inline sr_fixed_t sr_3d_particles_share(sr_fixed_t n, int32_t share)
+{
+    return (n >> SR_FIXED_SHIFT) * share + (((n & SR_FIXED_FRAC_MASK) * share) >> SR_FIXED_SHIFT);
+}
+
+// speed * seconds, exactly, in 32 bits: what is rounded off goes to remainder, which is added to the
+// next. Seconds is at most SR_3D_PARTICLES_MAX_LIFETIME.
+static inline sr_fixed_t sr_3d_particles_travel(sr_fixed_t speed, sr_fixed_t seconds, uint16_t* remainder)
+{
+    const uint32_t fraction = (uint32_t)(speed & SR_FIXED_FRAC_MASK) * (uint32_t)seconds + *remainder;
+    *remainder = (uint16_t)(fraction & (uint32_t)SR_FIXED_FRAC_MASK);
+    return (speed >> SR_FIXED_SHIFT) * seconds + (sr_fixed_t)(fraction >> SR_FIXED_SHIFT);
+}
+
+// A random number from -variation to variation, one of 8192 steps.
+static sr_fixed_t sr_3d_particles_vary(sr_3d_particles_t* particles, sr_fixed_t variation)
+{
+    return sr_3d_particles_share(variation, (int32_t)sr_3d_particles_random(particles) >> (31 - SR_FIXED_SHIFT));
+}
+
+// Moves a particle by a step in which its velocity changes by velocity_change, evenly: by the
+// velocity halfway, which is exact, so that how time is divided into steps doesn't show.
+static void sr_3d_particles_move(sr_3d_sprite_instance_t* sprite, sr_3d_particle_motion_t* motion, const sr_fixed_t* velocity_change, sr_fixed_t seconds)
+{
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        sprite->position[i] += sr_3d_particles_travel(motion->velocity[i] + velocity_change[i] / 2, seconds, &motion->remainders[i]);
+        motion->velocity[i] += velocity_change[i];
+    }
+}
+
+// Sets a particle's frame, fade and scale by its age.
+static void sr_3d_particles_show(const sr_3d_particles_emitter_t* emitter, sr_3d_sprite_instance_t* sprite, const sr_3d_particle_motion_t* motion)
+{
+    // The share of its life gone, under 1.
+    const int32_t share = (int32_t)(((uint32_t)motion->age << SR_FIXED_SHIFT) / (uint32_t)motion->lifetime);
+    sprite->frame = (uint16_t)(((uint32_t)share * sprite->sprite->sheet->count) >> SR_FIXED_SHIFT);
+    const int32_t fade_change = (int32_t)emitter->fade_death - emitter->fade_birth;
+    sprite->fade = (uint8_t)(emitter->fade_birth + ((fade_change * share) >> SR_FIXED_SHIFT));
+    sr_fixed_t scale = SR_FIXED_1;
+    if ((emitter->scale_birth | emitter->scale_death) != 0)
+    {
+        scale = emitter->scale_birth + sr_3d_particles_share(emitter->scale_death - emitter->scale_birth, share);
+    }
+    scale = sr_3d_particles_share(scale, motion->scale);
+    // An instance's scale of 0 means 1: a particle that has shrunk to nothing takes the smallest.
+    if (scale <= 0) { scale = SR_FIXED_EPSILON; }
+    sprite->scale[0] = scale;
+    sprite->scale[1] = scale;
+}
+
+// Adds a particle born age ago, unless its life is already over. There must be room for it.
+static void sr_3d_particles_add(sr_3d_particles_t* particles, sr_fixed_t age)
+{
+    assert(particles->count < particles->capacity);
+    const sr_3d_particles_emitter_t* emitter = &particles->emitter;
+    assert(emitter->sprite != NULL && emitter->sprite->sheet != NULL);
+    assert(emitter->lifetime_variation >= 0 && emitter->lifetime > emitter->lifetime_variation);
+    assert(emitter->lifetime < SR_3D_PARTICLES_MAX_LIFETIME - emitter->lifetime_variation);
+    assert(emitter->scale_birth >= 0 && emitter->scale_death >= 0);
+    assert(emitter->scale_variation >= 0 && emitter->scale_variation <= SR_FIXED_1);
+
+    sr_3d_sprite_instance_t* sprite = &particles->sprites[particles->count];
+    sr_3d_particle_motion_t* motion = &particles->motions[particles->count];
+    memset(sprite, 0, sizeof(*sprite));
+    memset(motion, 0, sizeof(*motion));
+    sprite->sprite = emitter->sprite;
+    sr_fixed_t position[3];
+    sr_fixed_t velocity[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        position[i] = sr_3d_particles_vary(particles, emitter->position_variation[i]);
+        velocity[i] = emitter->velocity[i] + sr_3d_particles_vary(particles, emitter->velocity_variation[i]);
+    }
+    sr_3d_transform_point(sprite->position, &particles->transform, position);
+    sr_3d_transform_direction(motion->velocity, &particles->transform, velocity);
+    motion->lifetime = emitter->lifetime + sr_3d_particles_vary(particles, emitter->lifetime_variation);
+    motion->scale = (uint16_t)(SR_FIXED_1 + sr_3d_particles_vary(particles, emitter->scale_variation));
+    if ((emitter->flags & SR_3D_PARTICLES_FLIP) != 0)
+    {
+        sprite->flags = (uint8_t)((sr_3d_particles_random(particles) >> 30) & (SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y));
+    }
+    if (age >= motion->lifetime) { return; }
+
+    motion->age = age;
+    if (age > 0)
+    {
+        sr_fixed_t velocity_change[3];
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            uint16_t remainder = 0;
+            velocity_change[i] = sr_3d_particles_travel(emitter->acceleration[i], age, &remainder);
+        }
+        sr_3d_particles_move(sprite, motion, velocity_change, age);
+    }
+    sr_3d_particles_show(emitter, sprite, motion);
+    ++particles->count;
+}
+
+// How many whole particles are due in a time at a rate, with births, the fraction of one due before
+// it, which is set to the fraction left. In 32 bits: the rate's whole part, under 4096, and its
+// fraction are multiplied apart, by at most SR_3D_PARTICLES_MAX_LIFETIME.
+static uint32_t sr_3d_particles_due(sr_fixed_t rate, sr_fixed_t seconds, uint32_t* births)
+{
+    assert(rate >= 0 && rate < SR_INT32_TO_FIXED(4096));
+    const uint32_t fraction_mask = ((uint32_t)1 << SR_3D_PARTICLES_BIRTH_SHIFT) - 1;
+    const uint32_t whole = (uint32_t)(rate >> SR_FIXED_SHIFT) * (uint32_t)seconds;
+    const uint32_t part = (uint32_t)(rate & SR_FIXED_FRAC_MASK) * (uint32_t)seconds;
+    const uint32_t fraction = *births + ((whole & (uint32_t)SR_FIXED_FRAC_MASK) << SR_FIXED_SHIFT) + (part & fraction_mask);
+    *births = fraction & fraction_mask;
+    return (whole >> SR_FIXED_SHIFT) + (part >> SR_3D_PARTICLES_BIRTH_SHIFT) + (fraction >> SR_3D_PARTICLES_BIRTH_SHIFT);
+}
+
+// How long ago a particle was born that count others and a fraction (births) were due after: their
+// number over the rate. With many, the fraction and the rate give up bits to keep it in 32.
+static sr_fixed_t sr_3d_particles_born_ago(sr_fixed_t rate, uint32_t count, uint32_t births)
+{
+    uint32_t shift = 0;
+    while ((count >> (32 - SR_3D_PARTICLES_BIRTH_SHIFT + shift)) != 0) { shift += 4; }
+    const uint32_t due = (count << (SR_3D_PARTICLES_BIRTH_SHIFT - shift)) | (births >> shift);
+    return (sr_fixed_t)(due / (((uint32_t)rate >> shift) + (shift != 0 ? 1u : 0u)));
+}
+
+sr_3d_particles_t* sr_3d_particles_create(const sr_3d_particles_emitter_t* emitter, uint32_t capacity, uint32_t seed, sr_allocator_t allocator)
+{
+    assert(emitter != NULL);
+    assert(allocator.allocate != NULL && allocator.free != NULL);
+    const size_t particle_size = sizeof(sr_3d_sprite_instance_t) + sizeof(sr_3d_particle_motion_t);
+    if (capacity == 0 || capacity > (INT32_MAX - sizeof(sr_3d_particles_t)) / particle_size) { return NULL; }
+
+    // The system, then its sprites, then their motions, which need no more alignment than those
+    // before them.
+    sr_3d_particles_t* particles = (sr_3d_particles_t*)allocator.allocate(allocator.data, sizeof(sr_3d_particles_t) + particle_size * capacity);
+    if (particles == NULL) { return NULL; }
+    memset(particles, 0, sizeof(*particles));
+    particles->emitter = *emitter;
+    sr_3d_transform_identity(&particles->transform);
+    particles->sprites = (sr_3d_sprite_instance_t*)(particles + 1);
+    particles->motions = (sr_3d_particle_motion_t*)(particles->sprites + capacity);
+    particles->capacity = capacity;
+    particles->random = seed;
+    particles->allocator = allocator;
+    return particles;
+}
+
+void sr_3d_particles_destroy(sr_3d_particles_t* particles)
+{
+    if (particles != NULL)
+    {
+        const sr_allocator_t allocator = particles->allocator;
+        allocator.free(allocator.data, particles);
+    }
+}
+
+void sr_3d_particles_advance(sr_3d_particles_t* particles, sr_fixed_t seconds)
+{
+    assert(particles != NULL);
+    assert(seconds >= 0);
+    assert(particles->count <= particles->capacity);
+    SR_PROBE_BEGIN(particles_advance);
+    const sr_3d_particles_emitter_t* emitter = &particles->emitter;
+
+    // Nothing lives longer, so a longer step does the same.
+    if (seconds > SR_3D_PARTICLES_MAX_LIFETIME) { seconds = SR_3D_PARTICLES_MAX_LIFETIME; }
+
+    // The change is the same for every particle, and so is what rounding it leaves for the next.
+    sr_fixed_t velocity_change[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        velocity_change[i] = sr_3d_particles_travel(emitter->acceleration[i], seconds, &particles->remainders[i]);
+    }
+
+    // Those that live on move down over those that don't, which keeps them in order: alpha blended
+    // particles would flicker if they changed places.
+    uint32_t live = 0;
+    for (uint32_t i = 0; i < particles->count; ++i)
+    {
+        if (particles->motions[i].age + seconds >= particles->motions[i].lifetime) { continue; }
+        sr_3d_sprite_instance_t* sprite = &particles->sprites[live];
+        sr_3d_particle_motion_t* motion = &particles->motions[live];
+        if (live != i)
+        {
+            *sprite = particles->sprites[i];
+            *motion = particles->motions[i];
+        }
+        motion->age += seconds;
+        sr_3d_particles_move(sprite, motion, velocity_change, seconds);
+        sr_3d_particles_show(emitter, sprite, motion);
+        ++live;
+    }
+    particles->count = live;
+
+    // Those born, the oldest first: each at the time in the step when a whole particle was due. Those
+    // born longer ago than any particle lives are skipped.
+    if (emitter->rate > 0)
+    {
+        uint32_t born = sr_3d_particles_due(emitter->rate, seconds, &particles->births);
+        uint32_t unused = 0;
+        const uint32_t most = sr_3d_particles_due(emitter->rate, emitter->lifetime + emitter->lifetime_variation, &unused) + 1;
+        if (born > most) { born = most; }
+        while (born > 0 && particles->count < particles->capacity)
+        {
+            --born;
+            sr_3d_particles_add(particles, sr_3d_particles_born_ago(emitter->rate, born, particles->births));
+        }
+    }
+    SR_PROBE_END(particles_advance);
+}
+
+void sr_3d_particles_burst(sr_3d_particles_t* particles, uint32_t count)
+{
+    assert(particles != NULL);
+    const uint32_t room = particles->capacity - particles->count;
+    if (count > room) { count = room; }
+    for (uint32_t i = 0; i < count; ++i) { sr_3d_particles_add(particles, 0); }
 }
 
 #if defined(_MSC_VER) && !defined(__clang__)

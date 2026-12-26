@@ -52,6 +52,7 @@ frame 3d_blending 1a2b8ae52de94371
 frame 3d_blending_bands1 1a2b8ae52de94371
 frame 3d_blending_bands3 1a2b8ae52de94371
 frame 3d_blending_bands8 1a2b8ae52de94371
+frame 3d_particles 3b9bc1c64c098187
 frame 3d_sprites_picking fd9067a37fe5b126
 frame 3d_assets cdd7a0a13d5bd6fc
 frame 3d_assets_pack cdd7a0a13d5bd6fc
@@ -127,6 +128,7 @@ scissors 3d_blending 41a6138b2a753b87
 scissors 3d_blending_bands1 41a6138b2a753b87
 scissors 3d_blending_bands3 41a6138b2a753b87
 scissors 3d_blending_bands8 41a6138b2a753b87
+scissors 3d_particles 439208c1d845a046
 scissors 3d_sprites_picking e263f9954d3344f1
 scissors 3d_assets 9fd79f923609903c
 scissors 3d_assets_pack 9fd79f923609903c
@@ -189,6 +191,7 @@ banded32 3d_scene_dense 21d69e7876363871
 banded32 3d_scene_staged 21d69e7876363871
 banded32 3d_sprites f620c935f84e7e19
 banded32 3d_blending f55b42de18b84321
+banded32 3d_particles c3e297e37c9818d0
 banded32 3d_sprites_picking 0423fc56c059ec29
 banded32 3d_assets d6c212bbb9679a7c
 banded32 3d_assets_pack d6c212bbb9679a7c
@@ -245,6 +248,7 @@ banded7 3d_scene_dense 4b7ae146ee962086
 banded7 3d_scene_staged 4b7ae146ee962086
 banded7 3d_sprites b36c191448ce1b81
 banded7 3d_blending 0dc37ad399d9526a
+banded7 3d_particles bfb7e5b961f16e3c
 banded7 3d_sprites_picking faf08ae01ca664de
 banded7 3d_assets 8d24f8c8e85daa67
 banded7 3d_assets_pack 8d24f8c8e85daa67
@@ -314,6 +318,7 @@ resized 3d_blending 91571a88f5b8db6e
 resized 3d_blending_bands1 91571a88f5b8db6e
 resized 3d_blending_bands3 91571a88f5b8db6e
 resized 3d_blending_bands8 91571a88f5b8db6e
+resized 3d_particles b87840e0aab1b9cf
 resized 3d_sprites_picking f7d681a326f98998
 resized 3d_assets 704d5099a03e4030
 resized 3d_assets_pack 704d5099a03e4030
@@ -376,6 +381,7 @@ resized_banded32 3d_scene_dense 91d5483328e291bf
 resized_banded32 3d_scene_staged 91d5483328e291bf
 resized_banded32 3d_sprites b0f55e13d8464895
 resized_banded32 3d_blending 36a85e8bd5966bed
+resized_banded32 3d_particles 10b800e9d3e5f4e2
 resized_banded32 3d_sprites_picking 5e47c499561b8775
 resized_banded32 3d_assets 6c9bc0628f9f8c0a
 resized_banded32 3d_assets_pack 6c9bc0628f9f8c0a

@@ -1672,6 +1672,62 @@ static void perf_crates_suite(sr_backbuffer_t* backbuffer)
     perf_crates_run = &sr_run_serial;
 }
 
+// Particles (sr_3d_particles_t): a system of PERF_PARTICLES moved on by a frame of 1/60 s, then drawn
+// where it is, small and added. The pixels are perf_sprites' to time: these are few.
+#define PERF_PARTICLES 150
+static sr_3d_particles_t* perf_particles;
+
+static void perf_op_particles_advance(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
+    sr_3d_particles_advance(perf_particles, SR_FIXED_1 / 60);
+}
+
+static void perf_op_particles_draw(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_3d_z_buffer_clear(perf_z_buffer);
+    sr_3d_triangle_list_clear(perf_grid_triangles);
+    sr_3d_prepare_sprites(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, perf_particles->sprites, perf_particles->count);
+    sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
+}
+
+static void perf_particles_suite(sr_backbuffer_t* backbuffer)
+{
+    if (perf_z_buffer == NULL) { return; }
+    const sr_allocator_t allocator = backbuffer->display->allocator;
+    sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, allocator, allocator);
+    if (image == NULL) { return; }
+    sr_clear(image, sr_pack_pixel(60, 40, 20));
+    const sr_sprite_sheet_t sheet = { .image = image };
+    const sr_3d_sprite_t sprite = { .sheet = &sheet, .size = { SR_FIXED_1 / 8, SR_FIXED_1 / 8 }, .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
+    // Twice the births that would keep it full, so that it stays so.
+    const sr_3d_particles_emitter_t emitter = {
+        .sprite = &sprite, .rate = SR_INT32_TO_FIXED(PERF_PARTICLES), .lifetime = SR_INT32_TO_FIXED(2), .lifetime_variation = SR_FIXED_1 / 2,
+        .velocity = { 0, 2 * SR_FIXED_1, 0 }, .velocity_variation = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 },
+        .acceleration = { 0, -2 * SR_FIXED_1, 0 }, .scale_birth = SR_FIXED_1, .scale_death = SR_FIXED_1 / 2, .scale_variation = SR_FIXED_1 / 4, .fade_death = 255,
+    };
+    perf_particles = sr_3d_particles_create(&emitter, PERF_PARTICLES, 1, allocator);
+    if (perf_particles != NULL)
+    {
+        perf_particles->transform.t[1] = -SR_FIXED_1;
+        perf_particles->transform.t[2] = SR_INT32_TO_FIXED(-5);
+        sr_3d_particles_advance(perf_particles, SR_INT32_TO_FIXED(3));
+        char name[48];
+        // Drawn first: how often the other runs, and so where it leaves them, varies.
+        perf_replay = perf_replay_each;
+        snprintf(name, sizeof(name), "particles draw %u", (unsigned)perf_particles->count);
+        perf_run(backbuffer, name, &perf_op_particles_draw, 1);
+        perf_replay = perf_replay_batch;
+        snprintf(name, sizeof(name), "particles advance %u", (unsigned)perf_particles->count);
+        perf_run(backbuffer, name, &perf_op_particles_advance, 1);
+        sr_3d_particles_destroy(perf_particles);
+        perf_particles = NULL;
+    }
+    sr_backbuffer_destroy(image);
+}
+
 // The scene graph (sr_3d_scene.h): what a world costs over the draws it makes. Each is drawn by
 // sr_3d_world_draw() and by hand, with the same sr_3d calls in the same order from transforms
 // worked out beforehand, so that the difference is the graph's. On a banded display it is all in
@@ -2578,6 +2634,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_picking(backbuffer);
     perf_crates_suite(backbuffer);
     perf_graph_suite(backbuffer);
+    perf_particles_suite(backbuffer);
     perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
     perf_run_presented(backbuffer, "sr_display_present", &perf_op_present, 1);
     perf_run_presented(backbuffer, "sr_display_present + 3d scene prepare", &perf_op_present_overlapped, 1);

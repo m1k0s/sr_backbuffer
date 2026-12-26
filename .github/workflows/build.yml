@@ -1,6 +1,7 @@
 # What a branch passes before tools/land.py lands it (AGENTS.md's "Land"): on each desktop, the test
 # app in debug and release and the other apps (hello_2d_world, hello_3d_world, hello_platform,
-# orbit_camera, animation_viewer, animated_crate, alien_march, alien_march_3d, ruin_dash,
+# orbit_camera, animation_viewer, animated_crate, particle_fountain, alien_march,
+# alien_march_3d, ruin_dash,
 # procedural_worlds, scene_raid, pack_viewer and power_test) in one configuration, release but for
 # cl's debug (tools/precommit.sh builds an app it touches in debug; the debug builds of every app
 # took half of a run); every ESP32 env and the other apps but pack_viewer, a desktop app, on one;
@@ -109,6 +110,7 @@ jobs:
       - run: platforms/macos/build.sh release orbit_camera
       - run: platforms/macos/build.sh release animation_viewer
       - run: platforms/macos/build.sh release animated_crate
+      - run: platforms/macos/build.sh release particle_fountain
       - run: platforms/macos/build.sh release alien_march
       - run: platforms/macos/build.sh release alien_march_3d
       - run: platforms/macos/build.sh release ruin_dash
@@ -147,6 +149,7 @@ jobs:
       - run: platforms/linux/build.sh release orbit_camera
       - run: platforms/linux/build.sh release animation_viewer
       - run: platforms/linux/build.sh release animated_crate
+      - run: platforms/linux/build.sh release particle_fountain
       - run: platforms/linux/build.sh release alien_march
       - run: platforms/linux/build.sh release alien_march_3d
       - run: platforms/linux/build.sh release ruin_dash
@@ -271,6 +274,9 @@ jobs:
       - name: Run platforms\windows\build.bat animated_crate
         run: platforms\windows\build.bat ${{ matrix.examples }} animated_crate
         shell: cmd
+      - name: Run platforms\windows\build.bat particle_fountain
+        run: platforms\windows\build.bat ${{ matrix.examples }} particle_fountain
+        shell: cmd
       - name: Run platforms\windows\build.bat alien_march
         run: platforms\windows\build.bat ${{ matrix.examples }} alien_march
         shell: cmd
@@ -330,6 +336,7 @@ jobs:
       - run: SR_APP=orbit_camera pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=animation_viewer pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=animated_crate pio run -e T-Display-S3-AMOLED-touch
+      - run: SR_APP=particle_fountain pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=alien_march pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=alien_march_3d pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=ruin_dash pio run -e T-Display-S3-AMOLED-touch

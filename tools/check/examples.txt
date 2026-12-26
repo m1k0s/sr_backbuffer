@@ -7,6 +7,7 @@ hello_3d_world
 orbit_camera
 animation_viewer
 animated_crate
+particle_fountain
 alien_march
 alien_march_3d
 ruin_dash
