@@ -28,7 +28,10 @@
 // - lights: a post whose omni light changes colour and brightness and whose spot is turned off for
 //   half of the clip, and, in the scene alone, the camera's rig, which zooms and moves its planes;
 // - sprites: a tree, which stands on the ground and which a clip hides for a while, and a coin that bobs,
-//   the first frame of a sheet of 8, which the pack has whole too, as a sprite texture selected.
+//   the first frame of a sheet of 8, which the pack has whole too, as a sprite texture selected;
+// - effects: a fire, added, whose rate a clip raises, and an explosion of one burst, blended, with
+//   Unity's own material and its texture, which isn't readable. Their particles are where Unity's are
+//   on the whole, not one by one.
 //
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one's ExportMesh.PackOf is missing or takes other arguments. Install it by copying it into the project:
@@ -148,6 +151,10 @@ namespace Editor
 				Clip("bob", 1.0f, true, c => Position(c, "coin", t => new Vector3(0.7f, 0.5f + 0.2f * Wave(t), 0.0f))),
 				Clip("hide", 1.0f, false, c => Active(c, "tree", 0.25f, 0.75f)));
 
+			var effects = Effects(new Vector3(0.0f, 0.0f, -1.5f));
+			Animate(effects, Clip("flare", 1.0f, true, c =>
+				c.clip.SetCurve("fire", typeof(ParticleSystem), "EmissionModule.rateOverTime.scalar", Keys(c, 1, t => new[] { 20.0f + 40.0f * Mathf.Min(t, 1.0f - t) })[0])));
+
 			var rig = new GameObject("rig").transform;
 			var camera = new GameObject("camera").AddComponent<Camera>();
 			camera.transform.SetParent(rig, false);
@@ -165,7 +172,7 @@ namespace Editor
 			var light = new GameObject("sun").AddComponent<Light>();
 			light.type = LightType.Directional;
 			light.transform.rotation = Quaternion.Euler(50.0f, -30.0f, 0.0f);
-			var roots = new[] { walker, bearer, grouped, nested, fan, signs, lights, sprites };
+			var roots = new[] { walker, bearer, grouped, nested, fan, signs, lights, sprites, effects };
 			var prefabs = new List<GameObject> { _sword };
 			foreach (var root in roots) { prefabs.Add(SavePrefab(root)); }
 			var scenePath = $"{Folder}/{Name}.unity";
@@ -215,6 +222,77 @@ namespace Editor
 			ShowSprite("coin", root, new Vector3(0.7f, 0.5f, 0.0f), coins, "coins_0");
 			root.position = position;
 			return (root, coins);
+		}
+
+		// A fire at the left, a cone of flames that rise, shrink and fade out, and an explosion at the right,
+		// a ball of puffs that fall.
+		private static Transform Effects(Vector3 position)
+		{
+			AssetDatabase.CreateFolder(Folder, "effects");
+			var root = new GameObject("effects").transform;
+			root.position = position;
+			var glow = new Texture2D(16, 16, TextureFormat.RGBA32, false) { name = "glow", wrapMode = TextureWrapMode.Clamp };
+			for (int y = 0; y < 16; ++y)
+			{
+				for (int x = 0; x < 16; ++x) { glow.SetPixel(x, y, new Color(1.0f, 1.0f, 1.0f, Mathf.Clamp01(1.0f - new Vector2(x - 7.5f, y - 7.5f).magnitude / 7.5f))); }
+			}
+			glow.Apply();
+			AssetDatabase.CreateAsset(glow, $"{Folder}/effects/glow.asset");
+			var added = new Material(Shader.Find("Legacy Shaders/Particles/Additive")) { mainTexture = glow };
+			AssetDatabase.CreateAsset(added, $"{Folder}/effects/glow.mat");
+
+			var fire = System("fire", root, new Vector3(-0.35f, 0.0f, 0.0f), added);
+			fire.transform.localRotation = Quaternion.Euler(-90.0f, 0.0f, 0.0f);
+			var main = fire.main;
+			main.startLifetime = new ParticleSystem.MinMaxCurve(0.4f, 0.8f);
+			main.startSpeed = 1.0f;
+			main.startSize = 0.3f;
+			main.startColor = new Color(1.0f, 0.5f, 0.1f);
+			var emission = fire.emission;
+			emission.rateOverTime = 20.0f;
+			var shape = fire.shape;
+			shape.shapeType = ParticleSystemShapeType.Cone;
+			shape.angle = 10.0f;
+			shape.radius = 0.1f;
+			var size = fire.sizeOverLifetime;
+			size.enabled = true;
+			size.size = new ParticleSystem.MinMaxCurve(1.0f, AnimationCurve.Linear(0.0f, 1.0f, 1.0f, 0.3f));
+			FadeOut(fire);
+
+			var explosion = System("explosion", root, new Vector3(0.35f, 0.5f, 0.0f), AssetDatabase.GetBuiltinExtraResource<Material>("Default-ParticleSystem.mat"));
+			main = explosion.main;
+			main.loop = false;
+			main.startLifetime = 1.0f;
+			main.startSpeed = 0.6f;
+			main.startSize = 0.2f;
+			main.gravityModifier = 0.1f;
+			emission = explosion.emission;
+			emission.rateOverTime = 0.0f;
+			emission.SetBursts(new[] { new ParticleSystem.Burst(0.0f, 30) });
+			shape = explosion.shape;
+			shape.shapeType = ParticleSystemShapeType.Sphere;
+			shape.radius = 0.05f;
+			FadeOut(explosion);
+			return root;
+		}
+
+		private static ParticleSystem System(string name, Transform parent, Vector3 position, Material material)
+		{
+			var system = Group(name, parent, position).gameObject.AddComponent<ParticleSystem>();
+			system.Stop();
+			system.useAutoRandomSeed = false;
+			system.randomSeed = 1;
+			system.GetComponent<ParticleSystemRenderer>().sharedMaterial = material;
+			return system;
+		}
+
+		private static void FadeOut(ParticleSystem system)
+		{
+			var gradient = new Gradient();
+			gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0.0f) }, new[] { new GradientAlphaKey(1.0f, 0.0f), new GradientAlphaKey(0.0f, 1.0f) });
+			var color = system.colorOverLifetime;
+			color.enabled = true;
+			color.color = gradient;
 		}
 
 		private static void ShowSprite(string name, Transform parent, Vector3 position, Texture2D texture, string sprite)
@@ -312,6 +390,10 @@ namespace Editor
 						AnimationMode.SampleAnimationClip(root.gameObject, AnimationUtility.GetAnimationClips(root.gameObject)[0], time);
 					}
 					AnimationMode.EndSampling();
+					foreach (var root in animated)
+					{
+						foreach (var system in root.GetComponentsInChildren<ParticleSystem>()) { system.Simulate(time, false, true, true); }
+					}
 					camera.Render();
 					RenderTexture.active = target;
 					image.ReadPixels(new Rect(0, 0, ViewWidth, ViewHeight), 0, 0);

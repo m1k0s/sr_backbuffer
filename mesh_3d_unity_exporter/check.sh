@@ -61,6 +61,6 @@ compile ExportTest.dll -t:library -r:"$out/exporter.dll" -r:"$out/SrFade.dll" "$
 compile PackCheck.exe -t:exe -r:"$out/exporter.dll" "$here/PackCheck.cs"
 [ $status -eq 0 ] || exit $status
 MONO_PATH="$contents/Managed/UnityEngine:$contents/Managed" mono "$out/PackCheck.exe" "$out/exporter.dll" "$out/check.srpack" "$out/check_assets.h"
-"$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "${png:-$out/check.png}" "$out/check_assets.h"
+"$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "${png:-$out/check.png}" "$out/check_assets.h" --time 0.5
 echo "the pack loads"
 exit $status

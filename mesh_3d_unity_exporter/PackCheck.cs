@@ -20,7 +20,9 @@
 // texture coordinates tiling the texture, from below 0. "spin" scrolls the first square's texture,
 // and flips the second's by half of it, a stepped channel. Left of them, one above the other, are a
 // square of a texture that fades out to its right, blended, and the same one added; both are in a layer
-// before the second square's, which the pack raises them to.
+// before the second square's, which the pack raises them to. Under the group is a fire, of added sprites
+// that rise, whose rate a third animation raises, and right of it sparks thrown up along Unity's +z
+// tilted up, which come towards the camera of make_pack.py --view if its z is mirrored wrongly.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -445,6 +447,30 @@ static class PackCheck
 		Set(second, "ClipNames", new List<string> { "idle" });
 		((IList)Get(prefab, "Animations")).Add(second);
 
+		// Its particles, as above. The fire's rate is raised from 10 to 40 a second.
+		var flame = New("PackSprite");
+		Set(flame, "Name", "flame"); Set(flame, "Texture", addedTexture);
+		Set(flame, "W", 16); Set(flame, "H", 16); Set(flame, "StrideX", 16); Set(flame, "StrideY", 16); Set(flame, "Columns", 1); Set(flame, "Count", 1);
+		Set(flame, "Width", 0.4f); Set(flame, "Height", 0.4f); Set(flame, "Compositing", (byte)(2 | 8)); Set(flame, "AfterOpaque", true); Set(flame, "Layer", -20);
+		sprites.Add(flame);
+		var fire = New("PackParticles");
+		Set(fire, "Sprite", flame); Set(fire, "Rate", 10.0f); Set(fire, "MostRate", 40.0f); Set(fire, "Lifetime", 1.0f); Set(fire, "LifetimeVariation", 0.25f);
+		Set(fire, "PositionVariation", new Vector3(0.1f, 0, 0.1f)); Set(fire, "Velocity", new Vector3(0, 1, 0)); Set(fire, "ScaleDeath", 0.25f); Set(fire, "FadeDeath", (byte)255);
+		var sparks = New("PackParticles");
+		Set(sparks, "Sprite", flame); Set(sparks, "Lifetime", 1.0f); Set(sparks, "Burst", 20); Set(sparks, "MaxParticles", 12); Set(sparks, "Velocity", new Vector3(0, 2, 1));
+		Set(sparks, "VelocityVariation", new Vector3(0.5f, 0.5f, 0.5f)); Set(sparks, "Acceleration", new Vector3(0, -2, 0)); Set(sparks, "Flips", true);
+		((IList)Get(prefab, "Particles")).Add(fire);
+		((IList)Get(prefab, "Particles")).Add(sparks);
+		int fireNode = Node(prefab, "Fire", 0, Placement(new Vector3(0, -0.8f, 0), Quaternion.identity, Vector3.one), 0, 5, 0);
+		Node(prefab, "Sparks", 0, Placement(new Vector3(1.5f, -0.8f, 0), Quaternion.identity, Vector3.one), 0, 5, 1);
+		var burning = New("PackAnimation");
+		Set(burning, "Node", fireNode);
+		((IList)Get(burning, "Channels")).Add((fireNode, (byte)17, (byte)0));
+		((IList)Get(burning, "Frames")).Add(new[] { 40 * 4096 });
+		((IList)Get(burning, "Clips")).Add(Clip("burn", 0, new[] { 0.0f }, false));
+		Set(burning, "ClipNames", new List<string> { "burn" });
+		((IList)Get(prefab, "Animations")).Add(burning);
+
 		// The scene, as above. Its sun and its camera are animated, as a pack must take.
 		var environment = New("PackPrefab");
 		((IList)Get(environment, "Sprites")).Add(sprite);
@@ -483,7 +509,7 @@ static class PackCheck
 		var (pack, ids) = Build(true);
 		if (Names(plain).Count != 0) { Console.Error.WriteLine("PackCheck: a pack without names holds some"); return 1; }
 		if (ids != plainIds) { Console.Error.WriteLine("PackCheck: names change the ids header"); return 1; }
-		var expected = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "yard", "yard/day", "Left", "blended", "added", "fading", "fading_2", "Main Camera", "Spawn Point" };
+		var expected = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "lamp_post/idle", "lamp_post/spin", "lamp_post/2/idle", "lamp_post/burn", "flame", "yard", "yard/day", "Left", "blended", "added", "fading", "fading_2", "Main Camera", "Spawn Point" };
 		expected.Sort((a, b) => Hash(a).CompareTo(Hash(b)));
 		var held = Names(pack);
 		if (string.Join("\n", held.ConvertAll(n => $"{n.Item1:x8} {n.Item2}")) != string.Join("\n", expected.ConvertAll(n => $"{Hash(n):x8} {n}")))
@@ -511,6 +537,16 @@ static class PackCheck
 			Console.Error.WriteLine($"PackCheck: the materials' compositing, culling, layers and transparency are {string.Join(", ", states)}");
 			return 1;
 		}
+		// Particles: their sprites' index, compositing and layer, raised as the materials' are, then each one's
+		// capacity, burst, flags and mirrored velocity along z.
+		int particles = (int)BitConverter.ToUInt32(pack, Record(pack, 7, 0) + 36), flameRecord = Record(pack, 2, 1);
+		var emitters = $"{BitConverter.ToUInt16(pack, Record(pack, 7, 0) + 40)} {pack[flameRecord + 13]} {(sbyte)pack[flameRecord + 16]}";
+		for (int i = 0; i < 2; ++i)
+		{
+			int at = particles + i * 96;
+			emitters += $", {BitConverter.ToUInt32(pack, at)} {BitConverter.ToUInt16(pack, at + 76)} {BitConverter.ToUInt16(pack, at + 78)} {pack[at + 82]} {BitConverter.ToInt32(pack, at + 36)}";
+		}
+		if (emitters != "2 10 10, 1 50 0 0 0, 1 12 20 1 -4096") { Console.Error.WriteLine($"PackCheck: the particles are {emitters}"); return 1; }
 		File.WriteAllBytes(args[1], pack);
 		File.WriteAllText(args[2], ids);
 		Console.WriteLine($"{pack.Length} bytes");
