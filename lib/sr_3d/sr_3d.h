@@ -2976,6 +2976,21 @@ static SR_ALWAYS_INLINE uint32_t sr_3d_spread_color(uint32_t color)
 #endif
 }
 
+// weight (0 to 256) dithered by dither (red's and blue's, see sr_dither_offsets), to pass to
+// sr_spread_scale with an offset of 0: the weight it makes of weight and of dither as
+// sr_alpha_dither_offsets scales it, but dither is added before it is shifted down, which saves
+// an instruction a pixel.
+static SR_ALWAYS_INLINE uint32_t sr_3d_dither_weight(uint32_t weight, sr_fixed_t dither)
+{
+#if defined(SR_PIXEL_XRGB8888)
+    SR_UNUSED(dither);
+    return weight;
+#else
+    const int32_t cut = 8 - SR_COVERAGE_BITS;
+    return ((weight << SR_FIXED_SHIFT) + (uint32_t)dither) >> (SR_FIXED_SHIFT + cut) << cut;
+#endif
+}
+
 // A channel of the lit colour (sr_fixed_t, 0 to 255, more where the lighting saturates, but
 // within plus or minus SR_3D_LIT_MAX or SR_3D_LIT_MAX_SPECULAR) times a texel's channel (0 to
 // 255), plus add, as a pixel channel of the given size. The texel is taken to 0 to 256 first (d + d / 128, so that 255 is 1 exactly; within half a
@@ -3037,7 +3052,7 @@ static SR_ALWAYS_INLINE void sr_3d_pack_flat(sr_pixel_t* pixels, const sr_fixed_
 // perspective run's, whose ends are held already (sr_3d_hold_corrected). The texture
 // coordinate and its step are in texels (times the map's width and height), an affine
 // triangle's from its vertices (sr_3d_uv) and a run's from its correction.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run, bool keyed, bool alpha, bool blend, uint32_t blend_keep, bool blend_add)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run, bool keyed, bool alpha, bool blend, uint32_t blend_keep, uint32_t blend_cover)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -3095,23 +3110,24 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     // and marked never taken, as the keyed one: tested inside the store, even never taken and
     // out of line, it moved the depth modes' loops other than the test and write (see
     // SR_NEVER_TAKEN). A blended pixel is src, a spread colour, plus the pixel behind it times
-    // 1 - blend_keep, or as it is if it adds (blend_add). The weight is dithered with the colour's
+    // 1 - blend_cover: blend_keep, or 0 if it adds, whose weight of 1 leaves the pixel behind
+    // exactly as it is, so that the loops test nothing. The weight is dithered with the colour's
     // offsets (see sr_alpha_dither_offsets).
     #define SR_3D_BLEND_OFFSET(i) (SR_DITHERING ? (uint32_t)(dither[(i) & 3] >> (SR_FIXED_SHIFT - 2)) : 0u)
-    // A material's opacity is the same over the span, so 1 - blend_keep is worked out before the
+    // A material's opacity is the same over the span, so 1 - blend_cover is worked out before the
     // loop. An alpha texel's isn't, and the pixel less what the texel covers of it takes fewer
     // instructions.
     #define SR_3D_BLEND_OVER(src, i) \
         do \
         { \
             const uint32_t behind = sr_coverage_spread(*color_buffer); \
-            *color_buffer = sr_spread_add((src), blend_add ? behind : sr_spread_scale(behind, (1u << 8) - blend_keep, SR_3D_BLEND_OFFSET(i))); \
+            *color_buffer = sr_spread_add((src), sr_spread_scale(behind, sr_3d_dither_weight((1u << 8) - blend_cover, SR_3D_DITHER_RB(i)), 0)); \
         } while (0)
     #define SR_3D_BLEND_OVER_BY(src, opacity, i) \
         do \
         { \
             const uint32_t behind = sr_coverage_spread(*color_buffer); \
-            *color_buffer = sr_spread_add((src), blend_add ? behind : behind - sr_spread_scale(behind, (opacity), SR_3D_BLEND_OFFSET(i))); \
+            *color_buffer = sr_spread_add((src), behind - sr_spread_scale(behind, (opacity), SR_3D_BLEND_OFFSET(i))); \
         } while (0)
     // A textured pixel: the texel at(&map, ...) drawn by draw, a macro of the texel, where it
     // passes the depth test, or blended by draw##_BLENDED. Keyed (keyed), a texel that is the key
@@ -3181,22 +3197,30 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true))
     // A texel as it is (SR_3D_TEXTURE_REPLACE) blended is scaled by blend_keep: unlit, it has no
     // colour to scale it in.
-    #define SR_3D_DRAW_TEXEL_BLENDED(texel) SR_3D_BLEND_OVER(sr_spread_scale(sr_coverage_spread(texel), blend_keep, SR_3D_BLEND_OFFSET(i)), i)
+    #define SR_3D_DRAW_TEXEL_BLENDED(texel) SR_3D_BLEND_OVER(sr_spread_scale(sr_coverage_spread(texel), sr_3d_dither_weight(blend_keep, SR_3D_DITHER_RB(i)), 0), i)
     #define SR_3D_DRAW_SPECULAR_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), i)
     #define SR_3D_DRAW_MODULATED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false)), i)
     #define SR_3D_DRAW_MODULATED_CLAMPED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true)), i)
     // An alpha texel of the given opacity (0 to 256): its colour is premultiplied already, so it
     // is lit, or as it is scaled by blend_keep, as an opaque texel blended is; the pixel behind
-    // keeps 1 - opacity * blend_keep. The specular highlight is weighed by the opacity, so that a
-    // see-through texel doesn't shine.
+    // keeps 1 - opacity * blend_cover. The specular highlight is weighed by the opacity, so that a
+    // see-through texel doesn't shine. The highlight's pixels test whether they add, which changes
+    // no pixel: their loops have the most to keep in registers, and without the branch GCC kept
+    // up to 8 more values on the stack, 2.3% slower on the ESP32.
     #define SR_3D_ALPHA_COLOR(texel) ((sr_pixel_t)((texel) & SR_3D_ALPHA_TEXEL_COLOR))
-    #define SR_3D_ALPHA_OVER(src, opacity) SR_3D_BLEND_OVER_BY(src, ((opacity) * blend_keep) >> 8, i)
+    #define SR_3D_ALPHA_OVER(src, opacity) SR_3D_BLEND_OVER_BY(src, ((opacity) * blend_cover) >> 8, i)
     #define SR_3D_DRAW_TEXEL_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_spread_scale(sr_coverage_spread(SR_3D_ALPHA_COLOR(texel)), blend_keep, SR_3D_BLEND_OFFSET(i)), opacity)
+    #define SR_3D_ALPHA_OVER_TESTED(src, opacity) \
+        do \
+        { \
+            const uint32_t behind = sr_coverage_spread(*color_buffer); \
+            *color_buffer = sr_spread_add((src), blend_cover == 0 ? behind : behind - sr_spread_scale(behind, ((opacity) * blend_cover) >> 8, SR_3D_BLEND_OFFSET(i))); \
+        } while (0)
     #define SR_3D_DRAW_SPECULAR_ALPHA(texel, opacity) \
         do \
         { \
             const sr_fixed_t shine = (s * (int32_t)(opacity)) >> 8; \
-            SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), shine * specular_r + SR_3D_DITHER_RB_MODULATED(i), shine * specular_g + SR_3D_DITHER_G_MODULATED(i), shine * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), opacity); \
+            SR_3D_ALPHA_OVER_TESTED(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), shine * specular_r + SR_3D_DITHER_RB_MODULATED(i), shine * specular_g + SR_3D_DITHER_G_MODULATED(i), shine * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), opacity); \
         } while (0)
     #define SR_3D_DRAW_MODULATED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false)), opacity)
     #define SR_3D_DRAW_MODULATED_CLAMPED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true)), opacity)
@@ -3546,6 +3570,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #undef SR_3D_BLEND_OVER_BY
     #undef SR_3D_ALPHA_COLOR
     #undef SR_3D_ALPHA_OVER
+    #undef SR_3D_ALPHA_OVER_TESTED
     #undef SR_3D_DRAW_TEXEL_ALPHA
     #undef SR_3D_DRAW_SPECULAR_ALPHA
     #undef SR_3D_DRAW_MODULATED_ALPHA
@@ -3633,12 +3658,12 @@ static SR_ALWAYS_INLINE void sr_3d_hold_corrected(sr_fixed_t* corrected, bool li
 // With SR_DITHERING, dither_row is the scanline's row of sr_dither_offsets, and x the first
 // pixel's column; flat_row is NULL, or for a flat untextured span its row of
 // sr_3d_flat_triangle_t::pixels.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool keyed, bool alpha, bool blend, uint32_t blend_keep, bool blend_add)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool keyed, bool alpha, bool blend, uint32_t blend_keep, uint32_t blend_cover)
 {
     #define SR_3D_DITHER_FROM(column) (SR_DITHERING ? dither_row + ((column) & 3) : NULL)
     if (!perspective || (!shade && !keyed) || (flat && !textured))
     {
-        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false, keyed, alpha, blend, blend_keep, blend_add);
+        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false, keyed, alpha, blend, blend_keep, blend_cover);
         return;
     }
 
@@ -3690,7 +3715,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
             // where texels are wide.
             run_step[i] = reach == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : reach > 0 ? difference / reach : 0;
         }
-        sr_3d_interpolate_pixels_affine(shade ? color_buffer + done : NULL, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, true, keyed, alpha, blend, blend_keep, blend_add);
+        sr_3d_interpolate_pixels_affine(shade ? color_buffer + done : NULL, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, true, keyed, alpha, blend, blend_keep, blend_cover);
         for (uint32_t i = 0; i < values; ++i)
         {
             start[i] = end[i];
@@ -3749,12 +3774,12 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
     const sr_3d_material_t* material = context->material;
     assert(material != NULL);
     uint32_t blend_keep = 1u << 8;
-    bool blend_add = false;
+    uint32_t blend_cover = 0;
     if (SR_NEVER_TAKEN(blend))
     {
         const sr_3d_blend_context_t* blending = (const sr_3d_blend_context_t*)context;
         blend_keep = blending->keep;
-        blend_add = blending->add;
+        blend_cover = blending->add ? 0u : blend_keep;
     }
 
     const int32_t dx = x1 - x0;
@@ -3788,7 +3813,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         // colour pointer and stays inside the row, and both are aligned to 2 bytes. Nothing is
         // accessed through the cast, so it aliases nothing. In these functions the pointer is
         // dead and the compiler drops its arithmetic: the cast costs nothing.
-        sr_3d_interpolate_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, alpha, blend, blend_keep, blend_add);
+        sr_3d_interpolate_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, alpha, blend, blend_keep, blend_cover);
         return;
     }
 
@@ -3804,11 +3829,11 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         {
             sr_3d_z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade, keyed, alpha, blend, blend_keep, blend_add);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade, keyed, alpha, blend, blend_keep, blend_cover);
     }
     else if (untouched == 0)
     {
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed, alpha, blend, blend_keep, blend_add);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed, alpha, blend, blend_keep, blend_cover);
     }
     else if (untouched == touched)
     {
@@ -3816,7 +3841,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 #if SR_3D_PROFILE_COUNTERS
         sr_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, alpha, blend, blend_keep, blend_add);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, alpha, blend, blend_keep, blend_cover);
     }
     else
     {
@@ -3836,14 +3861,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed, alpha, blend, blend_keep, blend_add);
+                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed, alpha, blend, blend_keep, blend_cover);
             }
             else
             {
 #if SR_3D_PROFILE_COUNTERS
                 sr_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, alpha, blend, blend_keep, blend_add);
+                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, alpha, blend, blend_keep, blend_cover);
             }
             x = end;
         }
