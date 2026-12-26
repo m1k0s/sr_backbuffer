@@ -4292,11 +4292,28 @@ static void resize(const sr_backbuffer_t* backbuffer)
     memset(outline, 0, outline_size);
 }
 
+// A script's targets are Nuklear's widgets, by their names.
+static bool find_target(const char* name, const char* window, app_target_t* found)
+{
+    struct nk_rect bounds;
+    if (!nk_backbuffer_find_widget(&nk, name, window, &bounds, found->error, sizeof(found->error))) { return false; }
+    found->x = (int32_t)(bounds.x + bounds.w / 2);
+    found->y = (int32_t)(bounds.y + bounds.h / 2);
+    return true;
+}
+
+static uint32_t list_targets(void)
+{
+    return nk_backbuffer_list_widgets(&nk, &platform_log);
+}
+
 void app_configure(app_config_t* config)
 {
     config->width = 1024;
     config->height = 720;
     config->resize = APP_RESIZE_FOLLOW;
+    config->find_target = &find_target;
+    config->list_targets = &list_targets;
 }
 
 void app_init(sr_display_t* app_display)
@@ -4304,6 +4321,7 @@ void app_init(sr_display_t* app_display)
     display = app_display;
     nk_backbuffer_font(&nk_font, font);
     nk_init_default(&nk, &nk_font);
+    nk_backbuffer_widgets_init(&nk);
     resize(display->backbuffer);
     // Two bands for each thread even out the load. An unknown number of threads counts as 2.
     const uint32_t threads = display->run == NULL ? 1 : display->run_threads > 0 ? display->run_threads : 2;
@@ -4404,6 +4422,7 @@ void app_frame(void)
 void app_cleanup(void)
 {
     unload_pack();
+    nk_backbuffer_widgets_free(&nk);
     nk_free(&nk);
     sr_3d_triangle_list_destroy(outline_list);
     outline_list = NULL;

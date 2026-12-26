@@ -32,6 +32,15 @@ to the pixels drawn is listed under Changed.
 - A desktop's `--script` has `command TEXT`, which gives the app the rest of the line as an
   `APP_EVENT_COMMAND`, for commands of the app's own. `pack_viewer` has `command select NAME`, which
   selects a node by the name that the hierarchy shows.
+- A desktop's `--script` can click, move to and drag from a control by its name, such as `click "Orbit"` or
+  `click "minimize" in "Animation"`, rather than a position, and `targets` lists the names. A name that
+  isn't in view stops the script. An app supports it with `app_config_t::find_target` and `list_targets`,
+  as `pack_viewer` does. For Nuklear's widgets, `nk_backbuffer_widgets_init()` records where they are,
+  `nk_backbuffer_find_widget()` finds one by its text or the label to its left,
+  `nk_backbuffer_list_widgets()` lists them, and `nk_backbuffer_name_widget()` and
+  `nk_backbuffer_name_part()` name those without a text. It is built in with `NK_BACKBUFFER_WIDGETS`, which
+  builds with `REPORT_SNAPSHOT` set.
+- `sr_hash_string()` returns the hash of a string that `sr_assets_hash()` gives as an asset's id.
 - `MeshExporter.cs` exports how a Unity material's shader blends, writes depth and culls: additive
   materials add (`SR_3D_BLEND_ADD`), those that blend by alpha have an alpha pixmap and their colour's
   alpha as their transparency, and `ZWrite Off` and `Cull Off` export too. It warns of blends that

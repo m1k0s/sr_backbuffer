@@ -81,6 +81,8 @@ The following commands work only on desktops:
 | `press X Y [BUTTON]` | Moves the mouse to `X`, `Y`, then presses a mouse button and keeps it down. |
 | `release X Y [BUTTON]` | Moves the mouse to `X`, `Y`, then releases a mouse button. |
 | `drag X0 Y0 X1 Y1 MS BUTTON` | Drags with the mouse, holding down `BUTTON`. Without a button, `drag` uses a finger. |
+| `click "NAME"`, `move "NAME"`, `drag "NAME" DX DY MS` | Uses a button, a list item or another control by its name, instead of a position. See [Names instead of positions](#names-instead-of-positions). |
+| `targets` | Prints the names that you can use, with their positions. |
 | `scroll DX DY` | Scrolls the mouse wheel. The distances are in lines and can be fractions, such as `scroll 0 -1.5`. |
 | `frames N` | Waits for `N` frames instead of a length of time. |
 | `command TEXT` | Gives the app a command of its own, such as `command select body_3 #8`. See [Commands of an app's own](#commands-of-an-apps-own). |
@@ -104,6 +106,45 @@ has no commands does nothing with the line.
 
 To add a command to an app of yours, handle `APP_EVENT_COMMAND` in its `app_event` function (see
 `platforms/common/app.h`).
+
+### Names instead of positions
+
+A position is only right until something on the screen moves. In an app that supports it, you can give
+the name of a control instead. At the moment, that app is `pack_viewer`:
+
+```
+click "Orbit"
+click "minimize" in "Animation"
+click "Scenes" right
+drag "Speed" -60 0 200 left
+```
+
+| Command | What it does |
+|---|---|
+| `click "NAME" [in "WINDOW"] [BUTTON]` | Clicks the control. |
+| `move "NAME" [in "WINDOW"]` | Moves the mouse to the control, for example before a `scroll`. |
+| `drag "NAME" [in "WINDOW"] DX DY MS [BUTTON]` | Drags from the middle of the control, `DX` pixels to the right and `DY` pixels down. As with positions, `drag` uses a finger if you leave out the button. |
+
+A control's name is the text in it, or the label to its left, exactly as the app shows it. The buttons in
+the title bar of a window are called `close` and `minimize`. To see all the names, add the line `targets`
+to your script. It prints a line for each control, with its window, its position and size, and its names:
+
+```
+Pack: 14 69 87 18 "Orbit"
+Inspector: 798 213 202 18 "Visible"
+```
+
+The app looks for the name when it reaches the line. If it can't find the name, it prints a message and
+quits, so a script never carries on after a click that missed. Keep the following in mind:
+
+- **The control must be on the screen.** If it is in a list that scrolls, scroll to it first.
+- **The name must be the only one.** If several controls have the name, add `in "WINDOW"` with the title
+  of the window. While a list is open, its items are found before anything under it.
+- **After a click, give the app a moment.** Something that the click opens has no name until the app has
+  drawn it, so put a `wait` between the two.
+
+To support names in an app of yours, set `find_target` and `list_targets` in its `app_configure` function
+(see `platforms/common/app.h`). For an app that uses Nuklear, `nuklear_backbuffer.h` finds the controls.
 
 ### Positions
 
@@ -357,6 +398,7 @@ To take a screenshot of an app on a board, use `tools/board.py ENV --app APP --s
 | The app prints `--script needs a build with -DREPORT_SNAPSHOT=1`. | Build the app again with that flag. If you have used `run.sh` or `build.sh` without the flag since then, it will have replaced your build. |
 | The app prints `script: line N: ...`. | There is a mistake on that line, and the rest of the message explains what the app expected. Two common causes are a semicolon between commands and a comment after a command. |
 | The app prints `a touch outside the backbuffer`. | The position is outside the screen. The message includes the size of the screen, which you can change with `--snap-size`. |
+| The app prints `no widget in view is called ...`. | Check the name against the output of `targets`. If the control appears after a click, add a `wait` before this line. |
 | A click has no effect. | The app may not use the mouse, or it may be running at a different size from the one you used to find the position. See [Finding positions and checking input](#finding-positions-and-checking-input). |
 | The screenshot is missing on a Mac. | If you started the app with `open`, it doesn't run in your current folder. Start the program directly, or use a full path for the screenshot. |
 

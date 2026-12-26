@@ -26,7 +26,8 @@
  *    fit in RAM, sending only the bands that changed. Sending can overlap drawing the next
  *    frame.
  *  - **Utilities:** 20.12 fixed point, sine and cosine from tables, pixel packing for the
- *    build's pixel format, the allocator and job-runner types the library takes and probes
+ *    build's pixel format, a hash of a string (sr_hash_string()), the allocator and job-runner
+ *    types the library takes and probes
  *    that time parts of a function (SR_PROBE_BEGIN()) or give them to a profiler
  *    (sr_probe_hook_begin()).
  *
@@ -791,6 +792,14 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa);
  *  @return 1 / sqrt(n), or SR_FIXED_MAX if n is 0.
  */
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n);
+
+/**
+ *  Returns the 32-bit FNV-1a hash of a string, to find something by a number rather than its name:
+ *  an asset's id (sr_assets.h) is its name's.
+ *  @param text the string, null-terminated. Its bytes are hashed as they are.
+ *  @return the hash.
+ */
+uint32_t sr_hash_string(const char* text);
 
 /** @} */
 
@@ -12285,6 +12294,17 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
 
     *sina = sr_maths_trig_convert(*sina);
     *cosa = sr_maths_trig_convert(*cosa);
+}
+
+uint32_t sr_hash_string(const char* text)
+{
+    assert(text != NULL);
+    uint32_t hash = 0x811c9dc5u;
+    for (const uint8_t* p = (const uint8_t*)text; *p != 0; ++p)
+    {
+        hash = (hash ^ *p) * 0x01000193u;
+    }
+    return hash;
 }
 
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)

@@ -220,7 +220,7 @@ int main(int argc, char* argv[])
     {
         fclose(script_file);
         const char* const options[] = { argv[0], "--script", script };
-        if (!desktop_snapshot(display, 3, options))
+        if (!desktop_snapshot(display, &config, 3, options))
         {
             fprintf(stderr, "%s: a mistake in tools/check/scripts/%s.txt (the lines are in the output)\n", example.name, example.name);
             return 1;

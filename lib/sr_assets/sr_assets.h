@@ -656,13 +656,7 @@ static const uint32_t sr_assets_smallest_record_sizes[SR_ASSETS_TYPES] =
 
 uint32_t sr_assets_hash(const char* name)
 {
-    assert(name != NULL);
-    uint32_t hash = 0x811c9dc5u;
-    for (const uint8_t* p = (const uint8_t*)name; *p != 0; ++p)
-    {
-        hash = (hash ^ *p) * 0x01000193u;
-    }
-    return hash;
+    return sr_hash_string(name);
 }
 
 // A 565 value as this build's pixel: each channel widened to 8 bits by repeating its top bits,

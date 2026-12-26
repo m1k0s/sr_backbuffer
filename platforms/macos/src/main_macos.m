@@ -968,7 +968,7 @@ int main(int argc, const char* argv[])
 
         sr_display_t* display = create_display(&config);
         // The display link doesn't fire while the screen is asleep or locked.
-        taking_frames = desktop_snapshot(display, argc, argv);
+        taking_frames = desktop_snapshot(display, &config, argc, argv);
         desktop_trace(argc, argv);
         vsync = vsync && !taking_frames;
         suspended = suspended && !taking_frames;

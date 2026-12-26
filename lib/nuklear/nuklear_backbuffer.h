@@ -19,6 +19,10 @@
  *  @endcode
  *  nk_backbuffer_changed() tells whether a frame's UI draws anything other than the last one's,
  *  so that an app can skip a frame that would draw the same.
+ *
+ *  With NK_BACKBUFFER_WIDGETS, a script can find a widget by its name rather than its position:
+ *  nk_backbuffer_widgets_init() starts recording where they are and nk_backbuffer_find_widget()
+ *  finds one.
  */
 
 #include "sr_backbuffer.h"
@@ -60,6 +64,16 @@
 #ifndef NK_BACKBUFFER_ANTIALIAS
 #define NK_BACKBUFFER_ANTIALIAS 0
 #endif
+
+/**
+ *  1 to record where each frame's widgets are, so that nk_backbuffer_find_widget() can find them by
+ *  name. 0 by default: nothing is then recorded and nothing found. The
+ *  desktops' builds with REPORT_SNAPSHOT, which run scripts, set it to 1.
+ */
+#ifndef NK_BACKBUFFER_WIDGETS
+#define NK_BACKBUFFER_WIDGETS 0
+#endif
+
 #define NK_INCLUDE_DEFAULT_ALLOCATOR
 #define NK_INCLUDE_STANDARD_VARARGS
 // Commands' padding is zeroed, so that a frame's commands can be compared with the last's
@@ -133,6 +147,67 @@ NK_API void nk_backbuffer_font(struct nk_user_font* user_font, const sr_font_t* 
  *  @return NK_COLOR_COUNT colours.
  */
 NK_API const struct nk_color* nk_backbuffer_default_color_style(void);
+
+/**
+ *  Starts recording a context's widgets. Call it after the context's nk_init function. The record
+ *  is replaced by each frame that nk_backbuffer_render() draws, and grows as widgets need.
+ *  @param context  the context.
+ *  @return false if there is no memory for the record. The context works without it.
+ */
+NK_API bool nk_backbuffer_widgets_init(struct nk_context* context);
+
+/**
+ *  Stops recording a context's widgets and frees the record. Call it before nk_free().
+ *  @param context  the context.
+ */
+NK_API void nk_backbuffer_widgets_free(struct nk_context* context);
+
+/**
+ *  Names the next widget, for one that has no text in it or beside it. The name replaces any that
+ *  the widget would have had from its text.
+ *  @code
+ *  nk_backbuffer_name_widget(&nk, "Timeline");
+ *  const enum nk_widget_layout_states state = nk_widget(&bounds, &nk);
+ *  @endcode
+ *  @param context  the context.
+ *  @param name     the name, null-terminated. It is copied.
+ */
+NK_API void nk_backbuffer_name_widget(struct nk_context* context, const char* name);
+
+/**
+ *  Names a part of the last widget that is clicked by itself, such as the arrow that opens a tree's
+ *  node. The part is found as the widget's name, a slash and the part's: "bearer/expand".
+ *  @param context  the context.
+ *  @param part     the part's name, null-terminated. It is copied.
+ *  @param bounds   where the part is, in the backbuffer's pixels.
+ */
+NK_API void nk_backbuffer_name_part(struct nk_context* context, const char* part, struct nk_rect bounds);
+
+/**
+ *  Finds a widget of the last frame drawn, by any of its names: the one that the app gave it, or
+ *  else the text in it and the label to its left in its row. A widget in an open popup, such as a
+ *  combo's list, is found before those under it. Call it between frames.
+ *  @param context      the context.
+ *  @param name         the widget's name, null-terminated, in full and with its case.
+ *  @param window       optional. The title of the window to look in. Pass NULL for all of them.
+ *  @param[out] bounds  where to click the widget: the bounds of its text if that is one of its
+ *                      names, as some widgets, such as a tree's nodes, only take clicks on their
+ *                      text, or else the widget's. Only the part in view.
+ *  @param[out] error   why no widget was found: none has the name, with the names nearest to it, or
+ *                      several have. Null-terminated, and empty if one was found.
+ *  @param error_size   the size of error in bytes.
+ *  @return true if exactly one widget in view has the name.
+ */
+NK_API bool nk_backbuffer_find_widget(const struct nk_context* context, const char* name, const char* window,
+                                      struct nk_rect* bounds, char* error, uint32_t error_size);
+
+/**
+ *  Writes a line for each widget in view in the last frame drawn: its window, names and bounds.
+ *  @param context  the context.
+ *  @param write    optional. Called with each line, such as platform_log(). Pass NULL to only count.
+ *  @return how many of the widgets that are wholly in view have no name.
+ */
+NK_API uint32_t nk_backbuffer_list_widgets(const struct nk_context* context, void (*write)(const char* text));
 
 #ifdef  __cplusplus
 }

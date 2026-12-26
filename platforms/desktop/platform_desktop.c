@@ -75,6 +75,8 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
     config->vsync = true;
     config->motion_rate = 0;
     config->allocator = desktop_allocator();
+    config->find_target = NULL;
+    config->list_targets = NULL;
 }
 
 void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* height)
@@ -569,7 +571,9 @@ typedef enum
 {
     SCRIPT_FRAMES,                      // let count frames run
     SCRIPT_EVENT,                       // give the app the event
-    SCRIPT_SNAP,                        // write the last frame sent to path
+    SCRIPT_SNAP,                        // write the last frame sent to text
+    SCRIPT_FIND,                        // find the target called text, for the events after it
+    SCRIPT_TARGETS,                     // list the app's targets
     SCRIPT_QUIT
 } script_action_type_t;
 
@@ -578,7 +582,9 @@ typedef struct
     script_action_type_t type;
     uint32_t line;                      // the script's line it comes from, from 1
     uint32_t count;
-    const char* path;                   // in script.text
+    const char* text;                   // in script.text: a path or a target's name
+    const char* window;                 // the window the target is in, or NULL for any
+    bool from_target;                   // the event's position is from the last target found
     app_event_t event;
 } script_action_t;
 
@@ -596,6 +602,10 @@ static struct
     uint32_t waiting;                   // frames still to run before it
     uint32_t frames;                    // app_frame calls so far
     desktop_clicks_t clicks;
+    bool (*find_target)(const char* name, const char* window, app_target_t* target); // the app's
+    uint32_t (*list_targets)(void);
+    int32_t target_x;                   // the last target found
+    int32_t target_y;
 } script;
 
 // Two presses of a button this close, in milliseconds of the app's clock and pixels, count as a
@@ -621,6 +631,7 @@ typedef enum
     SCRIPT_COMMAND_RELEASE,
     SCRIPT_COMMAND_SCROLL,
     SCRIPT_COMMAND_COMMAND,
+    SCRIPT_COMMAND_TARGETS,
     SCRIPT_COMMAND_KEY                  // KEY MS: the first word is the key's name
 } script_command_t;
 
@@ -630,20 +641,22 @@ static const struct
     uint32_t numbers;                   // how many follow it
     bool button;                        // a mouse button's name can follow them
     const char* usage;
+    const char* target_usage;           // with a target's name for its position, or NULL if it takes none
 } script_commands[] = {
-    { "frames", 1, false, "frames N" },
-    { "wait", 1, false, "wait MS" },
-    { "snap", 0, false, "snap FILE" },
-    { "quit", 0, false, "quit" },
-    { "touch", 3, false, "touch X Y MS" },
-    { "drag", 5, true, "drag X0 Y0 X1 Y1 MS [left|middle|right]" },
-    { "move", 2, false, "move X Y" },
-    { "click", 2, true, "click X Y [left|middle|right]" },
-    { "press", 2, true, "press X Y [left|middle|right]" },
-    { "release", 2, true, "release X Y [left|middle|right]" },
-    { "scroll", 2, false, "scroll DX DY" },
-    { "command", 0, false, "command TEXT" },
-    { "KEY", 1, false, "KEY MS" },
+    { "frames", 1, false, "frames N", NULL },
+    { "wait", 1, false, "wait MS", NULL },
+    { "snap", 0, false, "snap FILE", NULL },
+    { "quit", 0, false, "quit", NULL },
+    { "touch", 3, false, "touch X Y MS", NULL },
+    { "drag", 5, true, "drag X0 Y0 X1 Y1 MS [left|middle|right]", "drag \"NAME\" [in \"WINDOW\"] DX DY MS [left|middle|right]" },
+    { "move", 2, false, "move X Y", "move \"NAME\" [in \"WINDOW\"]" },
+    { "click", 2, true, "click X Y [left|middle|right]", "click \"NAME\" [in \"WINDOW\"] [left|middle|right]" },
+    { "press", 2, true, "press X Y [left|middle|right]", NULL },
+    { "release", 2, true, "release X Y [left|middle|right]", NULL },
+    { "scroll", 2, false, "scroll DX DY", NULL },
+    { "command", 0, false, "command TEXT", NULL },
+    { "targets", 0, false, "targets", NULL },
+    { "KEY", 1, false, "KEY MS", NULL },
 };
 
 static void script_add(const script_action_t* action)
@@ -766,6 +779,32 @@ static void script_error(uint32_t line, const char* what, const char* detail)
     platform_log(text);
 }
 
+// Cuts "TEXT" from the start of text, and the spaces after it: NULL if it isn't there or is empty.
+static char* script_quoted(char** text)
+{
+    char* start = *text;
+    char* end = *start == '"' ? strchr(start + 1, '"') : NULL;
+    if (end == NULL || end == start + 1 || (end[1] != '\0' && !script_space(end[1]))) { return NULL; }
+    *end++ = '\0';
+    while (script_space(*end)) { ++end; }
+    *text = end;
+    return start + 1;
+}
+
+// Cuts "NAME" [in "WINDOW"] from the start of text: false if it isn't that.
+static bool script_target(char** text, script_action_t* find)
+{
+    find->text = script_quoted(text);
+    if (find->text == NULL) { return false; }
+    char* in = *text;
+    if (strncmp(in, "in", 2) != 0 || !script_space(in[2])) { return true; }
+    in += 2;
+    while (script_space(*in)) { ++in; }
+    find->window = script_quoted(&in);
+    *text = in;
+    return find->window != NULL;
+}
+
 // Adds a line's actions, cutting it into words: false, having said why, if it isn't a command.
 static bool script_compile_line(char* text, uint32_t line)
 {
@@ -793,6 +832,11 @@ static bool script_compile_line(char* text, uint32_t line)
         {
             platform_log(i == 0 ? "script: the commands are " : ", ");
             platform_log(script_commands[i].usage);
+            if (script_commands[i].target_usage != NULL)
+            {
+                platform_log(", ");
+                platform_log(script_commands[i].target_usage);
+            }
         }
         platform_log("\n");
         return false;
@@ -807,7 +851,7 @@ static bool script_compile_line(char* text, uint32_t line)
         }
         if (command == SCRIPT_COMMAND_SNAP)
         {
-            script_add(&(script_action_t){ .type = SCRIPT_SNAP, .line = line, .path = text });
+            script_add(&(script_action_t){ .type = SCRIPT_SNAP, .line = line, .text = text });
             return true;
         }
         // A frame before the next command, so that an app that quits at a mistake in its own does so
@@ -817,8 +861,23 @@ static bool script_compile_line(char* text, uint32_t line)
         return true;
     }
 
+    // A target's name stands for the first two numbers, which are then from its middle: 0, 0.
+    const bool targeted = *text == '"' && script_commands[command].target_usage != NULL;
+    const char* usage = targeted ? script_commands[command].target_usage : script_commands[command].usage;
+    if (targeted)
+    {
+        script_action_t find = { .type = SCRIPT_FIND, .line = line };
+        if (!script_target(&text, &find))
+        {
+            script_error(line, "expected ", usage);
+            return false;
+        }
+        script_add(&find);
+    }
+    const uint32_t first = script.count;
+
     int32_t n[5] = { 0, 0, 0, 0, 0 };
-    uint32_t numbers = 0;
+    uint32_t numbers = targeted ? 2 : 0;
     app_mouse_button_t button = APP_MOUSE_LEFT;
     bool button_given = false;
     bool valid = true;
@@ -843,7 +902,7 @@ static bool script_compile_line(char* text, uint32_t line)
         command == SCRIPT_COMMAND_DRAG || command == SCRIPT_COMMAND_KEY;
     if (!valid || numbers != script_commands[command].numbers || (counted && n[numbers - 1] < 0))
     {
-        script_error(line, "expected ", script_commands[command].usage);
+        script_error(line, "expected ", usage);
         return false;
     }
 
@@ -904,9 +963,11 @@ static bool script_compile_line(char* text, uint32_t line)
         script_add_frames(line, held);
         script_add_event(line, &(app_event_t){ .key = { APP_EVENT_KEY_UP, key, false } });
         break;
+    case SCRIPT_COMMAND_TARGETS: script_add(&(script_action_t){ .type = SCRIPT_TARGETS, .line = line }); break;
     case SCRIPT_COMMAND_SNAP:
     case SCRIPT_COMMAND_COMMAND: break; // above
     }
+    for (uint32_t i = first; i < script.count; ++i) { script.actions[i].from_target = targeted; }
     return true;
 }
 
@@ -999,6 +1060,23 @@ static void script_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t
 static bool script_event(const script_action_t* action)
 {
     app_event_t event = action->event;
+    if (action->from_target)
+    {
+        int32_t* x = &event.mouse_move.x;
+        int32_t* y = &event.mouse_move.y;
+        if (event.type == APP_EVENT_MOUSE_DOWN || event.type == APP_EVENT_MOUSE_UP)
+        {
+            x = &event.mouse_button.x;
+            y = &event.mouse_button.y;
+        }
+        else if (event.type != APP_EVENT_MOUSE_MOVE)
+        {
+            x = &event.touch.x;
+            y = &event.touch.y;
+        }
+        *x += script.target_x;
+        *y += script.target_y;
+    }
     if (event.type == APP_EVENT_TOUCH_DOWN || event.type == APP_EVENT_TOUCH_MOVE)
     {
         const sr_backbuffer_t* backbuffer = script.display->backbuffer;
@@ -1032,16 +1110,52 @@ static bool script_snap(const script_action_t* action)
         script_error(action->line, "no frame to write: the app has sent none", "");
         return false;
     }
-    snapshot.path = action->path;
+    snapshot.path = action->text;
     const bool written = snapshot_write_png();
     snapshot.path = NULL;
     if (!written)
     {
-        script_error(action->line, "couldn't write ", action->path);
+        script_error(action->line, "couldn't write ", action->text);
         return false;
     }
     char line[DESKTOP_PATH_SIZE + 128];
-    snprintf(line, sizeof(line), "script: wrote frame %u, %ux%u, to %s\n", (unsigned)script.frames, (unsigned)snapshot.width, (unsigned)snapshot.height, action->path);
+    snprintf(line, sizeof(line), "script: wrote frame %u, %ux%u, to %s\n", (unsigned)script.frames, (unsigned)snapshot.width, (unsigned)snapshot.height, action->text);
+    platform_log(line);
+    return true;
+}
+
+// Finds an action's target, for the events after it: false, having said why, if it isn't there.
+static bool script_find(const script_action_t* action)
+{
+    if (script.find_target == NULL)
+    {
+        script_error(action->line, "this app has no targets to name: use a position", "");
+        return false;
+    }
+    app_target_t target = { 0 };
+    if (!script.find_target(action->text, action->window, &target))
+    {
+        script_error(action->line, "", target.error);
+        return false;
+    }
+    script.target_x = target.x;
+    script.target_y = target.y;
+    return true;
+}
+
+// Lists the app's targets: false, having said so, if it has none to list.
+static bool script_targets(const script_action_t* action)
+{
+    if (script.list_targets == NULL)
+    {
+        script_error(action->line, "this app has no targets to list", "");
+        return false;
+    }
+    char line[64];
+    snprintf(line, sizeof(line), "script: targets, frame %u:\n", (unsigned)script.frames);
+    platform_log(line);
+    const uint32_t unnamed = script.list_targets();
+    snprintf(line, sizeof(line), "script: %u targets without a name\n", (unsigned)unnamed);
     platform_log(line);
     return true;
 }
@@ -1062,6 +1176,8 @@ static void script_frame_end(void)
         case SCRIPT_FRAMES: script.waiting = action->count; break;
         case SCRIPT_EVENT: going = script_event(action); break;
         case SCRIPT_SNAP: going = script_snap(action); break;
+        case SCRIPT_FIND: going = script_find(action); break;
+        case SCRIPT_TARGETS: going = script_targets(action); break;
         case SCRIPT_QUIT: going = false; break;
         }
     }
@@ -1150,9 +1266,9 @@ void desktop_snapshot_size(app_config_t* config, int argc, const char* const arg
 
 // The options are read whatever the build, so that one built without REPORT_SNAPSHOT says so
 // and quits rather than run on for a script waiting for its file.
-bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
+bool desktop_snapshot(sr_display_t* display, const app_config_t* config, int argc, const char* const argv[])
 {
-    assert(display != NULL);
+    assert(display != NULL && config != NULL);
     const char* path = NULL;
     uint32_t frame = 1;
     const char* record_path = NULL;
@@ -1218,6 +1334,8 @@ bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         }
         script.running = true;
         script.display = display;
+        script.find_target = config->find_target;
+        script.list_targets = config->list_targets;
         script.send = display->send;
         display->send = &script_send;
         desktop_clock_fix(0);
@@ -1255,6 +1373,7 @@ bool desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     return true;
 #else
     SR_UNUSED(display);
+    SR_UNUSED(config);
     SR_UNUSED(frame);
     SR_UNUSED(record_seconds);
     platform_log(path != NULL ? "snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n" :

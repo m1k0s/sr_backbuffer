@@ -1249,14 +1249,23 @@ static char *find_ccache(void)
 // format unless the flags given name one, the app's folder and the platform's sources folder
 // (each unless it is NULL), then build_flags.txt, only its -I lines if includes_only is set
 // (cl, which takes no -W), with lib/ and apps/ in root unless it is NULL. The flags given
-// follow them. The warnings go before all of these, which turn some off.
+// follow them. A build with scripts (REPORT_SNAPSHOT) records Nuklear's widgets, for them to name.
+// The warnings go before all of these, which turn some off.
 static void add_shared_flags(const list_t *flags, const char *root, const char *app_folder,
                              const char *platform_include, bool includes_only, list_t *common)
 {
     bool pixel_named = false;
+    bool scripts = false;
+    bool widgets_named = false;
     for (int32_t i = 0; i < flags->count; i++)
     {
         pixel_named |= strstr(flags->items[i], "SR_PIXEL_") != NULL;
+        scripts |= strstr(flags->items[i], "REPORT_SNAPSHOT=1") != NULL;
+        widgets_named |= strstr(flags->items[i], "NK_BACKBUFFER_WIDGETS") != NULL;
+    }
+    if (scripts && !widgets_named)
+    {
+        list_add(common, "-DNK_BACKBUFFER_WIDGETS=1");
     }
     if (!pixel_named)
     {
@@ -1389,7 +1398,7 @@ static bool add_compile(const compile_t *compile, const char *ccache, const char
 static void add_trace(list_t *common)
 {
     const char *const switches[] = {"-DDESKTOP_TRACE=1", "-DSR_PROBE_HOOKS=1",
-                                    "-DREPORT_SNAPSHOT=1", NULL};
+                                    "-DREPORT_SNAPSHOT=1", "-DNK_BACKBUFFER_WIDGETS=1", NULL};
     list_add_many(common, switches);
 }
 
@@ -2151,6 +2160,7 @@ static void add_examples(const check_t *check, const check_tools_t *tools, const
 {
     list_t defines = {0};
     configuration_defines("esp32", &defines);
+    list_add(&defines, "-DNK_BACKBUFFER_WIDGETS=1");  // for their scripts to name widgets
     list_t examples = {0};
     if (!read_lines("tools/check/examples.txt", "", &examples))
     {

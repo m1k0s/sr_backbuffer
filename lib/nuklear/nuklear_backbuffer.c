@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Zlib
 // Copyright (c) 2023-2026 Michael Steliaros. The licence is at the end of this file.
 
+#include <assert.h>
+#include <stdio.h>
 #include <string.h>
 #include "nuklear_backbuffer.h"
 
@@ -311,10 +313,17 @@ static void nk_backbuffer_stroke_rect(sr_backbuffer_t* backbuffer, int32_t x, in
     }
 }
 
+#if NK_BACKBUFFER_WIDGETS
+static void nk_backbuffer_widgets_drawn(struct nk_context* context, const sr_backbuffer_t* backbuffer);
+#endif
+
 NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* backbuffer)
 {
     const struct nk_command* cmd;
     SR_PROBE_BEGIN(nk_render);
+#if NK_BACKBUFFER_WIDGETS
+    nk_backbuffer_widgets_drawn(context, backbuffer);
+#endif
 
     /* Nuklear's scissor commands are applied within the scissor the caller had set,
      * which is put back once the frame is drawn. */
@@ -705,6 +714,547 @@ NK_API void nk_backbuffer_font(struct nk_user_font* user_font, const sr_font_t* 
     user_font->height = font->y_advance;
     user_font->width = &nk_text_width;
 }
+
+/* Widgets by name (NK_BACKBUFFER_WIDGETS). Nuklear keeps no list of its widgets, but each gets its
+ * bounds from nk_widget, whose NK_WIDGET_HOOK records them here as the UI is built, and draws its
+ * text by commands. All windows' commands go into one block of memory in the order they're made,
+ * so where that block ended when a widget was laid out tells which text came after it: that in its
+ * bounds is its own. nk_backbuffer_render joins the two, while the commands last. */
+#if NK_BACKBUFFER_WIDGETS
+
+/* The most strings the names' table holds, a power of two, in twice as many slots. */
+#define NK_BACKBUFFER_NAMES_MAX 4096
+#define NK_BACKBUFFER_NAME_SLOTS (2 * NK_BACKBUFFER_NAMES_MAX)
+
+/* A string that an id is the hash of, for messages. */
+typedef struct
+{
+    uint32_t id;
+    uint32_t text;          /* Where it is in the table's texts, plus 1: 0 for an empty slot. */
+    bool collides;          /* Another string has the same id. */
+} nk_backbuffer_name_t;
+
+typedef struct
+{
+    struct nk_rect bounds;
+    struct nk_rect visible; /* The part of its bounds in view: empty if none is. */
+    struct nk_rect target;  /* Where to click it: its text if that names it, or else as visible. */
+    nk_size commands;       /* The size of the commands made before it. */
+    uint32_t ids[2];        /* Its names: the app's, or its text and the label to its left. 0 for none. */
+    uint32_t window;        /* Its window's name: a popup's is that of the window it's from. */
+    uint32_t parent;        /* For a part, its widget's index plus 1, and until they are joined ids[0] is the part's own name. 0 for a widget. */
+    bool popup;
+    bool named;             /* By the app, or by the hook: its text then isn't a name. */
+} nk_backbuffer_widget_t;
+
+typedef struct nk_backbuffer_widgets
+{
+    struct nk_backbuffer_widgets* next;
+    const struct nk_context* context;
+    struct nk_allocator allocator;
+    struct nk_buffer building;  /* nk_backbuffer_widget_t: the frame's whose UI is being built. */
+    struct nk_buffer drawn;     /* The last frame's drawn. */
+    struct nk_buffer texts;     /* The names' strings, each with its nul. */
+    uint32_t names_count;
+    unsigned int seq;           /* The context's, of the frame in building. */
+    uint32_t pending;           /* The name for the next widget, 0 for none. */
+    uint32_t last;              /* The last widget's index plus 1, 0 if it isn't in view. */
+    uint32_t window;            /* The last widget's window. */
+    bool popup;
+    nk_backbuffer_name_t names[NK_BACKBUFFER_NAME_SLOTS];
+} nk_backbuffer_widgets_t;
+
+/* Those of every context that records. */
+static nk_backbuffer_widgets_t* nk_backbuffer_widgets_first = NULL;
+
+static nk_backbuffer_widgets_t* nk_backbuffer_widgets_of(const struct nk_context* context)
+{
+    nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_first;
+    while (widgets != NULL && widgets->context != context) { widgets = widgets->next; }
+    return widgets;
+}
+
+static nk_backbuffer_widget_t* nk_backbuffer_widgets_array(const struct nk_buffer* buffer, uint32_t* count)
+{
+    *count = (uint32_t)(buffer->allocated / sizeof(nk_backbuffer_widget_t));
+    return (nk_backbuffer_widget_t*)buffer->memory.ptr;
+}
+
+/* Appends to a buffer, or empties it if it couldn't grow, which loses its memory but not its size. */
+static bool nk_backbuffer_widgets_push(struct nk_buffer* buffer, const void* data, nk_size size)
+{
+    if (nk_backbuffer_push(buffer, data, size)) { return true; }
+    if (buffer->memory.ptr == NULL) { buffer->memory.size = 0; }
+    nk_buffer_clear(buffer);
+    return false;
+}
+
+/* The slot of an id, or the empty one where it would go. */
+static nk_backbuffer_name_t* nk_backbuffer_name_slot(nk_backbuffer_widgets_t* widgets, uint32_t id)
+{
+    uint32_t slot = id % NK_BACKBUFFER_NAME_SLOTS;
+    while (widgets->names[slot].text != 0 && widgets->names[slot].id != id) { slot = (slot + 1) % NK_BACKBUFFER_NAME_SLOTS; }
+    return &widgets->names[slot];
+}
+
+/* The string of an id, or NULL if the table hasn't it. */
+static const char* nk_backbuffer_name_text(nk_backbuffer_widgets_t* widgets, uint32_t id)
+{
+    const nk_backbuffer_name_t* name = nk_backbuffer_name_slot(widgets, id);
+    return name->text != 0 ? (const char*)widgets->texts.memory.ptr + name->text - 1 : NULL;
+}
+
+static void nk_backbuffer_names_clear(nk_backbuffer_widgets_t* widgets)
+{
+    memset(widgets->names, 0, sizeof(widgets->names));
+    widgets->names_count = 0;
+    nk_buffer_clear(&widgets->texts);
+}
+
+/* A string's id. The table takes a copy of the string if it is new and there is room. */
+static uint32_t nk_backbuffer_name_id(nk_backbuffer_widgets_t* widgets, const char* text)
+{
+    const uint32_t id = sr_hash_string(text);
+    nk_backbuffer_name_t* name = nk_backbuffer_name_slot(widgets, id);
+    if (name->text != 0)
+    {
+        if (strcmp((const char*)widgets->texts.memory.ptr + name->text - 1, text) != 0) { name->collides = true; }
+        return id;
+    }
+    if (widgets->names_count == NK_BACKBUFFER_NAMES_MAX) { return id; }
+    const uint32_t start = (uint32_t)widgets->texts.allocated;
+    if (!nk_backbuffer_widgets_push(&widgets->texts, text, strlen(text) + 1))
+    {
+        nk_backbuffer_names_clear(widgets);
+        return id;
+    }
+    name->id = id;
+    name->text = start + 1;
+    name->collides = false;
+    ++widgets->names_count;
+    return id;
+}
+
+/* Readies building for the context's frame, if what it has is of one before, such as one that
+ * nk_clear() skipped. Text that changes adds names each frame, so the table is emptied here once it
+ * is half full: the frame then adds its own again. */
+static void nk_backbuffer_widgets_frame(nk_backbuffer_widgets_t* widgets)
+{
+    if (widgets->seq == widgets->context->seq) { return; }
+    widgets->seq = widgets->context->seq;
+    widgets->pending = 0;
+    widgets->last = 0;
+    widgets->window = 0;
+    widgets->popup = false;
+    nk_buffer_clear(&widgets->building);
+    if (widgets->names_count > NK_BACKBUFFER_NAMES_MAX / 2) { nk_backbuffer_names_clear(widgets); }
+}
+
+static struct nk_rect nk_backbuffer_intersect(struct nk_rect a, struct nk_rect b)
+{
+    const float x0 = a.x > b.x ? a.x : b.x;
+    const float y0 = a.y > b.y ? a.y : b.y;
+    const float x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
+    const float y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
+    struct nk_rect r = { 0, 0, 0, 0 };
+    if (x0 < x1 && y0 < y1)
+    {
+        r.x = x0;
+        r.y = y0;
+        r.w = x1 - x0;
+        r.h = y1 - y0;
+    }
+    return r;
+}
+
+/* NK_WIDGET_HOOK: Nuklear lays a widget out in the current window. name is NULL but for the
+ * buttons of a window's header. */
+static void nk_backbuffer_widget_laid_out(const struct nk_context* context, struct nk_rect bounds, const char* name)
+{
+    nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_of(context);
+    if (widgets == NULL) { return; }
+    nk_backbuffer_widgets_frame(widgets);
+
+    const struct nk_window* window = context->current;
+    const bool popup = window->parent != NULL;
+    while (window->parent != NULL) { window = window->parent; }
+    /* A group's header is laid out in a window without a name that stands for the group: it is taken
+     * for the last widget's window. */
+    if (window->name_string[0] != '\0')
+    {
+        widgets->window = nk_backbuffer_name_id(widgets, window->name_string);
+        widgets->popup = popup;
+    }
+
+    nk_backbuffer_widget_t widget;
+    memset(&widget, 0, sizeof(widget));
+    widget.bounds = bounds;
+    /* The header's buttons are drawn before the panel has its clip. */
+    widget.visible = nk_backbuffer_intersect(bounds, name != NULL ? context->current->buffer.clip : context->current->layout->clip);
+    widget.commands = context->memory.allocated;
+    widget.window = widgets->window;
+    widget.popup = widgets->popup;
+    if (name != NULL)
+    {
+        widget.ids[0] = nk_backbuffer_name_id(widgets, name);
+        widget.named = true;
+    }
+    else
+    {
+        widget.ids[0] = widgets->pending;
+        widget.named = widgets->pending != 0;
+        widgets->pending = 0;
+    }
+    widgets->last = 0;
+    /* A line that separates others (nk_rule_horizontal) is laid out as they are, but isn't clicked. */
+    const bool line = bounds.w < 2 || bounds.h < 2;
+    if (!line && widget.visible.w > 0 && nk_backbuffer_widgets_push(&widgets->building, &widget, sizeof(widget)))
+    {
+        nk_backbuffer_widgets_array(&widgets->building, &widgets->last);
+    }
+}
+#define NK_WIDGET_HOOK(context, bounds, name) nk_backbuffer_widget_laid_out(context, bounds, name)
+
+/* Names a widget by a text command, if it is the widget's own or the label to the left of the next. */
+static void nk_backbuffer_widgets_join_text(nk_backbuffer_widgets_t* widgets, nk_backbuffer_widget_t* array, uint32_t count, nk_size offset, const struct nk_command_text* text)
+{
+    /* How many were laid out before the text. */
+    uint32_t before = 0;
+    uint32_t end = count;
+    while (before < end)
+    {
+        const uint32_t middle = (before + end) / 2;
+        if (array[middle].commands <= offset) { before = middle + 1; } else { end = middle; }
+    }
+    const float x = (float)text->x + (float)text->w / 2;
+    const float y = (float)text->y + (float)text->h / 2;
+    if (before > 0)
+    {
+        nk_backbuffer_widget_t* widget = &array[before - 1];
+        if (widget->parent != 0) { widget = &array[widget->parent - 1]; }
+        const struct nk_rect* b = &widget->bounds;
+        if (x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h)
+        {
+            if (!widget->named && widget->ids[0] == 0)
+            {
+                widget->ids[0] = nk_backbuffer_name_id(widgets, text->string);
+                const struct nk_rect bounds = { (float)text->x, (float)text->y, (float)text->w, (float)text->h };
+                widget->target = bounds;
+            }
+            return;
+        }
+    }
+    while (before < count && array[before].parent != 0) { ++before; }
+    if (before < count && !array[before].named)
+    {
+        /* The last such text is the nearest. */
+        nk_backbuffer_widget_t* widget = &array[before];
+        if ((float)text->x < widget->bounds.x && y >= widget->bounds.y && y < widget->bounds.y + widget->bounds.h)
+        {
+            widget->ids[1] = nk_backbuffer_name_id(widgets, text->string);
+        }
+    }
+}
+
+/* Names the frame's widgets by its text, before nk_backbuffer_render clears the commands, and makes
+ * them the ones that nk_backbuffer_find_widget looks in. */
+static void nk_backbuffer_widgets_drawn(struct nk_context* context, const sr_backbuffer_t* backbuffer)
+{
+    nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_of(context);
+    if (widgets == NULL) { return; }
+    nk_backbuffer_widgets_frame(widgets);
+    uint32_t count;
+    nk_backbuffer_widget_t* array = nk_backbuffer_widgets_array(&widgets->building, &count);
+    const struct nk_command* cmd;
+    nk_foreach(cmd, context)
+    {
+        if (cmd->type == NK_COMMAND_TEXT)
+        {
+            const nk_size offset = (nk_size)((const nk_byte*)cmd - (const nk_byte*)context->memory.memory.ptr);
+            nk_backbuffer_widgets_join_text(widgets, array, count, offset, (const struct nk_command_text*)cmd);
+        }
+    }
+    const struct nk_rect screen = { 0, 0, (float)backbuffer->width, (float)backbuffer->height };
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        nk_backbuffer_widget_t* widget = &array[i];
+        widget->visible = nk_backbuffer_intersect(widget->visible, screen);
+        widget->target = nk_backbuffer_intersect(widget->target, widget->visible);
+        if (widget->target.w <= 0) { widget->target = widget->visible; }
+        if (widget->parent == 0) { continue; }
+        /* A part follows its widget, whose names are known by now. */
+        const nk_backbuffer_widget_t* parent = &array[widget->parent - 1];
+        const uint32_t part = widget->ids[0];
+        widget->ids[0] = 0;
+        for (uint32_t n = 0; n < 2; ++n)
+        {
+            const char* name = parent->ids[n] != 0 ? nk_backbuffer_name_text(widgets, parent->ids[n]) : NULL;
+            const char* part_name = nk_backbuffer_name_text(widgets, part);
+            if (name == NULL || part_name == NULL) { continue; }
+            char text[256];
+            snprintf(text, sizeof(text), "%s/%s", name, part_name);
+            widget->ids[n] = nk_backbuffer_name_id(widgets, text);
+        }
+    }
+    const struct nk_buffer drawn = widgets->drawn;
+    widgets->drawn = widgets->building;
+    widgets->building = drawn;
+    nk_buffer_clear(&widgets->building);
+    widgets->last = 0;
+}
+
+NK_API bool nk_backbuffer_widgets_init(struct nk_context* context)
+{
+    assert(nk_backbuffer_widgets_of(context) == NULL);
+    const struct nk_allocator allocator = context->memory.pool;
+    if (allocator.alloc == NULL) { return false; }  /* nk_init_fixed's */
+    nk_backbuffer_widgets_t* widgets = (nk_backbuffer_widgets_t*)allocator.alloc(allocator.userdata, NULL, sizeof(*widgets));
+    if (widgets == NULL) { return false; }
+    memset(widgets, 0, sizeof(*widgets));
+    widgets->context = context;
+    widgets->allocator = allocator;
+    widgets->seq = context->seq;
+    nk_buffer_init(&widgets->building, &allocator, 64 * sizeof(nk_backbuffer_widget_t));
+    nk_buffer_init(&widgets->drawn, &allocator, 64 * sizeof(nk_backbuffer_widget_t));
+    nk_buffer_init(&widgets->texts, &allocator, 4096);
+    widgets->next = nk_backbuffer_widgets_first;
+    nk_backbuffer_widgets_first = widgets;
+    return true;
+}
+
+NK_API void nk_backbuffer_widgets_free(struct nk_context* context)
+{
+    nk_backbuffer_widgets_t** link = &nk_backbuffer_widgets_first;
+    while (*link != NULL && (*link)->context != context) { link = &(*link)->next; }
+    nk_backbuffer_widgets_t* widgets = *link;
+    if (widgets == NULL) { return; }
+    *link = widgets->next;
+    nk_buffer_free(&widgets->building);
+    nk_buffer_free(&widgets->drawn);
+    nk_buffer_free(&widgets->texts);
+    const struct nk_allocator allocator = widgets->allocator;
+    allocator.free(allocator.userdata, widgets);
+}
+
+NK_API void nk_backbuffer_name_widget(struct nk_context* context, const char* name)
+{
+    nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_of(context);
+    if (widgets == NULL) { return; }
+    nk_backbuffer_widgets_frame(widgets);
+    widgets->pending = nk_backbuffer_name_id(widgets, name);
+}
+
+NK_API void nk_backbuffer_name_part(struct nk_context* context, const char* part, struct nk_rect bounds)
+{
+    nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_of(context);
+    if (widgets == NULL) { return; }
+    nk_backbuffer_widgets_frame(widgets);
+    uint32_t count;
+    const nk_backbuffer_widget_t* array = nk_backbuffer_widgets_array(&widgets->building, &count);
+    if (widgets->last == 0 || widgets->last > count) { return; }
+    nk_backbuffer_widget_t widget = array[widgets->last - 1];
+    widget.visible = nk_backbuffer_intersect(bounds, widget.visible);
+    if (widget.visible.w <= 0) { return; }
+    widget.bounds = bounds;
+    widget.commands = context->memory.allocated;
+    widget.ids[0] = nk_backbuffer_name_id(widgets, part);
+    widget.ids[1] = 0;
+    widget.parent = widgets->last;
+    widget.named = true;
+    nk_backbuffer_widgets_push(&widgets->building, &widget, sizeof(widget));
+}
+
+static char nk_backbuffer_lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c;
+}
+
+/* How far a name is from the one looked for, whatever their case: 0 if one starts with the other,
+ * or else how many letters have to change (Levenshtein's distance), of the first 63. */
+static uint32_t nk_backbuffer_name_distance(const char* a, const char* b)
+{
+    uint32_t row[64];
+    uint32_t length = 0;
+    while (length < 63 && b[length] != '\0') { ++length; }
+    for (uint32_t j = 0; j <= length; ++j) { row[j] = j; }
+    uint32_t i = 0;
+    bool starts = true;
+    for (; i < 63 && a[i] != '\0'; ++i)
+    {
+        if (i < length && nk_backbuffer_lower(a[i]) != nk_backbuffer_lower(b[i])) { starts = false; }
+        uint32_t diagonal = row[0];
+        row[0] = i + 1;
+        for (uint32_t j = 1; j <= length; ++j)
+        {
+            uint32_t best = diagonal + (nk_backbuffer_lower(a[i]) != nk_backbuffer_lower(b[j - 1]) ? 1 : 0);
+            if (row[j] + 1 < best) { best = row[j] + 1; }
+            if (row[j - 1] + 1 < best) { best = row[j - 1] + 1; }
+            diagonal = row[j];
+            row[j] = best;
+        }
+    }
+    return starts && i > 0 && length > 0 ? 0 : row[length];
+}
+
+/* Says that no widget has a name, with up to three that do have one near it. */
+static void nk_backbuffer_widgets_missing(nk_backbuffer_widgets_t* widgets, const char* name, char* error, uint32_t error_size)
+{
+    int32_t size = (int32_t)snprintf(error, error_size, "no widget in view is called \"%s\"", name);
+    uint32_t count;
+    const nk_backbuffer_widget_t* array = nk_backbuffer_widgets_array(&widgets->drawn, &count);
+    const uint32_t furthest = (uint32_t)strlen(name) / 2;
+    uint32_t said[3] = { 0, 0, 0 };
+    for (uint32_t s = 0; s < 3; ++s)
+    {
+        uint32_t nearest = 0;
+        uint32_t nearest_distance = furthest + 1;
+        for (uint32_t i = 0; i < 2 * count; ++i)
+        {
+            const uint32_t id = array[i / 2].visible.w > 0 ? array[i / 2].ids[i % 2] : 0;
+            const char* text = id != 0 && id != said[0] && id != said[1] ? nk_backbuffer_name_text(widgets, id) : NULL;
+            const uint32_t distance = text != NULL ? nk_backbuffer_name_distance(name, text) : nearest_distance;
+            if (distance < nearest_distance)
+            {
+                nearest = id;
+                nearest_distance = distance;
+            }
+        }
+        if (nearest == 0 || size < 0 || (uint32_t)size >= error_size) { return; }
+        said[s] = nearest;
+        size += (int32_t)snprintf(error + size, error_size - (uint32_t)size, "%s\"%s\"", s == 0 ? ": there is " : ", ", nk_backbuffer_name_text(widgets, nearest));
+    }
+}
+
+NK_API bool nk_backbuffer_find_widget(const struct nk_context* context, const char* name, const char* window, struct nk_rect* bounds, char* error, uint32_t error_size)
+{
+    assert(name != NULL && bounds != NULL && error != NULL && error_size > 0);
+    error[0] = '\0';
+    nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_of(context);
+    if (widgets == NULL)
+    {
+        snprintf(error, error_size, "widgets aren't recorded (nk_backbuffer_widgets_init)");
+        return false;
+    }
+    const uint32_t id = sr_hash_string(name);
+    const uint32_t window_id = window != NULL ? sr_hash_string(window) : 0;
+    uint32_t count;
+    const nk_backbuffer_widget_t* array = nk_backbuffer_widgets_array(&widgets->drawn, &count);
+    const nk_backbuffer_widget_t* found = NULL;
+    uint32_t matches = 0;
+    bool window_found = window == NULL;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const nk_backbuffer_widget_t* widget = &array[i];
+        if (widget->visible.w <= 0 || (window != NULL && widget->window != window_id)) { continue; }
+        window_found = true;
+        if (widget->ids[0] != id && widget->ids[1] != id) { continue; }
+        /* A popup's hide those under it. */
+        if (found != NULL && found->popup && !widget->popup) { continue; }
+        if (found != NULL && !found->popup && widget->popup) { matches = 0; }
+        found = widget;
+        ++matches;
+    }
+    if (!window_found)
+    {
+        snprintf(error, error_size, "no window with widgets in view is called \"%s\"", window);
+        return false;
+    }
+    if (found == NULL)
+    {
+        nk_backbuffer_widgets_missing(widgets, name, error, error_size);
+        return false;
+    }
+    if (nk_backbuffer_name_slot(widgets, id)->collides)
+    {
+        snprintf(error, error_size, "\"%s\" has the same id as another name (sr_hash_string): rename one", name);
+        return false;
+    }
+    if (matches > 1)
+    {
+        snprintf(error, error_size, "%u widgets in view are called \"%s\"", (unsigned)matches, name);
+        return false;
+    }
+    *bounds = found->target;
+    return true;
+}
+
+NK_API uint32_t nk_backbuffer_list_widgets(const struct nk_context* context, void (*write)(const char* text))
+{
+    nk_backbuffer_widgets_t* widgets = nk_backbuffer_widgets_of(context);
+    if (widgets == NULL) { return 0; }
+    uint32_t count;
+    const nk_backbuffer_widget_t* array = nk_backbuffer_widgets_array(&widgets->drawn, &count);
+    uint32_t unnamed = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const nk_backbuffer_widget_t* widget = &array[i];
+        if (widget->visible.w <= 0) { continue; }
+        char names[2][160] = { "", "" };
+        for (uint32_t n = 0; n < 2; ++n)
+        {
+            if (widget->ids[n] == 0) { continue; }
+            const char* text = nk_backbuffer_name_text(widgets, widget->ids[n]);
+            if (text != NULL) { snprintf(names[n], sizeof(names[n]), " \"%.150s\"", text); }
+            else { snprintf(names[n], sizeof(names[n]), " 0x%08x", (unsigned)widget->ids[n]); }
+        }
+        const bool named = widget->ids[0] != 0 || widget->ids[1] != 0;
+        /* One partly out of view may have a text that is, which isn't drawn. */
+        const bool whole = widget->visible.w >= widget->bounds.w && widget->visible.h >= widget->bounds.h;
+        if (!named && whole) { ++unnamed; }
+        if (write == NULL) { continue; }
+        const char* window = nk_backbuffer_name_text(widgets, widget->window);
+        char line[512];
+        snprintf(line, sizeof(line), "%s%s: %d %d %d %d%s%s%s\n", window != NULL ? window : "", widget->popup ? " (popup)" : "",
+            (int)widget->visible.x, (int)widget->visible.y, (int)widget->visible.w, (int)widget->visible.h, names[0], names[1], named ? "" : " (no name)");
+        write(line);
+    }
+    return unnamed;
+}
+
+#else
+
+NK_API bool nk_backbuffer_widgets_init(struct nk_context* context)
+{
+    SR_UNUSED(context);
+    return true;
+}
+
+NK_API void nk_backbuffer_widgets_free(struct nk_context* context)
+{
+    SR_UNUSED(context);
+}
+
+NK_API void nk_backbuffer_name_widget(struct nk_context* context, const char* name)
+{
+    SR_UNUSED(context);
+    SR_UNUSED(name);
+}
+
+NK_API void nk_backbuffer_name_part(struct nk_context* context, const char* part, struct nk_rect bounds)
+{
+    SR_UNUSED(context);
+    SR_UNUSED(part);
+    SR_UNUSED(bounds);
+}
+
+NK_API bool nk_backbuffer_find_widget(const struct nk_context* context, const char* name, const char* window, struct nk_rect* bounds, char* error, uint32_t error_size)
+{
+    SR_UNUSED(context);
+    SR_UNUSED(name);
+    SR_UNUSED(window);
+    SR_UNUSED(bounds);
+    snprintf(error, error_size, "this build doesn't record widgets (NK_BACKBUFFER_WIDGETS)");
+    return false;
+}
+
+NK_API uint32_t nk_backbuffer_list_widgets(const struct nk_context* context, void (*write)(const char* text))
+{
+    SR_UNUSED(context);
+    SR_UNUSED(write);
+    return 0;
+}
+
+#endif
 
 #define NK_IMPLEMENTATION
 #include "nuklear.h"

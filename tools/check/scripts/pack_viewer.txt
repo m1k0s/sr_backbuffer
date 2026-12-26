@@ -7,7 +7,7 @@ click 515 400
 wait 250
 
 # Tick Orbit: from the scene's camera to the viewer's.
-click 21 77
+click "Orbit"
 wait 250
 
 # Turn the camera, move nearer, and move it across.
@@ -29,9 +29,9 @@ drag 803 280 840 280 300 left
 wait 100
 
 # Open the Animation panel's list of clips and choose the second, grouped_rest.
-click 860 432
+click "grouped_swing"
 wait 100
-click 760 470
+click "grouped_rest"
 wait 400
 
 # Seek in the timeline's seconds.
@@ -173,7 +173,7 @@ click 80 77
 wait 500
 click 43 303
 wait 300
-click 1000 143
+click "minimize" in "Animation"
 wait 200
 click 24 148
 wait 200
