@@ -160,7 +160,7 @@ sr_3d_interpolate_scanline_z_keyed_no_depth size 5
 sr_3d_interpolate_scanline_z_keyed_no_test size 502
 sr_3d_interpolate_scanline_z_keyed_no_test loop 14 0 0
 sr_3d_interpolate_scanline_z_keyed_no_test loop 42 7 0
-sr_3d_interpolate_scanline_z_keyed_no_write size 130
+sr_3d_interpolate_scanline_z_keyed_no_write size 129
 sr_3d_interpolate_scanline_z_keyed_no_write branch 10 0 0
 sr_3d_interpolate_scanline_z_keyed_no_write_restoring size 51
 sr_3d_interpolate_scanline_z_no_depth size 5
@@ -179,7 +179,7 @@ sr_3d_interpolate_scanline_z_perspective_alpha_no_test size 1069
 sr_3d_interpolate_scanline_z_perspective_alpha_no_test loop 8 0 0
 sr_3d_interpolate_scanline_z_perspective_alpha_no_test loop 15 0 0
 sr_3d_interpolate_scanline_z_perspective_alpha_no_test loop 42 6 0
-sr_3d_interpolate_scanline_z_perspective_alpha_no_write size 324
+sr_3d_interpolate_scanline_z_perspective_alpha_no_write size 328
 sr_3d_interpolate_scanline_z_perspective_alpha_no_write branch 7 0 0
 sr_3d_interpolate_scanline_z_perspective_alpha_no_write branch 10 0 0
 sr_3d_interpolate_scanline_z_perspective_alpha_no_write branch 8 0 0
@@ -203,11 +203,11 @@ sr_3d_interpolate_scanline_z_perspective_keyed_no_write branch 8 0 0
 sr_3d_interpolate_scanline_z_perspective_keyed_no_write branch 7 0 0
 sr_3d_interpolate_scanline_z_perspective_keyed_no_write branch 8 0 0
 sr_3d_interpolate_scanline_z_perspective_keyed_no_write_restoring size 51
-sr_3d_interpolate_scanline_zrgb size 817
+sr_3d_interpolate_scanline_zrgb size 818
 sr_3d_interpolate_scanline_zrgb loop 37 5 0
 sr_3d_interpolate_scanline_zrgb branch 46 7 0
 sr_3d_interpolate_scanline_zrgb loop 32 3 0
-sr_3d_interpolate_scanline_zrgb_blended size 6110
+sr_3d_interpolate_scanline_zrgb_blended size 6106
 sr_3d_interpolate_scanline_zrgb_blended branch 62 8 0
 sr_3d_interpolate_scanline_zrgb_blended branch 10 0 0
 sr_3d_interpolate_scanline_zrgb_blended branch 81 12 0
@@ -230,7 +230,7 @@ sr_3d_interpolate_scanline_zrgb_blended loop 51 5 0
 sr_3d_interpolate_scanline_zrgb_flat size 317
 sr_3d_interpolate_scanline_zrgb_flat loop 18 0 0
 sr_3d_interpolate_scanline_zrgb_flat loop 14 0 0
-sr_3d_interpolate_scanline_zrgb_flat_blended size 2005
+sr_3d_interpolate_scanline_zrgb_flat_blended size 2009
 sr_3d_interpolate_scanline_zrgb_flat_blended loop 18 0 0
 sr_3d_interpolate_scanline_zrgb_flat_blended loop 37 0 0
 sr_3d_interpolate_scanline_zrgb_flat_blended loop 18 0 0
@@ -244,7 +244,7 @@ sr_3d_interpolate_scanline_zrgb_flat_blended branch 20 0 0
 sr_3d_interpolate_scanline_zrgb_flat_blended loop 38 0 0
 sr_3d_interpolate_scanline_zrgb_flat_blended loop 18 0 0
 sr_3d_interpolate_scanline_zrgb_flat_blended loop 37 0 0
-sr_3d_interpolate_scanline_zrgb_flat_cached size 379
+sr_3d_interpolate_scanline_zrgb_flat_cached size 381
 sr_3d_interpolate_scanline_zrgb_flat_cached loop 18 0 0
 sr_3d_interpolate_scanline_zrgb_flat_cached loop 14 0 0
 sr_3d_interpolate_scanline_zrgb_flat_cached_no_depth size 339
@@ -254,7 +254,7 @@ sr_3d_interpolate_scanline_zrgb_flat_cached_no_depth loop 6 0 0
 sr_3d_interpolate_scanline_zrgb_flat_cached_no_test size 369
 sr_3d_interpolate_scanline_zrgb_flat_cached_no_test loop 18 0 0
 sr_3d_interpolate_scanline_zrgb_flat_cached_no_test loop 11 0 0
-sr_3d_interpolate_scanline_zrgb_flat_cached_no_write size 838
+sr_3d_interpolate_scanline_zrgb_flat_cached_no_write size 839
 sr_3d_interpolate_scanline_zrgb_flat_cached_no_write loop 18 0 0
 sr_3d_interpolate_scanline_zrgb_flat_cached_no_write loop 13 0 0
 sr_3d_interpolate_scanline_zrgb_flat_cached_no_write branch 10 0 0
@@ -304,7 +304,7 @@ sr_3d_interpolate_scanline_zrgb_no_write loop 35 6 0
 sr_3d_interpolate_scanline_zrgb_no_write loop 25 1 0
 sr_3d_interpolate_scanline_zrgb_no_write loop 29 2 0
 sr_3d_interpolate_scanline_zrgb_no_write_restoring size 51
-sr_3d_interpolate_scanline_zrgb_perspective size 1533
+sr_3d_interpolate_scanline_zrgb_perspective size 1534
 sr_3d_interpolate_scanline_zrgb_perspective loop 6 0 0
 sr_3d_interpolate_scanline_zrgb_perspective branch 16 0 0
 sr_3d_interpolate_scanline_zrgb_perspective loop 8 0 0
@@ -381,7 +381,7 @@ sr_3d_interpolate_scanline_zrgb_perspective_no_test branch 22 0 0
 sr_3d_interpolate_scanline_zrgb_perspective_no_test branch 33 4 0
 sr_3d_interpolate_scanline_zrgb_perspective_no_test branch 41 7 0
 sr_3d_interpolate_scanline_zrgb_perspective_no_test branch 45 6 0
-sr_3d_interpolate_scanline_zrgb_perspective_no_write size 5775
+sr_3d_interpolate_scanline_zrgb_perspective_no_write size 5779
 sr_3d_interpolate_scanline_zrgb_perspective_no_write loop 6 0 0
 sr_3d_interpolate_scanline_zrgb_perspective_no_write branch 16 0 0
 sr_3d_interpolate_scanline_zrgb_perspective_no_write loop 8 0 0
@@ -419,7 +419,7 @@ sr_3d_interpolate_scanline_zrgb_perspective_no_write_restoring size 51
 sr_3d_interpolate_scanline_zrgbsuv size 1409
 sr_3d_interpolate_scanline_zrgbsuv branch 133 38 0
 sr_3d_interpolate_scanline_zrgbsuv branch 103 30 0
-sr_3d_interpolate_scanline_zrgbsuv_alpha size 9179
+sr_3d_interpolate_scanline_zrgbsuv_alpha size 9183
 sr_3d_interpolate_scanline_zrgbsuv_alpha branch 136 29 0
 sr_3d_interpolate_scanline_zrgbsuv_alpha branch 157 38 0
 sr_3d_interpolate_scanline_zrgbsuv_alpha branch 10 0 0
@@ -433,7 +433,7 @@ sr_3d_interpolate_scanline_zrgbsuv_alpha branch 166 40 0
 sr_3d_interpolate_scanline_zrgbsuv_alpha branch 136 26 0
 sr_3d_interpolate_scanline_zrgbsuv_alpha branch 134 31 0
 sr_3d_interpolate_scanline_zrgbsuv_alpha branch 164 39 0
-sr_3d_interpolate_scanline_zrgbsuv_blended size 9563
+sr_3d_interpolate_scanline_zrgbsuv_blended size 9559
 sr_3d_interpolate_scanline_zrgbsuv_blended branch 129 35 0
 sr_3d_interpolate_scanline_zrgbsuv_blended branch 177 48 0
 sr_3d_interpolate_scanline_zrgbsuv_blended branch 10 0 0
@@ -447,10 +447,10 @@ sr_3d_interpolate_scanline_zrgbsuv_blended branch 153 38 0
 sr_3d_interpolate_scanline_zrgbsuv_blended branch 128 34 0
 sr_3d_interpolate_scanline_zrgbsuv_blended branch 127 33 0
 sr_3d_interpolate_scanline_zrgbsuv_blended branch 151 39 0
-sr_3d_interpolate_scanline_zrgbsuv_flat size 1022
+sr_3d_interpolate_scanline_zrgbsuv_flat size 1021
 sr_3d_interpolate_scanline_zrgbsuv_flat branch 82 15 0
 sr_3d_interpolate_scanline_zrgbsuv_flat loop 107 21 0
-sr_3d_interpolate_scanline_zrgbsuv_flat_alpha size 7333
+sr_3d_interpolate_scanline_zrgbsuv_flat_alpha size 7329
 sr_3d_interpolate_scanline_zrgbsuv_flat_alpha branch 119 18 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_alpha branch 141 26 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_alpha branch 10 0 0
@@ -464,7 +464,7 @@ sr_3d_interpolate_scanline_zrgbsuv_flat_alpha branch 151 28 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_alpha branch 118 19 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_alpha branch 149 27 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_alpha branch 138 26 0
-sr_3d_interpolate_scanline_zrgbsuv_flat_blended size 7366
+sr_3d_interpolate_scanline_zrgbsuv_flat_blended size 7370
 sr_3d_interpolate_scanline_zrgbsuv_flat_blended branch 109 20 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_blended branch 128 27 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_blended branch 10 0 0
@@ -521,7 +521,7 @@ sr_3d_interpolate_scanline_zrgbsuv_flat_perspective loop 2 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective loop 8 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective branch 82 14 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective loop 107 20 0
-sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_alpha size 11740
+sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_alpha size 11744
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_alpha loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_alpha branch 4 1 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_alpha branch 121 17 0
@@ -597,13 +597,13 @@ sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_depth loop 2 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_depth loop 8 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_depth branch 71 14 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_depth branch 100 23 0
-sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_test size 1749
+sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_test size 1753
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_test loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_test loop 2 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_test loop 8 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_test branch 81 17 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_test branch 112 29 0
-sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_write size 6769
+sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_write size 6772
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_write loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_write branch 4 1 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed_no_write branch 85 17 0
@@ -638,7 +638,7 @@ sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test loop 2 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test loop 8 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test branch 77 14 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test branch 104 23 0
-sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write size 6609
+sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write size 6607
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write branch 4 1 0
 sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write branch 82 15 0
@@ -687,7 +687,7 @@ sr_3d_interpolate_scanline_zrgbsuv_no_depth branch 87 24 0
 sr_3d_interpolate_scanline_zrgbsuv_no_test size 1390
 sr_3d_interpolate_scanline_zrgbsuv_no_test branch 129 42 0
 sr_3d_interpolate_scanline_zrgbsuv_no_test branch 100 32 0
-sr_3d_interpolate_scanline_zrgbsuv_no_write size 5266
+sr_3d_interpolate_scanline_zrgbsuv_no_write size 5262
 sr_3d_interpolate_scanline_zrgbsuv_no_write branch 138 39 0
 sr_3d_interpolate_scanline_zrgbsuv_no_write branch 10 0 0
 sr_3d_interpolate_scanline_zrgbsuv_no_write branch 136 39 0
@@ -807,7 +807,7 @@ sr_3d_interpolate_scanline_zrgbsuv_perspective_blended branch 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_blended loop 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_blended branch 126 33 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_blended branch 153 40 0
-sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed size 2061
+sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed size 2059
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed loop 2 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed branch 17 0 0
@@ -816,7 +816,7 @@ sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed branch 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed loop 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed branch 106 32 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed branch 139 44 0
-sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth size 1846
+sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth size 1842
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth loop 2 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth branch 17 0 0
@@ -825,7 +825,7 @@ sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth branch 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth loop 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth branch 97 34 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_depth branch 121 37 0
-sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_test size 2021
+sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_test size 2019
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_test loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_test loop 2 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed_no_test branch 17 0 0
@@ -887,7 +887,7 @@ sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test branch 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test loop 17 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test branch 99 28 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test branch 126 38 0
-sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write size 7817
+sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write size 7821
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write loop 6 0 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write branch 4 1 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write branch 17 0 0
@@ -922,7 +922,7 @@ sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write branch 113 32 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write branch 133 39 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write branch 113 32 0
 sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write_restoring size 51
-sr_3d_interpolate_scanline_zrgbuv size 1234
+sr_3d_interpolate_scanline_zrgbuv size 1232
 sr_3d_interpolate_scanline_zrgbuv loop 72 17 0
 sr_3d_interpolate_scanline_zrgbuv branch 112 23 0
 sr_3d_interpolate_scanline_zrgbuv_alpha size 8464
@@ -956,7 +956,7 @@ sr_3d_interpolate_scanline_zrgbuv_blended branch 135 29 0
 sr_3d_interpolate_scanline_zrgbuv_flat size 937
 sr_3d_interpolate_scanline_zrgbuv_flat branch 101 18 0
 sr_3d_interpolate_scanline_zrgbuv_flat loop 62 10 0
-sr_3d_interpolate_scanline_zrgbuv_flat_alpha size 6698
+sr_3d_interpolate_scanline_zrgbuv_flat_alpha size 6702
 sr_3d_interpolate_scanline_zrgbuv_flat_alpha branch 96 10 0
 sr_3d_interpolate_scanline_zrgbuv_flat_alpha branch 114 19 0
 sr_3d_interpolate_scanline_zrgbuv_flat_alpha branch 10 0 0
@@ -970,7 +970,7 @@ sr_3d_interpolate_scanline_zrgbuv_flat_alpha branch 134 21 0
 sr_3d_interpolate_scanline_zrgbuv_flat_alpha branch 96 14 0
 sr_3d_interpolate_scanline_zrgbuv_flat_alpha loop 8 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_alpha branch 131 21 0
-sr_3d_interpolate_scanline_zrgbuv_flat_blended size 6906
+sr_3d_interpolate_scanline_zrgbuv_flat_blended size 6902
 sr_3d_interpolate_scanline_zrgbuv_flat_blended branch 90 13 0
 sr_3d_interpolate_scanline_zrgbuv_flat_blended branch 106 17 0
 sr_3d_interpolate_scanline_zrgbuv_flat_blended branch 10 0 0
@@ -984,7 +984,7 @@ sr_3d_interpolate_scanline_zrgbuv_flat_blended branch 131 22 0
 sr_3d_interpolate_scanline_zrgbuv_flat_blended branch 93 17 0
 sr_3d_interpolate_scanline_zrgbuv_flat_blended branch 104 17 0
 sr_3d_interpolate_scanline_zrgbuv_flat_blended branch 124 23 0
-sr_3d_interpolate_scanline_zrgbuv_flat_keyed size 997
+sr_3d_interpolate_scanline_zrgbuv_flat_keyed size 998
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed branch 108 23 0
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed branch 71 14 0
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_depth size 841
@@ -993,7 +993,7 @@ sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_depth branch 92 18 0
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_test size 974
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_test branch 103 23 0
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_test branch 68 14 0
-sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_write size 3574
+sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_write size 3578
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_write branch 72 17 0
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_write branch 10 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_keyed_no_write branch 75 17 0
@@ -1010,7 +1010,7 @@ sr_3d_interpolate_scanline_zrgbuv_flat_no_depth branch 87 14 0
 sr_3d_interpolate_scanline_zrgbuv_flat_no_test size 962
 sr_3d_interpolate_scanline_zrgbuv_flat_no_test branch 98 21 0
 sr_3d_interpolate_scanline_zrgbuv_flat_no_test branch 60 9 0
-sr_3d_interpolate_scanline_zrgbuv_flat_no_write size 3418
+sr_3d_interpolate_scanline_zrgbuv_flat_no_write size 3422
 sr_3d_interpolate_scanline_zrgbuv_flat_no_write branch 104 21 0
 sr_3d_interpolate_scanline_zrgbuv_flat_no_write branch 10 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_no_write branch 106 22 0
@@ -1059,7 +1059,7 @@ sr_3d_interpolate_scanline_zrgbuv_flat_perspective_alpha loop 8 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_alpha branch 109 15 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_alpha loop 8 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_alpha branch 131 20 0
-sr_3d_interpolate_scanline_zrgbuv_flat_perspective_blended size 11182
+sr_3d_interpolate_scanline_zrgbuv_flat_perspective_blended size 11178
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_blended loop 6 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_blended loop 2 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_blended loop 8 0 0
@@ -1132,7 +1132,7 @@ sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed_no_write branch 55 8 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed_no_write loop 88 15 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed_no_write branch 92 18 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed_no_write_restoring size 51
-sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth size 1410
+sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth size 1406
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth loop 6 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth loop 2 0 0
 sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth loop 8 0 0
@@ -1173,7 +1173,7 @@ sr_3d_interpolate_scanline_zrgbuv_keyed branch 118 29 0
 sr_3d_interpolate_scanline_zrgbuv_keyed_no_depth size 1091
 sr_3d_interpolate_scanline_zrgbuv_keyed_no_depth branch 62 12 0
 sr_3d_interpolate_scanline_zrgbuv_keyed_no_depth branch 100 24 0
-sr_3d_interpolate_scanline_zrgbuv_keyed_no_test size 1247
+sr_3d_interpolate_scanline_zrgbuv_keyed_no_test size 1243
 sr_3d_interpolate_scanline_zrgbuv_keyed_no_test loop 75 21 0
 sr_3d_interpolate_scanline_zrgbuv_keyed_no_test branch 114 31 0
 sr_3d_interpolate_scanline_zrgbuv_keyed_no_write size 4788
@@ -1193,7 +1193,7 @@ sr_3d_interpolate_scanline_zrgbuv_no_depth branch 95 19 0
 sr_3d_interpolate_scanline_zrgbuv_no_test size 1215
 sr_3d_interpolate_scanline_zrgbuv_no_test branch 69 15 0
 sr_3d_interpolate_scanline_zrgbuv_no_test branch 109 29 0
-sr_3d_interpolate_scanline_zrgbuv_no_write size 4640
+sr_3d_interpolate_scanline_zrgbuv_no_write size 4636
 sr_3d_interpolate_scanline_zrgbuv_no_write loop 72 18 0
 sr_3d_interpolate_scanline_zrgbuv_no_write branch 10 0 0
 sr_3d_interpolate_scanline_zrgbuv_no_write loop 75 20 0
@@ -1213,7 +1213,7 @@ sr_3d_interpolate_scanline_zrgbuv_perspective branch 17 0 0
 sr_3d_interpolate_scanline_zrgbuv_perspective loop 24 0 0
 sr_3d_interpolate_scanline_zrgbuv_perspective branch 112 22 0
 sr_3d_interpolate_scanline_zrgbuv_perspective loop 72 16 0
-sr_3d_interpolate_scanline_zrgbuv_perspective_alpha size 12042
+sr_3d_interpolate_scanline_zrgbuv_perspective_alpha size 12046
 sr_3d_interpolate_scanline_zrgbuv_perspective_alpha loop 6 0 0
 sr_3d_interpolate_scanline_zrgbuv_perspective_alpha loop 2 0 0
 sr_3d_interpolate_scanline_zrgbuv_perspective_alpha branch 17 0 0
@@ -1432,7 +1432,7 @@ sr_3d_interpolate_scanline_zuv size 751
 sr_3d_interpolate_scanline_zuv loop 19 1 0
 sr_3d_interpolate_scanline_zuv loop 48 8 0
 sr_3d_interpolate_scanline_zuv loop 21 2 0
-sr_3d_interpolate_scanline_zuv_alpha size 7386
+sr_3d_interpolate_scanline_zuv_alpha size 7382
 sr_3d_interpolate_scanline_zuv_alpha branch 66 6 0
 sr_3d_interpolate_scanline_zuv_alpha branch 84 11 0
 sr_3d_interpolate_scanline_zuv_alpha branch 10 0 0
@@ -1452,7 +1452,7 @@ sr_3d_interpolate_scanline_zuv_alpha branch 68 6 0
 sr_3d_interpolate_scanline_zuv_alpha loop 68 6 0
 sr_3d_interpolate_scanline_zuv_alpha loop 94 13 0
 sr_3d_interpolate_scanline_zuv_alpha branch 68 6 0
-sr_3d_interpolate_scanline_zuv_blended size 7586
+sr_3d_interpolate_scanline_zuv_blended size 7585
 sr_3d_interpolate_scanline_zuv_blended branch 60 7 0
 sr_3d_interpolate_scanline_zuv_blended branch 78 12 0
 sr_3d_interpolate_scanline_zuv_blended branch 10 0 0
@@ -1484,7 +1484,7 @@ sr_3d_interpolate_scanline_zuv_keyed_no_test size 765
 sr_3d_interpolate_scanline_zuv_keyed_no_test loop 18 1 0
 sr_3d_interpolate_scanline_zuv_keyed_no_test loop 46 8 0
 sr_3d_interpolate_scanline_zuv_keyed_no_test loop 20 2 0
-sr_3d_interpolate_scanline_zuv_keyed_no_write size 2834
+sr_3d_interpolate_scanline_zuv_keyed_no_write size 2835
 sr_3d_interpolate_scanline_zuv_keyed_no_write branch 10 0 0
 sr_3d_interpolate_scanline_zuv_keyed_no_write branch 22 2 0
 sr_3d_interpolate_scanline_zuv_keyed_no_write branch 13 0 0
@@ -1507,7 +1507,7 @@ sr_3d_interpolate_scanline_zuv_no_test size 783
 sr_3d_interpolate_scanline_zuv_no_test branch 21 3 0
 sr_3d_interpolate_scanline_zuv_no_test branch 47 9 0
 sr_3d_interpolate_scanline_zuv_no_test branch 23 4 0
-sr_3d_interpolate_scanline_zuv_no_write size 2677
+sr_3d_interpolate_scanline_zuv_no_write size 2672
 sr_3d_interpolate_scanline_zuv_no_write branch 10 0 0
 sr_3d_interpolate_scanline_zuv_no_write branch 20 1 0
 sr_3d_interpolate_scanline_zuv_no_write loop 10 0 0
@@ -1588,7 +1588,7 @@ sr_3d_interpolate_scanline_zuv_perspective_keyed loop 8 0 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed loop 22 3 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed loop 49 9 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed loop 24 3 0
-sr_3d_interpolate_scanline_zuv_perspective_keyed_no_depth size 1160
+sr_3d_interpolate_scanline_zuv_perspective_keyed_no_depth size 1156
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_depth loop 8 0 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_depth loop 11 0 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_depth loop 37 6 0
@@ -1598,7 +1598,7 @@ sr_3d_interpolate_scanline_zuv_perspective_keyed_no_test loop 8 0 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_test loop 18 2 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_test loop 45 8 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_test loop 20 2 0
-sr_3d_interpolate_scanline_zuv_perspective_keyed_no_write size 5232
+sr_3d_interpolate_scanline_zuv_perspective_keyed_no_write size 5228
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_write loop 8 0 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_write loop 20 2 0
 sr_3d_interpolate_scanline_zuv_perspective_keyed_no_write loop 47 8 0
@@ -1629,7 +1629,7 @@ sr_3d_interpolate_scanline_zuv_perspective_no_test loop 8 0 0
 sr_3d_interpolate_scanline_zuv_perspective_no_test loop 17 1 0
 sr_3d_interpolate_scanline_zuv_perspective_no_test loop 43 7 0
 sr_3d_interpolate_scanline_zuv_perspective_no_test loop 19 2 0
-sr_3d_interpolate_scanline_zuv_perspective_no_write size 5125
+sr_3d_interpolate_scanline_zuv_perspective_no_write size 5121
 sr_3d_interpolate_scanline_zuv_perspective_no_write loop 8 0 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write branch 20 1 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write loop 47 8 0
@@ -1650,7 +1650,7 @@ sr_3d_interpolate_scanline_zuv_perspective_no_write loop 11 0 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write loop 34 3 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write loop 10 0 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write_restoring size 51
-sr_aa_rounded_rect size 6836
+sr_aa_rounded_rect size 6832
 sr_aa_rounded_rect loop 11 0 0
 sr_aa_rounded_rect branch 22 3 2
 sr_aa_rounded_rect branch 322 70 6
@@ -1677,7 +1677,7 @@ sr_bilinear_run_565_keyed branch 5 0 0
 sr_blit_bitmap_lsb size 646
 sr_blit_bitmap_lsb branch 7 0 0
 sr_blit_bitmap_lsb branch 8 0 0
-sr_blit_bitmap_msb size 646
+sr_blit_bitmap_msb size 642
 sr_blit_bitmap_msb branch 6 0 0
 sr_blit_bitmap_msb branch 6 0 0
 sr_blit_pixmap size 559
@@ -1686,7 +1686,7 @@ sr_blit_pixmap_keyed size 705
 sr_blit_pixmap_keyed loop 6 0 0
 sr_blit_pixmap_keyed loop 14 0 0
 sr_blit_pixmap_keyed branch 6 0 0
-sr_clear size 265
+sr_clear size 261
 sr_clear loop 2 0 0
 sr_draw_aa_line_clip size 1879
 sr_draw_aa_line_clip branch 50 2 0
@@ -1702,30 +1702,36 @@ sr_draw_line_steps loop 6 0 0
 sr_draw_line_steps loop 2 0 0
 sr_draw_line_vertical_noclip size 43
 sr_draw_line_vertical_noclip loop 2 0 0
-sr_edge_table_scan size 1233
+sr_edge_table_scan size 1232
 sr_edge_table_scan loop 6 0 0
 sr_edge_table_scan loop 6 0 0
 sr_edge_table_scan loop 8 0 0
+sr_edge_table_scan branch 3 0 0
 sr_edge_table_scan loop 8 0 0
 sr_edge_table_scan loop 10 0 0
 sr_edge_table_scan loop 8 0 0
-sr_edge_table_scan branch 3 0 0
 sr_fill_circle size 129
-sr_fill_circle_aliased size 1459
+sr_fill_circle_aliased size 1467
 sr_fill_circle_aliased branch 64 31 2
 sr_fill_circle_aliased branch 60 28 2
 sr_fill_circle_aliased branch 18 2 0
-sr_fill_circle_aliased branch 29 8 1
+sr_fill_circle_aliased branch 30 8 1
 sr_fill_rect size 600
 sr_fill_rect loop 2 0 0
 sr_fill_rect_multi_color size 1326
 sr_fill_rect_multi_color loop 14 0 0
-sr_fill_rect_rounded size 1091
+sr_fill_rect_rounded size 1095
 sr_fill_rect_rounded branch 62 28 2
 sr_fill_rect_rounded branch 106 55 4
-sr_interpolate_dda_pair size 451
-sr_interpolate_dda_pair branch 49 18 1
-sr_interpolate_dda_pair loop 11 0 0
+sr_interpolate_dda_pair_clipped size 368
+sr_interpolate_dda_pair_clipped branch 35 15 1
+sr_interpolate_dda_pair_clipped loop 11 0 0
+sr_interpolate_dda_pair_sorted size 404
+sr_interpolate_dda_pair_sorted branch 42 15 1
+sr_interpolate_dda_pair_sorted loop 11 0 0
+sr_interpolate_dda_pair_within size 347
+sr_interpolate_dda_pair_within branch 33 14 1
+sr_interpolate_dda_pair_within loop 11 0 0
 sr_interpolate_scanline_RGB size 1109
 sr_interpolate_scanline_RGB loop 24 0 0
 sr_interpolate_scanline_RGB loop 24 0 0
@@ -1748,7 +1754,7 @@ sr_interpolate_scanline_UV_bitmap_lsb size 684
 sr_interpolate_scanline_UV_bitmap_lsb branch 78 8 0
 sr_interpolate_scanline_UV_bitmap_msb size 768
 sr_interpolate_scanline_UV_bitmap_msb branch 110 8 0
-sr_interpolate_scanline_UV_pixmap size 507
+sr_interpolate_scanline_UV_pixmap size 504
 sr_interpolate_scanline_UV_pixmap loop 21 0 0
 sr_interpolate_scanline_UV_pixmap branch 7 0 0
 sr_interpolate_scanline_UV_pixmap_alpha size 1148

@@ -784,6 +784,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Triangles are faster, most of all small ones and those in several bands: an edge is set up only where
+  it is drawn, and the rows of a triangle that needs no clipping no longer test for it. The pixels are
+  the same.
 - Triangle lists drawn on threads, as all that sr_3d draws on a display with threads is, start the band
   with the most triangles first, so that cores wait less for each other at the end of each band of the
   display.
