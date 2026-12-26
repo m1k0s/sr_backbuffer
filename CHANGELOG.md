@@ -19,6 +19,8 @@ to the pixels drawn is listed under Changed.
   and `sr_3d_world_draw()` draws them in order with what else blends. Hiding a node empties it, and
   showing it starts it again. `sr_3d_world_node_particles()` gives a node's system to change,
   `sr_3d_world_node_burst()` adds to it, and animations change an emitter's rate, velocity and scales.
+- Asset packs hold prefabs' particles, and `make_pack.py` and `apps/pack_viewer` show them. Older packs
+  load as before. Builds from before this refuse a prefab with a particle node.
 - `apps/particle_fountain`: a fountain of sparks that sways and changes colour, with bursts where asked.
 - Textures can have mipmaps, so that far or slanted surfaces no longer shimmer.
   `sr_pixmap_create(w, h, NULL, allocator, pixel_allocator, .mipmapped = true)` makes a pixmap whose

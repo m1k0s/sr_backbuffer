@@ -76,7 +76,7 @@ typedef enum
     SR_ASSETS_TYPE_MESH = 4,        ///< A mesh (sr_3d_mesh_t), with its submeshes, skin and clips.
     SR_ASSETS_TYPE_CLIP = 5,        ///< An animation clip of a mesh (sr_3d_animation_clip_t), named "<mesh>/<clip>".
     SR_ASSETS_TYPE_FONT = 6,        ///< A font (sr_font_t): its glyphs, and a pixmap or bitmap font's image a texture.
-    SR_ASSETS_TYPE_PREFAB = 7,      ///< A prefab (sr_3d_prefab_t), with its nodes, their cameras and lights, and its animations. Its clips are found by their index.
+    SR_ASSETS_TYPE_PREFAB = 7,      ///< A prefab (sr_3d_prefab_t), with its nodes, their cameras, lights and particles, and its animations. Its clips are found by their index.
     SR_ASSETS_TYPE_SCENE = 8,       ///< A scene (sr_3d_scene_t), with its fog.
     SR_ASSETS_TYPE_NAMES = 9        ///< Not an asset type. This section holds the names of the pack's ids, if the pack was written with names (sr_assets_name()). sr_assets_get() returns NULL for this type.
 } sr_assets_type_t;
@@ -537,7 +537,35 @@ typedef struct
     uint16_t cameras_count;         // sr_3d_prefab_t::cameras_count.
     uint16_t lights_count;          // sr_3d_prefab_t::lights_count.
     uint16_t animations_count;      // sr_3d_prefab_t::animations_count.
+    uint32_t particles_offset;      // sr_3d_prefab_t::particles: particles_count sr_assets_file_particles_t. Older packs' records end before it (SR_ASSETS_PREFAB_SIZE_NO_PARTICLES).
+    uint16_t particles_count;       // sr_3d_prefab_t::particles_count.
+    uint16_t reserved;              // 0.
 } sr_assets_file_prefab_t;
+
+// The size of a prefab's record in packs written before particles.
+#define SR_ASSETS_PREFAB_SIZE_NO_PARTICLES 36
+
+// A prefab's particles: sr_3d_node_particles_t, with its emitter's fields, its sprite an index.
+typedef struct
+{
+    uint32_t sprite;                    // sr_3d_particles_emitter_t::sprite: its index in the sprites' section.
+    int32_t rate;                       // sr_3d_particles_emitter_t::rate.
+    int32_t lifetime;                   // sr_3d_particles_emitter_t::lifetime.
+    int32_t lifetime_variation;         // sr_3d_particles_emitter_t::lifetime_variation.
+    int32_t position_variation[3];      // sr_3d_particles_emitter_t::position_variation.
+    int32_t velocity[3];                // sr_3d_particles_emitter_t::velocity.
+    int32_t velocity_variation[3];      // sr_3d_particles_emitter_t::velocity_variation.
+    int32_t acceleration[3];            // sr_3d_particles_emitter_t::acceleration.
+    int32_t scale_birth;                // sr_3d_particles_emitter_t::scale_birth.
+    int32_t scale_death;                // sr_3d_particles_emitter_t::scale_death.
+    int32_t scale_variation;            // sr_3d_particles_emitter_t::scale_variation.
+    uint16_t capacity;                  // sr_3d_node_particles_t::capacity.
+    uint16_t burst;                     // sr_3d_node_particles_t::burst.
+    uint8_t fade_birth;                 // sr_3d_particles_emitter_t::fade_birth.
+    uint8_t fade_death;                 // sr_3d_particles_emitter_t::fade_death.
+    uint8_t flags;                      // sr_3d_particles_emitter_t::flags.
+    uint8_t reserved[13];               // 0.
+} sr_assets_file_particles_t;
 
 // A prefab's animation: sr_3d_prefab_animation_t.
 typedef struct
@@ -587,7 +615,8 @@ typedef char sr_assets_check_submesh_[sizeof(sr_assets_file_submesh_t) == 20 ? 1
 typedef char sr_assets_check_mesh_[sizeof(sr_assets_file_mesh_t) == 88 ? 1 : -1];
 typedef char sr_assets_check_clip_[sizeof(sr_assets_file_clip_t) == 16 ? 1 : -1];
 typedef char sr_assets_check_font_[sizeof(sr_assets_file_font_t) == 28 ? 1 : -1];
-typedef char sr_assets_check_prefab_[sizeof(sr_assets_file_prefab_t) == 36 ? 1 : -1];
+typedef char sr_assets_check_prefab_[sizeof(sr_assets_file_prefab_t) == 44 && offsetof(sr_assets_file_prefab_t, particles_offset) == SR_ASSETS_PREFAB_SIZE_NO_PARTICLES ? 1 : -1];
+typedef char sr_assets_check_particles_[sizeof(sr_assets_file_particles_t) == 96 ? 1 : -1];
 typedef char sr_assets_check_animation_[sizeof(sr_assets_file_animation_t) == 24 ? 1 : -1];
 typedef char sr_assets_check_scene_[sizeof(sr_assets_file_scene_t) == 28 ? 1 : -1];
 typedef char sr_assets_check_name_[sizeof(sr_assets_file_name_t) == 12 ? 1 : -1];
@@ -651,7 +680,7 @@ static const uint32_t sr_assets_smallest_record_sizes[SR_ASSETS_TYPES] =
 {
     sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), SR_ASSETS_SPRITE_SIZE_NO_LAYER,
     SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS, sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t),
-    sizeof(sr_assets_file_prefab_t), sizeof(sr_assets_file_scene_t)
+    SR_ASSETS_PREFAB_SIZE_NO_PARTICLES, sizeof(sr_assets_file_scene_t)
 };
 
 uint32_t sr_assets_hash(const char* name)
@@ -1155,6 +1184,7 @@ static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index, sr
     case SR_3D_NODE_KIND_SPRITE: objects_count = prefab->sprites_count; break;
     case SR_3D_NODE_KIND_CAMERA: objects_count = prefab->cameras_count; break;
     case SR_3D_NODE_KIND_LIGHT: objects_count = prefab->lights_count; break;
+    case SR_3D_NODE_KIND_PARTICLES: objects_count = prefab->particles_count; break;
     default: return sr_assets_refuse(error, "an unknown kind", node->kind);
     }
     if (node->object >= objects_count) { return sr_assets_refuse(error, "an object that the prefab doesn't have", node->object); }
@@ -1162,8 +1192,27 @@ static bool sr_assets_node_fits(const sr_3d_prefab_t* prefab, uint32_t index, sr
         sr_assets_refuse(error, "a frame that its sprite's sheet doesn't have", node->frame);
 }
 
-// How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_CAMERA_PLANES is the last.
-static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_CAMERA_PLANES + 1] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2 };
+// How many values a channel has a key frame, by its property: SR_3D_NODE_CHANNEL_PARTICLES_SCALES is the last.
+static const uint8_t sr_assets_channel_sizes[SR_3D_NODE_CHANNEL_PARTICLES_SCALES + 1] = { 3, 4, 3, 1, 1, 1, 1, 3, 3, 3, 1, 1, 2, 2, 3, 1, 2, 1, 3, 2 };
+
+// How many particles a second an emitter can have born.
+static bool sr_assets_rate_fits(int32_t rate)
+{
+    return rate >= 0 && rate < SR_INT32_TO_FIXED(4096);
+}
+
+// Whether an emitter is one that sr_3d_particles_advance() takes. The sum of its times is in 64 bits.
+static bool sr_assets_particles_fit(const sr_assets_file_particles_t* record, sr_assets_error_t* error)
+{
+    if (!sr_assets_rate_fits(record->rate)) { return sr_assets_refuse(error, "a rate that isn't from 0 to under 4096", record->rate); }
+    if (record->lifetime_variation < 0 || record->lifetime <= record->lifetime_variation || (int64_t)record->lifetime + record->lifetime_variation >= SR_INT32_TO_FIXED(256))
+    {
+        return sr_assets_refuse(error, "a lifetime that isn't over its variation and under 256 seconds with it", record->lifetime);
+    }
+    if (record->scale_birth < 0 || record->scale_death < 0) { return sr_assets_refuse(error, "a scale under 0", record->scale_birth < 0 ? record->scale_birth : record->scale_death); }
+    if (record->scale_variation < 0 || record->scale_variation > SR_FIXED_1) { return sr_assets_refuse(error, "a variation of scale that isn't from 0 to 1", record->scale_variation); }
+    return true;
+}
 
 // Whether a channel is of a node of the prefab's, and its values, values_count apart from one key
 // frame to the next, are ones the node can take. The error's value is index, the channel's.
@@ -1211,6 +1260,17 @@ static bool sr_assets_channel_fits(const sr_3d_prefab_t* prefab, const sr_3d_nod
         return true;
     case SR_3D_NODE_CHANNEL_LIGHT_COLOR:
         return node->kind == SR_3D_NODE_KIND_LIGHT || sr_assets_refuse(error, "a light's channel of a node that isn't a light", (int32_t)index);
+    case SR_3D_NODE_CHANNEL_PARTICLES_RATE:
+    case SR_3D_NODE_CHANNEL_PARTICLES_VELOCITY:
+    case SR_3D_NODE_CHANNEL_PARTICLES_SCALES:
+        if (node->kind != SR_3D_NODE_KIND_PARTICLES) { return sr_assets_refuse(error, "an emitter's channel of a node that isn't particles", (int32_t)index); }
+        for (uint32_t i = 0; i < frames_count && property != SR_3D_NODE_CHANNEL_PARTICLES_VELOCITY; ++i)
+        {
+            const int32_t* value = values + (size_t)i * values_count;
+            const bool fits = property == SR_3D_NODE_CHANNEL_PARTICLES_RATE ? sr_assets_rate_fits(value[0]) : value[0] >= 0 && value[1] >= 0;
+            if (!fits) { return sr_assets_refuse(error, "a channel with a rate or a scale that an emitter can't have", (int32_t)index); }
+        }
+        return true;
     case SR_3D_NODE_CHANNEL_CAMERA_FOVY:
     case SR_3D_NODE_CHANNEL_CAMERA_PLANES:
         if (node->kind != SR_3D_NODE_KIND_CAMERA) { return sr_assets_refuse(error, "a camera's channel of a node that isn't a camera", (int32_t)index); }
@@ -1255,7 +1315,7 @@ static bool sr_assets_load_animation(const sr_assets_pack_t* pack, const sr_asse
     for (uint32_t i = 0; i < record->channels_count; ++i)
     {
         const uint32_t property = channel[i].property & ~(uint32_t)SR_3D_NODE_CHANNEL_STEPPED;
-        if (property > SR_3D_NODE_CHANNEL_CAMERA_PLANES) { return sr_assets_refuse(error, "a channel of an unknown property", (int32_t)i); }
+        if (property > SR_3D_NODE_CHANNEL_PARTICLES_SCALES) { return sr_assets_refuse(error, "a channel of an unknown property", (int32_t)i); }
         const uint32_t first = total;
         total += sr_assets_channel_sizes[property];
         if (total > record->values_count) { return sr_assets_refuse(error, "a channel with values past its key frames'", (int32_t)i); }
@@ -1276,7 +1336,14 @@ typedef struct
     const sr_3d_mesh_t** meshes;                // Prefabs' tables.
     const sr_3d_sprite_t** sprites;
     sr_3d_prefab_animation_t* animations;
+    sr_3d_node_particles_t* particles;
 } sr_assets_arrays_t;
+
+// How many particles a prefab's record has: none in packs written before them.
+static uint32_t sr_assets_particles_count(const sr_assets_section_t* prefabs, const sr_assets_file_prefab_t* record)
+{
+    return prefabs->record_size > SR_ASSETS_PREFAB_SIZE_NO_PARTICLES ? record->particles_count : 0;
+}
 
 // How many clips a prefab's animation plays: its own, or with neither clips nor channels those of
 // the first mesh whose skin it poses, 0 for none. That node is checked.
@@ -1301,20 +1368,24 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
     const void* cameras;
     const void* lights;
     const void* animation_records;
+    const void* particle_records = NULL;
+    const uint32_t particles_count = sr_assets_particles_count(&assets->sections[SR_ASSETS_TYPE_PREFAB], record);
     if (!sr_assets_array(pack, record->nodes_offset, record->nodes_count, sizeof(sr_3d_node_t), 4, false, &nodes, error, SR_ASSETS_OUTSIDE("nodes")) ||
         !sr_assets_array(pack, record->meshes_offset, record->meshes_count, sizeof(uint32_t), 4, false, &meshes, error, SR_ASSETS_OUTSIDE("meshes")) ||
         !sr_assets_array(pack, record->sprites_offset, record->sprites_count, sizeof(uint32_t), 4, false, &sprites, error, SR_ASSETS_OUTSIDE("sprites")) ||
         !sr_assets_array(pack, record->cameras_offset, record->cameras_count, sizeof(sr_3d_node_camera_t), 4, false, &cameras, error, SR_ASSETS_OUTSIDE("cameras")) ||
         !sr_assets_array(pack, record->lights_offset, record->lights_count, sizeof(sr_3d_node_light_t), 4, false, &lights, error, SR_ASSETS_OUTSIDE("lights")) ||
-        !sr_assets_array(pack, record->animations_offset, record->animations_count, sizeof(sr_assets_file_animation_t), 4, false, &animation_records, error, SR_ASSETS_OUTSIDE("animations")))
+        !sr_assets_array(pack, record->animations_offset, record->animations_count, sizeof(sr_assets_file_animation_t), 4, false, &animation_records, error, SR_ASSETS_OUTSIDE("animations")) ||
+        (particles_count != 0 && !sr_assets_array(pack, record->particles_offset, particles_count, sizeof(sr_assets_file_particles_t), 4, false, &particle_records, error, SR_ASSETS_OUTSIDE("particles"))))
     {
         return false;
     }
     sr_3d_prefab_animation_t* animations = arrays->animations;
     *prefab = (sr_3d_prefab_t){ .nodes = (const sr_3d_node_t*)nodes, .meshes = arrays->meshes, .sprites = arrays->sprites,
-        .cameras = (const sr_3d_node_camera_t*)cameras, .lights = (const sr_3d_node_light_t*)lights, .animations = animations,
+        .cameras = (const sr_3d_node_camera_t*)cameras, .lights = (const sr_3d_node_light_t*)lights, .animations = animations, .particles = arrays->particles,
         .nodes_count = record->nodes_count, .meshes_count = record->meshes_count, .sprites_count = record->sprites_count,
-        .cameras_count = record->cameras_count, .lights_count = record->lights_count, .animations_count = record->animations_count };
+        .cameras_count = record->cameras_count, .lights_count = record->lights_count, .animations_count = record->animations_count,
+        .particles_count = (uint16_t)particles_count };
     arrays->animations += record->animations_count;
 
     // The tables of what its nodes hold, then what is read in place.
@@ -1331,6 +1402,24 @@ static bool sr_assets_load_prefab(const sr_assets_pack_t* pack, const sr_assets_
         const uint32_t sprite = ((const uint32_t*)sprites)[i];
         if (sprite >= all_sprites->count) { return sr_assets_refuse(error, "a sprite that isn't in the pack", (int32_t)sprite); }
         *arrays->sprites++ = (const sr_3d_sprite_t*)all_sprites->objects + sprite;
+    }
+    for (uint32_t i = 0; i < particles_count; ++i)
+    {
+        const sr_assets_file_particles_t* from = (const sr_assets_file_particles_t*)particle_records + i;
+        if (from->sprite >= all_sprites->count) { sr_assets_refuse(error, "a sprite that isn't in the pack", (int32_t)from->sprite); return sr_assets_refuse_part(error, "particles", i); }
+        if (!sr_assets_particles_fit(from, error)) { return sr_assets_refuse_part(error, "particles", i); }
+        sr_3d_node_particles_t* particles = arrays->particles++;
+        *particles = (sr_3d_node_particles_t){ .emitter = { .sprite = (const sr_3d_sprite_t*)all_sprites->objects + from->sprite, .rate = from->rate,
+            .lifetime = from->lifetime, .lifetime_variation = from->lifetime_variation, .scale_birth = from->scale_birth, .scale_death = from->scale_death,
+            .scale_variation = from->scale_variation, .fade_birth = from->fade_birth, .fade_death = from->fade_death, .flags = from->flags },
+            .capacity = from->capacity, .burst = from->burst };
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            particles->emitter.position_variation[k] = from->position_variation[k];
+            particles->emitter.velocity[k] = from->velocity[k];
+            particles->emitter.velocity_variation[k] = from->velocity_variation[k];
+            particles->emitter.acceleration[k] = from->acceleration[k];
+        }
     }
     for (uint32_t i = 0; i < prefab->cameras_count; ++i)
     {
@@ -1693,6 +1782,7 @@ sr_assets_t* sr_assets_load_with_args(const void* data, uint32_t size, sr_assets
     uint64_t prefab_meshes_count = 0;
     uint64_t prefab_sprites_count = 0;
     uint64_t animations_count = 0;
+    uint64_t particles_count = 0;
     const sr_assets_section_t* prefabs = &found.sections[SR_ASSETS_TYPE_PREFAB];
     for (uint32_t i = 0; i < prefabs->count; ++i)
     {
@@ -1700,6 +1790,7 @@ sr_assets_t* sr_assets_load_with_args(const void* data, uint32_t size, sr_assets
         prefab_meshes_count += record->meshes_count;
         prefab_sprites_count += record->sprites_count;
         animations_count += record->animations_count;
+        particles_count += sr_assets_particles_count(prefabs, record);
     }
     const uint64_t prefab_meshes_offset = bytes;
     bytes += SR_ASSETS_ALIGN(prefab_meshes_count * sizeof(const sr_3d_mesh_t*));
@@ -1707,6 +1798,8 @@ sr_assets_t* sr_assets_load_with_args(const void* data, uint32_t size, sr_assets
     bytes += SR_ASSETS_ALIGN(prefab_sprites_count * sizeof(const sr_3d_sprite_t*));
     const uint64_t animations_offset = bytes;
     bytes += SR_ASSETS_ALIGN(animations_count * sizeof(sr_3d_prefab_animation_t));
+    const uint64_t particles_offset = bytes;
+    bytes += SR_ASSETS_ALIGN(particles_count * sizeof(sr_3d_node_particles_t));
     const uint64_t pixels_offset = bytes;
 #if !defined(SR_PIXEL_RGB565_SWAPPED)
     const sr_assets_section_t* textures = &found.sections[SR_ASSETS_TYPE_TEXTURE];
@@ -1726,7 +1819,7 @@ sr_assets_t* sr_assets_load_with_args(const void* data, uint32_t size, sr_assets
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type) { assets->sections[type].objects = block + offsets[type]; }
     sr_assets_arrays_t arrays = { .converted = block + pixels_offset, .submeshes = (sr_3d_submesh_t*)(block + submeshes_offset), .skins = (sr_3d_skin_t*)(block + skins_offset),
         .meshes = (const sr_3d_mesh_t**)(block + prefab_meshes_offset), .sprites = (const sr_3d_sprite_t**)(block + prefab_sprites_offset),
-        .animations = (sr_3d_prefab_animation_t*)(block + animations_offset) };
+        .animations = (sr_3d_prefab_animation_t*)(block + animations_offset), .particles = (sr_3d_node_particles_t*)(block + particles_offset) };
     if (!sr_assets_make(&pack, assets, &arrays, error))
     {
         allocator.free(allocator.data, block);
@@ -2129,6 +2222,25 @@ static void sr_assets_writer_prefab(sr_assets_writer_t* writer, const sr_3d_pref
         ((uint32_t*)(void*)(writer->data + record->sprites_offset))[i] = sr_assets_writer_find(writer, SR_ASSETS_TYPE_SPRITE, prefab->sprites[i]);
     }
 
+    record->particles_count = prefab->particles_count;
+    record->particles_offset = prefab->particles_count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)prefab->particles_count * sizeof(sr_assets_file_particles_t));
+    for (uint32_t i = 0; i < prefab->particles_count && !writer->failed; ++i)
+    {
+        const sr_3d_particles_emitter_t* emitter = &prefab->particles[i].emitter;
+        sr_assets_file_particles_t particles = { .sprite = sr_assets_writer_find(writer, SR_ASSETS_TYPE_SPRITE, emitter->sprite), .rate = emitter->rate,
+            .lifetime = emitter->lifetime, .lifetime_variation = emitter->lifetime_variation, .scale_birth = emitter->scale_birth, .scale_death = emitter->scale_death,
+            .scale_variation = emitter->scale_variation, .capacity = prefab->particles[i].capacity, .burst = prefab->particles[i].burst,
+            .fade_birth = emitter->fade_birth, .fade_death = emitter->fade_death, .flags = emitter->flags };
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            particles.position_variation[k] = emitter->position_variation[k];
+            particles.velocity[k] = emitter->velocity[k];
+            particles.velocity_variation[k] = emitter->velocity_variation[k];
+            particles.acceleration[k] = emitter->acceleration[k];
+        }
+        memcpy(writer->data + record->particles_offset + i * sizeof(particles), &particles, sizeof(particles));
+    }
+
     record->animations_count = prefab->animations_count;
     record->animations_offset = prefab->animations_count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)prefab->animations_count * sizeof(sr_assets_file_animation_t));
     for (uint32_t i = 0; i < prefab->animations_count && !writer->failed; ++i)
@@ -2352,6 +2464,7 @@ bool sr_assets_write_with_args(const sr_assets_entry_t* entries, uint32_t count,
         const sr_3d_prefab_t* prefab = (const sr_3d_prefab_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_PREFAB, i);
         for (uint32_t j = 0; j < prefab->meshes_count; ++j) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_MESH, prefab->meshes[j]); }
         for (uint32_t j = 0; j < prefab->sprites_count; ++j) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_SPRITE, prefab->sprites[j]); }
+        for (uint32_t j = 0; j < prefab->particles_count; ++j) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_SPRITE, prefab->particles[j].emitter.sprite); }
     }
     // Their clips in order, so that each mesh's and each animation's are a range.
     const uint32_t meshes = writer.objects[SR_ASSETS_TYPE_MESH].count;

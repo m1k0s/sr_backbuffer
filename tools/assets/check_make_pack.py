@@ -64,7 +64,9 @@ static const sr_3d_node_t house_nodes[] =
     { .kind = SR_3D_NODE_KIND_GROUP },
     { .id = @DOOR@, .kind = SR_3D_NODE_KIND_MESH },
     { .id = @LAMP@, .parent = 1, .kind = SR_3D_NODE_KIND_SPRITE },
+    { .kind = SR_3D_NODE_KIND_PARTICLES },
 };
+static const sr_3d_node_particles_t house_particles = { .emitter = { .sprite = &flame_sprite, .rate = SR_INT32_TO_FIXED(8), .lifetime = SR_FIXED_1, .velocity = { 0, SR_FIXED_1, 0 } }, .burst = 3 };
 static const sr_3d_node_channel_t door_channel = { 1, SR_3D_NODE_CHANNEL_VISIBLE, 0 };
 static const sr_3d_node_channel_t lamp_channel = { 2, SR_3D_NODE_CHANNEL_FADE, 0 };
 static const int32_t house_frames[] = { 1, 1 };
@@ -74,8 +76,8 @@ static const sr_3d_prefab_animation_t house_animations[] =
     { .channels = &door_channel, .frames = house_frames, .clips = house_clips, .channels_count = 1, .values_count = 1, .frames_count = 2, .clips_count = 2, .node = 1 },
     { .channels = &lamp_channel, .frames = house_frames, .clips = house_clips, .channels_count = 1, .values_count = 1, .frames_count = 2, .clips_count = 1, .node = 2 },
 };
-const sr_3d_prefab_t house_prefab = { .nodes = house_nodes, .meshes = house_meshes, .sprites = house_sprites, .animations = house_animations,
-    .nodes_count = 3, .meshes_count = 1, .sprites_count = 1, .animations_count = 2 };
+const sr_3d_prefab_t house_prefab = { .nodes = house_nodes, .meshes = house_meshes, .sprites = house_sprites, .animations = house_animations, .particles = &house_particles, .particles_count = 1,
+    .nodes_count = 4, .meshes_count = 1, .sprites_count = 1, .animations_count = 2 };
 static const sr_3d_fog_t street_fog = { { 10, 20, 30 }, SR_FIXED_1, SR_INT32_TO_FIXED(40) };
 const sr_3d_scene_t street_scene = { .environment = &house_prefab, .background_image = &flame_image, .fog = &street_fog, .clear = SR_3D_SCENE_CLEAR_COLOR };
 #endif
@@ -210,15 +212,15 @@ def check_sample(folder):
     status, output = make_pack("--compare", pack, header)
     check(status == 0, f"the sample's pack doesn't match it:\n{output}")
     with open(header, "w") as f:
-        f.write(good.replace("{ 10, 20, 30 }", "{ 10, 20, 31 }").replace("house_frames[] = { 1, 1 }", "house_frames[] = { 1, 0 }"))
+        f.write(good.replace("{ 10, 20, 30 }", "{ 10, 20, 31 }").replace("house_frames[] = { 1, 1 }", "house_frames[] = { 1, 0 }").replace(".burst = 3", ".burst = 4"))
     status, output = make_pack("--compare", pack, header)
-    check(status != 0 and "street: the fog differs" in output and "house: an animation differs" in output, f"--compare misses a difference:\n{output}")
+    check(status != 0 and "street: the fog differs" in output and "house: an animation differs" in output and "house: the particles differs" in output, f"--compare misses a difference:\n{output}")
     png = os.path.join(folder, "sample.png")
-    status, output = make_pack("--view", pack, png)
+    status, output = make_pack("--view", pack, png, "--time", "0.5")
     check(status == 0 and os.path.exists(png) and "1 scenes, 1 prefabs, 1 meshes, 1 sprites" in output, f"the sample isn't drawn:\n{output}")
     status, output = make_pack("--dump", pack, ids)
     lines = (f"scene street {hash_of('street')[:-1]}: environment house", f"  [1] mesh block {hash_of('block')[:-1]}, id door {hash_of('door')[:-1]}",
-             f"    [2] sprite flame {hash_of('flame')[:-1]}, id lamp", "  animation 1 on [2]: 2 frames, 1 clips; [2] fade", "sprite flame")
+             f"    [2] sprite flame {hash_of('flame')[:-1]}, id lamp", f"  [3] particles of flame {hash_of('flame')[:-1]}", "rate 8.00, burst 3, capacity 0, lifetime 1.00", "  animation 1 on [2]: 2 frames, 1 clips; [2] fade", "sprite flame")
     check(status == 0 and all(line in output for line in lines), f"the sample's dump misses one of {lines}:\n{output}")
 
 

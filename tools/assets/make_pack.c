@@ -425,6 +425,14 @@ static void compare_prefab(const char* name, const sr_3d_prefab_t* a, const sr_3
     if (a->nodes_count != b->nodes_count || !same(a->nodes, b->nodes, a->nodes_count * sizeof(sr_3d_node_t))) { differ(name, "the nodes"); }
     if (a->cameras_count != b->cameras_count || !same(a->cameras, b->cameras, a->cameras_count * sizeof(sr_3d_node_camera_t))) { differ(name, "the cameras"); }
     if (a->lights_count != b->lights_count || !same(a->lights, b->lights, a->lights_count * sizeof(sr_3d_node_light_t))) { differ(name, "the lights"); }
+    if (a->particles_count != b->particles_count) { differ(name, "particles_count"); return; }
+    for (uint32_t i = 0; i < a->particles_count; ++i)
+    {
+        sr_3d_node_particles_t c = a->particles[i], d = b->particles[i];
+        compare_sprite(name, c.emitter.sprite, d.emitter.sprite);
+        c.emitter.sprite = d.emitter.sprite = NULL;
+        if (!same(&c, &d, sizeof(c))) { differ(name, "the particles"); }
+    }
     if (a->meshes_count != b->meshes_count || a->sprites_count != b->sprites_count) { differ(name, "what the nodes hold"); return; }
     for (uint32_t i = 0; i < a->meshes_count; ++i) { compare(name, a->meshes[i], b->meshes[i]); }
     for (uint32_t i = 0; i < a->sprites_count; ++i) { compare_sprite(name, a->sprites[i], b->sprites[i]); }
@@ -616,7 +624,20 @@ static void view_mesh(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const s
     sr_3d_clear(cell, z_buffer, panel);
     sr_3d_draw_mesh(cell, z_buffer, &camera, &lighting, &mesh, NULL, &model);
 }
-// The box round a world's visible meshes and sprites. A sprite's is as large as any way it faces.
+// The box that a particle node's particles are born in and cross in their lives, in its space, with
+// a sprite's size round it. What accelerates them is left out.
+static void particles_box(const sr_3d_particles_emitter_t* emitter, sr_fixed_t* center, sr_fixed_t* extents)
+{
+    const sr_fixed_t* size = emitter->sprite->size;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        const sr_fixed_t variation = emitter->position_variation[k];
+        center[k] = SR_FIXED_MUL(emitter->velocity[k], emitter->lifetime) / 2;
+        extents[k] = (center[k] < 0 ? -center[k] : center[k]) + (variation < 0 ? -variation : variation) + (size[0] > size[1] ? size[0] : size[1]) / 2;
+    }
+}
+
+// The box round a world's visible meshes, sprites and particles. A sprite's is as large as any way it faces.
 static void view_world_box(const sr_3d_world_t* world, sr_fixed_t* center, sr_fixed_t* extents)
 {
     sr_fixed_t low[3] = { SR_FIXED_MAX, SR_FIXED_MAX, SR_FIXED_MAX };
@@ -626,7 +647,7 @@ static void view_world_box(const sr_3d_world_t* world, sr_fixed_t* center, sr_fi
     {
         const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
         hidden = !node->visible;
-        if (hidden || (node->kind != SR_3D_NODE_KIND_MESH && node->kind != SR_3D_NODE_KIND_SPRITE)) { continue; }
+        if (hidden || (node->kind != SR_3D_NODE_KIND_MESH && node->kind != SR_3D_NODE_KIND_SPRITE && node->kind != SR_3D_NODE_KIND_PARTICLES)) { continue; }
         sr_fixed_t middle[3] = { 0, 0, 0 };
         sr_fixed_t half[3];
         if (node->kind == SR_3D_NODE_KIND_MESH)
@@ -636,6 +657,7 @@ static void view_world_box(const sr_3d_world_t* world, sr_fixed_t* center, sr_fi
             memcpy(middle, mesh.positions_center, sizeof(middle));
             memcpy(half, mesh.positions_extents, sizeof(half));
         }
+        else if (node->kind == SR_3D_NODE_KIND_PARTICLES) { particles_box(&sr_3d_world_node_particles(world, n)->emitter, middle, half); }
         else
         {
             const sr_fixed_t* size = ((const sr_3d_sprite_t*)node->object)->size;
@@ -668,7 +690,14 @@ static sr_fixed_t view_seconds;
 // fills the view of.
 static void view_world(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, sr_3d_world_t* world)
 {
-    sr_3d_world_advance(world, view_seconds);
+    // In steps, as the particles born in one all start from its end.
+    sr_fixed_t left = view_seconds;
+    do
+    {
+        const sr_fixed_t step = left < SR_FIXED_1 / 32 ? left : SR_FIXED_1 / 32;
+        sr_3d_world_advance(world, step);
+        left -= step;
+    } while (left > 0);
     sr_3d_camera_t camera;
     if (world->camera == SR_3D_WORLD_NODE_NONE)
     {
@@ -959,23 +988,23 @@ static void dump_scope(uint32_t scope)
 {
     if (scope != 0) { printf(", scope 0x%08x", (unsigned)scope); }
 }
-static const char* const kinds[] = { "group", "mesh", "sprite", "camera", "light" };
+static const char* const kinds[] = { "group", "mesh", "sprite", "camera", "light", "particles" };
 static const char* const light_types[] = { "ambient", "directional", "omni", "spot" };
 static const char* const properties[] = { "translation", "rotation", "scale", "visible", "fade", "frame", "pickable",
-    "emissive", "diffuse", "specular", "shininess", "transparency", "texcoord scale", "texcoord offset", "light colour", "field of view", "planes" };
+    "emissive", "diffuse", "specular", "shininess", "transparency", "texcoord scale", "texcoord offset", "light colour", "field of view", "planes", "rate", "velocity", "scales" };
 
 // A prefab's nodes, each under its parent; then its animations.
 static void dump_prefab(const sr_3d_prefab_t* prefab)
 {
-    printf(": %u nodes, %u meshes, %u sprites, %u cameras, %u lights, %u animations\n", (unsigned)prefab->nodes_count, (unsigned)prefab->meshes_count, (unsigned)prefab->sprites_count,
-           (unsigned)prefab->cameras_count, (unsigned)prefab->lights_count, (unsigned)prefab->animations_count);
+    printf(": %u nodes, %u meshes, %u sprites, %u cameras, %u lights, %u particles, %u animations\n", (unsigned)prefab->nodes_count, (unsigned)prefab->meshes_count, (unsigned)prefab->sprites_count,
+           (unsigned)prefab->cameras_count, (unsigned)prefab->lights_count, (unsigned)prefab->particles_count, (unsigned)prefab->animations_count);
     uint32_t* depths = (uint32_t*)calloc(prefab->nodes_count + 1u, sizeof(uint32_t));
     if (depths == NULL) { exit(1); }
     for (uint32_t i = 1; i < prefab->nodes_count; ++i)
     {
         const sr_3d_node_t* node = &prefab->nodes[i];
         depths[i] = depths[node->parent] + 1u;
-        printf("%*s[%u] %s", (int)(depths[i] * 2u), "", (unsigned)i, node->kind <= SR_3D_NODE_KIND_LIGHT ? kinds[node->kind] : "?");
+        printf("%*s[%u] %s", (int)(depths[i] * 2u), "", (unsigned)i, node->kind <= SR_3D_NODE_KIND_PARTICLES ? kinds[node->kind] : "?");
         if (node->kind == SR_3D_NODE_KIND_MESH)
         {
             printf(" ");
@@ -985,6 +1014,11 @@ static void dump_prefab(const sr_3d_prefab_t* prefab)
         {
             printf(" ");
             dump_asset(SR_ASSETS_TYPE_SPRITE, prefab->sprites[node->object]);
+        }
+        if (node->kind == SR_3D_NODE_KIND_PARTICLES)
+        {
+            printf(" of ");
+            dump_asset(SR_ASSETS_TYPE_SPRITE, prefab->particles[node->object].emitter.sprite);
         }
         if (node->id != 0)
         {
@@ -1015,6 +1049,18 @@ static void dump_prefab(const sr_3d_prefab_t* prefab)
             dump_scope(light->scope);
             break;
         }
+        case SR_3D_NODE_KIND_PARTICLES:
+        {
+            const sr_3d_node_particles_t* particles = &prefab->particles[node->object];
+            const sr_3d_particles_emitter_t* emitter = &particles->emitter;
+            printf(", rate ");
+            dump_fixed(emitter->rate, SR_FIXED_1);
+            printf(", burst %u, capacity %u, lifetime ", (unsigned)particles->burst, (unsigned)particles->capacity);
+            dump_fixed(emitter->lifetime, SR_FIXED_1);
+            dump_vector("velocity", emitter->velocity, 3, SR_FIXED_1);
+            dump_vector("acceleration", emitter->acceleration, 3, SR_FIXED_1);
+            break;
+        }
         default: break;
         }
         if (node->scope != 0) { printf(", node scope 0x%08x", (unsigned)node->scope); }
@@ -1041,7 +1087,7 @@ static void dump_prefab(const sr_3d_prefab_t* prefab)
         {
             const sr_3d_node_channel_t* channel = &animation->channels[c];
             const uint32_t property = channel->property & ~(uint32_t)SR_3D_NODE_CHANNEL_STEPPED;
-            printf("%s[%u] %s", c == 0 ? "; " : ", ", (unsigned)channel->node, property <= SR_3D_NODE_CHANNEL_CAMERA_PLANES ? properties[property] : "?");
+            printf("%s[%u] %s", c == 0 ? "; " : ", ", (unsigned)channel->node, property <= SR_3D_NODE_CHANNEL_PARTICLES_SCALES ? properties[property] : "?");
             if (property >= SR_3D_NODE_CHANNEL_EMISSIVE && property <= SR_3D_NODE_CHANNEL_TEXCOORD_OFFSET) { printf(" of submesh %u", (unsigned)channel->submesh); }
             if (property != channel->property) { printf(" stepped"); }
         }

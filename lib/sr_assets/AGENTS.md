@@ -13,6 +13,7 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
 - A struct with no pointers is read in place: `sr_glyph_t`, and a prefab's nodes, cameras, lights
   and channels and a scene's fog. Its layout is the format. Keep new ones so, with indices for
   pointers, rather than a record copied field by field.
+  A prefab's particles are the exception: their emitter, `sr_3d.h`'s own, points to its sprite.
 - A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
   indices, bones, references between records) is checked at load, which returns NULL rather
   than asserting. A new field the draw calls read gets a check that says why through
