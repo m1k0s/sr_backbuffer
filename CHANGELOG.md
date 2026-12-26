@@ -790,6 +790,8 @@ to the pixels drawn is listed under Changed.
   has a new layout in those builds: code that makes one by hand rather than with
   `sr_coverage_spread()` must change. `sr_coverage_spread()` also takes an alpha pixmap's texel, and
   `sr_spread_add_bits()` is `sr_spread_add()` for code that only stores the pixel.
+- Lit triangles that blend, by their material or an alpha texture, are faster in `sr_3d.h`: on the ESP32
+  filling them takes 4 to 22% less, or 1 to 5% less with a specular highlight. The pixels are the same.
 - Triangles are faster, most of all small ones and those in several bands: an edge is set up only where
   it is drawn, and the rows of a triangle that needs no clipping no longer test for it. The pixels are
   the same.

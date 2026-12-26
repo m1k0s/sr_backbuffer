@@ -2924,12 +2924,34 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_3d_pack_pixel(sr_fixed_t r, sr_fixed_t g, 
     return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)color);
 }
 
+// Each channel's lowest bit in a spread colour (SR_COVERAGE_MASK).
+#if defined(SR_PIXEL_RGB565_SWAPPED)
+#define SR_3D_SPREAD_SHIFT_R 1
+#define SR_3D_SPREAD_SHIFT_G 11
+#define SR_3D_SPREAD_SHIFT_B 22
+#else
+#define SR_3D_SPREAD_SHIFT_R sr_pixel_shift_r
+#define SR_3D_SPREAD_SHIFT_G (sizeof(sr_pixel_t) == 2 ? sr_pixel_shift_g + 16 : sr_pixel_shift_g)
+#define SR_3D_SPREAD_SHIFT_B sr_pixel_shift_b
+#endif
+
+// Channels, each within its size in a pixel, packed as a pixel before SR_PIXEL_FIX_BYTE_ORDER, for
+// sr_3d_store_pixel. With spread, a constant, they are packed for blending instead, as
+// sr_coverage_spread spreads a pixel: 5 instructions less than packing a pixel and spreading it.
+static SR_ALWAYS_INLINE uint32_t sr_3d_pack_channels(uint32_t r, uint32_t g, uint32_t b, const bool spread)
+{
+    // Red is added as on a swapped pixel it is shifted by 1, which Xtensa does in the add's one
+    // instruction. That also frees a register, without which some loops were 2.4% slower.
+    if (spread) { return (r << SR_3D_SPREAD_SHIFT_R) + ((g << SR_3D_SPREAD_SHIFT_G) | (b << SR_3D_SPREAD_SHIFT_B)); }
+    return (r << sr_pixel_shift_r) | (g << sr_pixel_shift_g) | (b << sr_pixel_shift_b);
+}
+
 // sr_3d_pack_pixel of r + offset, green + (offset >> SR_DITHER_GREEN_SHIFT) and b + offset,
-// before SR_PIXEL_FIX_BYTE_ORDER (for sr_3d_store_pixel), from g_scaled, green times
+// packed as sr_3d_pack_channels packs them (spread), from g_scaled, green times
 // 1 << SR_DITHER_GREEN_SHIFT: then every channel takes the same offset and the same shift, which
 // saves the loops an instruction and a register a pixel. The pixel is the same: the dither
 // offsets are multiples of 1 << SR_DITHER_GREEN_SHIFT (offset is 0 without dithering).
-static SR_ALWAYS_INLINE uint32_t sr_3d_pack_pixel_scaled(sr_fixed_t r, sr_fixed_t g_scaled, sr_fixed_t b, sr_fixed_t offset, bool clamp_high, bool clamp_low)
+static SR_ALWAYS_INLINE uint32_t sr_3d_pack_pixel_scaled(sr_fixed_t r, sr_fixed_t g_scaled, sr_fixed_t b, sr_fixed_t offset, bool clamp_high, bool clamp_low, const bool spread)
 {
     const int32_t shift = SR_FIXED_SHIFT + 8 - sr_pixel_size_r;
     int32_t R = (sr_fixed_t)((uint32_t)r + (uint32_t)offset) >> shift;
@@ -2950,7 +2972,7 @@ static SR_ALWAYS_INLINE uint32_t sr_3d_pack_pixel_scaled(sr_fixed_t r, sr_fixed_
         G = G < 0 ? 0 : G;
         B = B < 0 ? 0 : B;
     }
-    return ((uint32_t)R << sr_pixel_shift_r) | ((uint32_t)G << sr_pixel_shift_g) | ((uint32_t)B << sr_pixel_shift_b);
+    return sr_3d_pack_channels((uint32_t)R, (uint32_t)G, (uint32_t)B, spread);
 }
 
 // Stores a pixel packed in the format's channel order, before SR_PIXEL_FIX_BYTE_ORDER. A
@@ -2963,20 +2985,6 @@ static SR_ALWAYS_INLINE void sr_3d_store_pixel(sr_pixel_t* to, uint32_t color)
     ((uint8_t*)to)[1] = (uint8_t)color;
 #else
     *to = (sr_pixel_t)color;
-#endif
-}
-
-// A colour as sr_3d_store_pixel takes it, before SR_PIXEL_FIX_BYTE_ORDER, spread out for
-// blending as sr_coverage_spread spreads a pixel.
-static SR_ALWAYS_INLINE uint32_t sr_3d_spread_color(uint32_t color)
-{
-#if defined(SR_PIXEL_XRGB8888)
-    return color & SR_COVERAGE_MASK;
-#elif defined(SR_PIXEL_RGB565_SWAPPED)
-    // Red goes down 10 bits, green up 6 and blue up 22: the two copies rotated left by 6.
-    return sr_rotate_right(color | (color << 16), 26) & SR_COVERAGE_MASK;
-#else
-    return (color | (color << 16)) & SR_COVERAGE_MASK;
 #endif
 }
 
@@ -3011,18 +3019,16 @@ static SR_ALWAYS_INLINE uint32_t sr_3d_modulate_channel(sr_fixed_t lit, uint32_t
     return (uint32_t)clamped >> (SR_FIXED_SHIFT + 16 - size);
 }
 
-// The modulated pixel, before SR_PIXEL_FIX_BYTE_ORDER (for sr_3d_store_pixel).
-static SR_ALWAYS_INLINE uint32_t sr_3d_modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, int32_t add_r, int32_t add_g, int32_t add_b, bool clamp)
+// The modulated pixel, packed as sr_3d_pack_channels packs it (spread).
+static SR_ALWAYS_INLINE uint32_t sr_3d_modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, int32_t add_r, int32_t add_g, int32_t add_b, bool clamp, const bool spread)
 {
     uint8_t texel_r;
     uint8_t texel_g;
     uint8_t texel_b;
     sr_unpack_pixel(texel, &texel_r, &texel_g, &texel_b);
-    const uint32_t color =
-        (sr_3d_modulate_channel(r, texel_r, add_r, sr_pixel_size_r, clamp) << sr_pixel_shift_r) |
-        (sr_3d_modulate_channel(g, texel_g, add_g, sr_pixel_size_g, clamp) << sr_pixel_shift_g) |
-        (sr_3d_modulate_channel(b, texel_b, add_b, sr_pixel_size_b, clamp) << sr_pixel_shift_b);
-    return color;
+    return sr_3d_pack_channels(sr_3d_modulate_channel(r, texel_r, add_r, sr_pixel_size_r, clamp),
+        sr_3d_modulate_channel(g, texel_g, add_g, sr_pixel_size_g, clamp),
+        sr_3d_modulate_channel(b, texel_b, add_b, sr_pixel_size_b, clamp), spread);
 }
 
 // A flat colour (r, g, b in a[1] to a[3]) dithered by the four offsets from dither (red's and
@@ -3205,8 +3211,8 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         { \
             draw(at(&map, __VA_ARGS__)); \
         }
-    // An untextured pixel, pixel (a pixel) or color (a colour as sr_3d_store_pixel takes it),
-    // where it passes the depth test.
+    // An untextured pixel, pixel or the lit r, g and b (see sr_3d_pack_pixel_scaled), where it
+    // passes the depth test.
     #define SR_3D_PUT_PIXEL(pixel) \
         if (SR_NEVER_TAKEN(blend)) \
         { \
@@ -3216,25 +3222,25 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         { \
             *color_buffer = (pixel); \
         }
-    #define SR_3D_PUT_COLOR(color) \
+    #define SR_3D_PUT_COLOR(clamp_high, clamp_low) \
         if (SR_NEVER_TAKEN(blend)) \
         { \
-            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { SR_3D_BLEND_OVER(sr_3d_spread_color(color), i); } \
+            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { SR_3D_BLEND_OVER(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), clamp_high, clamp_low, true), i); } \
         } \
         else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
         { \
-            sr_3d_store_pixel(color_buffer, (color)); \
+            sr_3d_store_pixel(color_buffer, sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), clamp_high, clamp_low, false)); \
         }
     #define SR_3D_DRAW_TEXEL(texel) *color_buffer = (texel)
-    #define SR_3D_DRAW_SPECULAR(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true))
-    #define SR_3D_DRAW_MODULATED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false))
-    #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true))
+    #define SR_3D_DRAW_SPECULAR(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true, false))
+    #define SR_3D_DRAW_MODULATED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false, false))
+    #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true, false))
     // A texel as it is (SR_3D_TEXTURE_REPLACE) blended is scaled by blend_keep: unlit, it has no
     // colour to scale it in.
     #define SR_3D_DRAW_TEXEL_BLENDED(texel) SR_3D_BLEND_OVER(sr_spread_scale(sr_coverage_spread(texel), sr_3d_dither_weight(blend_keep, SR_3D_DITHER_RB(i)), 0), i)
-    #define SR_3D_DRAW_SPECULAR_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), i)
-    #define SR_3D_DRAW_MODULATED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false)), i)
-    #define SR_3D_DRAW_MODULATED_CLAMPED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true)), i)
+    #define SR_3D_DRAW_SPECULAR_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true, true), i)
+    #define SR_3D_DRAW_MODULATED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false, true), i)
+    #define SR_3D_DRAW_MODULATED_CLAMPED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true, true), i)
     // An alpha texel of the given opacity (0 to 256): its colour is premultiplied already, so it
     // is lit, or as it is scaled by blend_keep, as an opaque texel blended is; the pixel behind
     // keeps 1 - opacity * blend_cover. The specular highlight is weighed by the opacity, so that a
@@ -3254,10 +3260,10 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         do \
         { \
             const sr_fixed_t shine = (s * (int32_t)(opacity)) >> 8; \
-            SR_3D_ALPHA_OVER_TESTED(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), shine * specular_r + SR_3D_DITHER_RB_MODULATED(i), shine * specular_g + SR_3D_DITHER_G_MODULATED(i), shine * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), opacity); \
+            SR_3D_ALPHA_OVER_TESTED(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), shine * specular_r + SR_3D_DITHER_RB_MODULATED(i), shine * specular_g + SR_3D_DITHER_G_MODULATED(i), shine * specular_b + SR_3D_DITHER_RB_MODULATED(i), true, true), opacity); \
         } while (0)
-    #define SR_3D_DRAW_MODULATED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false)), opacity)
-    #define SR_3D_DRAW_MODULATED_CLAMPED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true)), opacity)
+    #define SR_3D_DRAW_MODULATED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false, true), opacity)
+    #define SR_3D_DRAW_MODULATED_CLAMPED_ALPHA(texel, opacity) SR_3D_ALPHA_OVER(sr_3d_modulate_pixel(r, g, b, SR_3D_ALPHA_COLOR(texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true, true), opacity)
 
     // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
     // overhead, and with one copy of the pixel code the compiler still inlines the
@@ -3560,7 +3566,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), false, false))
+                SR_3D_PUT_COLOR(false, false)
                 SR_3D_STEP();
             }
         }
@@ -3570,7 +3576,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, false))
+                SR_3D_PUT_COLOR(true, false)
                 SR_3D_STEP();
             }
         }
@@ -3579,7 +3585,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, true))
+                SR_3D_PUT_COLOR(true, true)
                 SR_3D_STEP();
             }
         }
