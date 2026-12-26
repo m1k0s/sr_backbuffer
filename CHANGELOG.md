@@ -784,6 +784,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Sprites of pixmaps drawn with `.fog` are faster: a frame of `ruin_dash`, whose scenery is such sprites,
+  takes 5% less time on the ESP32. On 565 a sprite fades into the fog in 32 steps, so its pixels can be
+  up to 8 of 255 lighter or darker than they were.
 - Blending with alpha or transparency rounds each channel to the nearest value, where it rounded down:
   `sr_draw_image()` with alpha pixmaps, `sr_3d.h`'s blended materials and sprites, and
   `sr_spread_scale()`. Many faint layers over each other, such as smoke, no longer turn dark green

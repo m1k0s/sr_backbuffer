@@ -4368,7 +4368,8 @@ static SR_ALWAYS_INLINE uint32_t sr_3d_fog_share(const sr_3d_fog_t* fog, uint32_
     return ((uint32_t)(distance - fog->near_distance) * scale) >> 22;
 }
 
-// A pixel blended towards the fog's colour by a share of 0 to 255, 255 for the fog's alone.
+// A pixel blended towards the fog's colour by a share of 0 to 255, 255 for the fog's alone: a
+// bitmap sprite's one colour. A pixmap's texels take sr_3d_fog_texel.
 static SR_NOINLINE sr_pixel_t sr_3d_fog_pixel(sr_pixel_t pixel, sr_pixel_t fog, uint32_t share)
 {
     if (share == 255) { return fog; }
@@ -4382,6 +4383,52 @@ static SR_NOINLINE sr_pixel_t sr_3d_fog_pixel(sr_pixel_t pixel, sr_pixel_t fog, 
     sr_unpack_pixel(fog, &fog_r, &fog_g, &fog_b);
     const uint32_t keep = 255 - share;
     return sr_pack_pixel((uint8_t)((r * keep + fog_r * share + 127) / 255), (uint8_t)((g * keep + fog_g * share + 127) / 255), (uint8_t)((b * keep + fog_b * share + 127) / 255));
+}
+
+// What every pixel of a fogged sprite's span shares (sr_3d_fog_texel): the texel's weight, and the
+// fog's part of each pixel, still spread, with the half that rounds the sum to the nearest.
+typedef struct
+{
+    uint32_t keep;                      // 0 to 1 << SR_3D_FOG_BITS for the texel as it is.
+    uint32_t fog;
+    uint32_t fog_g;                     // XRGB8888's green, which is weighed on its own.
+} sr_3d_fog_weights_t;
+
+// The bits of a fogged texel's weight: on 565 as many as a spread colour has room for, so a sprite
+// fades into the fog in 32 steps, as many as a pixel's red or blue has.
+#define SR_3D_FOG_BITS (sizeof(sr_pixel_t) == 2 ? SR_COVERAGE_BITS : 8)
+
+static SR_ALWAYS_INLINE sr_3d_fog_weights_t sr_3d_fog_weights(sr_pixel_t fog, uint32_t share)
+{
+    // The share from 0-255 to the weight's range, to the nearest.
+    const uint32_t full = 1u << SR_3D_FOG_BITS;
+    const uint32_t fog_weight = (share * full + 127) / 255;
+    const uint32_t spread = sr_coverage_spread(fog);
+    sr_3d_fog_weights_t weights;
+    weights.keep = full - fog_weight;
+#if defined(SR_PIXEL_XRGB8888)
+    weights.fog = (spread & SR_COVERAGE_MASK_RB) * fog_weight + ((SR_COVERAGE_MASK_RB & ~(SR_COVERAGE_MASK_RB << 1)) << (SR_3D_FOG_BITS - 1));
+    weights.fog_g = (spread & SR_COVERAGE_MASK_G) * fog_weight + ((SR_COVERAGE_MASK_G & ~(SR_COVERAGE_MASK_G << 1)) << (SR_3D_FOG_BITS - 1));
+#else
+    weights.fog = spread * fog_weight + ((SR_COVERAGE_MASK & ~(SR_COVERAGE_MASK << 1)) << (SR_3D_FOG_BITS - 1));
+    weights.fog_g = 0;
+#endif
+    return weights;
+}
+
+// A texel blended towards the fog's colour: sr_3d_fog_pixel for a span's pixels, in one multiply on
+// 565. The two weights add up to 1, so no channel passes its top.
+static SR_ALWAYS_INLINE sr_pixel_t sr_3d_fog_texel(sr_pixel_t texel, uint32_t keep, uint32_t fog, uint32_t fog_g)
+{
+    const uint32_t spread = sr_coverage_spread(texel);
+#if defined(SR_PIXEL_XRGB8888)
+    return (sr_pixel_t)((((spread & SR_COVERAGE_MASK_RB) * keep + fog) >> SR_3D_FOG_BITS & SR_COVERAGE_MASK_RB) |
+        (((spread & SR_COVERAGE_MASK_G) * keep + fog_g) >> SR_3D_FOG_BITS & SR_COVERAGE_MASK_G));
+#else
+    SR_UNUSED(fog_g);
+    // Added to nothing, which only packs it.
+    return sr_spread_add((spread * keep + fog) >> SR_3D_FOG_BITS & SR_COVERAGE_MASK, 0);
+#endif
 }
 
 // What a sprite's image is, for its scanline function: a keyed pixmap, a bitmap with the first
@@ -4410,20 +4457,30 @@ static uint32_t sr_3d_sprite_format(const sr_backbuffer_t* image)
 // image, and the row's first bit row_bit) from U on, depth testing and writing as test and write
 // say. The loop of sr_backbuffer.h's image scanlines and blits, which can't take a depth test: a
 // keyed pixmap's key and a bitmap's clear bits aren't drawn. A fogged pixmap (a bitmap's colour
-// is fogged already) blends each pixel in a loop of its own, as the blend in the one loop cost
-// every sprite's its zero-overhead loop and registers on the ESP32. depth_alone, a constant as
-// test and write are, draws the depth of those pixels alone, unfogged: color_buffer isn't used.
+// is fogged already) blends each pixel (sr_3d_fog_texel) in a loop of its own, as the blend in the
+// one loop cost every sprite's its zero-overhead loop and registers on the ESP32. depth_alone, a
+// constant as test and write are, draws the depth of those pixels alone, unfogged: color_buffer
+// isn't used.
 static SR_ALWAYS_INLINE void sr_3d_sprite_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* depth_buffer, int32_t count, const uint8_t* row, uint32_t row_bit, sr_fixed_t u, sr_fixed_t u_step, sr_pixel_t color, sr_3d_depth_t depth, sr_pixel_t fog, uint32_t fog_share, uint32_t format, bool test, bool write, bool depth_alone)
 {
     if ((format == SR_3D_SPRITE_KEYED || format == SR_3D_SPRITE_PIXMAP) && fog_share != 0)
     {
+        const sr_3d_fog_weights_t weights = sr_3d_fog_weights(fog, fog_share);
+        const uint32_t keep = weights.keep;
+        const uint32_t fog_part = weights.fog;
+        const uint32_t fog_part_g = weights.fog_g;
         for (int32_t i = 0; i < count; ++i, u += u_step)
         {
-            const sr_pixel_t pixel = ((const sr_pixel_t*)row)[SR_FIXED_TO_INT32(u)];
+            sr_pixel_t pixel = ((const sr_pixel_t*)row)[SR_FIXED_TO_INT32(u)];
             if (format == SR_3D_SPRITE_KEYED && pixel == color) { continue; }
             if (test && depth < depth_buffer[i]) { continue; }
             if (write) { depth_buffer[i] = depth; }
-            color_buffer[i] = sr_3d_fog_pixel(pixel, fog, fog_share);
+#if defined(__GNUC__) || defined(__clang__)
+            // Hidden from GCC, which otherwise blends each texel before it compares it with the key,
+            // and most of a cut-out sprite's are.
+            __asm__("" : "+r"(pixel));
+#endif
+            color_buffer[i] = sr_3d_fog_texel(pixel, keep, fog_part, fog_part_g);
         }
         return;
     }
