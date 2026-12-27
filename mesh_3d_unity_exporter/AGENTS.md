@@ -66,7 +66,7 @@ Unity attaches none from an Editor folder.
   the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records the
   `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an
   export against the headers of the same meshes. Atlas export rests on Unity's editor packing
-  (`AddAtlasSprites`): test a change to it in Unity.
+  (`SpritesOf`): test a change to it with `ExportTest.BatchAtlas`.
 - A clip's curves on materials become channels of the submeshes (`AnimatedMaterials`), read from the
   curves, not from the posed renderers, whose property blocks `SrFade` writes too. Measured in Unity
   2022.3: `material._Color.r` reaches every slot whose material has `_Color`; `material[1]._Color.r`

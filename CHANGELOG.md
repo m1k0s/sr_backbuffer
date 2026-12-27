@@ -1175,6 +1175,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `MeshExporter.cs` exports sprite atlases. It refused every one as not packed. It needs Unity's Sprite Atlas
+  V2, and refuses an atlas's variant, and an atlas while Unity's packer is off, which gave an empty pack. A
+  sprite that a prefab shows exports from its own texture when an atlas packs it, rather than from the wrong
+  part of the atlas's page.
 - On macOS an app gets the mouse's moves only while they are over its window and the window has the focus. It
   got every move on the screen, behind other windows too, so that one drawing only after an event, such as
   `pack_viewer`, kept drawing. A click or scroll in a window without the focus sends its place as a move first.

@@ -374,13 +374,20 @@ namespace Editor
 			VertexColorsWarned.Clear();
 		}
 
+		// The texture that a sprite was cut from, which its rect is in. Its texture is instead the atlas's
+		// page that holds it, if one does and Sprite Packer Mode packs in the editor.
+		internal static Texture2D SpriteSource(Sprite sprite)
+		{
+			return UnityEditor.Sprites.SpriteUtility.GetSpriteTexture(sprite, false);
+		}
+
 		// Adds the textures an export of renderer reads: its sprite's, or its materials' diffuse
 		// maps.
 		internal static void AddTextures(Renderer renderer, HashSet<Texture2D> into)
 		{
 			if (renderer is SpriteRenderer spriteRenderer)
 			{
-				if (spriteRenderer.sprite != null) { into.Add(spriteRenderer.sprite.texture); }
+				if (spriteRenderer.sprite != null) { into.Add(SpriteSource(spriteRenderer.sprite)); }
 				return;
 			}
 			if (renderer is ParticleSystemRenderer) return; // Read whether or not they are readable (DrawnPixels).
@@ -2543,46 +2550,64 @@ namespace Editor
 			return needed ? table : null;
 		}
 
+		// What an atlas needs for its sprites to be on its pages in the editor. Measured in Unity 2022.3 in
+		// batch mode: in Sprite Atlas V1 - Always Enabled they never are.
+		private const string PackerMode = "Set Sprite Packer Mode (Project Settings > Editor) to Sprite Atlas V2 - Enabled.";
+
+		// The sprite assets that an atlas packs, by name: they know the page that they are on, which in the
+		// editor the copies SpriteAtlas.GetSprites() makes don't.
+		private static List<Sprite> SpritesOf(SpriteAtlas atlas)
+		{
+			// The files it packs, and those in the folders it packs.
+			var paths = new HashSet<string>(AssetDatabase.GetDependencies(AssetDatabase.GetAssetPath(atlas), true));
+			foreach (var packable in atlas.GetPackables()) { paths.Add(AssetDatabase.GetAssetPath(packable)); }
+			var folders = new List<string>(paths).FindAll(AssetDatabase.IsValidFolder);
+			paths.ExceptWith(folders);
+			if (folders.Count > 0)
+			{
+				foreach (var guid in AssetDatabase.FindAssets("t:Sprite", folders.ToArray())) { paths.Add(AssetDatabase.GUIDToAssetPath(guid)); }
+			}
+			var sprites = new List<Sprite>();
+			foreach (var path in paths)
+			{
+				foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path)) { if (asset is Sprite sprite && atlas.CanBindTo(sprite)) { sprites.Add(sprite); } }
+			}
+			// Without a packer mode it has none.
+			if (sprites.Count == 0 || sprites.Count != atlas.spriteCount) { throw new System.InvalidOperationException($"Sprite atlas '{atlas.name}': found {sprites.Count} of its {atlas.spriteCount} sprites. {PackerMode}"); }
+			sprites.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+			return sprites;
+		}
+
 		// An atlas's sprites, each a sheet of one frame on the page Unity packed it on, which
 		// becomes a texture named after the atlas (and _2, _3 for the pages after its first). Its
 		// packing must keep each sprite an upright rect, which it may trim, and its pages readable.
 		private static void AddAtlasSprites(SpriteAtlas atlas, List<PackSprite> into)
 		{
+			// Its sprites are on its master's pages.
+			if (atlas.isVariant) { throw new System.InvalidOperationException($"Sprite atlas '{atlas.name}' is a variant: select its master."); }
 			SpriteAtlasUtility.PackAtlases(new[] { atlas }, EditorUserBuildSettings.activeBuildTarget, false);
-			var packed = new Sprite[atlas.spriteCount];
-			atlas.GetSprites(packed);
-			try
+			var pages = new Dictionary<Texture2D, MeshExporter.SimpleTexture>();
+			foreach (var sprite in SpritesOf(atlas))
 			{
-				var pages = new Dictionary<Texture2D, MeshExporter.SimpleTexture>();
-				var sprites = new List<Sprite>(packed);
-				sprites.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
-				foreach (var sprite in sprites)
+				var user = $"Sprite atlas '{atlas.name}', sprite '{sprite.name}'";
+				if (!sprite.packed) { throw new System.InvalidOperationException($"{user}: it isn't packed. {PackerMode}"); }
+				if (sprite.packingMode != SpritePackingMode.Rectangle) { throw new System.InvalidOperationException($"{user}: it is tightly packed: turn off the atlas's Tight Packing."); }
+				if (sprite.packingRotation != SpritePackingRotation.None) { throw new System.InvalidOperationException($"{user}: it is packed rotated: turn off the atlas's Allow Rotation."); }
+				var page = sprite.texture;
+				if (!page.isReadable) { throw new System.InvalidOperationException($"{user}: the atlas isn't readable: turn on its Read/Write."); }
+				if (!pages.TryGetValue(page, out var texture))
 				{
-					var name = sprite.name.Replace("(Clone)", "");
-					var user = $"Sprite atlas '{atlas.name}', sprite '{name}'";
-					if (!sprite.packed) { throw new System.InvalidOperationException($"{user}: it isn't packed: set Sprite Packer Mode (Project Settings > Editor) to Sprite Atlas V1 - Always Enabled or Sprite Atlas V2 - Enabled."); }
-					if (sprite.packingMode != SpritePackingMode.Rectangle) { throw new System.InvalidOperationException($"{user}: it is tightly packed: turn off the atlas's Tight Packing."); }
-					if (sprite.packingRotation != SpritePackingRotation.None) { throw new System.InvalidOperationException($"{user}: it is packed rotated: turn off the atlas's Allow Rotation."); }
-					var page = sprite.texture;
-					if (!page.isReadable) { throw new System.InvalidOperationException($"{user}: the atlas isn't readable: turn on its Read/Write."); }
-					if (!pages.TryGetValue(page, out var texture))
+					texture = new MeshExporter.SimpleTexture
 					{
-						texture = new MeshExporter.SimpleTexture
-						{
-							Source = page,
-							Name = (pages.Count == 0 ? atlas.name : $"{atlas.name}_{pages.Count + 1}").ToLower().Replace(" ", "_").Replace("-", "_"),
-							Width = page.width,
-							Height = page.height,
-							Pixels = MeshExporter.TopRowFirst(page.GetPixels32(), page.width, page.height)
-						};
-						pages.Add(page, texture);
-					}
-					into.Add(SheetOf(name, new List<SpriteCell> { CellOf(name, texture, sprite, sprite.textureRect, sprite.textureRectOffset, user) }));
+						Source = page,
+						Name = (pages.Count == 0 ? atlas.name : $"{atlas.name}_{pages.Count + 1}").ToLower().Replace(" ", "_").Replace("-", "_"),
+						Width = page.width,
+						Height = page.height,
+						Pixels = MeshExporter.TopRowFirst(page.GetPixels32(), page.width, page.height)
+					};
+					pages.Add(page, texture);
 				}
-			}
-			finally
-			{
-				foreach (var sprite in packed) { if (sprite != null) { Object.DestroyImmediate(sprite); } }
+				into.Add(SheetOf(sprite.name, new List<SpriteCell> { CellOf(sprite.name, texture, sprite, sprite.textureRect, sprite.textureRectOffset, user) }));
 			}
 		}
 
@@ -3957,7 +3982,7 @@ namespace Editor
 				if (!spritesBySprite.TryGetValue(sprite, out var ps))
 				{
 					var user = $"Sprite '{sprite.name}' of '{renderer.name}'";
-					ps = SheetOf(sprite.name, new List<SpriteCell> { CellOf(sprite.name, MeshExporter.CreateSimpleTexture(sprite.texture, user), sprite, sprite.rect, Vector2.zero, user) });
+					ps = SheetOf(sprite.name, new List<SpriteCell> { CellOf(sprite.name, MeshExporter.CreateSimpleTexture(MeshExporter.SpriteSource(sprite), user), sprite, sprite.rect, Vector2.zero, user) });
 					spritesBySprite.Add(sprite, ps);
 					Sprites.Add(ps);
 				}
@@ -5056,7 +5081,7 @@ namespace Editor
 			}
 			foreach (var asset in spriteAssets)
 			{
-				if (asset is Sprite sprite) { textures.Add(sprite.texture); }
+				if (asset is Sprite sprite) { textures.Add(MeshExporter.SpriteSource(sprite)); }
 				else if (asset is Texture2D map) { textures.Add(map); }
 			}
 			foreach (var sceneAsset in sceneAssets) { AddSceneTextures(AssetDatabase.GetAssetPath(sceneAsset), textures); }
