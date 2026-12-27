@@ -960,11 +960,12 @@ static uint32_t inputs_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, c
 
 // Draws a frame with a column of quads and sprites under one camera and light, a quad and a sprite in
 // each band, one of them turned by degrees or moved: how many bands sending it took. turner is the
-// quad's index, or 3 and the sprite's.
+// quad's index, or 3 and the sprite's, or 6 for the last quad drawn once more after the sprites.
 static uint32_t column_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, const sr_3d_sprite_t* sprite, int32_t turner, int32_t degrees)
 {
     sr_backbuffer_t* bb = m->display->backbuffer;
     sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    sr_3d_transform_t last;
     for (int32_t i = 0; i < 3; ++i)
     {
         sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.92f) * (1 - i), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
@@ -972,6 +973,7 @@ static uint32_t column_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, c
         sr_3d_transform_t model;
         sr_3d_transform_from_placement(&model, &place);
         sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &model);
+        last = model;
     }
     sr_3d_sprite_instance_t sprites[3];
     memset(sprites, 0, sizeof(sprites));
@@ -982,6 +984,7 @@ static uint32_t column_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, c
         sprites[i].position[1] = SR_FLOAT_TO_FIXED(1.92f) * (1 - i);
     }
     sr_3d_draw_sprites(bb, m->z_buffer, &m->camera, sprites, 3);
+    if (turner == 6) { sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &last); }
     sr_display_wait(m->display);
     return present_counting_sends(m->display);
 }
@@ -1006,6 +1009,9 @@ static void check_still_beside_moving(sr_allocator_t a, const band_meshes_t* m)
         expect_sends("still meshes beside one that stops", column_frame(m, &mesh, &sprite, i, 60), 0);
         expect_sends("still meshes beside one that moves back", column_frame(m, &mesh, &sprite, i, 0), 1);
     }
+    // One drawn after the sprites, so apart from the others, that comes and goes.
+    expect_sends("still meshes beside one that comes", column_frame(m, &mesh, &sprite, 6, 0), 1);
+    expect_sends("still meshes beside one that goes", column_frame(m, &mesh, &sprite, 0, 0), 1);
     sr_backbuffer_destroy(image);
 }
 

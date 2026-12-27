@@ -797,6 +797,13 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- On a banded display, a mesh or sprite that stands still no longer has its bands drawn and sent again
+  because another drawn with it moves: `sr_display_present()` prepares, draws and sends only the bands
+  that something changed in. There is no longer a limit to how many groups of meshes, each with its own
+  camera or light, can skip their bands. Meshes are prepared during `sr_display_present()` rather than
+  `sr_display_wait()`, so fog, like materials and textures, must stay as it is until the frame is presented,
+  as its documentation says. A mesh's bands are those that its bounding box covers on the screen. The
+  pixels are the same.
 - The Waveshare boards draw faster in landscape, which their panels can't show by themselves, so each
   band is turned before it is sent. Drawing the next band now overlaps the whole of a band's transfer,
   where it waited for half of it, and turning a band takes a small part of the time. On the V1 the test

@@ -74,7 +74,9 @@ extern "C" {
  *    depth saved from an earlier frame. It can also clear only the z-buffer, allowing another pass
  *    over the existing image. sr_3d_draw_mesh() draws a mesh; sr_3d_draw_sprites() draws sprites.
  *    Calls made on a display's backbuffer are deferred and batched. They can therefore be made
- *    before sr_display_wait(), which prepares the batch while the previous frame is being sent.
+ *    before sr_display_wait(), which prepares the batch while the previous frame is being sent. A
+ *    banded display prepares the batch as it presents the frame, and prepares, draws and sends
+ *    only the bands in which something changed.
  *    Triangle lists split preparation and drawing into two steps: meshes are prepared on several
  *    threads while the backbuffer is busy, then drawn in row bands, also on several threads.
  *  - **Picking:** sr_3d_camera_ray() makes a ray through a screen point. Use sr_3d_pick_mesh() to
@@ -1726,19 +1728,21 @@ typedef struct
  *  - On a display backbuffer, mesh draws are deferred. Calls made in sequence with the same
  *    z-buffer, scissor and thread settings are batched together after a clear using that
  *    z-buffer; the clear need not use the same scissor. Their cameras and lights may differ and
- *    are copied. sr_display_wait() prepares the batch before waiting for the previous frame to
- *    finish sending; meshes with the same camera and light are prepared together, as with
- *    sr_3d_prepare_meshes(). The batch is drawn when another operation draws to the backbuffer,
- *    when sr_3d_z_buffer_clear() clears its z-buffer, or when the frame is presented. You can
- *    therefore call this function before sr_display_wait(); preparation overlaps sending the
- *    previous frame, and no pixels are written until drawing begins. Drawing 2D between meshes is
- *    more expensive than drawing it after them. The pixels are the same as when each mesh is drawn
- *    immediately. Keep the meshes, z-buffer, materials and textures unchanged until presentation,
- *    except for the materials given in sr_3d_draw_mesh_args_t::materials, which are copied.
- *  - On a banded display, triangle drawing is recorded and happens when the frame is presented;
- *    each band draws only the triangles that intersect its rows. Meshes drawn exactly as in the
- *    last frame are only prepared if something else changes in a band that they reach, during
- *    sr_display_present(). Call sr_3d_mesh_identify() after changing a mesh's arrays.
+ *    are copied. The batch is drawn when another operation draws to the backbuffer, when
+ *    sr_3d_z_buffer_clear() clears its z-buffer, or when the frame is presented. You can therefore
+ *    call this function before sr_display_wait(), as no pixels are written until drawing begins.
+ *    Unless the display is banded, sr_display_wait() prepares the batch before waiting, while the
+ *    previous frame is being sent. Meshes with the same camera and light are prepared together, as
+ *    with sr_3d_prepare_meshes(). Drawing 2D between meshes is more expensive than drawing it after
+ *    them. The pixels are the same as when each mesh is drawn immediately. Keep the meshes,
+ *    z-buffer, materials and textures unchanged until presentation, except for the materials given
+ *    in sr_3d_draw_mesh_args_t::materials, which are copied.
+ *  - On a banded display, mesh draws are recorded, and sr_display_present() prepares and draws them.
+ *    A band is drawn and sent again only if something that can draw in it has changed since the
+ *    last frame, so a mesh that stands still costs little while nothing else moves in its bands.
+ *    A mesh can draw in the rows that its bounding box covers on the screen
+ *    (sr_3d_mesh_t::positions_extents), or in every row if it has no bounding box. Call
+ *    sr_3d_mesh_identify() after changing a mesh's arrays.
  *  - On a display backbuffer, or when threads are used, triangle data is stored in separately
  *    allocated memory, like the scratch data. It is allocated on the first such call, grows to
  *    the largest frame's needs and is never freed, as is the storage for deferred meshes. If it
@@ -1851,9 +1855,10 @@ typedef struct
  *  - A sprite is dropped if its position is nearer than the near plane or its rectangle misses the
  *    scissor. Sprites are not rotated within the screen.
  *  - On a display backbuffer, sprites are deferred with mesh draws, in call order, and prepared
- *    during sr_display_wait(). The sprite instances are copied, but their sheets, the sheets'
- *    tables, images and the z-buffer must remain unchanged until presentation. Sprite storage uses
- *    the same memory as sr_3d_draw_mesh(); if that memory cannot grow, sprites are drawn immediately.
+ *    when those are: during sr_display_wait(), or as a banded display presents the frame. The sprite
+ *    instances are copied, but their sheets, the sheets' tables, images and the z-buffer must remain
+ *    unchanged until presentation. Sprite storage uses the same memory as sr_3d_draw_mesh(); if that
+ *    memory cannot grow, sprites are drawn immediately.
  *  @param backbuffer   the target: a pixmap, a display's backbuffer, or NULL to write depth into
  *                      the z-buffer alone, immediately, on the calling thread or args' threads.
  *                      Depth is written only where the sprite would draw a pixel.
@@ -7493,6 +7498,7 @@ typedef struct
     uint32_t first_segment;             // Its segments of sr_3d_draw_mesh_list, once prepared: from first_segment to before end_segment.
     uint32_t end_segment;
     bool clears_depth;                  // Led by a clear of the z-buffer alone (sr_3d_clear_args_t::z_buffer_only).
+    uint32_t recorded_end;              // Where it is the first that a recorded call draws: the end of those it draws. Here, as in the call it would have every band drawn again when a group comes or goes.
 } sr_3d_draw_mesh_group_t;
 
 // The meshes sr_3d_draw_mesh and the sprites sr_3d_draw_sprites have deferred into a display's
@@ -12337,8 +12343,7 @@ typedef struct
     const sr_backbuffer_t* backbuffer;
     sr_3d_z_buffer_t* z_buffer;
     sr_run_parallel_t run;              // The threads to prepare them and draw the band on, or NULL.
-    uint32_t first_group;               // From first_group to before end_group.
-    uint32_t end_group;
+    uint32_t first_group;               // The first of them in the queue, which has the last (sr_3d_draw_mesh_group_t::recorded_end).
     int16_t scissor_y0;                 // The rows of the scissor they were drawn with, whose columns the band's has.
     int16_t scissor_y1;
     uint32_t source_serial;             // The serial and version of the depth that the z-buffer was cleared to, or 0.
@@ -12357,12 +12362,13 @@ static void sr_3d_draw_mesh_prepare_recorded(const sr_3d_draw_mesh_recorded_grou
     const sr_display_t* display = backbuffer.display;
     backbuffer.scissor_y0 = recorded->scissor_y0 > display->changed_first_row ? recorded->scissor_y0 : display->changed_first_row;
     backbuffer.scissor_y1 = recorded->scissor_y1 < display->changed_last_row ? recorded->scissor_y1 : display->changed_last_row;
-    for (uint32_t g = recorded->first_group; g < recorded->end_group; ++g)
+    const uint32_t end = queue->groups[recorded->first_group].recorded_end;
+    for (uint32_t g = recorded->first_group; g < end; ++g)
     {
         if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add_group(&backbuffer, recorded->z_buffer, queue, &queue->groups[g], recorded->run)) { continue; }
         // No room: no segments, so that each band draws them as they are.
         queue->groups[recorded->first_group].first_segment = 0;
-        queue->groups[recorded->end_group - 1u].end_segment = 0;
+        queue->groups[end - 1u].end_segment = 0;
         return;
     }
 }
@@ -12372,9 +12378,9 @@ static void sr_3d_draw_mesh_recorded_groups(sr_backbuffer_t* backbuffer, const v
 {
     const sr_3d_draw_mesh_recorded_groups_t* recorded = (const sr_3d_draw_mesh_recorded_groups_t*)data;
     const sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
-    assert(recorded->backbuffer == sr_3d_draw_mesh_recording && recorded->end_group <= queue->group_count);
+    assert(recorded->backbuffer == sr_3d_draw_mesh_recording && recorded->first_group < queue->group_count);
     const sr_3d_draw_mesh_group_t* first = &queue->groups[recorded->first_group];
-    const sr_3d_draw_mesh_group_t* last = &queue->groups[recorded->end_group - 1u];
+    const sr_3d_draw_mesh_group_t* last = &queue->groups[first->recorded_end - 1u];
     if (first->first_segment == SR_3D_DRAW_MESH_UNPREPARED) { sr_3d_draw_mesh_prepare_recorded(recorded, backbuffer); }
     if (first->first_segment != last->end_segment)
     {
@@ -12407,7 +12413,7 @@ static bool sr_3d_draw_mesh_record(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_
     recorded.z_buffer = queue->z_buffer;
     recorded.run = queue->run;
     recorded.first_group = first;
-    recorded.end_group = end;
+    queue->groups[first].recorded_end = end;
     recorded.scissor_y0 = backbuffer->scissor_y0;
     recorded.scissor_y1 = backbuffer->scissor_y1;
     if (queue->z_buffer != NULL && queue->z_buffer->source != NULL && !queue->z_buffer->source_covered)
