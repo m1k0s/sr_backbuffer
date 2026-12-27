@@ -1792,9 +1792,9 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
  *  the screen, like M3G's Sprite3D. It is depth-tested against meshes at that point and is not
  *  lit. Keyed pixels and unset bits in bitmap fonts are not drawn, so sprites can be cut out.
  *  An image's mipmaps are not used, whatever the sprite's size.
- *  A sheet's table (sr_sprite_sheet_t::frames) makes no difference to where a sprite is or how large:
- *  its size, anchor, scale and flips are the whole frame's. It draws only the pixels of the frame's
- *  rect, so a frame with large empty edges draws faster with one.
+ *  A sheet's frame table (sr_sprite_sheet_t::frames) does not change the position or the size of a
+ *  sprite: its size, anchor, scale and flips apply to the whole frame. Only the pixels in the
+ *  frame's rectangle are drawn, so a sprite with large empty edges draws faster with a frame table.
  *  Alpha pixmaps (sr_backbuffer_type_alpha) blend using their texels' alpha, as in sr_draw_image();
  *  texels with alpha 0 are omitted from both colour and depth. Blended sprites read the background
  *  already drawn, so draw them after the objects they should appear in front of.
@@ -2283,7 +2283,7 @@ typedef struct
     uint16_t triangle;      ///< The triangle hit, counted within its submesh as in sr_3d_submesh_t::triangle_colors, including degenerate triangles.
     uint16_t vertices[3];   ///< Its vertices, counter-clockwise seen from its front face.
     sr_fixed_t weights[3];  ///< How much of each vertex is at the hit, each from 0 to SR_FIXED_1, summing to SR_FIXED_1.
-    uint16_t texel[2];      ///< For a sprite, the column and row of the drawn pixel in its whole frame, measured from the frame's top-left corner as it is in the image, regardless of flips. For a mesh, both are 0.
+    uint16_t texel[2];      ///< For a sprite, the column and row of the texel that was hit, counted from the top-left corner of the whole frame. Flips do not change them, because they are positions in the frame as the image stores it. For a mesh, both are 0.
 } sr_3d_hit_t;
 
 /**

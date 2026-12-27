@@ -2603,12 +2603,15 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color);
 
 /**
- *  Where the pixels of a sprite sheet's frame are in the sheet's image, and where they go in the
- *  whole frame. An animation's frames are as large as its largest pose, so most of them have empty
- *  edges. A table of these (sr_sprite_sheet_t::frames) lets an image leave the edges out, and
- *  drawing skips them:
+ *  Describes one frame of a sprite sheet that has a frame table (sr_sprite_sheet_t::frames). It
+ *  gives the rectangle of the image that holds the frame's pixels, and the position of that
+ *  rectangle in the whole frame.
+ *
+ *  All the frames of an animation have the same size, so most of them have empty space around their
+ *  pixels. With a frame table, the image does not have to store that space, and drawing skips it.
+ *  In this diagram, the whole frame is sr_sprite_sheet_t::w by sr_sprite_sheet_t::h pixels:
  *  @code
- *      in the image                 in the whole frame, sr_sprite_sheet_t's w by h
+ *      in the image                 in the whole frame
  *
  *      (x, y)                       +--------------------+
  *         +------+                  |   (offset_x,       |
@@ -2618,25 +2621,28 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16
  *         +------+                  |       |      |     |
  *            w                      +-------+------+-----+
  *  @endcode
- *  The whole frame is what is placed, sized, scaled and mirrored, so an animation's frames line up
- *  however little of each has pixels. Its empty edges cost nothing, so it can be as large as it
- *  needs to be: wide enough, for one, for the offsets to put a character's feet at the middle of the
+ *  A sprite's position, size and mirroring always apply to the whole frame. The frames of an
+ *  animation therefore stay aligned with each other, however much their rectangles differ. Empty
+ *  space in the whole frame uses no memory and takes no time to draw, so the whole frame can be as
+ *  large as necessary. For example, the offsets can place a character's feet at the middle of the
  *  bottom edge in every frame.
  */
 typedef struct
 {
-    int16_t x;                      ///< The left column of its pixels in the image.
-    int16_t y;                      ///< The top row of its pixels in the image.
-    int16_t w;                      ///< How many columns there are, or 0 for a frame without pixels, which draws nothing.
-    int16_t h;                      ///< How many rows there are.
-    int16_t offset_x;               ///< The column of the whole frame that x is at.
-    int16_t offset_y;               ///< The row of the whole frame that y is at.
+    int16_t x;                      ///< The left column of the rectangle in the image.
+    int16_t y;                      ///< The top row of the rectangle in the image.
+    int16_t w;                      ///< The width of the rectangle, or 0 if the frame has no pixels. Such a frame draws nothing.
+    int16_t h;                      ///< The height of the rectangle.
+    int16_t offset_x;               ///< The distance from the left edge of the whole frame to the left edge of the rectangle.
+    int16_t offset_y;               ///< The distance from the top edge of the whole frame to the top edge of the rectangle.
 } sr_sprite_frame_t;
 
 /**
- *  A sprite sheet is an image that holds a sprite's frames, for sr_draw_sprite() and sr_3d.h's
- *  sprites. Every frame has the same size. By default the frames are stored whole in a grid. They
- *  run along each row, then continue on the next row, starting with frame 0 at (x, y):
+ *  Describes a sprite sheet: an image that contains the frames of a sprite. sr_draw_sprite() and
+ *  the sprites of sr_3d.h draw from sprite sheets. All the frames of a sheet have the same size.
+ *
+ *  By default, the frames are stored in a grid. They run along each row, then continue on the next
+ *  row, starting with frame 0 at (x, y):
  *  @code
  *  (x, y)
  *     +----+ +----+ +----+ +----+    columns = 4
@@ -2650,36 +2656,40 @@ typedef struct
  *  { .image = image }. If an image contains several animations, with one animation per row, make
  *  a separate sheet for each and give it the appropriate y coordinate.
  *
- *  With a table (sr_sprite_sheet_t::frames), each frame's pixels can be anywhere in the image, in
- *  any order, and frames can share them. The table says where, and x, y, stride_x, stride_y and
- *  columns are not read. Several sheets can use one table, each from its own first frame:
+ *  A sheet can have a frame table instead of a grid. In that case, frames points to an array of
+ *  sr_sprite_frame_t that gives the position of each frame's pixels. The frames can then be
+ *  anywhere in the image, in any order, and several frames can use the same pixels. The members x,
+ *  y, stride_x, stride_y and columns are ignored. Several sheets can share one table, with each
+ *  sheet starting at a different entry:
  *  @code
  *  static const sr_sprite_frame_t hero_frames[] = { { 16, 11, 79, 104, 30, 28 }, { 110, 10, 79, 105, 30, 27 }, ... };
  *  static const sr_sprite_sheet_t idle = { .image = &hero, .w = 138, .h = 132, .count = 10, .frames = hero_frames };
  *  static const sr_sprite_sheet_t walk = { .image = &hero, .w = 138, .h = 132, .count = 11, .frames = hero_frames + 10 };
  *  @endcode
- *  A frame looks as it would stored whole, as long as its rect leaves out only texels that draw
- *  nothing: those of a keyed pixmap's key, those with an alpha of 0, and a bitmap's clear bits.
- *  sr_draw_sprite() draws the same pixels. In a scaled sprite of sr_3d.h, a few pixels can take
- *  the texel next to the one that they would take. SR_DRAW_BILINEAR reads no texel outside the
- *  rect, so for the same soft outline, the rect must include one empty texel around the pixels.
+ *  A frame drawn from a table looks the same as it would if the image stored the whole frame. The
+ *  table's rectangle can leave out only texels that are never drawn: the key colour of a keyed
+ *  pixmap, texels with an alpha of 0, and the clear bits of a bitmap. There are two exceptions:
+ *  - When sr_3d.h draws a sprite whose edges are not on whole pixels, some pixels can show the
+ *    texel next to the one that they would otherwise show.
+ *  - SR_DRAW_BILINEAR does not read texels outside the rectangle. To keep the soft outline of a
+ *    whole frame, the rectangle must include a border of empty texels, one texel wide.
  *
- *  Every frame must lie within the image, and every rect of a table within the whole frame
- *  (asserted). Sheet metadata is read when drawing; keep the image's pixels unchanged until the
- *  frame is presented.
+ *  Every frame must lie within the image, and every rectangle in a table must lie within the whole
+ *  frame (asserted). Sheet metadata is read when drawing. Keep the image's pixels unchanged until
+ *  the frame is presented.
  */
 typedef struct
 {
     const sr_backbuffer_t* image;       ///< The image: a pixmap or a bitmap.
     int16_t x;                          ///< Frame 0's left column in the image.
     int16_t y;                          ///< Frame 0's top row in the image.
-    int16_t w;                          ///< A frame's width, or 0 for a single frame: the image's scissor rect. With a table, the whole frame's, never 0.
+    int16_t w;                          ///< A frame's width, or 0 for a single frame that covers the image's scissor rectangle. With a frame table, this is the whole frame's width and must not be 0.
     int16_t h;                          ///< A frame's height.
     int16_t stride_x;                   ///< From one frame's left column to the next one's, or 0 for w.
     int16_t stride_y;                   ///< From one row of frames' top row to the next one's, or 0 for h.
     uint16_t columns;                   ///< How many frames a row has, or 0 for every frame in one row.
     uint16_t count;                     ///< How many frames there are, or 0 for 1.
-    const sr_sprite_frame_t* frames;    ///< Where each of the count frames is, or NULL for the grid. It must stay valid and unchanged for as long as the sheet must.
+    const sr_sprite_frame_t* frames;    ///< The frame table, which has count entries, or NULL if the frames are in a grid. The table must stay valid and unchanged for as long as the sheet.
 } sr_sprite_sheet_t;
 
 /// Mirrors a sprite left to right.
@@ -2688,11 +2698,12 @@ typedef struct
 #define SR_SPRITE_FLIP_Y 0x2
 
 /**
- *  Gives the size of a sheet's frames: for placing a sprite, or for a hit test. With a table
- *  (sr_sprite_sheet_t::frames) it is the whole frame's, whatever part of it has pixels.
+ *  Gets the size of a sheet's frames, for example to place a sprite or to test whether a point is
+ *  inside a sprite. If the sheet has a frame table (sr_sprite_sheet_t::frames), this is the size of
+ *  the whole frame, not the size of the rectangle that holds its pixels.
  *  @param sheet    the sprite sheet.
- *  @param w        the width.
- *  @param h        the height.
+ *  @param w        receives the width of a frame, in pixels.
+ *  @param h        receives the height of a frame, in pixels.
  */
 static inline void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int16_t* h)
 {
@@ -2709,12 +2720,12 @@ static inline void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, in
 }
 
 /**
- *  Returns where a frame's pixels are in its sheet's image, and where they go in the whole frame.
- *  Without a table (sr_sprite_sheet_t::frames), a frame is stored whole: its rect has the size that
- *  sr_sprite_sheet_frame_size() gives and its offsets are 0.
+ *  Returns the rectangle of the image that holds a frame's pixels, and the position of that
+ *  rectangle in the whole frame. If the sheet has no frame table (sr_sprite_sheet_t::frames), the
+ *  rectangle is the whole frame and both offsets are 0.
  *  @param sheet    the sprite sheet.
- *  @param frame    the frame, under the sheet's count (asserted).
- *  @return         the frame's rect and offsets.
+ *  @param frame    the index of the frame. It must be less than the sheet's count (asserted).
+ *  @return         the frame's rectangle and offsets.
  */
 static inline sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
 {
@@ -2756,20 +2767,55 @@ static inline sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* s
 }
 
 /**
- *  Cuts a scaled sprite's rect on the screen, along one axis, to the pixels that sample its frame's
- *  own rect (sr_sprite_frame_t). For a renderer that draws sprites itself with
- *  sr_interpolate_triangle() or sr_interpolate_polygon(), as sr_3d.h does. The pixels left are given
- *  the texel coordinates that those functions would give them in the whole rect.
- *  @param edges    the whole frame's near and far edge on the screen: left and right, or top and
- *                  bottom. The far one is not less than the near one. Set to the edges of the part to
- *                  draw, which are whole pixels.
- *  @param texels   the texel coordinate at each edge, from the whole frame's left column or top row.
- *                  They are the frame's size apart, the far one less than the near one if the
- *                  sprite is mirrored. Set to those at the new edges.
- *  @param size     how many texels the whole frame has along the axis.
- *  @param first    the first of them in the frame's rect: its offset.
- *  @param count    how many of them are in the rect.
- *  @return         false if no pixel samples the rect. edges and texels are then left as they were.
+ *  Finds which pixels of a scaled sprite to draw when its sheet has a frame table
+ *  (sr_sprite_sheet_t::frames). sr_draw_sprite() and sr_3d_draw_sprites() do this themselves. This
+ *  function is for code that draws its own sprites with sr_interpolate_triangle() or
+ *  sr_interpolate_polygon().
+ *
+ *  A sprite's position and size on the screen are those of the whole frame, but the image stores
+ *  only a rectangle of the frame. The function starts with the edges of the whole frame and moves
+ *  them inwards, until they enclose only the pixels that show the stored rectangle. It also works
+ *  out the texel coordinates at the new edges. It handles one axis at a time, so call it once for
+ *  the columns and once for the rows.
+ *
+ *  For example, suppose that a frame is 16 texels wide, and that the image stores 8 of its columns,
+ *  starting at column 2. The sprite is drawn at twice its size, from x = 100 to x = 132. Each texel
+ *  is 2 pixels wide, so the stored columns are drawn from x = 104 to x = 120:
+ *  @code
+ *      x       100     104             120         132
+ *               +-------+---------------+-----------+
+ *               | empty |    stored     |   empty   |
+ *               +-------+---------------+-----------+
+ *      texel    0       2               10          16
+ *
+ *      // Pixels are sampled at their centres. Half a pixel is a quarter of a texel here, so the
+ *      // texel coordinates start at 0.25 rather than 0.
+ *      sr_fixed_t edges[2] = { SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(132) };
+ *      sr_fixed_t texels[2] = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(16.25f) };
+ *      if (sr_sprite_cut(edges, texels, 16, 2, 8))
+ *      {
+ *          // edges is now { 104, 120 } and texels is { 2.25, 10.25 }, in fixed point.
+ *      }
+ *  @endcode
+ *  The texel coordinates are measured from the corner of the whole frame. To convert them to
+ *  coordinates in the image, add sr_sprite_frame_t::x - sr_sprite_frame_t::offset_x to the columns,
+ *  and sr_sprite_frame_t::y - sr_sprite_frame_t::offset_y to the rows.
+ *
+ *  @note Texel coordinates are rounded. At the edges of the sprite, a pixel's coordinate can fall
+ *  just outside the stored rectangle, so the scanline function must clamp coordinates to the
+ *  rectangle. If the whole frame's edges are not on whole pixels, some pixels can show the texel
+ *  next to the one that they would show if the whole frame were drawn.
+ *  @param edges    on entry, the edges of the whole frame on the screen: left and right, or top and
+ *                  bottom. edges[0] must not be greater than edges[1] (asserted). On return, the
+ *                  edges of the part to draw, which are whole pixels.
+ *  @param texels   on entry, the texel coordinate at each edge. The two coordinates must differ by
+ *                  size. If the sprite is mirrored along this axis, texels[0] is greater than
+ *                  texels[1]. On return, the texel coordinates at the new edges.
+ *  @param size     the width or height of the whole frame, in texels.
+ *  @param first    the first column or row that the image stores: the frame's offset_x or offset_y.
+ *  @param count    the number of columns or rows that the image stores: the frame's w or h.
+ *  @return         true if there are pixels to draw. If no pixel shows the stored rectangle, the
+ *                  function returns false and leaves edges and texels unchanged.
  */
 bool sr_sprite_cut(sr_fixed_t edges[2], sr_fixed_t texels[2], int32_t size, int32_t first, int32_t count);
 
@@ -2792,8 +2838,9 @@ typedef struct
  *  pixmaps are blended. Scaling samples the nearest pixel, or blends the four nearest with
  *  SR_DRAW_BILINEAR, without reading outside the frame. SR_SPRITE_FLIP_X and
  *  SR_SPRITE_FLIP_Y mirror the frame at no extra cost. The image's scissor is ignored unless the
- *  sheet contains a single frame. With a table (sr_sprite_sheet_t::frames), the corner and the size
- *  are the whole frame's, and only the pixels of the frame's rect are drawn.
+ *  sheet contains a single frame. If the sheet has a frame table (sr_sprite_sheet_t::frames), the
+ *  position and the size are those of the whole frame, and only the pixels in the frame's rectangle
+ *  are drawn.
  *  @param backbuffer   the backbuffer, not the sheet's image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_BILINEAR).

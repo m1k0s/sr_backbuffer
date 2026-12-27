@@ -10,12 +10,13 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
-- A sprite sheet can have a table of its frames (`sr_sprite_sheet_t::frames`): where each one's pixels
-  are in the image, and where they go in the whole frame. An image can then leave out frames' empty
-  edges and pack them tightly, as Unity's sprite atlases do, and drawing skips the edges. A sprite's
-  size, anchor, scale and flips are the whole frame's, as before, so frames line up. It works in
-  `sr_draw_sprite()`, `sr_3d_draw_sprites()` and picking. `sr_sprite_sheet_frame_size()` gives the
-  whole frame's size, and `sr_sprite_cut()` cuts a scaled sprite as both do, for other renderers.
+- A sprite sheet can have a frame table (`sr_sprite_sheet_t::frames`). For each frame, the table gives the
+  rectangle of the image that holds its pixels, and the position of that rectangle in the whole frame. An
+  image can therefore leave out the empty edges of its frames and pack them tightly, as Unity's sprite atlases
+  do, and drawing skips the edges. A sprite's position, size, anchor, scale and flips still apply to the whole
+  frame. `sr_draw_sprite()`, `sr_3d_draw_sprites()` and picking all support frame tables.
+  `sr_sprite_sheet_frame_size()` returns the size of the whole frame. Code that draws its own scaled sprites
+  can call `sr_sprite_cut()` to find which pixels to draw.
 - Asset packs hold sprite sheets' tables, and `make_pack.py` and `apps/pack_viewer` show them. Older packs
   load as before. Builds from before this refuse a pack with a table.
 - `MeshExporter.cs` leaves out the empty edges of sprites' frames, so they draw faster. It exports
