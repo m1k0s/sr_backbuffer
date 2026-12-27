@@ -820,7 +820,7 @@ to the pixels drawn is listed under Changed.
   with the most triangles first, so that cores wait less for each other at the end of each band of the
   display.
 - `ruin_dash` runs at a higher frame rate on the ESP32: its scenery's sprites are trimmed to what they show,
-  rather than squares that are mostly empty.
+  rather than squares that are mostly empty. Their images hold only that, which takes 0.9 MB less PSRAM.
 - Untextured triangles of one colour are faster in triangle lists, and so in all that sr_3d draws, most of
   all large ones and those without depth: they are filled two pixels at a time, and step no colour from
   row to row. The pixels are the same.
