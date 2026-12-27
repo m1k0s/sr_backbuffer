@@ -11,6 +11,7 @@
 #   tools/check/codegen.py [--update] [--build] [env]
 #   tools/check/codegen.py --disasm FUNCTION [--build [--flags FLAGS]] [env]
 #   tools/check/codegen.py --disasm FUNCTION --obj FILE.o
+#   tools/check/codegen.py [env] --against OLD [NEW] [--flags FLAGS]
 #   tools/check/codegen.py --sizes REV [--match-addresses] [--flags FLAGS] [env]
 #
 # env is a platformio.ini env (T-Display-S3-AMOLED-touch, the one timed, by default). --update
@@ -25,6 +26,19 @@
 # as an experiment compiled with pio's command (pio run -v) and its -o changed: never compile one
 # into .pio, where pio takes an object as current while its sources' content is unchanged, so a
 # later check reads the experiment's code.
+#
+# --against prints each function whose instructions differ between two versions of the code, to
+# tell without a board whether a change made code slower or only moved it. OLD and NEW are each a
+# git revision, or a header to use in place of the working tree's of that name (a variant of
+# sr_3d.h in a folder of its own); NEW is the working tree by default. It compiles this
+# repository's sources alone, the perf suite's too (-DTEST_PERF=1, with --flags added), in
+# temporary folders: 45 seconds, 10 for versions that ccache has. What only a move changes is left
+# out: addresses, the padding between instructions, and an instruction's short or long form. Under
+# each function are its loops whose counts differ, by the source line of the loop's test: kind,
+# instructions, stack accesses and calls, as in codegen.txt, then the constants loaded again each
+# time round (l32r), which slow a loop and which codegen.txt doesn't count. A perf entry that is
+# slower and runs none of these functions was slowed by where its code is: time it with
+# --match-addresses, below. It checks nothing.
 #
 # --sizes builds the git revision REV and the working tree, in temporary folders (.pio stays as it
 # is), and prints every function of the linked firmware whose size differs, the biggest change
@@ -44,7 +58,8 @@
 # The check and --disasm read the object file the scanlines are compiled into, not the linked firmware: there,
 # PC-relative operands (an l32r's literal) change with the link layout, which changes how padding
 # inside a function decodes, and with it the loops found, when the code hasn't changed at all.
-import argparse, bisect, collections, functools, itertools, json, operator, os, re, shlex, shutil, struct, subprocess, sys, tempfile
+import argparse, bisect, collections, concurrent.futures, difflib, functools, glob, itertools, json, linecache, operator, os, re, shlex, shutil
+import struct, subprocess, sys, tempfile, threading
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
@@ -58,9 +73,10 @@ parser = argparse.ArgumentParser(description='Checks the ESP32 build\'s pixel lo
 parser.add_argument('env', nargs='?', default='T-Display-S3-AMOLED-touch')
 parser.add_argument('--update', action='store_true', help='rewrite codegen.txt from the build')
 parser.add_argument('--build', action='store_true', help='pio run -e env first')
-parser.add_argument('--flags', help='with --sizes, or --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
+parser.add_argument('--flags', help='with --sizes, --against, or --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
 parser.add_argument('--sizes', metavar='REV', help='print each function whose size differs from this git revision\'s')
 parser.add_argument('--match-addresses', action='store_true', help='with --sizes: the pads that start each function at the same address in both')
+parser.add_argument('--against', nargs='+', metavar=('OLD', 'NEW'), help='print each function whose instructions differ between two git revisions or headers (NEW: the working tree)')
 parser.add_argument('--disasm', metavar='FUNCTION', help='print FUNCTION\'s instructions and loops')
 parser.add_argument('--obj', metavar='FILE', help='with --disasm: read this object file rather than the env\'s build')
 arguments = sys.argv[1:]
@@ -73,20 +89,28 @@ update = options.update
 env = options.env
 if options.sizes and (options.update or options.build or options.disasm or options.obj):
     sys.exit('codegen: --sizes goes with --flags and an env alone (it always builds)')
+if options.against:
+    if options.update or options.build or options.disasm or options.obj or options.sizes:
+        sys.exit('codegen: --against goes with --flags and an env alone (it always compiles)')
+    if len(options.against) > 2:
+        sys.exit('codegen: --against takes OLD and NEW (the env goes before it)')
+    if os.name == 'nt':
+        sys.exit('codegen: --against needs macOS or Linux (the commands in pio\'s compilation database)')
 if options.match_addresses:
     if not options.sizes:
         sys.exit('codegen: --match-addresses goes with --sizes')
     if os.name == 'nt':
         sys.exit('codegen: --match-addresses needs macOS or Linux (tools/pad_function.py)')
+if options.match_addresses or options.against:
     if '-DTEST_PERF=1' not in shlex.split(options.flags or ''):
         options.flags = f'-DTEST_PERF=1 {options.flags or ""}'.strip()
-if options.flags is not None and not options.sizes and not (options.build and options.disasm):
-    sys.exit('codegen: --flags needs --sizes, or --build and --disasm (codegen.txt is of the normal build)')
+if options.flags is not None and not options.sizes and not options.against and not (options.build and options.disasm):
+    sys.exit('codegen: --flags needs --sizes, --against, or --build and --disasm (codegen.txt is of the normal build)')
 if options.obj is not None and (not options.disasm or options.build):
     sys.exit('codegen: --obj goes with --disasm, without --build')
 if options.update and options.disasm:
     sys.exit('codegen: --update and --disasm don\'t go together')
-if options.build or options.sizes:
+if options.build or options.sizes or options.against:
     pio = os.environ.get('PIO') or os.path.expanduser('~/.platformio/penv/bin/pio')
     if not os.path.exists(pio):
         pio = shutil.which('pio') or sys.exit('codegen: no PlatformIO (PIO, ~/.platformio or pio on the PATH)')
@@ -294,7 +318,7 @@ if options.sizes:
 tools = os.path.join(os.path.expanduser(os.environ.get('PLATFORMIO_CORE_DIR', '~/.platformio')), 'packages', 'toolchain-xtensa-esp-elf', 'bin')
 objdump = os.path.join(tools, 'xtensa-esp32s3-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
 
-# An object file (ELF, 32-bit, little-endian): what its relocations refer to.
+# An object file (ELF, 32-bit, little-endian): its functions, and what its relocations refer to.
 class ObjectFile:
     def __init__(self, path):
         self.path = path
@@ -307,12 +331,22 @@ class ObjectFile:
         # Of each section: name, type, flags, address, offset, size, link, info, alignment, entry.
         headers = [struct.unpack_from('<10I', data, table + i * entry) for i in range(count)]
         self.sections = [text(headers[names][4] + h[0]) for h in headers]
+        self.strings = [bool(h[2] & 0x20) for h in headers]                         # SHF_STRINGS
         self.contents = [data[h[4]:h[4] + h[5]] if h[1] == 1 else b'' for h in headers]   # SHT_PROGBITS
+        self.functions = []
+        self.labels = [[] for _ in headers]                                         # (offset, name)
         symbols = []
         for header in (h for h in headers if h[1] == 2):                            # SHT_SYMTAB
             for at in range(header[4], header[4] + header[5], 16):
-                name, value, _, _, _, section = struct.unpack_from('<3I2BH', data, at)
-                symbols.append((text(headers[header[6]][4] + name), value, section))
+                name, value, size, info, _, section = struct.unpack_from('<3I2BH', data, at)
+                name = text(headers[header[6]][4] + name)
+                symbols.append((name, value, section))
+                if name and info & 15 in (1, 2) and 0 < section < count:            # STT_OBJECT, STT_FUNC
+                    self.labels[section].append((value, name))
+                    if info & 15 == 2 and size:
+                        self.functions.append(Function(section, value, size, name))
+        for labels in self.labels:
+            labels.sort()
         # By section and offset: (type, the symbol's name, its section, the offset from it).
         self.relocations = [{} for _ in headers]
         # Of the sections that load (SHF_ALLOC), not the debug information's, which has the most.
@@ -330,6 +364,34 @@ class ObjectFile:
             if kind == 1:                                                           # R_XTENSA_32
                 return (*symbol, addend + value)
         return None, 0, value
+
+    # What a relocation refers to, without where it is in the file: a constant's value, a string,
+    # or a function's or a table's name and the offset in it. GCC numbers its copies of functions
+    # and the statics inside them through the file, so their numbers are left out.
+    def referent(self, name, section, offset):
+        if 0 < section < len(self.sections) and 'literal' in self.sections[section]:
+            name, section, offset = self.literal(section, offset)
+            if name is None:
+                return f'{offset:#x}'
+        if not 0 < section < len(self.sections):
+            return f'{name}+{offset:#x}' if offset else name
+        if self.strings[section]:
+            contents = self.contents[section]
+            return repr(contents[offset:contents.index(b'\0', offset)].decode('latin-1'))
+        at = bisect.bisect_right(self.labels[section], (offset, '\x7f')) - 1
+        if at < 0:
+            return self.sections[section]
+        value, name = self.labels[section][at]
+        name = re.sub(r'[$.]\d+$', '', name)
+        return f'{name}+{offset - value:#x}' if offset > value else name
+
+    # A function's bytes, what they refer to and where it runs from: with these equal, two are the
+    # same code.
+    def raw(self, function):
+        section, start, size, _ = function
+        relocations = self.relocations[section]
+        return (self.sections[section].startswith('.iram1'), self.contents[section][start:start + size],
+                [(at - start, kind, self.referent(*symbol)) for at in range(start, start + size) for kind, *symbol in relocations.get(at, [])])
 
 object_file = functools.lru_cache(maxsize=None)(ObjectFile)
 
@@ -584,6 +646,245 @@ def describe(loop):
 
 def is_worse(was, now):
     return (now[0] == 'branch' and was[0] == 'loop') or any(n > w for w, n in zip(was[1:], now[1:]))
+
+# A function's instructions, and the same as they are wherever it lands: (text, target) of each that
+# runs, in its long form, without the nops that align loops, a constant (l32r) by its value and a
+# branch's target by the place of its instruction among them. members are the instructions to
+# take, as indices.
+Code = collections.namedtuple('Code', 'file function instructions kept')
+
+def in_iram(code):
+    return code.file.sections[code.function.section].startswith('.iram1')
+
+def placeless(code, members):
+    relocations = code.file.relocations[code.function.section]
+    kept = [code.instructions[i] for i in sorted(members) if code.instructions[i][1] not in ('nop', 'nop.n')]
+    addresses = [a for a, _, _ in kept]
+    found = []
+    for a, op, ops in kept:
+        op = op[:-2] if op.endswith('.n') else op
+        to = None
+        if is_branch(op) or op.startswith('loop'):
+            if target(ops) is not None:
+                to = bisect.bisect_left(addresses, target(ops))
+                ops = re.sub(r'[0-9a-f]+ <.*', '', ops)
+        elif a in relocations:
+            ops = re.sub(r'[0-9a-f]+( <.*)?$', '', ops) + code.file.referent(*relocations[a][0][1:])
+        elif op == 'or' and ops.split(', ')[1] == ops.split(', ')[2]:
+            op, ops = 'mov', ops.rsplit(', ', 1)[0]
+        found.append((f'{op} {ops}', to))
+    return found
+
+def differing(was, now):
+    matcher = difflib.SequenceMatcher(None, [text for text, _ in was], [text for text, _ in now], autojunk=False)
+    return max(len(was), len(now)) - sum(block.size for block in matcher.get_matching_blocks())
+
+# The constants a loop loads from flash or IRAM (l32r) each time round, but for the address of a
+# function it calls, which -mlongcalls loads right before the call.
+def constants(code, loop):
+    found = []
+    for i in sorted(loop.body):
+        a, op, ops = code.instructions[i]
+        following = code.instructions[i + 1][1:] if i + 1 < len(code.instructions) else ('', '')
+        if op == 'l32r' and not (following[0].startswith('callx') and following[1] == ops.split(',')[0]):
+            found.append(placeless(code, [i])[0][0].split(', ', 1)[1])
+    return found
+
+# The source line of each of a function's loops: its file's name and number, and its text.
+def loop_lines(code, found_loops, tree):
+    if not found_loops:
+        return []
+    addresses = [f'{code.instructions[loop.control][0]:#x}' for loop in found_loops]
+    found = []
+    for line in output(objdump.replace('objdump', 'addr2line'), '-e', code.file.path, '-j', code.file.sections[code.function.section], *addresses).splitlines():
+        path, number = re.match(r'(.*):(\d+|\?)', line).groups()
+        path = os.path.join(tree, path)
+        text = ''
+        if number not in ('0', '?') and os.path.isfile(path):
+            text = linecache.getline(path, int(number)).strip()
+        found.append((f'{os.path.basename(path)}:{number}', text))
+    return found
+
+# How alike two loops are, from 0 to 1: the instructions both have, by name. A change to a function
+# gives its values other registers, and its loops can share a line of an inlined function.
+def likeness(was, now):
+    if was.code == now.code:
+        return 2                        # Before any that differ.
+    names = [collections.Counter(text.split(' ')[0] for text, _ in loop.code) for loop in (was, now)]
+    alike = sum((names[0] & names[1]).values()) / max(len(was.code), len(now.code), 1)
+    return alike if alike >= 0.6 else 0
+
+# Two functions' loops in pairs, in order, None beside one that is like none of the other's.
+def paired_loops(was, now):
+    best = {(i, j): (0, None) for i in range(len(was) + 1) for j in range(len(now) + 1)}
+    for i, j in best:
+        options = [(best[before][0], before) for before in ((i - 1, j), (i, j - 1)) if before in best]
+        if i and j:
+            # To a power, as one good pair is better than two poor ones.
+            alike = likeness(was[i - 1], now[j - 1])
+            if alike:
+                options.append((best[i - 1, j - 1][0] + alike ** 4 + (0.1 if was[i - 1].text == now[j - 1].text else 0), (i - 1, j - 1)))
+        if options:
+            best[i, j] = max(options, key=lambda option: option[0])
+    pairs = []
+    i, j = len(was), len(now)
+    while i or j:
+        before = best[i, j][1]
+        pairs.append((was[before[0]] if before[0] < i else None, now[before[1]] if before[1] < j else None))
+        i, j = before
+    return pairs[::-1]
+
+# The working tree's files in a folder of their own, with a header in place of the library's of
+# its name when one is given. The caller removes it.
+def working_tree(header):
+    folder = tempfile.mkdtemp(prefix='codegen_tree_')
+    names = output('git', '-C', repo, 'ls-files', '-coz', '--exclude-standard').split('\0') + ['platformio_local.ini']
+    for name in filter(None, names):
+        if os.path.isfile(os.path.join(repo, name)):
+            os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+            shutil.copy2(os.path.join(repo, name), os.path.join(folder, name))
+    if header:
+        replaced = glob.glob(os.path.join(folder, 'lib', '*', os.path.basename(header)))
+        if len(replaced) != 1:
+            shutil.rmtree(folder)
+            sys.exit(f'codegen: no header {os.path.basename(header)} in lib/ for {header} to replace (it takes the name of the one it is a version of)')
+        shutil.copy2(header, replaced[0])
+    return folder
+
+# Compiles this repository's own sources in each tree, with the commands pio run would (its
+# compilation database's), all at once. Gives each tree's object files.
+def compile_trees(trees):
+    names = [options.against[0], (options.against + ['the working tree'])[1]]
+    jobs = []
+    for tree in trees:
+        environment = dict(build_env, PLATFORMIO_BUILD_DIR=os.path.join(tree, '.pio', 'build'))
+        done = subprocess.run([pio, 'run', '-e', env, '-t', 'compiledb'], cwd=tree, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        if done.returncode:
+            sys.exit(done.stdout + f'\ncodegen: pio run -e {env} -t compiledb failed in {tree}')
+        with open(os.path.join(tree, 'compile_commands.json')) as f:
+            # The framework's sources have absolute paths.
+            jobs += [(tree, entry) for entry in json.load(f) if not os.path.isabs(entry['file'])]
+    running, failed = set(), threading.Event()
+    def compile_one(job):
+        tree, entry = job
+        obj = os.path.join(tree, entry['output'])
+        os.makedirs(os.path.dirname(obj), exist_ok=True)
+        if failed.is_set():
+            return None
+        # The trees' folders are new each time: ccache is not to look at them, so that a revision
+        # compiled before comes from it.
+        process = subprocess.Popen(shlex.split(entry['command']), cwd=tree, env=dict(build_env, CCACHE_NOHASHDIR='1'), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        running.add(process)
+        text, _ = process.communicate()
+        running.discard(process)
+        if process.returncode and not failed.is_set():
+            failed.set()
+            for other in list(running):
+                other.kill()
+            return f'{text}codegen: {entry["file"]} doesn\'t compile in {names[trees.index(tree)]}'
+        return None
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        for error in pool.map(compile_one, jobs):
+            if error:
+                sys.exit(error)
+    return [[object_file(os.path.join(tree, entry['output'])) for of, entry in jobs if of == tree] for tree in trees]
+
+# A loop as --against compares it: its code (placeless), its counts, the constants among them, and
+# the name and text of its source line.
+ComparedLoop = collections.namedtuple('ComparedLoop', 'code counts constants line text')
+
+def compared_loops(code, tree):
+    found = loops(code.instructions)
+    compared = []
+    for loop, line in zip(found, loop_lines(code, found, tree)):
+        loaded = constants(code, loop)
+        compared.append(ComparedLoop(placeless(code, loop.body), (*measure(code.instructions, loop), len(loaded)), loaded, *line))
+    return compared
+
+# Prints how a function's code differs, loops included. Gives how many loops are worse and better.
+def print_difference(was, now, differ, sides):
+    print(f'{now.function.symbol}: {len(was.kept)} -> {len(now.kept)} instructions, {differ or "only branches"} differ')
+    others = []
+    totals = [0, 0]
+    for w, n in paired_loops(*sides):
+        if w is None or n is None:
+            print(f'  {(w or n).line} {"new" if w is None else "gone"}: {describe((w or n).counts)}')
+        elif w.code != n.code and w.counts == n.counts:
+            others.append(n.line)
+        elif w.code != n.code:
+            better = not is_worse(w.counts, n.counts)
+            totals[better] += 1
+            loaded = [f'{sign}{constant}' for sign, a, b in (('+', n, w), ('-', w, n))
+                      for constant in (collections.Counter(a.constants) - collections.Counter(b.constants)).elements()]
+            print(f'  {n.line} {"better" if better else "worse"}: {describe(n.counts)} (was {describe(w.counts)})'
+                  + (f', constants {" ".join(loaded)}' if loaded else ''))
+    if others:
+        print('  other instructions, the same counts: ' + ', '.join(line + (f' ({count} loops)' if count > 1 else '') for line, count in collections.Counter(others).items()))
+    return totals
+
+if options.against:
+    trees = []
+    try:
+        for what in (options.against + [None])[:2]:
+            trees.append(working_tree(what) if what is None or os.path.isfile(what) else revision.checkout(repo, what, progress))
+        progress('compiling both')
+        sides = []
+        for objects in compile_trees(trees):
+            sides.append({})
+            for obj in objects:
+                for f in obj.functions:
+                    sides[-1].setdefault(source_name(f.symbol), []).append((obj, f))
+        # The functions whose bytes differ, less those that are the same but for where they are.
+        names = sorted(set(sides[0]) | set(sides[1]))
+        changed = []
+        for name in names:
+            copies = [[(obj.raw(f), obj, f) for obj, f in side.get(name, [])] for side in sides]
+            for copy in list(copies[0]):
+                same = next((other for other in copies[1] if other[0] == copy[0]), None)
+                if same:
+                    copies[0].remove(copy)
+                    copies[1].remove(same)
+            if any(copies):
+                changed.append((name, copies))
+        progress(f'comparing {len(changed)} functions')
+        def code_of(copy):
+            _, obj, f = copy
+            instructions = instructions_of(obj.path, obj.sections[f.section], f.address, f.size)
+            code = Code(obj, f, instructions, None)
+            return code._replace(kept=placeless(code, control_flow(instructions)[2]))
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+            codes = [(name, [list(pool.map(code_of, side)) for side in copies]) for name, copies in changed]
+        differences, one_sided = [], []
+        for name, (before, after) in codes:
+            for was in list(before):
+                same = next((now for now in after if now.kept == was.kept and in_iram(now) == in_iram(was)), None)
+                if same:
+                    before.remove(was)
+                    after.remove(same)
+            for was, now in itertools.zip_longest(before, after):
+                if was is None or now is None:
+                    one_sided.append((was or now, 'gone' if now is None else 'new'))
+                else:
+                    differences.append((differing(was.kept, now.kept), was, now))
+        differences.sort(key=lambda d: (-d[0], d[2].function.symbol))
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+            sides = [pool.map(compared_loops, codes, itertools.repeat(tree)) for codes, tree in zip(list(zip(*differences))[1:], trees)]
+        worse = better = 0
+        for (differ, was, now), *both in zip(differences, *sides):
+            if was.kept != now.kept:
+                counts = print_difference(was, now, differ, both)
+                worse, better = worse + counts[0], better + counts[1]
+            if in_iram(was) != in_iram(now):
+                print(f'{now.function.symbol}: now in {"IRAM" if in_iram(now) else "flash"}')
+        for code, what in one_sided:
+            print(f'{code.function.symbol}: {what}, {len(code.kept)} instructions')
+    finally:
+        for tree in trees:
+            shutil.rmtree(tree, ignore_errors=True)
+    if worse or better:
+        print('codegen: a loop\'s counts are its kind, instructions, stack accesses, calls and constants loaded again (l32r)')
+    print(f'codegen: {len(differences)} of {len(names)} functions differ, {len(one_sided)} are new or gone; {worse} loops worse, {better} better')
+    sys.exit(0)
 
 if options.build:
     # Held until this process exits, as the objects are read below.
