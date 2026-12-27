@@ -11313,8 +11313,9 @@ static SR_NOINLINE bool sr_3d_sprite_cut(sr_3d_sprite_placed_t* placed, const sr
 // Places a sprite (see sr_3d_draw_sprites()), given the camera's view and its scales
 // (sr_3d_camera_view, sr_3d_camera_scale_x, sr_3d_camera_scale_y). Returns false if it is dropped:
 // nearer than the near plane, too big or small to draw, or off the scissor. A copy for each
-// projection (sr_3d_sprite_place, sr_3d_sprite_place_orthographic).
-static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog, bool orthographic)
+// projection (sr_3d_sprite_place, sr_3d_sprite_place_orthographic), and one that stops at its rows
+// (sr_3d_sprite_rows).
+static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog, bool orthographic, bool rows_only)
 {
     const sr_3d_sprite_t* sprite = instance->sprite;
     assert(sprite != NULL && sprite->sheet != NULL && sprite->sheet->image != NULL);
@@ -11376,6 +11377,7 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     const sr_fixed_t right = left + (sr_fixed_t)w;
     const sr_fixed_t bottom = top + (sr_fixed_t)h;
     if (!sr_3d_sprite_reach(placed, backbuffer, left, top, right, bottom)) { return false; }
+    if (rows_only) { return true; }
 
     // Texels a pixel, sampled at pixel centres as sr_draw_image samples them: from half a pixel's
     // worth in from the near edge, which a flip makes the far one. A sprite so narrow that this
@@ -11487,11 +11489,18 @@ static void sr_3d_emit_sprite(const sr_3d_triangle_list_t* list, sr_3d_triangle_
 
 static bool sr_3d_sprite_place(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog)
 {
-    return sr_3d_sprite_place_with(placed, instance, backbuffer, z_buffer, camera, view, scale_x, scale_y, fog, false);
+    return sr_3d_sprite_place_with(placed, instance, backbuffer, z_buffer, camera, view, scale_x, scale_y, fog, false, false);
 }
 static SR_NOINLINE bool sr_3d_sprite_place_orthographic(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog)
 {
-    return sr_3d_sprite_place_with(placed, instance, backbuffer, z_buffer, camera, view, scale_x, scale_y, fog, true);
+    return sr_3d_sprite_place_with(placed, instance, backbuffer, z_buffer, camera, view, scale_x, scale_y, fog, true, false);
+}
+
+// Sets the rows of the scissor that a sprite can reach, a little too many for one whose sheet's
+// table cuts it, and nothing else of placed. Returns false if it is dropped.
+static bool sr_3d_sprite_rows(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, bool orthographic)
+{
+    return sr_3d_sprite_place_with(placed, instance, backbuffer, NULL, camera, view, scale_x, scale_y, NULL, orthographic, true);
 }
 
 // Draws sprites (list NULL), or adds them to a segment of a list, in order.
@@ -12239,7 +12248,7 @@ static void sr_3d_draw_mesh_check_arrays(const sr_display_t* display, const sr_3
 // Adds each of a group's meshes or sprites to the hashes of the bands that it can draw in, for a
 // backbuffer that records. Anything new that preparing or drawing one reads goes into its hash, or
 // a changed band is skipped.
-static void sr_3d_draw_mesh_add_inputs(uint32_t (*bands)[2], const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* group)
+static void sr_3d_draw_mesh_add_inputs(uint32_t (*bands)[2], const sr_backbuffer_t* backbuffer, const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* group)
 {
     const int32_t band_rows = sr_backbuffer_band_rows(backbuffer);
     const sr_3d_camera_t* camera = &group->camera;
@@ -12273,8 +12282,7 @@ static void sr_3d_draw_mesh_add_inputs(uint32_t (*bands)[2], const sr_backbuffer
         {
             const sr_3d_sprite_instance_t* instance = &queue->sprites[i];
             sr_3d_sprite_placed_t placed;
-            if (!(orthographic ? sr_3d_sprite_place_orthographic(&placed, instance, backbuffer, z_buffer, camera, &view, scale_x, scale_y, group->fog) :
-                sr_3d_sprite_place(&placed, instance, backbuffer, z_buffer, camera, &view, scale_x, scale_y, group->fog))) { continue; }
+            if (!sr_3d_sprite_rows(&placed, instance, backbuffer, camera, &view, scale_x, scale_y, orthographic)) { continue; }
             first_band = placed.first_row / band_rows;
             last_band = placed.last_row / band_rows;
             sr_3d_draw_mesh_hash_sprite(inputs, instance);
@@ -12385,7 +12393,7 @@ static bool sr_3d_draw_mesh_record(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_
     queue->mesh_bands = (sr_3d_draw_mesh_bands_t*)room;
     if (queue->mesh_bands_capacity != capacity) { memset(queue->mesh_bands, 0, queue->mesh_bands_capacity); }
     memset(queue->band_inputs, 0, sizeof(*queue->band_inputs) * band_count);
-    for (uint32_t g = first; g < end; ++g) { sr_3d_draw_mesh_add_inputs(queue->band_inputs, backbuffer, queue->z_buffer, queue, &queue->groups[g]); }
+    for (uint32_t g = first; g < end; ++g) { sr_3d_draw_mesh_add_inputs(queue->band_inputs, backbuffer, queue, &queue->groups[g]); }
 
     // Zeroed, padding and all, so that the same groups record the same bytes.
     sr_3d_draw_mesh_recorded_groups_t recorded;
