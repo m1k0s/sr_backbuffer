@@ -208,8 +208,10 @@ that didn't fit in registers) and its calls. It fails when one gets worse,
 naming the function and the loop, and says when one got better. It also prints each function
 whose size changed by 5% or more, which can move a loop and slow it with the loop unchanged, and
 refuses a build older than the sources. A new variant of a checked function (its name and a
-suffix) fails as new until recorded. Either way, time the change on
-the device (`platforms/esp32/AGENTS.md`), then record the loops:
+suffix) fails as new until recorded. Either way, look at the change with `--against master`
+(below): a loop with fewer instructions can be slower for the constants it loads again, which
+`codegen.txt` doesn't count. Then time it on the device (`platforms/esp32/AGENTS.md`) and record
+the loops:
 
 ```bash
 tools/check/codegen.py --update
