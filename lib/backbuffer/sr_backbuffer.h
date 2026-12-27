@@ -4420,6 +4420,8 @@ typedef enum
     sr_record_type_polygon,
     sr_record_type_fill_polygon,
     sr_record_type_image,
+    sr_record_type_image_scaled,
+    sr_record_type_image_frame,
     sr_record_type_text_glyphs,
     sr_record_type_text_lines,
     sr_record_type_interpolate_triangle,
@@ -4475,15 +4477,27 @@ typedef struct
     sr_pixel_t color;
 } sr_record_poly_t;
 
-// Followed by an sr_image_frame_t, if flags have SR_RECORD_IMAGE_FRAME.
 typedef struct
 {
     sr_backbuffer_t image;              // As it was when drawn (its chroma key), with the part drawn as its scissor.
     int16_t x, y, w, h;
     sr_pixel_t color;
-    uint8_t flags;                      // SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y and SR_RECORD_IMAGE_FRAME.
+    uint8_t flags;                      // SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y.
 } sr_record_image_t;
-#define SR_RECORD_IMAGE_FRAME 0x80
+
+// The whole frame of a scaled sprite whose sheet has a table: it fills the rect on the screen, and the
+// part of the image drawn is a rect of it.
+typedef struct
+{
+    int16_t offset_x, offset_y;         // The part's corner in the frame.
+    int16_t w, h;                       // The frame's size.
+} sr_image_frame_t;
+
+typedef struct
+{
+    sr_record_image_t image;            // Its rect on the screen is the whole frame's.
+    sr_image_frame_t frame;
+} sr_record_image_frame_t;
 
 // Followed by count sr_record_glyph_t.
 typedef struct
@@ -4791,14 +4805,6 @@ static void sr_record_arc(sr_backbuffer_t* backbuffer, sr_record_type_t type, ui
     arc->color = color;
 }
 
-// The whole frame of a scaled sprite whose sheet has a table: it fills the rect on the screen, and the
-// part of the image drawn is a rect of it.
-typedef struct
-{
-    int16_t offset_x, offset_y;         // The part's corner in the frame.
-    int16_t w, h;                       // The frame's size.
-} sr_image_frame_t;
-
 // Where a scaled image is drawn: its edges on the screen, whole pixels, and the texel coordinate at each.
 typedef struct
 {
@@ -4822,23 +4828,26 @@ void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int1
     *h = sheet->h;
 }
 
-sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
+// sr_sprite_sheet_frame() for a sheet that has a table: its entry for the frame.
+static inline const sr_sprite_frame_t* sr_sprite_table_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
 {
-    assert(sheet != NULL && sheet->image != NULL);
+    assert(sheet->frames != NULL && sheet->w > 0 && sheet->h > 0);
+    assert(frame < (sheet->count != 0 ? sheet->count : 1u));
+    const sr_sprite_frame_t* rect = &sheet->frames[frame];
+    assert(rect->w >= 0 && rect->h >= 0 && rect->offset_x >= 0 && rect->offset_y >= 0);
+    assert((int32_t)rect->offset_x + rect->w <= sheet->w && (int32_t)rect->offset_y + rect->h <= sheet->h);
+    assert(rect->x >= 0 && (int32_t)rect->x + rect->w <= sheet->image->width);
+    assert(rect->y >= 0 && (int32_t)rect->y + rect->h <= sheet->image->height);
+    return rect;
+}
+
+// sr_sprite_sheet_frame() for a sheet that has no table.
+static inline sr_sprite_frame_t sr_sprite_grid_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
+{
     const sr_backbuffer_t* image = sheet->image;
     const uint32_t count = sheet->count != 0 ? sheet->count : 1u;
-    assert(frame < count);
+    assert(sheet->frames == NULL && frame < count);
     sr_sprite_frame_t rect;
-    if (sheet->frames != NULL)
-    {
-        rect = sheet->frames[frame];
-        assert(sheet->w > 0 && sheet->h > 0);
-        assert(rect.w >= 0 && rect.h >= 0 && rect.offset_x >= 0 && rect.offset_y >= 0);
-        assert((int32_t)rect.offset_x + rect.w <= sheet->w && (int32_t)rect.offset_y + rect.h <= sheet->h);
-        assert(rect.x >= 0 && (int32_t)rect.x + rect.w <= image->width);
-        assert(rect.y >= 0 && (int32_t)rect.y + rect.h <= image->height);
-        return rect;
-    }
     rect.offset_x = 0;
     rect.offset_y = 0;
     sr_sprite_sheet_frame_size(sheet, &rect.w, &rect.h);
@@ -4859,6 +4868,13 @@ sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t
     rect.x = (int16_t)frame_x;
     rect.y = (int16_t)frame_y;
     return rect;
+}
+
+sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
+{
+    assert(sheet != NULL && sheet->image != NULL);
+    if (sheet->frames != NULL) { return *sr_sprite_table_frame(sheet, frame); }
+    return sr_sprite_grid_frame(sheet, frame);
 }
 
 // The interpolators' step in texels from one pixel to the next (sr_gradients_initialize), for a
@@ -4994,29 +5010,10 @@ static bool sr_image_place(sr_image_placed_t* placed, int16_t x, int16_t y, int1
     return true;
 }
 
-// Records drawing the part of image from src_x0, src_y0 to src_x1, src_y1 (inclusive), a rect of
-// frame unless that is NULL.
-static void sr_record_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, const sr_backbuffer_t* image,
-    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags, const sr_image_frame_t* frame)
+// Fills in the record of an image's part from src_x0, src_y0 to src_x1, src_y1 (inclusive).
+static inline void sr_record_image_set(sr_record_image_t* call, int16_t x, int16_t y, int16_t w, int16_t h, const sr_backbuffer_t* image,
+    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags)
 {
-    if (w <= 0 || h <= 0 || image == NULL) { return; }
-    assert(!sr_backbuffer_is_recording(image));
-    int32_t x0 = x;
-    int32_t y0 = y;
-    int32_t x1 = (int32_t)x + w - 1;
-    int32_t y1 = (int32_t)y + h - 1;
-    if (frame != NULL)
-    {
-        sr_image_placed_t placed;
-        if (!sr_image_place(&placed, x, y, w, h, src_x0, src_y0, src_x1 - src_x0 + 1, src_y1 - src_y0 + 1, flags, frame)) { return; }
-        x0 = SR_FIXED_TO_INT32(placed.x[0]);
-        y0 = SR_FIXED_TO_INT32(placed.y[0]);
-        x1 = SR_FIXED_TO_INT32(placed.x[1]) - 1;
-        y1 = SR_FIXED_TO_INT32(placed.y[1]) - 1;
-    }
-    const uint32_t size = sizeof(sr_record_image_t) + (frame != NULL ? sizeof(*frame) : 0);
-    sr_record_image_t* call = (sr_record_image_t*)sr_record_call(backbuffer, sr_record_type_image, checked, x0, y0, x1, y1, size);
-    if (call == NULL) { return; }
     // Copied byte for byte, so that its padding is the same each frame too.
     memcpy(&call->image, image, sizeof(*image));
     call->image.scissor_x0 = (int16_t)src_x0;
@@ -5029,11 +5026,46 @@ static void sr_record_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16
     call->h = h;
     call->color = color;
     call->flags = (uint8_t)flags;
-    if (frame != NULL)
-    {
-        call->flags |= SR_RECORD_IMAGE_FRAME;
-        memcpy(call + 1, frame, sizeof(*frame));
-    }
+}
+
+// Whether an image's part of src_w by src_h texels, drawn w by h and mirrored as flags say
+// (SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y), takes sr_draw_image_scaled. sr_draw_image_blit draws the
+// others, at their own size, but has no way to mirror a bitmap.
+static inline bool sr_image_is_scaled(const sr_backbuffer_t* image, int32_t w, int32_t h, int32_t src_w, int32_t src_h, uint32_t flags)
+{
+    return w != src_w || h != src_h || (flags != 0 && (image->type & sr_backbuffer_type_pixmap) == 0);
+}
+
+// Records drawing the part of image from src_x0, src_y0 to src_x1, src_y1 (inclusive). Inlined, as
+// it has 13 arguments, 7 of them on Xtensa's stack.
+static SR_ALWAYS_INLINE void sr_record_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, const sr_backbuffer_t* image,
+    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags)
+{
+    const int32_t src_w = src_x1 - src_x0 + 1;
+    const int32_t src_h = src_y1 - src_y0 + 1;
+    if (w <= 0 || h <= 0 || src_w <= 0 || src_h <= 0) { return; }
+    assert(!sr_backbuffer_is_recording(image));
+    const sr_record_type_t type = sr_image_is_scaled(image, w, h, src_w, src_h, flags) ? sr_record_type_image_scaled : sr_record_type_image;
+    sr_record_image_t* call = (sr_record_image_t*)sr_record_call(backbuffer, type, checked, x, y, (int32_t)x + w - 1, (int32_t)y + h - 1, sizeof(sr_record_image_t));
+    if (call == NULL) { return; }
+    sr_record_image_set(call, x, y, w, h, image, src_x0, src_y0, src_x1, src_y1, color, flags);
+}
+
+// Records drawing the part of image from src_x0, src_y0 to src_x1, src_y1 (inclusive), a rect of
+// frame, which fills the rect at x, y. Filed under the rows that the part covers.
+static void sr_record_image_frame(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, const sr_backbuffer_t* image,
+    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags, const sr_image_frame_t* frame)
+{
+    if (w <= 0 || h <= 0) { return; }
+    assert(!sr_backbuffer_is_recording(image));
+    sr_image_placed_t placed;
+    if (!sr_image_place(&placed, x, y, w, h, src_x0, src_y0, src_x1 - src_x0 + 1, src_y1 - src_y0 + 1, flags, frame)) { return; }
+    sr_record_image_frame_t* call = (sr_record_image_frame_t*)sr_record_call(backbuffer, sr_record_type_image_frame, checked,
+        SR_FIXED_TO_INT32(placed.x[0]), SR_FIXED_TO_INT32(placed.y[0]), SR_FIXED_TO_INT32(placed.x[1]) - 1, SR_FIXED_TO_INT32(placed.y[1]) - 1,
+        sizeof(sr_record_image_frame_t));
+    if (call == NULL) { return; }
+    sr_record_image_set(&call->image, x, y, w, h, image, src_x0, src_y0, src_x1, src_y1, color, flags);
+    memcpy(&call->frame, frame, sizeof(*frame));
 }
 
 // The box a vertex's (subpixel) x, y can draw pixels in, added to x0, y0, x1, y1.
@@ -11104,6 +11136,29 @@ static SR_ALWAYS_INLINE void sr_blit_alpha_line(sr_pixel_t* dst, int32_t dst_w, 
     }
 }
 
+// The rows of sr_blit_pixmap_alpha, w by h texels from src drawn at x, y, which is at buffer. A
+// function out of line for each direction: beside other loops, the ESP32's registers hold fewer of
+// the pixel loop's offsets and masks, which takes up to 3% longer.
+static SR_ALWAYS_INLINE void sr_blit_alpha_rows(uint8_t* buffer, int32_t pitch, const uint8_t* src, int32_t src_pitch, int32_t x, int32_t y, int32_t w, int32_t h, const bool flip_x)
+{
+    for (int32_t row = 0; row < h; ++row, buffer += pitch, src += src_pitch)
+    {
+        uint32_t offsets[4];
+        sr_alpha_dither_offsets(x, y + row, offsets);
+        sr_blit_alpha_line((sr_pixel_t*)buffer, w, (const sr_alpha_texel_t*)src, offsets, flip_x);
+    }
+}
+
+static SR_NOINLINE void sr_blit_alpha_rows_right(uint8_t* buffer, int32_t pitch, const uint8_t* src, int32_t src_pitch, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    sr_blit_alpha_rows(buffer, pitch, src, src_pitch, x, y, w, h, false);
+}
+
+static SR_NOINLINE void sr_blit_alpha_rows_left(uint8_t* buffer, int32_t pitch, const uint8_t* src, int32_t src_pitch, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    sr_blit_alpha_rows(buffer, pitch, src, src_pitch, x, y, w, h, true);
+}
+
 // Blits an alpha pixmap's rect 1:1, blended, mirrored as flags say (SR_SPRITE_FLIP_X,
 // SR_SPRITE_FLIP_Y), as sr_blit_pixmap_flipped does an opaque or keyed one.
 static void sr_blit_pixmap_alpha(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, uint32_t flags)
@@ -11132,19 +11187,7 @@ static void sr_blit_pixmap_alpha(sr_backbuffer_t* backbuffer, uint16_t checked, 
     const uint8_t* src = image->buffer + (int32_t)image->pitch * src_y + (int32_t)sizeof(sr_alpha_texel_t) * src_x;
 
     const int32_t dx = clipped_x1 - clipped_x0 + 1;
-    for (int32_t dst_y = clipped_y0; dst_y <= clipped_y1; ++dst_y, buffer += pitch, src += src_pitch)
-    {
-        uint32_t offsets[4];
-        sr_alpha_dither_offsets(clipped_x0, dst_y, offsets);
-        if (flip_x)
-        {
-            sr_blit_alpha_line((sr_pixel_t*)buffer, dx, (const sr_alpha_texel_t*)src, offsets, true);
-        }
-        else
-        {
-            sr_blit_alpha_line((sr_pixel_t*)buffer, dx, (const sr_alpha_texel_t*)src, offsets, false);
-        }
-    }
+    (flip_x ? &sr_blit_alpha_rows_left : &sr_blit_alpha_rows_right)(buffer, pitch, src, src_pitch, clipped_x0, clipped_y0, dx, clipped_y1 - clipped_y0 + 1);
 }
 
 // An alpha pixmap's scanline scaled to the nearest texel, blended (sr_blend_alpha_store).
@@ -11385,111 +11428,130 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
     }
 }
 
-// sr_draw_image's drawing, the part of the image from src_x0, src_y0 to src_x1, src_y1
-// (inclusive) mirrored as flags say (SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y): what sr_draw_sprite
-// and replaying either draw. The image's own scissor is not read. The part fills the rect at x, y, or
-// is a rect of the frame that does, unless frame is NULL: only a scaled sprite has one.
-static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image,
+// Whether a pixmap's pixels and the backbuffer's (a band's rows, or all) overlap, for asserts.
+static inline bool sr_image_shares_pixels(const sr_backbuffer_t* backbuffer, const sr_backbuffer_t* image)
+{
+    const uint32_t rows = backbuffer->band_row_count != 0 ? (uint32_t)backbuffer->band_row_count : (uint32_t)backbuffer->height;
+    return (image->type & sr_backbuffer_type_pixmap) != 0
+        && (uintptr_t)(image->buffer + (size_t)image->pitch * image->height) > (uintptr_t)backbuffer->buffer
+        && (uintptr_t)(backbuffer->buffer + (size_t)backbuffer->pitch * rows) > (uintptr_t)image->buffer;
+}
+
+// Draws the part of the image from src_x0, src_y0 to src_x1, src_y1 (inclusive), which isn't empty,
+// scaled, or a bitmap mirrored, as flags say (SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y). The part fills the
+// rect at x, y, or is a rect of the frame that does, unless frame is NULL.
+static void sr_draw_image_scaled(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image,
     int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags, const sr_image_frame_t* frame)
 {
-    if (w <= 0 || h <= 0) { return; }
-
-    int32_t x0 = x;
-    int32_t y0 = y;
-    int32_t x1 = x + w - 1;
-    int32_t y1 = y + h - 1;
-
-    assert(image != NULL);
-    // A pixmap's pixels and the backbuffer's (a band's rows, or all) don't overlap.
-    assert((image->type & sr_backbuffer_type_pixmap) == 0
-        || (uintptr_t)(image->buffer + (size_t)image->pitch * image->height) <= (uintptr_t)backbuffer->buffer
-        || (uintptr_t)(backbuffer->buffer + (size_t)backbuffer->pitch * (backbuffer->band_row_count != 0 ? backbuffer->band_row_count : backbuffer->height)) <= (uintptr_t)image->buffer);
-    int32_t src_w = src_x1 - src_x0 + 1;
-    int32_t src_h = src_y1 - src_y0 + 1;
-
-    // An empty source scissor: nothing to draw.
-    if (src_w <= 0 || src_h <= 0) { return; }
-
     const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
     const bool alpha = (image->type & sr_backbuffer_type_alpha) != 0;
     assert(!alpha || pixmap);
-    if (w == src_w && h == src_h && frame == NULL && (flags == 0 || pixmap))
+    assert(!sr_image_shares_pixels(backbuffer, image));
+
+    // Of a frame, the sides that are inside the scissor are for its part too.
+    if (sr_scissor_test_rect(backbuffer, &checked, x, y, x + w - 1, y + h - 1) == SR_CLIP_REJECTED) { return; }
+    sr_image_placed_t placed;
+    if (!sr_image_place(&placed, x, y, w, h, src_x0, src_y0, src_x1 - src_x0 + 1, src_y1 - src_y0 + 1, flags, frame)) { return; }
+
+    const sr_fixed_t l0[] = { placed.x[0], placed.y[0], placed.u[0], placed.v[0] };
+    const sr_fixed_t l1[] = { placed.x[0], placed.y[1], placed.u[0], placed.v[1] };
+    const sr_fixed_t r0[] = { placed.x[1], placed.y[0], placed.u[1], placed.v[0] };
+    const sr_fixed_t r1[] = { placed.x[1], placed.y[1], placed.u[1], placed.v[1] };
+
+    sr_image_interpolation_info_t info = { .image = image, .src_x0 = src_x0, .src_y0 = src_y0, .src_x1 = src_x1, .src_y1 = src_y1 };
+    if (pixmap && (checked & SR_DRAW_BILINEAR) != 0)
     {
-        if (alpha)
-        {
-            sr_blit_pixmap_alpha(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, flags);
-        }
-        else if (flags != 0)
-        {
-            sr_blit_pixmap_flipped(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, image->key, flags);
-        }
-        else if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
-        {
-            sr_blit_pixmap_keyed(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, image->key);
-        }
-        else if (pixmap)
-        {
-            sr_blit_pixmap(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, 0);
-        }
-        else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
-        {
-            assert((image->type & sr_backbuffer_type_bitmap) != 0);
-            sr_blit_bitmap_msb(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
-        }
-        else
-        {
-            assert((image->type & sr_backbuffer_type_bitmap) != 0);
-            sr_blit_bitmap_lsb(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
-        }
+        sr_bilinear_dither_build(info.bilinear_dither);
+    }
+    sr_interpolate_scanline_t interpolate_scanline;
+    if (alpha)
+    {
+        interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_alpha_bilinear : &sr_interpolate_scanline_UV_pixmap_alpha;
+    }
+    else if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
+    {
+        info.color = image->key;
+        interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_bilinear_keyed : &sr_interpolate_scanline_UV_pixmap_keyed;
+    }
+    else if (pixmap)
+    {
+        interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_bilinear : &sr_interpolate_scanline_UV_pixmap;
+    }
+    else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
+    {
+        info.color = color;
+        assert((image->type & sr_backbuffer_type_bitmap) != 0);
+        interpolate_scanline = &sr_interpolate_scanline_UV_bitmap_msb;
     }
     else
     {
-        // Of a frame, the sides that are inside the scissor are for its part too.
-        if (sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1) == SR_CLIP_REJECTED) { return; }
-        sr_image_placed_t placed;
-        if (!sr_image_place(&placed, x, y, w, h, src_x0, src_y0, src_w, src_h, flags, frame)) { return; }
+        info.color = color;
+        assert((image->type & sr_backbuffer_type_bitmap) != 0);
+        interpolate_scanline = &sr_interpolate_scanline_UV_bitmap_lsb;
+    }
 
-        const sr_fixed_t l0[] = { placed.x[0], placed.y[0], placed.u[0], placed.v[0] };
-        const sr_fixed_t l1[] = { placed.x[0], placed.y[1], placed.u[0], placed.v[1] };
-        const sr_fixed_t r0[] = { placed.x[1], placed.y[0], placed.u[1], placed.v[0] };
-        const sr_fixed_t r1[] = { placed.x[1], placed.y[1], placed.u[1], placed.v[1] };
+    // U and V are planar (U follows x, V follows y), so the rect is one polygon:
+    // one span per scanline instead of one per triangle.
+    const sr_fixed_t* quad[4] = { l0, r0, r1, l1 };
+    sr_interpolate_polygon(backbuffer, checked, 4, 4, quad, interpolate_scanline, (sr_handle_t){ .ptr = &info });
+}
 
-        sr_image_interpolation_info_t info = { .image = image, .src_x0 = src_x0, .src_y0 = src_y0, .src_x1 = src_x1, .src_y1 = src_y1 };
-        if (pixmap && (checked & SR_DRAW_BILINEAR) != 0)
-        {
-            sr_bilinear_dither_build(info.bilinear_dither);
-        }
-        sr_interpolate_scanline_t interpolate_scanline;
-        if (alpha)
-        {
-            interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_alpha_bilinear : &sr_interpolate_scanline_UV_pixmap_alpha;
-        }
-        else if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
-        {
-            info.color = image->key;
-            interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_bilinear_keyed : &sr_interpolate_scanline_UV_pixmap_keyed;
-        }
-        else if (pixmap)
-        {
-            interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_bilinear : &sr_interpolate_scanline_UV_pixmap;
-        }
-        else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
-        {
-            info.color = color;
-            assert((image->type & sr_backbuffer_type_bitmap) != 0);
-            interpolate_scanline = &sr_interpolate_scanline_UV_bitmap_msb;
-        }
-        else
-        {
-            info.color = color;
-            assert((image->type & sr_backbuffer_type_bitmap) != 0);
-            interpolate_scanline = &sr_interpolate_scanline_UV_bitmap_lsb;
-        }
+// Draws the part of the image from src_x0, src_y0 to src_x1, src_y1 (inclusive), which isn't empty,
+// at its own size with its corner at x0, y0. A pixmap is mirrored as flags say (SR_SPRITE_FLIP_X,
+// SR_SPRITE_FLIP_Y), which a bitmap can't be.
+static void sr_draw_image_blit(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, sr_backbuffer_t* image,
+    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags)
+{
+    const int32_t x1 = x0 + src_x1 - src_x0;
+    const int32_t y1 = y0 + src_y1 - src_y0;
+    const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
+    assert(pixmap || flags == 0);
+    assert(!sr_image_shares_pixels(backbuffer, image));
+    if ((image->type & sr_backbuffer_type_alpha) != 0)
+    {
+        assert(pixmap);
+        sr_blit_pixmap_alpha(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, flags);
+    }
+    else if (flags != 0)
+    {
+        sr_blit_pixmap_flipped(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, image->key, flags);
+    }
+    else if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
+    {
+        sr_blit_pixmap_keyed(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, image->key);
+    }
+    else if (pixmap)
+    {
+        sr_blit_pixmap(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, 0);
+    }
+    else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
+    {
+        assert((image->type & sr_backbuffer_type_bitmap) != 0);
+        sr_blit_bitmap_msb(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
+    }
+    else
+    {
+        assert((image->type & sr_backbuffer_type_bitmap) != 0);
+        sr_blit_bitmap_lsb(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
+    }
+}
 
-        // U and V are planar (U follows x, V follows y), so the rect is one polygon:
-        // one span per scanline instead of one per triangle.
-        const sr_fixed_t* quad[4] = { l0, r0, r1, l1 };
-        sr_interpolate_polygon(backbuffer, checked, 4, 4, quad, interpolate_scanline, (sr_handle_t){ .ptr = &info });
+// Draws the part of the image from src_x0, src_y0 to src_x1, src_y1 (inclusive) into the rect at
+// x, y, mirrored as flags say. The image's own scissor is not read. Inlined for the same reason as
+// sr_record_image.
+static SR_ALWAYS_INLINE void sr_draw_image_part(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image,
+    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags)
+{
+    const int32_t src_w = src_x1 - src_x0 + 1;
+    const int32_t src_h = src_y1 - src_y0 + 1;
+    if (w <= 0 || h <= 0 || src_w <= 0 || src_h <= 0) { return; }
+    if (sr_image_is_scaled(image, w, h, src_w, src_h, flags))
+    {
+        sr_draw_image_scaled(backbuffer, checked, x, y, w, h, image, src_x0, src_y0, src_x1, src_y1, color, flags, NULL);
+    }
+    else
+    {
+        sr_draw_image_blit(backbuffer, checked, x, y, image, src_x0, src_y0, src_x1, src_y1, color, flags);
     }
 }
 
@@ -11504,7 +11566,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16
     {
         if (image != NULL)
         {
-            sr_record_image(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0, NULL);
+            sr_record_image(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0);
         }
         return;
     }
@@ -11516,7 +11578,42 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16
         return;
     }
 
-    sr_draw_image_flipped(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0, NULL);
+    sr_draw_image_part(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0);
+}
+
+// sr_draw_sprite_with_args for a sheet that has a table. Out of line, so that the values it keeps don't
+// push those of a sheet without one onto the stack, which takes 3% of a 16 pixel sprite's time on the ESP32.
+static SR_NOINLINE void sr_draw_sprite_from_table(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, const sr_sprite_sheet_t* sheet, const sr_draw_sprite_args_t* args)
+{
+    // The frame's rect: the part of the image drawn.
+    const sr_sprite_frame_t* rect = sr_sprite_table_frame(sheet, args->frame);
+    if (rect->w <= 0 || rect->h <= 0) { return; }
+    sr_backbuffer_t* image = (sr_backbuffer_t*)sheet->image;
+    const bool recording = sr_backbuffer_is_recording(backbuffer);
+    if (!recording && backbuffer == image)
+    {
+        assert(backbuffer != image);
+        return;
+    }
+
+    const int32_t rect_x1 = (int32_t)rect->x + rect->w - 1;
+    const int32_t rect_y1 = (int32_t)rect->y + rect->h - 1;
+    const uint32_t flip = args->flags & (SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y);
+    const int16_t w = args->w != 0 ? args->w : sheet->w;
+    const int16_t h = args->h != 0 ? args->h : sheet->h;
+    if (w == sheet->w && h == sheet->h)
+    {
+        // At its own size the rect is an image of its own.
+        x = (int16_t)(x + ((flip & SR_SPRITE_FLIP_X) != 0 ? w - rect->offset_x - rect->w : rect->offset_x));
+        y = (int16_t)(y + ((flip & SR_SPRITE_FLIP_Y) != 0 ? h - rect->offset_y - rect->h : rect->offset_y));
+        if (recording) { sr_record_image(backbuffer, flags, x, y, rect->w, rect->h, image, rect->x, rect->y, rect_x1, rect_y1, args->color, flip); }
+        else { sr_draw_image_part(backbuffer, flags, x, y, rect->w, rect->h, image, rect->x, rect->y, rect_x1, rect_y1, args->color, flip); }
+        return;
+    }
+
+    const sr_image_frame_t frame = { .offset_x = rect->offset_x, .offset_y = rect->offset_y, .w = sheet->w, .h = sheet->h };
+    if (recording) { sr_record_image_frame(backbuffer, flags, x, y, w, h, image, rect->x, rect->y, rect_x1, rect_y1, args->color, flip, &frame); }
+    else if (w > 0 && h > 0) { sr_draw_image_scaled(backbuffer, flags, x, y, w, h, image, rect->x, rect->y, rect_x1, rect_y1, args->color, flip, &frame); }
 }
 
 void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, const sr_sprite_sheet_t* sheet, sr_draw_sprite_args_t args)
@@ -11529,43 +11626,23 @@ void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
     // An image drawn from is drawn into first, by whatever was deferred into it.
     if (sr_backbuffer_has_deferred(image)) { sr_backbuffer_run_deferred(image, sr_deferred_mode_draw); }
 
-    // The frame's rect: the part of the image drawn.
-    const sr_sprite_frame_t rect = sr_sprite_sheet_frame(sheet, args.frame);
-    if (rect.w <= 0 || rect.h <= 0) { return; }
+    if (sheet->frames != NULL)
+    {
+        sr_draw_sprite_from_table(backbuffer, flags, x, y, sheet, &args);
+        return;
+    }
+
+    // The frame: the part of the image drawn.
+    const sr_sprite_frame_t rect = sr_sprite_grid_frame(sheet, args.frame);
     const int32_t rect_x1 = (int32_t)rect.x + rect.w - 1;
     const int32_t rect_y1 = (int32_t)rect.y + rect.h - 1;
+    const int16_t w = args.w != 0 ? args.w : rect.w;
+    const int16_t h = args.h != 0 ? args.h : rect.h;
     const uint32_t flip = args.flags & (SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y);
-    int16_t w = args.w;
-    int16_t h = args.h;
-    const sr_image_frame_t* frame = NULL;
-    sr_image_frame_t whole;
-    if (sheet->frames == NULL)
-    {
-        if (w == 0) { w = rect.w; }
-        if (h == 0) { h = rect.h; }
-    }
-    else if ((w == 0 || w == sheet->w) && (h == 0 || h == sheet->h))
-    {
-        // At its own size the rect is an image of its own.
-        x = (int16_t)(x + ((flip & SR_SPRITE_FLIP_X) != 0 ? sheet->w - rect.offset_x - rect.w : rect.offset_x));
-        y = (int16_t)(y + ((flip & SR_SPRITE_FLIP_Y) != 0 ? sheet->h - rect.offset_y - rect.h : rect.offset_y));
-        w = rect.w;
-        h = rect.h;
-    }
-    else
-    {
-        if (w == 0) { w = sheet->w; }
-        if (h == 0) { h = sheet->h; }
-        whole.offset_x = rect.offset_x;
-        whole.offset_y = rect.offset_y;
-        whole.w = sheet->w;
-        whole.h = sheet->h;
-        frame = &whole;
-    }
 
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_image(backbuffer, flags, x, y, w, h, image, rect.x, rect.y, rect_x1, rect_y1, args.color, flip, frame);
+        sr_record_image(backbuffer, flags, x, y, w, h, image, rect.x, rect.y, rect_x1, rect_y1, args.color, flip);
         return;
     }
 
@@ -11575,7 +11652,7 @@ void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
         return;
     }
 
-    sr_draw_image_flipped(backbuffer, flags, x, y, w, h, image, rect.x, rect.y, rect_x1, rect_y1, args.color, flip, frame);
+    sr_draw_image_part(backbuffer, flags, x, y, w, h, image, rect.x, rect.y, rect_x1, rect_y1, args.color, flip);
 }
 
 typedef void (*sr_blit_image_t)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, int32_t, sr_backbuffer_t*, int32_t, int32_t, int32_t, int32_t, sr_pixel_t);
@@ -11894,10 +11971,17 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
         case sr_record_type_image:
         {
             const sr_record_image_t* image = (const sr_record_image_t*)p;
-            const sr_image_frame_t* frame = (image->flags & SR_RECORD_IMAGE_FRAME) != 0 ? (const sr_image_frame_t*)(image + 1) : NULL;
-            sr_draw_image_flipped(target, checked, image->x, image->y, image->w, image->h, (sr_backbuffer_t*)&image->image,
-                image->image.scissor_x0, image->image.scissor_y0, image->image.scissor_x1, image->image.scissor_y1, image->color,
-                image->flags & (SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y), frame);
+            sr_draw_image_blit(target, checked, image->x, image->y, (sr_backbuffer_t*)&image->image,
+                image->image.scissor_x0, image->image.scissor_y0, image->image.scissor_x1, image->image.scissor_y1, image->color, image->flags);
+            break;
+        }
+        case sr_record_type_image_scaled:
+        case sr_record_type_image_frame:
+        {
+            const sr_record_image_t* image = (const sr_record_image_t*)p;
+            const sr_image_frame_t* frame = call->type == sr_record_type_image_frame ? &((const sr_record_image_frame_t*)p)->frame : NULL;
+            sr_draw_image_scaled(target, checked, image->x, image->y, image->w, image->h, (sr_backbuffer_t*)&image->image,
+                image->image.scissor_x0, image->image.scissor_y0, image->image.scissor_x1, image->image.scissor_y1, image->color, image->flags, frame);
             break;
         }
         case sr_record_type_text_glyphs:

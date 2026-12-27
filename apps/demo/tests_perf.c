@@ -541,6 +541,17 @@ static void perf_op_draw_sprite(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_draw_sprite(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], &perf_sprite_frames, (uint16_t)(i % perf_sprite_frames.count));
 }
 
+// The same from a table (sr_sprite_sheet_t::frames), whose frames are 24 pixels wide and high with a
+// border of 4 that the image leaves out: at their own size the same pixels are drawn.
+#define PERF_SPRITE_TABLE_FRAMES 8
+#define PERF_SPRITE_TABLE_BORDER 4
+static sr_sprite_frame_t perf_sprite_table[PERF_SPRITE_TABLE_FRAMES];
+
+static void perf_op_draw_sprite_scaled(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_sprite(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], &perf_sprite_frames, (uint16_t)(i % perf_sprite_frames.count), .w = perf_rect[i][2], .h = perf_rect[i][3]);
+}
+
 static void perf_op_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_argb[i][0], perf_argb[i][1], perf_argb[i][2], perf_argb[i][3]);
@@ -2608,6 +2619,21 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_sprite_frames.count = (uint16_t)(perf_sprite_frames.columns * (pixmap->height / PERF_SPRITE_FRAME_PIXELS));
     perf_seed = 25; perf_rects(backbuffer, PERF_SPRITE_FRAME_PIXELS, PERF_SPRITE_FRAME_PIXELS, false);
     perf_run(backbuffer, "sr_draw_sprite pixmap 16", &perf_op_draw_sprite, PERF_SHAPES);
+    for (uint32_t i = 0; i < PERF_SPRITE_TABLE_FRAMES; ++i)
+    {
+        const sr_sprite_frame_t rect = sr_sprite_sheet_frame(&perf_sprite_frames, i % perf_sprite_frames.count);
+        perf_sprite_table[i] = rect;
+        perf_sprite_table[i].offset_x = PERF_SPRITE_TABLE_BORDER;
+        perf_sprite_table[i].offset_y = PERF_SPRITE_TABLE_BORDER;
+    }
+    perf_sprite_frames.w = PERF_SPRITE_FRAME_PIXELS + 2 * PERF_SPRITE_TABLE_BORDER;
+    perf_sprite_frames.h = PERF_SPRITE_FRAME_PIXELS + 2 * PERF_SPRITE_TABLE_BORDER;
+    perf_sprite_frames.count = PERF_SPRITE_TABLE_FRAMES;
+    perf_sprite_frames.frames = perf_sprite_table;
+    perf_seed = 25; perf_rects(backbuffer, perf_sprite_frames.w, perf_sprite_frames.h, false);
+    perf_run(backbuffer, "sr_draw_sprite table 16", &perf_op_draw_sprite, PERF_SHAPES);
+    perf_seed = 25; perf_rects(backbuffer, 2 * perf_sprite_frames.w, 2 * perf_sprite_frames.h, false);
+    perf_run(backbuffer, "sr_draw_sprite table 32", &perf_op_draw_sprite_scaled, PERF_SHAPES);
 
     perf_seed = 30; perf_rects(backbuffer, 96, 64, false); perf_corner_colors(true, 0xff);
     perf_run(backbuffer, "sr_fill_rect_multi planar", &perf_op_fill_rect_multi_color, PERF_SHAPES);
