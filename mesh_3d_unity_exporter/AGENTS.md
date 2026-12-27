@@ -65,8 +65,11 @@ Unity attaches none from an Editor folder.
   (`SpaceRoot`); null keeps world space, and the flattened and header exports bit for bit. Its values must be the ones a mesh's header gives
   the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records the
   `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an
-  export against the headers of the same meshes. Atlas export rests on Unity's editor packing
-  (`SpritesOf`): test a change to it with `ExportTest.BatchAtlas`.
+  export against the headers of the same meshes.
+- The sprites that clips give a `SpriteRenderer`, and its own, are the frames of one sheet
+  (`SpritesShown`), in one image: the texture they were cut from, else the atlas page they are all
+  on (`CellsOf`), else the export is refused. Atlases rest on Unity's editor packing (`SpritesOf`).
+  Test a change to either with `ExportTest.BatchAtlas`.
 - A clip's curves on materials become channels of the submeshes (`AnimatedMaterials`), read from the
   curves, not from the posed renderers, whose property blocks `SrFade` writes too. Measured in Unity
   2022.3: `material._Color.r` reaches every slot whose material has `_Color`; `material[1]._Color.r`
