@@ -388,7 +388,7 @@ have `send` instead. You only see `wait` on a board, in an app built with `-DLCD
 
 | Probe | Where | What it times |
 |---|---|---|
-| `prepare_meshes` | `sr_3d.h` | Preparing a batch of meshes: transforming, lighting, culling and clipping them into triangles. `sr_3d_draw_mesh()` collects meshes into batches, so this probe runs fewer times than there are meshes. |
+| `prepare_meshes` | `sr_3d.h` | Preparing a batch of meshes: transforming, lighting, culling and clipping them into triangles. `sr_3d_draw_mesh()` collects meshes into batches, so this probe runs fewer times than there are meshes. On a banded display, this runs inside the first `band_draw`, and prepares only what can be seen in the bands that are drawn. |
 | `transform_mesh_job` | in `prepare_meshes` | One job that transforms part of a large mesh. Large meshes are split between threads. |
 | `prepare_mesh_job` | in `prepare_meshes` | One job that makes the triangles of a mesh, or of part of a large mesh. |
 | `draw_triangles` | `sr_3d.h` | Drawing prepared triangles. On a banded display, this runs inside `band_draw`, for each band that contains triangles. |

@@ -14,24 +14,25 @@ Its Doxygen describes the pipeline. What a change can break:
   prepared into again until the last band (asserted). `sr_3d_clear`, `sr_3d_draw_mesh` and
   `sr_3d_draw_sprites` into a display's backbuffer queue (`sr_3d_draw_mesh_queue`, in groups of
   meshes and of sprites kept in call order, each with its camera and lights, through
-  `sr_backbuffer_defer`); `sr_display_wait`
-  prepares the groups into a list of their own, every segment in scratch of its
-  own, and the backbuffer's next draw call, present, a z-buffer clear or a triangle list draws the
-  clear, those segments and the meshes queued since, or records drawing them. Prepared meshes
-  and each recorded batch count in `sr_3d_draw_mesh_pending`; the list empties when it is 0, so a
-  recording discarded without replay must hold no meshes (`sr_display_resize` discards the
-  queue). A batch whose bands were all skipped never replays: it stops counting once its
-  display presents again (`sr_display_t::presents`), or its recording is discarded: sr_3d
-  stays deferred into it while it holds batches (`sr_3d_draw_mesh_hold`), so a destroyed display
-  is never read after. Whole-frame meshes go through the list too.
-- A banded display skips a batch's bands by its record, a hash of all that the batch is prepared
-  and drawn from (`sr_3d_draw_mesh_claim`): by contents, not addresses, and images and meshes'
-  arrays by their serials. A batch whose hash is the last frame's isn't prepared until a band it
-  reaches is drawn (`sr_3d_draw_mesh_postpone`), so nothing else notices a change. Anything new
-  that preparing or drawing reads goes into the hash, with a case in `check_changed_inputs`.
-  Groups with another camera, ambient light or directional light are a batch of their own, so
-  that one that moves leaves the bands only the others reach skipped. Omni and spot lights differ
-  from mesh to mesh, so meshes that differ in them alone share a batch.
+  `sr_backbuffer_defer`). A whole-frame display prepares the groups at `sr_display_wait`, into a list
+  of their own, every segment in scratch of its own, and its next draw call, present, z-buffer clear
+  or triangle list draws them and those queued since.
+- A banded display records the groups instead (`sr_3d_draw_mesh_record`): a call in each band that
+  they can draw in, drawn from the queue itself, so its arrays keep recorded groups until the
+  display has presented (`sr_display_t::presents`) or the recording is discarded. sr_3d stays
+  deferred into it until then (`sr_3d_draw_mesh_hold`), so a destroyed display is never read after.
+  Another display's groups are meanwhile recorded as they are, each mesh prepared in every band.
+- A band is skipped when its calls' bytes are the last frame's, so each call holds a hash of all that
+  what can draw in that band is prepared and drawn from (`sr_3d_draw_mesh_add_inputs`): by contents,
+  not addresses, and images and meshes' arrays by their serials. Anything new that preparing or
+  drawing reads goes into the hash, with a case in `check_changed_inputs`; anything else that changes
+  stays out of the call, or every band is drawn again.
+- Recorded groups are prepared by the first band drawn, with the scissor narrowed to the changed
+  bands (`sr_display_t::changed_first_row`), so that still meshes elsewhere are culled. `sr_3d_bands`
+  says which bands a mesh is hashed into: a band it misses keeps stale pixels, one too many only
+  costs time. It runs once for a mesh that stands still, whose bands are kept by its hash and its
+  place in the queue (`sr_3d_draw_mesh_bands_t`), so what it reads goes into that hash too. Neither
+  runs in most frames once every band keeps changing (`sr_display_t::whole_frames`).
 - A mesh drawn with `.materials` is a copy (`sr_3d_draw_mesh_copy_t`) in blocks that never move and
   empty once nothing is queued or pending. What outlives that (a mesh recorded as it is) records
   the source mesh, never the copy; the hash takes its source and the copied materials' contents.
@@ -48,7 +49,7 @@ Its Doxygen describes the pipeline. What a change can break:
   sees: after changing its sums, count the runs that fail it. Judge how runs are chosen by pictures of
   `3d`'s frame 0, not by the total error: its texel edges lie almost on pixel centres, where an error
   that differs from row to row shows as bumps.
-- The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
+- The bounding-box cull (`sr_3d_culled`) and the bands recorded for it (`sr_3d_bands`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Instances that differ only in `.submeshes` share a geometry on threads
   (`sr_3d_prepare_meshes_share`), so `sr_3d_begin` may not depend on which are drawn, and a new
