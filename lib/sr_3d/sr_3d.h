@@ -1792,6 +1792,9 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
  *  the screen, like M3G's Sprite3D. It is depth-tested against meshes at that point and is not
  *  lit. Keyed pixels and unset bits in bitmap fonts are not drawn, so sprites can be cut out.
  *  An image's mipmaps are not used, whatever the sprite's size.
+ *  A sheet's table (sr_sprite_sheet_t::frames) makes no difference to where a sprite is or how large:
+ *  its size, anchor, scale and flips are the whole frame's. It draws only the pixels of the frame's
+ *  rect, so a frame with large empty edges draws faster with one.
  *  Alpha pixmaps (sr_backbuffer_type_alpha) blend using their texels' alpha, as in sr_draw_image();
  *  texels with alpha 0 are omitted from both colour and depth. Blended sprites read the background
  *  already drawn, so draw them after the objects they should appear in front of.
@@ -1848,9 +1851,9 @@ typedef struct
  *  - A sprite is dropped if its position is nearer than the near plane or its rectangle misses the
  *    scissor. Sprites are not rotated within the screen.
  *  - On a display backbuffer, sprites are deferred with mesh draws, in call order, and prepared
- *    during sr_display_wait(). The sprite instances are copied, but their sheets, images and the
- *    z-buffer must remain unchanged until presentation. Sprite storage uses the same memory as
- *    sr_3d_draw_mesh(); if that memory cannot grow, sprites are drawn immediately.
+ *    during sr_display_wait(). The sprite instances are copied, but their sheets, the sheets'
+ *    tables, images and the z-buffer must remain unchanged until presentation. Sprite storage uses
+ *    the same memory as sr_3d_draw_mesh(); if that memory cannot grow, sprites are drawn immediately.
  *  @param backbuffer   the target: a pixmap, a display's backbuffer, or NULL to write depth into
  *                      the z-buffer alone, immediately, on the calling thread or args' threads.
  *                      Depth is written only where the sprite would draw a pixel.
@@ -2280,7 +2283,7 @@ typedef struct
     uint16_t triangle;      ///< The triangle hit, counted within its submesh as in sr_3d_submesh_t::triangle_colors, including degenerate triangles.
     uint16_t vertices[3];   ///< Its vertices, counter-clockwise seen from its front face.
     sr_fixed_t weights[3];  ///< How much of each vertex is at the hit, each from 0 to SR_FIXED_1, summing to SR_FIXED_1.
-    uint16_t texel[2];      ///< For a sprite, the column and row of the drawn pixel in its frame, measured from the image's top-left corner, regardless of flips. For a mesh, both are 0.
+    uint16_t texel[2];      ///< For a sprite, the column and row of the drawn pixel in its whole frame, measured from the frame's top-left corner as it is in the image, regardless of flips. For a mesh, both are 0.
 } sr_3d_hit_t;
 
 /**
@@ -4609,7 +4612,7 @@ typedef struct
     sr_3d_z_buffer_t* z_buffer;         // Or NULL, for none.
     const uint8_t* buffer;              // Its image's pixels.
     int32_t pitch;                      // Its image's pitch: bytes from a row to the next, or bits for an MSB bitmap.
-    int16_t x0;                         // The frame in the image, inclusive: samples are kept inside it.
+    int16_t x0;                         // The frame's rect in the image, inclusive: samples are kept inside it.
     int16_t y0;
     int16_t x1;
     int16_t y1;
@@ -11252,6 +11255,52 @@ typedef struct
     int16_t last_row;
 } sr_3d_sprite_placed_t;
 
+// Sets the rows of the scissor that a sprite's rect can reach, and which of its sides are inside the
+// scissor, from its edges: it covers the columns from ceil(left) to before ceil(right). Returns false
+// if it is off the scissor.
+static SR_ALWAYS_INLINE bool sr_3d_sprite_reach(sr_3d_sprite_placed_t* placed, const sr_backbuffer_t* backbuffer, sr_fixed_t left, sr_fixed_t top, sr_fixed_t right, sr_fixed_t bottom)
+{
+    const int32_t first_column = SR_FIXED_TO_INT32(left);
+    const int32_t last_column = SR_FIXED_TO_INT32(right);
+    int32_t first_row = SR_FIXED_TO_INT32(top);
+    int32_t last_row = SR_FIXED_TO_INT32(bottom);
+    if (last_column < backbuffer->scissor_x0 || first_column > backbuffer->scissor_x1 || last_row < backbuffer->scissor_y0 || first_row > backbuffer->scissor_y1) { return false; }
+    placed->checked = (uint16_t)((first_column >= backbuffer->scissor_x0 ? SR_CLIP_CHECKED_LEFT : 0) | (last_column <= backbuffer->scissor_x1 ? SR_CLIP_CHECKED_RIGHT : 0) |
+        (first_row >= backbuffer->scissor_y0 ? SR_CLIP_CHECKED_TOP : 0) | (last_row <= backbuffer->scissor_y1 ? SR_CLIP_CHECKED_BOTTOM : 0));
+    if (first_row < backbuffer->scissor_y0) { first_row = backbuffer->scissor_y0; }
+    if (last_row > backbuffer->scissor_y1) { last_row = backbuffer->scissor_y1; }
+    placed->first_row = (int16_t)first_row;
+    placed->last_row = (int16_t)last_row;
+    return true;
+}
+
+// Cuts a placed sprite whose sheet has a table to the pixels that sample its frame's rect. Returns
+// false if there are none on the scissor. Out of line, so that the sprites without a table, which
+// don't come here, take no longer for it.
+static SR_NOINLINE bool sr_3d_sprite_cut(sr_3d_sprite_placed_t* placed, const sr_backbuffer_t* backbuffer, const sr_sprite_sheet_t* sheet, uint32_t frame)
+{
+    const sr_sprite_frame_t rect = sr_sprite_sheet_frame(sheet, frame);
+    // The frame's corner in the image, if all of it were there.
+    const sr_fixed_t frame_u = SR_INT32_TO_FIXED(rect.x - rect.offset_x);
+    const sr_fixed_t frame_v = SR_INT32_TO_FIXED(rect.y - rect.offset_y);
+    const sr_fixed_t* near_corner = placed->corners[0];
+    const sr_fixed_t* far_corner = placed->corners[2];
+    sr_fixed_t x[2] = { near_corner[0], far_corner[0] };
+    sr_fixed_t y[2] = { near_corner[1], far_corner[1] };
+    sr_fixed_t u[2] = { near_corner[2] - frame_u, far_corner[2] - frame_u };
+    sr_fixed_t v[2] = { near_corner[3] - frame_v, far_corner[3] - frame_v };
+    if (rect.w != sheet->w && !sr_sprite_cut(x, u, sheet->w, rect.offset_x, rect.w)) { return false; }
+    if (rect.h != sheet->h && !sr_sprite_cut(y, v, sheet->h, rect.offset_y, rect.h)) { return false; }
+    if (!sr_3d_sprite_reach(placed, backbuffer, x[0], y[0], x[1], y[1])) { return false; }
+    const sr_fixed_t u0 = u[0] + frame_u;
+    const sr_fixed_t u1 = u[1] + frame_u;
+    const sr_fixed_t v0 = v[0] + frame_v;
+    const sr_fixed_t v1 = v[1] + frame_v;
+    const sr_fixed_t corners[4][4] = { { x[0], y[0], u0, v0 }, { x[1], y[0], u1, v0 }, { x[1], y[1], u1, v1 }, { x[0], y[1], u0, v1 } };
+    memcpy(placed->corners, corners, sizeof(corners));
+    return true;
+}
+
 // Places a sprite (see sr_3d_draw_sprites()), given the camera's view and its scales
 // (sr_3d_camera_view, sr_3d_camera_scale_x, sr_3d_camera_scale_y). Returns false if it is dropped:
 // nearer than the near plane, too big or small to draw, or off the scissor. A copy for each
@@ -11260,14 +11309,17 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
 {
     const sr_3d_sprite_t* sprite = instance->sprite;
     assert(sprite != NULL && sprite->sheet != NULL && sprite->sheet->image != NULL);
-    const sr_backbuffer_t* image = sprite->sheet->image;
+    const sr_sprite_sheet_t* sheet = sprite->sheet;
+    const sr_backbuffer_t* image = sheet->image;
     if (instance->fade == 255) { return false; }
-    int16_t frame_x;
-    int16_t frame_y;
-    int16_t frame_w;
-    int16_t frame_h;
-    sr_sprite_sheet_frame(sprite->sheet, instance->frame, &frame_x, &frame_y, &frame_w, &frame_h);
-    if (frame_w <= 0 || frame_h <= 0) { return false; }
+    // The whole frame, whose corner in the image can be outside it when a table gives a rect of the frame.
+    const sr_sprite_frame_t rect = sr_sprite_sheet_frame(sheet, instance->frame);
+    if (rect.w <= 0 || rect.h <= 0) { return false; }
+    const bool table = sheet->frames != NULL;
+    const int32_t frame_w = table ? sheet->w : rect.w;
+    const int32_t frame_h = table ? sheet->h : rect.h;
+    const int32_t frame_x = rect.x - rect.offset_x;
+    const int32_t frame_y = rect.y - rect.offset_y;
 
     sr_fixed_t position[3];
     sr_3d_transform_point(position, view, instance->position);
@@ -11314,20 +11366,7 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     }
     const sr_fixed_t right = left + (sr_fixed_t)w;
     const sr_fixed_t bottom = top + (sr_fixed_t)h;
-
-    // The columns and rows it can reach (it covers those from ceil(left) to before ceil(right)),
-    // against the scissor.
-    const int32_t first_column = SR_FIXED_TO_INT32(left);
-    const int32_t last_column = SR_FIXED_TO_INT32(right);
-    int32_t first_row = SR_FIXED_TO_INT32(top);
-    int32_t last_row = SR_FIXED_TO_INT32(bottom);
-    if (last_column < backbuffer->scissor_x0 || first_column > backbuffer->scissor_x1 || last_row < backbuffer->scissor_y0 || first_row > backbuffer->scissor_y1) { return false; }
-    placed->checked = (uint16_t)((first_column >= backbuffer->scissor_x0 ? SR_CLIP_CHECKED_LEFT : 0) | (last_column <= backbuffer->scissor_x1 ? SR_CLIP_CHECKED_RIGHT : 0) |
-        (first_row >= backbuffer->scissor_y0 ? SR_CLIP_CHECKED_TOP : 0) | (last_row <= backbuffer->scissor_y1 ? SR_CLIP_CHECKED_BOTTOM : 0));
-    if (first_row < backbuffer->scissor_y0) { first_row = backbuffer->scissor_y0; }
-    if (last_row > backbuffer->scissor_y1) { last_row = backbuffer->scissor_y1; }
-    placed->first_row = (int16_t)first_row;
-    placed->last_row = (int16_t)last_row;
+    if (!sr_3d_sprite_reach(placed, backbuffer, left, top, right, bottom)) { return false; }
 
     // Texels a pixel, sampled at pixel centres as sr_draw_image samples them: from half a pixel's
     // worth in from the near edge, which a flip makes the far one. A sprite so narrow that this
@@ -11353,6 +11392,7 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     }
     const sr_fixed_t corners[4][4] = { { left, top, u0, v0 }, { right, top, u1, v0 }, { right, bottom, u1, v1 }, { left, bottom, u0, v1 } };
     memcpy(placed->corners, corners, sizeof(corners));
+    if (table && !sr_3d_sprite_cut(placed, backbuffer, sheet, instance->frame)) { return false; }
 
     const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
     const uint32_t format = sr_3d_sprite_format(image);
@@ -11362,10 +11402,10 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     context->z_buffer = z_buffer;
     context->buffer = image->buffer;
     context->pitch = image->pitch;
-    context->x0 = frame_x;
-    context->y0 = frame_y;
-    context->x1 = (int16_t)(frame_x + frame_w - 1);
-    context->y1 = (int16_t)(frame_y + frame_h - 1);
+    context->x0 = rect.x;
+    context->y0 = rect.y;
+    context->x1 = (int16_t)(rect.x + rect.w - 1);
+    context->y1 = (int16_t)(rect.y + rect.h - 1);
     context->color = pixmap ? image->key : sprite->color;
     context->depth = sr_3d_depth_from_one_over_z(one_over_z);
     const bool add = (sprite->compositing & SR_3D_BLEND_ADD) != 0;
@@ -11608,8 +11648,10 @@ bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, con
     }
     hit->submesh = 0;
     hit->triangle = 0;
-    hit->texel[0] = (uint16_t)(pick.texel_x - placed.context.x0);
-    hit->texel[1] = (uint16_t)(pick.texel_y - placed.context.y0);
+    // In the whole frame, whatever part of it the image holds.
+    const sr_sprite_frame_t rect = sr_sprite_sheet_frame(sprite->sprite->sheet, sprite->frame);
+    hit->texel[0] = (uint16_t)(pick.texel_x - rect.x + rect.offset_x);
+    hit->texel[1] = (uint16_t)(pick.texel_y - rect.y + rect.offset_y);
     return true;
 }
 
@@ -12412,17 +12454,19 @@ static void sr_3d_draw_mesh_hash_sprites(uint32_t* hash, const sr_3d_sprite_inst
         const sr_3d_sprite_t* sprite = sprites[i].sprite;
         const sr_sprite_sheet_t* sheet = sprite->sheet;
         const sr_backbuffer_t* image = sheet->image;
-        const uint32_t words[9] = {
-            sprites[i].frame | ((uint32_t)sprites[i].flags << 16) | ((uint32_t)sprites[i].fade << 24),
+        // The frame drawn, whichever way its sheet lays it out: a grid, a table or the image's scissor.
+        const sr_sprite_frame_t rect = sr_sprite_sheet_frame(sheet, sprites[i].frame);
+        int16_t frame_w;
+        int16_t frame_h;
+        sr_sprite_sheet_frame_size(sheet, &frame_w, &frame_h);
+        const uint32_t words[7] = {
+            (uint32_t)sprites[i].flags | ((uint32_t)sprites[i].fade << 8),
             (uint32_t)sprite->anchor | ((uint32_t)sprite->compositing << 8),
             (uint32_t)sprite->color,
-            (uint32_t)(uint16_t)sheet->x | ((uint32_t)(uint16_t)sheet->y << 16),
-            (uint32_t)(uint16_t)sheet->w | ((uint32_t)(uint16_t)sheet->h << 16),
-            (uint32_t)(uint16_t)sheet->stride_x | ((uint32_t)(uint16_t)sheet->stride_y << 16),
-            (uint32_t)sheet->columns | ((uint32_t)sheet->count << 16),
-            // A sheet of one frame is the image's scissor rect.
-            (uint32_t)(uint16_t)image->scissor_x0 | ((uint32_t)(uint16_t)image->scissor_y0 << 16),
-            (uint32_t)(uint16_t)image->scissor_x1 | ((uint32_t)(uint16_t)image->scissor_y1 << 16),
+            (uint32_t)(uint16_t)frame_w | ((uint32_t)(uint16_t)frame_h << 16),
+            (uint32_t)(uint16_t)rect.x | ((uint32_t)(uint16_t)rect.y << 16),
+            (uint32_t)(uint16_t)rect.w | ((uint32_t)(uint16_t)rect.h << 16),
+            (uint32_t)(uint16_t)rect.offset_x | ((uint32_t)(uint16_t)rect.offset_y << 16),
         };
         sr_3d_hash_words(hash, words, sizeof(words));
         sr_3d_hash_words(hash, sprites[i].position, sizeof(sprites[i].position));

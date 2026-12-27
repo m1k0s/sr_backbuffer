@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A sprite sheet can have a table of its frames (`sr_sprite_sheet_t::frames`): where each one's pixels
+  are in the image, and where they go in the whole frame. An image can then leave out frames' empty
+  edges and pack them tightly, as Unity's sprite atlases do, and drawing skips the edges. A sprite's
+  size, anchor, scale and flips are the whole frame's, as before, so frames line up. It works in
+  `sr_draw_sprite()`, `sr_3d_draw_sprites()` and picking. `sr_sprite_sheet_frame_size()` gives the
+  whole frame's size, and `sr_sprite_cut()` cuts a scaled sprite as both do, for other renderers.
 - `sr_3d.h` has simple particles, for fire, smoke, sparks and fountains.
   An emitter (`sr_3d_particles_emitter_t`) says how they are born, move, grow and fade;
   `sr_3d_particles_advance()` moves a system of them on, `sr_3d_particles_burst()` adds many at once,
@@ -784,6 +790,8 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_sprite_sheet_frame()` returns the frame's rect and offsets as an `sr_sprite_frame_t`, rather than
+  setting four arguments. For the size to place or hit test, call `sr_sprite_sheet_frame_size()`.
 - Blending is faster in `SR_PIXEL_RGB565_SWAPPED` builds, as every ESP32's is: `sr_draw_image()` takes 15
   to 18% less with an alpha pixmap that blends, 3 to 9% less with `SR_DRAW_BILINEAR`, and sprites that
   blend 7 to 12% less. The pixels are the same. `SR_COVERAGE_MASK` changes for this, as a spread colour

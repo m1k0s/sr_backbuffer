@@ -2139,7 +2139,7 @@ static void add_check_driver(const check_t *check, const check_tools_t *tools,
     const char *const driver[] = {"tools/check/platform_host.c", CHECK_PLATFORM_SOURCE,
                                   "platforms/desktop/platform_files.c", "tools/check/check.c",
                                   "tools/check/check_assets.c", "tools/check/check_scene.c",
-                                  "tools/check/check_probes.c", NULL};
+                                  "tools/check/check_sprites.c", "tools/check/check_probes.c", NULL};
     list_add_many(&sources, driver);
 
     list_t objects = {0};

@@ -52,6 +52,7 @@
 #include "tests_nuklear.h"
 #include "check_assets.h"
 #include "check_scene.h"
+#include "check_sprites.h"
 #include "check_probes.h"
 
 static void* allocate(sr_handle_t data, size_t size)
@@ -949,7 +950,7 @@ static uint32_t inputs_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, c
     sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
     if (sprite != NULL)
     {
-        const sr_3d_sprite_instance_t instance = { .sprite = sprite };
+        const sr_3d_sprite_instance_t instance = { .sprite = sprite, .frame = 3 };
         sr_3d_draw_sprites(bb, m->z_buffer, &m->camera, &instance, 1, .fog = fog);
     }
     else { sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &model, .material = material, .fog = fog); }
@@ -971,13 +972,15 @@ static void check_changed_inputs(sr_allocator_t a, const band_meshes_t* m)
     sr_pixmap_update_mipmaps(image);
     sr_3d_material_t material = { .emissive = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 }, .shading = SR_3D_SHADE_FLAT };
     sr_3d_fog_t fog = { { 10, 20, 30 }, SR_FIXED_1, SR_INT32_TO_FIXED(20) };
-    sr_sprite_sheet_t sheet = { .image = image, .w = 4, .h = 4, .columns = 2, .count = 2 };
+    // Frame 3, at the bottom right.
+    sr_sprite_sheet_t sheet = { .image = image, .w = 3, .h = 3, .columns = 2, .count = 4 };
+    sr_sprite_frame_t sheet_frames[4] = { { 0, 0, 1, 1, 0, 0 }, { 0, 0, 1, 1, 0, 0 }, { 0, 0, 1, 1, 0, 0 }, { 3, 3, 1, 1, 1, 0 } };
     sr_3d_sprite_t sprite = { .sheet = &sheet };
     static const char* const names[] =
     {
         "emissive", "diffuse", "specular", "shininess", "transparency", "diffuse_map", "compositing", "texture_blend", "texture_wrap", "culling", "perspective",
         "depth_offset_factor", "depth_offset_units", "texcoord_scale", "texcoord_offset", "mipmaps_count", "mipmaps", "fog color", "fog near_distance", "fog far_distance",
-        "sheet x", "sheet y", "sheet w", "sheet h", "sheet stride_x", "sheet stride_y", "sheet columns", "sheet count", "sprite size", "sprite anchor", "sprite compositing", "sprite fog",
+        "sheet x", "sheet y", "sheet w", "sheet h", "sheet stride_x", "sheet stride_y", "sheet columns", "sheet frames", "a sheet's frame", "sprite size", "sprite anchor", "sprite compositing", "sprite fog",
     };
     const int32_t count = (int32_t)(sizeof(names) / sizeof(*names));
     const int32_t first_of_sprite = 20;
@@ -1012,15 +1015,16 @@ static void check_changed_inputs(sr_allocator_t a, const band_meshes_t* m)
             case 19: fog.far_distance = SR_INT32_TO_FIXED(10); break;
             case 20: sheet.x = 1; break;
             case 21: sheet.y = 1; break;
-            case 22: sheet.w = 3; break;
-            case 23: sheet.h = 3; break;
-            case 24: sheet.stride_x = 4; break;
-            case 25: sheet.stride_y = 4; break;
-            case 26: sheet.columns = 1; break;
-            case 27: sheet.count = 1; break;
-            case 28: sprite.size[0] = sprite.size[1] = SR_FIXED_1; break;
-            case 29: sprite.anchor = SR_3D_SPRITE_BOTTOM; break;
-            case 30: sprite.compositing = SR_3D_DEPTH_WRITE_OFF; break;
+            case 22: sheet.w = 2; break;
+            case 23: sheet.h = 2; break;
+            case 24: sheet.stride_x = 3; break;
+            case 25: sheet.stride_y = 3; break;
+            case 26: sheet.columns = 3; break;
+            case 27: sheet.frames = sheet_frames; break;
+            case 28: sheet_frames[3].offset_y = 1; break;
+            case 29: sprite.size[0] = sprite.size[1] = SR_FIXED_1; break;
+            case 30: sprite.anchor = SR_3D_SPRITE_BOTTOM; break;
+            case 31: sprite.compositing = SR_3D_DEPTH_WRITE_OFF; break;
             default: fog.color[0] = 200; break;
         }
         snprintf(what, sizeof(what), "%s changed", names[i]);
@@ -2038,15 +2042,18 @@ static void check_sprite_picking(sr_allocator_t a)
     }
     sr_backbuffer_t alpha = { .buffer = (uint8_t*)alpha_texels, .width = 13, .height = 11, .pitch = 13 * sizeof(sr_alpha_texel_t),
         .scissor_x1 = 12, .scissor_y1 = 10, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
-    const sr_sprite_sheet_t sheets[6] = {
+    // Two frames of 9 by 8 whose rects are parts of the pixmap.
+    const sr_sprite_frame_t frames[2] = { { 3, 2, 6, 5, 2, 1 }, { 7, 4, 5, 7, 4, 1 } };
+    const sr_sprite_sheet_t sheets[7] = {
         { .image = pixmap },
         { .image = pixmap, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
         { .image = lsb },
         { .image = msb },
         { .image = &opaque, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
         { .image = &alpha, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
+        { .image = pixmap, .w = 9, .h = 8, .count = 2, .frames = frames },
     };
-    const sr_3d_sprite_t sprites[7] = {
+    const sr_3d_sprite_t sprites[9] = {
         { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(1.7f), SR_FLOAT_TO_FIXED(1.3f) } },
         { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(2.3f), SR_FLOAT_TO_FIXED(1.9f) }, .anchor = SR_3D_SPRITE_BOTTOM },
         { .sheet = &sheets[1] },
@@ -2054,6 +2061,8 @@ static void check_sprite_picking(sr_allocator_t a)
         { .sheet = &sheets[3], .size = { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(1.4f) }, .anchor = SR_3D_SPRITE_BOTTOM, .color = SR_PIXEL_YELLOW },
         { .sheet = &sheets[4], .size = { SR_FLOAT_TO_FIXED(1.9f), SR_FLOAT_TO_FIXED(1.3f) } },
         { .sheet = &sheets[5], .size = { SR_FLOAT_TO_FIXED(2.1f), SR_FLOAT_TO_FIXED(1.7f) } },
+        { .sheet = &sheets[6], .size = { SR_FLOAT_TO_FIXED(2.7f), SR_FLOAT_TO_FIXED(2.2f) }, .anchor = SR_3D_SPRITE_BOTTOM },
+        { .sheet = &sheets[6] },
     };
     const sr_3d_sprite_instance_t instances[] = {
         { &sprites[0], { SR_FLOAT_TO_FIXED(-0.7f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.3f) }, 0, 0 },
@@ -2070,6 +2079,10 @@ static void check_sprite_picking(sr_allocator_t a)
         // Scaled.
         { .sprite = &sprites[1], .position = { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(-1.1f), SR_FLOAT_TO_FIXED(1.2f) }, .scale = { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(1.3f) } },
         { .sprite = &sprites[6], .position = { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.3f), 0 }, .scale = { SR_FLOAT_TO_FIXED(1.7f), SR_FLOAT_TO_FIXED(0.4f) } },
+        // Parts of their frames.
+        { &sprites[7], { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(-0.9f), SR_FLOAT_TO_FIXED(0.6f) }, 0, 0 },
+        { &sprites[7], { SR_FLOAT_TO_FIXED(-0.6f), SR_FLOAT_TO_FIXED(-0.7f), SR_FLOAT_TO_FIXED(-1.1f) }, 1, SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y },
+        { &sprites[8], { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.2f), 0 }, 1, SR_SPRITE_FLIP_X },
     };
     const uint32_t count = (uint32_t)(sizeof(instances) / sizeof(*instances));
 
@@ -2092,11 +2105,10 @@ static void check_sprite_picking(sr_allocator_t a)
             draw_sprite_alone(black, a, &camera, &instances[s], SR_PIXEL_BLACK);
             draw_sprite_alone(target, a, &camera, &instances[s], SR_PIXEL_WHITE);
             const sr_backbuffer_t* image = instances[s].sprite->sheet->image;
-            int16_t frame_x;
-            int16_t frame_y;
-            int16_t frame_w;
-            int16_t frame_h;
-            sr_sprite_sheet_frame(instances[s].sprite->sheet, instances[s].frame, &frame_x, &frame_y, &frame_w, &frame_h);
+            const sr_sprite_frame_t frame = sr_sprite_sheet_frame(instances[s].sprite->sheet, instances[s].frame);
+            // Where the whole frame's corner is in the image.
+            const int32_t image_x = frame.x - frame.offset_x;
+            const int32_t image_y = frame.y - frame.offset_y;
             uint32_t drawn_count = 0;
             uint32_t wrong = 0;
             for (int32_t y = 0; y < height; ++y)
@@ -2113,16 +2125,16 @@ static void check_sprite_picking(sr_allocator_t a)
                     bool right = picked == drawn;
                     if (right && picked)
                     {
-                        right = hit.texel[0] < frame_w && hit.texel[1] < frame_h;
+                        right = hit.texel[0] >= frame.offset_x && hit.texel[0] < frame.offset_x + frame.w && hit.texel[1] >= frame.offset_y && hit.texel[1] < frame.offset_y + frame.h;
                         if (right && (image->type & sr_backbuffer_type_alpha) != 0)
                         {
                             // Over black an alpha texel draws its colour.
-                            const sr_alpha_texel_t texel = ((const sr_alpha_texel_t*)sr_backbuffer_row(image, frame_y + hit.texel[1]))[frame_x + hit.texel[0]];
+                            const sr_alpha_texel_t texel = ((const sr_alpha_texel_t*)sr_backbuffer_row(image, image_y + hit.texel[1]))[image_x + hit.texel[0]];
                             right = (sr_pixel_t)(texel & (((sr_alpha_texel_t)1 << SR_ALPHA_TEXEL_SHIFT) - 1u)) == on_black;
                         }
                         else if (right && (image->type & sr_backbuffer_type_pixmap) != 0)
                         {
-                            right = ((const sr_pixel_t*)sr_backbuffer_row(image, frame_y + hit.texel[1]))[frame_x + hit.texel[0]] == on_black;
+                            right = ((const sr_pixel_t*)sr_backbuffer_row(image, image_y + hit.texel[1]))[image_x + hit.texel[0]] == on_black;
                         }
                         // Nearer than its depth, it isn't hit again.
                         sr_3d_hit_t nearer = { .t = hit.t };
@@ -5627,6 +5639,7 @@ int main(int argc, char** argv)
     test_fixed();
     library_checks();
     if (!check_probes()) { check.failed = true; }
+    if (!check_sprites()) { check.failed = true; }
     if (!check_scene()) { check.failed = true; }
     if (!check_assets()) { check.failed = true; }
     animator_checks();

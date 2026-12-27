@@ -416,8 +416,12 @@ static void compare_sprite(const char* name, const sr_3d_sprite_t* sprite, const
     }
     sr_sprite_sheet_t a = *sprite->sheet, b = *packed->sheet;
     compare_texture(name, a.image, b.image);
+    // Their tables, which hold structs without padding, by what is in them.
+    const bool tables = a.frames != NULL && b.frames != NULL;
+    const bool same_frames = tables ? a.count == b.count && same(a.frames, b.frames, (a.count != 0 ? a.count : 1u) * sizeof(sr_sprite_frame_t)) : a.frames == b.frames;
     a.image = b.image = NULL;
-    if (memcmp(&a, &b, sizeof(a)) != 0) { differ(name, "the sprite's sheet"); }
+    a.frames = b.frames = NULL;
+    if (!same_frames || memcmp(&a, &b, sizeof(a)) != 0) { differ(name, "the sprite's sheet"); }
 }
 // Their arrays hold structs without padding, which a pack holds as they are.
 static void compare_prefab(const char* name, const sr_3d_prefab_t* a, const sr_3d_prefab_t* b)
@@ -863,8 +867,8 @@ static int view(const char* pack, const char* ppm)
         const int32_t x = MARGIN + (int32_t)(i % COLUMNS) * (CELL + MARGIN);
         const int32_t y = top + (int32_t)(i / COLUMNS) * (CELL + label + MARGIN);
         // Its first frame scaled to fit, keeping its shape.
-        const int32_t frame_w = sprite_sheet->w != 0 ? sprite_sheet->w : image->scissor_x1 - image->scissor_x0 + 1;
-        const int32_t frame_h = sprite_sheet->w != 0 ? sprite_sheet->h : image->scissor_y1 - image->scissor_y0 + 1;
+        int16_t frame_w, frame_h;
+        sr_sprite_sheet_frame_size(sprite_sheet, &frame_w, &frame_h);
         int32_t w = CELL, h = CELL;
         if (frame_w > frame_h) { h = CELL * frame_h / frame_w; } else { w = CELL * frame_w / frame_h; }
         sr_fill_rect(sheet, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, CELL, CELL, panel);
@@ -1152,9 +1156,9 @@ static int dump(const char* pack)
         dump_asset(SR_ASSETS_TYPE_SPRITE, sprite);
         const sr_sprite_sheet_t* sheet = sprite->sheet;
         const sr_backbuffer_t* image = sheet->image;
-        const int32_t frame_w = sheet->w != 0 ? sheet->w : image->scissor_x1 - image->scissor_x0 + 1;
-        const int32_t frame_h = sheet->w != 0 ? sheet->h : image->scissor_y1 - image->scissor_y0 + 1;
-        printf(": %u frames of %d x %d from texture ", sheet->count != 0 ? (unsigned)sheet->count : 1u, (int)frame_w, (int)frame_h);
+        int16_t frame_w, frame_h;
+        sr_sprite_sheet_frame_size(sheet, &frame_w, &frame_h);
+        printf(": %u frames of %d x %d%s from texture ", sheet->count != 0 ? (unsigned)sheet->count : 1u, (int)frame_w, (int)frame_h, sheet->frames != NULL ? ", trimmed," : "");
         dump_asset(SR_ASSETS_TYPE_TEXTURE, image);
         if (sprite->size[0] != 0 || sprite->size[1] != 0) { dump_vector("size", sprite->size, 2, SR_FIXED_1); } else { printf(", unscaled"); }
         printf("\n");
