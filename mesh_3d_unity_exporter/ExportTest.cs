@@ -27,8 +27,8 @@
 //   given to both materials of one, and a pane that fades by its alpha;
 // - lights: a post whose omni light changes colour and brightness and whose spot is turned off for
 //   half of the clip, and, in the scene alone, the camera's rig, which zooms and moves its planes;
-// - sprites: a tree, which stands on the ground and which a clip hides for a while, and a coin that bobs,
-//   the first frame of a sheet of 8, which the pack has whole too, as a sprite texture selected;
+// - sprites: a tree, which stands on the ground and which a clip hides for a while, and a coin that bobs
+//   as it turns through the 8 frames of a sheet, which the pack has whole too, as a sprite texture selected;
 // - effects: a fire, added, whose rate a clip raises, and an explosion of one burst, blended, with
 //   Unity's own material and its texture, which isn't readable. Their particles are where Unity's are
 //   on the whole, not one by one.
@@ -37,7 +37,10 @@
 //
 // exports sprites with empty edges and a pivot at a corner into <project>/atlas_test/ three ways: from their
 // textures, from an atlas that packs them, and from a prefab that shows them while the atlas does.
-// make_pack.py --view must draw each sprite alike in all three (the coins are one sheet in the first).
+// make_pack.py --view must draw each sprite alike in all three (the coins are one sheet in the first). In
+// the prefab, a clip shows a pennant's 3 frames, which are a texture each, so that their sheet is the
+// atlas's page: red at 0 seconds, green at 0.125, nothing at 0.25 and blue at 0.375, its pole at one place.
+// It checks that a clip's sprites which one sheet can't hold are refused.
 //
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one's ExportMesh.PackOf is missing or takes other arguments. Install it by copying it into the project:
@@ -109,6 +112,24 @@ namespace Editor
 				var flag = SpriteTexture("flag", 20, 14, 1, 1, 24.0f, SpriteAlignment.BottomLeft, (_, x, y) =>
 					x >= 2 && x < 4 ? Color.gray : x >= 4 && x < 15 && y >= 6 && y < 12 ? new Color(0.8f, y * 0.05f, 0.1f) : Color.clear);
 				ShowSprite("flag", root, new Vector3(0.0f, 0.0f, 0.0f), flag, "flag");
+				// A pennant whose frames differ in size, with no sprite until the clip gives it one.
+				var wave = new Sprite[3];
+				for (int i = 0; i < wave.Length; ++i)
+				{
+					var cloth = i == 0 ? Color.red : i == 1 ? Color.green : Color.blue;
+					wave[i] = SpriteOf(SpriteTexture($"wave_{i}", 28 - 2 * i, 20 - i, 1, 1, 24.0f, SpriteAlignment.BottomLeft, (_, x, y) => x < 2 ? Color.gray : y >= 8 ? cloth : Color.clear), $"wave_{i}");
+				}
+				Group("pennant", root, new Vector3(-0.2f, 0.9f, 0.0f)).gameObject.AddComponent<SpriteRenderer>();
+				Animate(root, Clip("wave", 0.5f, true, c => Show(c, "pennant", wave[0], wave[1], null, wave[2])));
+				var prefab = SavePrefab(root);
+				Object.DestroyImmediate(root.gameObject);
+				Refuses(prefab, "sprites of several textures");
+				var tree = AssetDatabase.LoadAssetAtPath<Texture2D>($"{Folder}/sprites/tree.png");
+				var mixed = new GameObject("mixed").transform;
+				ShowSprite("tree", mixed, Vector3.zero, tree, "tree");
+				Animate(mixed, Clip("mix", 0.5f, true, c => Show(c, "tree", SpriteOf(coins, "coins_0"))));
+				Refuses(SavePrefab(mixed), "pixels per unit");
+				Object.DestroyImmediate(mixed.gameObject);
 				var path = $"{Folder}/packed.spriteatlasv2";
 				var packed = new SpriteAtlasAsset();
 				packed.Add(new Object[] { AssetDatabase.LoadAssetAtPath<DefaultAsset>($"{Folder}/sprites") });
@@ -119,11 +140,15 @@ namespace Editor
 				importer.textureSettings = new SpriteAtlasTextureSettings { readable = true, sRGB = true, filterMode = FilterMode.Point };
 				var platform = importer.GetPlatformSettings("DefaultTexturePlatform");
 				platform.textureCompression = TextureImporterCompression.Uncompressed;
+				// First on pages with room for one of the pennant's frames.
+				var size = platform.maxTextureSize;
+				platform.maxTextureSize = 32;
 				importer.SetPlatformSettings(platform);
 				importer.SaveAndReimport();
-				var tree = AssetDatabase.LoadAssetAtPath<Texture2D>($"{Folder}/sprites/tree.png");
-				var prefab = SavePrefab(root);
-				Object.DestroyImmediate(root.gameObject);
+				Refuses(prefab, "pages of sprite atlas");
+				platform.maxTextureSize = size;
+				importer.SetPlatformSettings(platform);
+				importer.SaveAndReimport();
 				File.WriteAllBytes(Path.Combine(output, "textures.srpack"), Export(new List<GameObject>(), new List<Object> { coins, flag, tree }, new List<SceneAsset>(), "textures").pack);
 				File.WriteAllBytes(Path.Combine(output, "atlas.srpack"), Export(new List<GameObject>(), new List<Object> { AssetDatabase.LoadAssetAtPath<UnityEngine.U2D.SpriteAtlas>(path) }, new List<SceneAsset>(), "atlas").pack);
 				File.WriteAllBytes(Path.Combine(output, "prefab.srpack"), Export(new List<GameObject> { prefab }, new List<Object>(), new List<SceneAsset>(), "prefab").pack);
@@ -133,6 +158,18 @@ namespace Editor
 				EditorSettings.spritePackerMode = packerMode;
 			}
 			Debug.Log($"ExportTest: sprites three ways, in {output}.");
+		}
+
+		// Checks that an export of prefab is refused, for a reason that says why.
+		private static void Refuses(GameObject prefab, string why)
+		{
+			try { Export(new List<GameObject> { prefab }, new List<Object>(), new List<SceneAsset>(), "refused"); }
+			catch (TargetInvocationException e) when (e.InnerException.Message.Contains(why))
+			{
+				Debug.Log($"ExportTest: refused, as it should be: {e.InnerException.Message}");
+				return;
+			}
+			throw new InvalidOperationException($"ExportTest: '{prefab.name}' was exported, not refused for {why}.");
 		}
 
 		// The pack that Export Asset Pack makes, with names, and its ids header.
@@ -209,8 +246,18 @@ namespace Editor
 
 			var (sprites, coins) = Sprites(new Vector3(0.0f, 0.0f, -1.2f));
 			Animate(sprites,
-				Clip("bob", 1.0f, true, c => Position(c, "coin", t => new Vector3(0.7f, 0.5f + 0.2f * Wave(t), 0.0f))),
-				Clip("hide", 1.0f, false, c => Active(c, "tree", 0.25f, 0.75f)));
+				Clip("bob", 1.0f, true, c =>
+				{
+					Position(c, "coin", t => new Vector3(0.7f, 0.5f + 0.2f * Wave(t), 0.0f));
+					var turn = new Sprite[8];
+					for (int i = 0; i < turn.Length; ++i) { turn[i] = SpriteOf(coins, $"coins_{i}"); }
+					Show(c, "coin", turn);
+				}),
+				Clip("hide", 1.0f, false, c =>
+				{
+					Active(c, "tree", 0.25f, 0.75f);
+					c.clip.SetCurve("coin", typeof(SpriteRenderer), "m_FlipX", Steps(0.0f, 1.0f)); // Left out, and said.
+				}));
 
 			var effects = Effects(new Vector3(0.0f, 0.0f, -1.5f));
 			Animate(effects, Clip("flare", 1.0f, true, c =>
@@ -354,9 +401,14 @@ namespace Editor
 
 		private static void ShowSprite(string name, Transform parent, Vector3 position, Texture2D texture, string sprite)
 		{
-			var held = Array.Find(AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(texture)), o => o is Sprite && o.name == sprite);
-			if (held == null) { throw new InvalidOperationException($"ExportTest: '{texture.name}' has no sprite '{sprite}'."); }
-			Group(name, parent, position).gameObject.AddComponent<SpriteRenderer>().sprite = (Sprite)held;
+			Group(name, parent, position).gameObject.AddComponent<SpriteRenderer>().sprite = SpriteOf(texture, sprite);
+		}
+
+		private static Sprite SpriteOf(Texture2D texture, string name)
+		{
+			var sprite = Array.Find(AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(texture)), o => o is Sprite && o.name == name);
+			if (sprite == null) { throw new InvalidOperationException($"ExportTest: '{texture.name}' has no sprite '{name}'."); }
+			return (Sprite)sprite;
 		}
 
 		// A texture imported as a sprite, or as one a frame, <name>_0 and on, in rows from the top left:
@@ -738,6 +790,16 @@ namespace Editor
 			var half = AnimationCurve.Constant(0.0f, 1.0f, 0.5f);
 			var curves = new[] { half, half, u, v };
 			for (int i = 0; i < 4; ++i) { clip.SetCurve("flip", typeof(MeshRenderer), "material._MainTex_ST." + "xyzw"[i], curves[i]); }
+		}
+
+		// Shows each of sprites on path for as long over the clip, null for none.
+		private static void Show((AnimationClip clip, float length) c, string path, params Sprite[] sprites)
+		{
+			var keys = new ObjectReferenceKeyframe[sprites.Length + 1];
+			for (int i = 0; i < sprites.Length; ++i) { keys[i] = new ObjectReferenceKeyframe { time = c.length * i / sprites.Length, value = sprites[i] }; }
+			// Unity shows a clip's last sprite for a frame of the clip.
+			keys[sprites.Length] = new ObjectReferenceKeyframe { time = c.length - 1.0f / c.clip.frameRate, value = sprites[sprites.Length - 1] };
+			AnimationUtility.SetObjectReferenceCurve(c.clip, EditorCurveBinding.PPtrCurve(path, typeof(SpriteRenderer), "m_Sprite"), keys);
 		}
 
 		// Turns path off from off to on, fractions of the clip.

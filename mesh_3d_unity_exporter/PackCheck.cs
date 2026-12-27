@@ -199,6 +199,12 @@ static class PackCheck
 		Expect("a grid's pivots", Sheets(Made(grid), true), "sheet 20x10 2.5x1.25 1: 3,5 1x1 at 5,5; 20,6 4x2 at 4,6;");
 		Set(grid[1], "PivotX", 21);
 		Expect("a grid's whole and half pivots", Sheets(Made(grid), true), "sheet 20x10 2.5x1.25 1: 3,5 1x1 at 5,5; 20,6 4x2 at 4,6;");
+		// A clip's sprites, wherever they are and in its order, with a frame of none between them.
+		IList shown = ListOf(Nested("SpriteCell")), clip = ListOf(Nested("PackSprite"));
+		foreach (var c in new[] { Cell(texture, 16, 0, 16, 10, 16, 20, 0, 0, 16, 10), null, Cell(texture, 0, 2, 9, 7, 9, 14, 0, 0, 9, 7) }) { shown.Add(c); }
+		clip.Add(E.GetMethod("SheetOf", Any).Invoke(null, new object[] { "clip", shown }));
+		Expect("a clip's sprites", Sheets(clip, false), "clip 16x10 2x1.25 1: 16,0 16x10 at 0,0; 0,0 0x0 at 0,0; 0,2 9x7 at 4,3;");
+		Expect("a clip's sprites' empty edges", Sheets(clip, true), "clip 16x10 2x1.25 1: 20,6 4x2 at 4,6; 0,0 0x0 at 0,0; 3,5 1x1 at 7,6;");
 		// Smooth, a pixel more each way.
 		var smooth = Made(Cell(texture, 0, 0, 16, 10, 16, 20, 0, 0, 16, 10));
 		Set(smooth[0], "Smooth", true);

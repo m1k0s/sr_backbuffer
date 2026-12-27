@@ -381,13 +381,49 @@ namespace Editor
 			return UnityEditor.Sprites.SpriteUtility.GetSpriteTexture(sprite, false);
 		}
 
-		// Adds the textures an export of renderer reads: its sprite's, or its materials' diffuse
+		// The textures that sprites, some of which may be null, were cut from, each once.
+		internal static List<Texture2D> SpriteSources(List<Sprite> sprites) => sprites.Where(s => s != null).Select(SpriteSource).Distinct().ToList();
+
+		// The sprites that renderer shows, each once: those that the clips of the Animator or Animation
+		// nearest above it give it, in the clips' order and their keys', then its own as it is now. null,
+		// which draws nothing, may be one of them.
+		internal static List<Sprite> SpritesShown(SpriteRenderer renderer)
+		{
+			var sprites = new List<Sprite>();
+			void Add(Sprite sprite) { if (!sprites.Exists(s => s == sprite)) { sprites.Add(sprite); } }
+			for (var t = renderer.transform; t != null; t = t.parent)
+			{
+				var clips = AnimatorClips(t);
+				if (clips == null) continue;
+				foreach (var clip in clips) { foreach (var key in SpriteKeys(t.gameObject, clip, renderer)) { Add(key.value as Sprite); } }
+				break;
+			}
+			Add(renderer.sprite);
+			return sprites;
+		}
+
+		// The keys of the sprites that clip, played on root, gives renderer: none if it doesn't change them.
+		internal static ObjectReferenceKeyframe[] SpriteKeys(GameObject root, AnimationClip clip, SpriteRenderer renderer)
+		{
+			foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+			{
+				if (IsSprite(binding) && AnimationUtility.GetAnimatedObject(root, binding) == renderer) return AnimationUtility.GetObjectReferenceCurve(clip, binding);
+			}
+			return new ObjectReferenceKeyframe[0];
+		}
+
+		// Whether a clip's curve of object references is of a SpriteRenderer's sprite.
+		internal static bool IsSprite(EditorCurveBinding binding) => binding.type == typeof(SpriteRenderer) && binding.propertyName == "m_Sprite";
+
+		// Adds the textures an export of renderer reads: its sprites', or its materials' diffuse
 		// maps.
 		internal static void AddTextures(Renderer renderer, HashSet<Texture2D> into)
 		{
 			if (renderer is SpriteRenderer spriteRenderer)
 			{
-				if (spriteRenderer.sprite != null) { into.Add(SpriteSource(spriteRenderer.sprite)); }
+				// Sprites of several textures are read from an atlas's page (ExportMesh.CellsOf).
+				var sources = SpriteSources(SpritesShown(spriteRenderer));
+				if (sources.Count == 1) { into.Add(sources[0]); }
 				return;
 			}
 			if (renderer is ParticleSystemRenderer) return; // Read whether or not they are readable (DrawnPixels).
@@ -1405,6 +1441,17 @@ namespace Editor
 			}
 			clips.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
 			return clips;
+		}
+
+		// The clips of t's Animator or Animation (FindClips), or null if it has none or no clips. A
+		// model's Animator with no controller, which Unity adds to every model it imports, has its
+		// model's clips if a skin is under it, and else none.
+		internal static List<AnimationClip> AnimatorClips(Transform t)
+		{
+			if (t.GetComponent<Animator>() == null && t.GetComponent<Animation>() == null) return null;
+			bool skinned = System.Array.Exists(t.GetComponentsInChildren<SkinnedMeshRenderer>(true), s => s.sharedMesh != null);
+			var clips = FindClips(t.gameObject, skinned);
+			return clips.Count > 0 ? clips : null;
 		}
 
 		// Samples clip at SampleRate and keeps the frames that blending can't reproduce: always the
@@ -2430,21 +2477,23 @@ namespace Editor
 		// the middle of its bottom edge, so the frame is as large as it takes for every cell's pivot to be
 		// there: at the bottom if no cell goes below its pivot, else at the centre. The empty edges
 		// that adds cost nothing to draw. A pivot is to the nearest half pixel, or, among cells
-		// some of whose pivots are whole and some half ones, a half pixel off.
+		// some of whose pivots are whole and some half ones, a half pixel off. A null cell is a frame that
+		// draws nothing.
 		private static PackSprite SheetOf(string name, List<SpriteCell> cells)
 		{
-			bool halfX = cells.TrueForAll(c => (c.PivotX & 1) != 0), halfY = cells.TrueForAll(c => (c.PivotY & 1) != 0);
+			var drawn = cells.FindAll(c => c != null);
+			bool halfX = drawn.TrueForAll(c => (c.PivotX & 1) != 0), halfY = drawn.TrueForAll(c => (c.PivotY & 1) != 0);
 			int PivotX(SpriteCell c) => halfX ? c.PivotX : c.PivotX & ~1;
 			int PivotY(SpriteCell c) => halfY ? c.PivotY : c.PivotY & ~1;
-			bool bottom = !halfY && cells.TrueForAll(c => PivotY(c) >= c.H * 2);
+			bool bottom = !halfY && drawn.TrueForAll(c => PivotY(c) >= c.H * 2);
 			int w = 1, h = 1;
-			foreach (var c in cells)
+			foreach (var c in drawn)
 			{
 				w = Mathf.Max(w, Mathf.Max(PivotX(c), c.W * 2 - PivotX(c)));
 				h = Mathf.Max(h, bottom ? PivotY(c) / 2 : Mathf.Max(PivotY(c), c.H * 2 - PivotY(c)));
 			}
 			if (w > short.MaxValue || h > short.MaxValue) { throw new System.InvalidOperationException($"Sprite '{name}': its pivot is too far from it."); }
-			var first = cells[0];
+			var first = drawn[0];
 			var sprite = new PackSprite
 			{
 				Name = name, Texture = first.Texture, X = first.Pixels.X, Y = first.Pixels.Y, W = w, H = h, StrideX = w, StrideY = h, Columns = 1, Count = cells.Count,
@@ -2452,6 +2501,7 @@ namespace Editor
 			};
 			foreach (var c in cells)
 			{
+				if (c == null) { sprite.Frames.Add(new PackFrame()); continue; }
 				var frame = c.Pixels;
 				frame.OffsetX += (w - PivotX(c)) / 2;
 				frame.OffsetY += bottom ? h - PivotY(c) / 2 : (h - PivotY(c)) / 2;
@@ -2578,37 +2628,95 @@ namespace Editor
 			return sprites;
 		}
 
-		// An atlas's sprites, each a sheet of one frame on the page Unity packed it on, which
-		// becomes a texture named after the atlas (and _2, _3 for the pages after its first). Its
-		// packing must keep each sprite an upright rect, which it may trim, and its pages readable.
+		private static void Pack(SpriteAtlas atlas) => SpriteAtlasUtility.PackAtlases(new[] { atlas }, EditorUserBuildSettings.activeBuildTarget, false);
+
+		// The cell of a sprite of a packed atlas, on the page Unity packed it on, which becomes a
+		// texture named after the atlas (and _2, _3 for the pages after its first) and is kept in pages.
+		// The packing must keep the sprite an upright rect, which it may trim, and the page readable.
+		private static SpriteCell AtlasCellOf(SpriteAtlas atlas, Sprite sprite, Dictionary<Texture2D, MeshExporter.SimpleTexture> pages)
+		{
+			var user = $"Sprite atlas '{atlas.name}', sprite '{sprite.name}'";
+			if (!sprite.packed) { throw new System.InvalidOperationException($"{user}: it isn't packed. {PackerMode}"); }
+			if (sprite.packingMode != SpritePackingMode.Rectangle) { throw new System.InvalidOperationException($"{user}: it is tightly packed: turn off the atlas's Tight Packing."); }
+			if (sprite.packingRotation != SpritePackingRotation.None) { throw new System.InvalidOperationException($"{user}: it is packed rotated: turn off the atlas's Allow Rotation."); }
+			var page = sprite.texture;
+			if (!page.isReadable) { throw new System.InvalidOperationException($"{user}: the atlas isn't readable: turn on its Read/Write."); }
+			if (!pages.TryGetValue(page, out var texture))
+			{
+				texture = new MeshExporter.SimpleTexture
+				{
+					Source = page,
+					Name = (pages.Count == 0 ? atlas.name : $"{atlas.name}_{pages.Count + 1}").ToLower().Replace(" ", "_").Replace("-", "_"),
+					Width = page.width,
+					Height = page.height,
+					Pixels = MeshExporter.TopRowFirst(page.GetPixels32(), page.width, page.height)
+				};
+				pages.Add(page, texture);
+			}
+			return CellOf(sprite.name, texture, sprite, sprite.textureRect, sprite.textureRectOffset, user);
+		}
+
+		// An atlas's sprites, each a sheet of one frame.
 		private static void AddAtlasSprites(SpriteAtlas atlas, List<PackSprite> into)
 		{
 			// Its sprites are on its master's pages.
 			if (atlas.isVariant) { throw new System.InvalidOperationException($"Sprite atlas '{atlas.name}' is a variant: select its master."); }
-			SpriteAtlasUtility.PackAtlases(new[] { atlas }, EditorUserBuildSettings.activeBuildTarget, false);
+			Pack(atlas);
 			var pages = new Dictionary<Texture2D, MeshExporter.SimpleTexture>();
-			foreach (var sprite in SpritesOf(atlas))
+			foreach (var sprite in SpritesOf(atlas)) { into.Add(SheetOf(sprite.name, new List<SpriteCell> { AtlasCellOf(atlas, sprite, pages) })); }
+		}
+
+		// The first of the project's atlases, by path, that packs all of sprites, packed; or null.
+		private static SpriteAtlas AtlasOf(List<Sprite> sprites)
+		{
+			var paths = AssetDatabase.FindAssets("t:SpriteAtlas").Select(AssetDatabase.GUIDToAssetPath).ToList();
+			paths.Sort(System.StringComparer.Ordinal);
+			foreach (var path in paths)
 			{
-				var user = $"Sprite atlas '{atlas.name}', sprite '{sprite.name}'";
-				if (!sprite.packed) { throw new System.InvalidOperationException($"{user}: it isn't packed. {PackerMode}"); }
-				if (sprite.packingMode != SpritePackingMode.Rectangle) { throw new System.InvalidOperationException($"{user}: it is tightly packed: turn off the atlas's Tight Packing."); }
-				if (sprite.packingRotation != SpritePackingRotation.None) { throw new System.InvalidOperationException($"{user}: it is packed rotated: turn off the atlas's Allow Rotation."); }
-				var page = sprite.texture;
-				if (!page.isReadable) { throw new System.InvalidOperationException($"{user}: the atlas isn't readable: turn on its Read/Write."); }
-				if (!pages.TryGetValue(page, out var texture))
-				{
-					texture = new MeshExporter.SimpleTexture
-					{
-						Source = page,
-						Name = (pages.Count == 0 ? atlas.name : $"{atlas.name}_{pages.Count + 1}").ToLower().Replace(" ", "_").Replace("-", "_"),
-						Width = page.width,
-						Height = page.height,
-						Pixels = MeshExporter.TopRowFirst(page.GetPixels32(), page.width, page.height)
-					};
-					pages.Add(page, texture);
-				}
-				into.Add(SheetOf(sprite.name, new List<SpriteCell> { CellOf(sprite.name, texture, sprite, sprite.textureRect, sprite.textureRectOffset, user) }));
+				var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
+				if (atlas == null || atlas.isVariant) continue;
+				Pack(atlas);
+				if (sprites.TrueForAll(atlas.CanBindTo)) return atlas;
 			}
+			return null;
+		}
+
+		// The cells of the sprites that a renderer named user shows, null for null, all in one texture, as
+		// a sheet has one image: the one that they were cut from, or if there are several, the page of
+		// an atlas that they are all on.
+		private static List<SpriteCell> CellsOf(List<Sprite> sprites, string user)
+		{
+			var drawn = sprites.FindAll(s => s != null);
+			var first = drawn[0];
+			var other = drawn.Find(s => s.pixelsPerUnit != first.pixelsPerUnit);
+			if (other != null)
+			{
+				throw new System.InvalidOperationException($"'{user}': its clips show '{first.name}', of {first.pixelsPerUnit} pixels per unit, and '{other.name}', of {other.pixelsPerUnit}, and a sheet has one scale: give them the same.");
+			}
+			if (MeshExporter.SpriteSources(sprites).Count == 1)
+			{
+				string UserOf(Sprite s) => $"Sprite '{s.name}' of '{user}'";
+				var texture = MeshExporter.CreateSimpleTexture(MeshExporter.SpriteSource(first), UserOf(first));
+				return sprites.ConvertAll(s => s == null ? null : CellOf(s.name, texture, s, s.rect, Vector2.zero, UserOf(s)));
+			}
+			// Each place's name, with the sprites there.
+			static string Places(IEnumerable<IGrouping<string, Sprite>> places)
+			{
+				var lines = places.Select(p => $"{p.Key} ({string.Join(", ", p.Select(s => $"'{s.name}'"))})").ToList();
+				return string.Join(", ", lines.Take(8)) + (lines.Count > 8 ? $" and {lines.Count - 8} more" : "");
+			}
+			var atlas = AtlasOf(drawn);
+			if (atlas == null)
+			{
+				throw new System.InvalidOperationException($"'{user}': its clips show sprites of several textures, and a sheet has one image: {Places(drawn.GroupBy(s => $"'{MeshExporter.SpriteSource(s).name}'"))}. Put them in one texture, or all in one sprite atlas.");
+			}
+			var pages = new Dictionary<Texture2D, MeshExporter.SimpleTexture>();
+			var cells = sprites.ConvertAll(s => s == null ? null : AtlasCellOf(atlas, s, pages));
+			if (pages.Count > 1)
+			{
+				throw new System.InvalidOperationException($"'{user}': its clips show sprites on {pages.Count} pages of sprite atlas '{atlas.name}', and a sheet has one image: {Places(drawn.GroupBy(s => $"'{pages[s.texture].Name}'"))}. Raise the atlas's Max Texture Size, or give them an atlas of their own.");
+			}
+			return cells;
 		}
 
 		// The sprites of assets as the pack holds them, in assets' order: an atlas's by name, a
@@ -2670,12 +2778,12 @@ namespace Editor
 			public string User;
 			public Placement Placement;
 			public uint Id, Scope;
-			public int Object, Parent, Animation;
+			public int Object, Parent, Frame, Animation;
 			public byte Kind, Flags, Bone, Fade;
 		}
 
 		// sr_3d_node_channel_t::property.
-		private const byte ChannelTranslation = 0, ChannelRotation = 1, ChannelScale = 2, ChannelVisible = 3, ChannelFade = 4;
+		private const byte ChannelTranslation = 0, ChannelRotation = 1, ChannelScale = 2, ChannelVisible = 3, ChannelFade = 4, ChannelFrame = 5;
 		// The first of a material's channels, SR_3D_NODE_CHANNEL_EMISSIVE.
 		private const byte ChannelMaterial = 7;
 		// A light's and a camera's, which come after a material's: SR_3D_NODE_CHANNEL_LIGHT_COLOR,
@@ -2790,7 +2898,7 @@ namespace Editor
 
 		// Turns prefabs and scenes into nodes, adding the meshes and sprites they hold to the pack's,
 		// each once: a mesh is shared by the nodes whose MeshFilters share its Mesh and materials,
-		// and a sprite by those whose SpriteRenderers share its Sprite.
+		// and a sprite by those whose SpriteRenderers show the same Sprites (SpriteObject).
 		//
 		// A GameObject is a node holding its MeshFilter's or SkinnedMeshRenderer's mesh, in its own
 		// space, else its SpriteRenderer's sprite, else its Camera, else its Light, else its
@@ -2804,7 +2912,7 @@ namespace Editor
 		//
 		// An Animator or Animation with clips makes an animation on its node, of every clip, sampled
 		// on what it moves (SampleAnimation): each node under it, down to the next Animator, gets
-		// channels of what its clips change, its materials' too (AnimatedMaterials). Its skins' meshes have key frames of the same clips,
+		// channels of what its clips change, its materials' (AnimatedMaterials) and its sprite's too. Its skins' meshes have key frames of the same clips,
 		// and their nodes SR_3D_NODE_SKIN_POSED_BY_ANIMATION. Their bones aren't nodes: a
 		// GameObject under one is a node on that bone of the first skin with it (AddOnBone).
 		//
@@ -2819,7 +2927,7 @@ namespace Editor
 			// The tagged nodes' names, and their ids.
 			public readonly SortedDictionary<string, uint> NodeNames = new (System.StringComparer.Ordinal);
 			private readonly Dictionary<string, PackMesh> meshesByKey = new ();
-			private readonly Dictionary<Sprite, PackSprite> spritesBySprite = new ();
+			private readonly Dictionary<string, PackSprite> spritesByKey = new ();
 			// Called with a mesh's name before it is made, for progress; may throw to stop.
 			public System.Action<string> MeshStarted;
 			// Whether the pack shows its hierarchy as Unity does, for pack_viewer: every GameObject has
@@ -2931,6 +3039,9 @@ namespace Editor
 				public readonly List<(Transform t, Objects objects)> Held = new ();
 				// The nodes whose skins its clips pose.
 				public readonly List<int> Skins = new ();
+				// The sprite nodes, with their renderers and the sprites that each one's sheet has as its
+				// frames, some of which may be null.
+				public readonly Dictionary<int, (SpriteRenderer renderer, List<Sprite> sprites)> Sprites = new ();
 			}
 
 			// Adds t and its subtree under parent. outer is what folded groups above it leave to be
@@ -2950,7 +3061,7 @@ namespace Editor
 				var placement = outer.Then(LocalNow());
 				System.Func<Placement> placementNow = () => outerNow().Then(LocalNow());
 				var objects = new Objects(t, true);
-				var clips = AnimatorClips(t);
+				var clips = MeshExporter.AnimatorClips(t);
 
 				if (!NamesAll && clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SrFade>() == null && CanFold(t, placement))
 				{
@@ -3267,16 +3378,25 @@ namespace Editor
 
 			// The lights, cameras and particle systems that animated's clips change. Their values are read from the posed
 			// components, and their curves tell only where they jump. Curves on what isn't exported
-			// are left out, with a warning.
+			// are left out, with a warning, and so are a SpriteRenderer's but for its sprite's.
 			private static List<AnimatedComponent> AnimatedComponents(PackPrefab prefab, AnimatedRoot animated)
 			{
 				var found = new Dictionary<Component, AnimatedComponent>();
 				var dropped = new SortedSet<string>(System.StringComparer.Ordinal);
+				void Drop(Component posed, string property) => dropped.Add($"{posed.GetType().Name}.{property.Split('.')[0]} of '{posed.name}'");
 				for (int c = 0; c < animated.Clips.Count; ++c)
 				{
+					foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(animated.Clips[c]))
+					{
+						if (!(AnimationUtility.GetAnimatedObject(animated.Root.gameObject, binding) is Component posed)) continue;
+						if (!MeshExporter.IsSprite(binding) || !animated.Sprites.Values.Any(s => s.renderer == posed)) { Drop(posed, binding.propertyName); }
+					}
 					foreach (var binding in AnimationUtility.GetCurveBindings(animated.Clips[c]))
 					{
-						if (!(AnimationUtility.GetAnimatedObject(animated.Root.gameObject, binding) is Component posed) || !(posed is Light || posed is Camera || posed is ParticleSystem)) continue;
+						if (!(AnimationUtility.GetAnimatedObject(animated.Root.gameObject, binding) is Component posed)) continue;
+						// Its material's are AnimatedMaterials' to warn of.
+						if (posed is SpriteRenderer && !binding.propertyName.StartsWith("material.", System.StringComparison.Ordinal)) { Drop(posed, binding.propertyName); }
+						if (!(posed is Light || posed is Camera || posed is ParticleSystem)) continue;
 						int node = posed is Light ? prefab.LightNodes.Find(n => n.light == posed).node : posed is Camera ? prefab.CameraNodes.Find(n => n.camera == posed).node
 							: prefab.ParticleNodes.Find(n => n.system == posed).node;
 						var property = binding.propertyName;
@@ -3287,7 +3407,7 @@ namespace Editor
 						// A node 0 is none: what the clip animates isn't exported.
 						if (!exported || node == 0 || !animated.Moved.Exists(m => m.t == posed.transform))
 						{
-							dropped.Add($"{posed.GetType().Name}.{property.Split('.')[0]} of '{posed.name}'");
+							Drop(posed, property);
 							continue;
 						}
 						if (!found.TryGetValue(posed, out var o))
@@ -3408,13 +3528,24 @@ namespace Editor
 				return (scale, moved + turns * scale);
 			}
 
-			// Where a clip's materials, lights and cameras jump, in steps of sr_fixed_t from its start, each to be
-			// sampled: the step before a stepped key and the key's, and both of two keys closer than
-			// the clip's samples, which would miss the change between them. All are after the first
-			// key frame, and before last, the clip's last.
-			private static SortedSet<int> ObjectJumps(IEnumerable<AnimationCurve> curves, int last)
+			// Where a clip's materials, lights and cameras jump, by curves, and its sprites change, by
+			// spriteKeys, in steps of sr_fixed_t from its start, each to be sampled: the step before a
+			// stepped key and the key's, and both of two keys closer than the clip's samples, which
+			// would miss the change between them. All are after the first key frame, and before last, the
+			// clip's last.
+			private static SortedSet<int> ObjectJumps(IEnumerable<AnimationCurve> curves, IEnumerable<ObjectReferenceKeyframe[]> spriteKeys, int last)
 			{
 				var jumps = new SortedSet<int>();
+				void Jump(float time)
+				{
+					int step = Mathf.CeilToInt(time * 4096.0f);
+					jumps.Add(step - 1);
+					jumps.Add(step);
+				}
+				foreach (var keys in spriteKeys)
+				{
+					for (int k = 1; k < keys.Length; ++k) { if (keys[k].value != keys[k - 1].value) { Jump(keys[k].time); } }
+				}
 				foreach (var curve in curves)
 				{
 					var keys = curve.keys;
@@ -3423,9 +3554,7 @@ namespace Editor
 						if (keys[k].value == keys[k - 1].value) continue;
 						if (float.IsInfinity(keys[k - 1].outTangent) || float.IsInfinity(keys[k].inTangent))
 						{
-							int step = Mathf.CeilToInt(keys[k].time * 4096.0f);
-							jumps.Add(step - 1);
-							jumps.Add(step);
+							Jump(keys[k].time);
 						}
 						else if (keys[k].time - keys[k - 1].time < 1.0f / MeshExporter.SampleRate)
 						{
@@ -3484,14 +3613,15 @@ namespace Editor
 				}
 			}
 
-			// The nodes' sampled pose: their placements, whether they show and their fades, and the
-			// values of the animated materials, then lights and cameras.
+			// The nodes' sampled pose: their placements, whether they show, their fades and their sprites'
+			// frames, and the values of the animated materials, then lights and cameras.
 			private sealed class Pose
 			{
 				public int[][] Objects;
 				public Placement[] Places;
 				public bool[] Shows;
 				public byte[] Fades;
+				public int[] Frames;
 			}
 
 			// The channels of what animated's clips move, each clip sampled at the skins' rate on its
@@ -3501,7 +3631,8 @@ namespace Editor
 			// where they jump as well, and one that a looping clip ends elsewhere than it starts, as
 			// a scroll does, has a last key frame just before the loop. Lights and cameras are sampled
 			// so too, but as they are posed. A channel of any of these that only jumps, in every clip,
-			// is stepped, and needs a key frame at each jump alone. Null if the clips move nothing.
+			// is stepped, and needs a key frame at each jump alone. A sprite's frame is sampled where its keys
+			// change it, and the library holds it between key frames. Null if the clips move nothing.
 			private static PackAnimation SampleAnimation(PackPrefab prefab, AnimatedRoot animated)
 			{
 				var moved = animated.Moved;
@@ -3511,12 +3642,14 @@ namespace Editor
 				Pose Sample(int clip, float materialTime)
 				{
 					var values = materials.Select(m => MaterialValues(m, curves, clip, materialTime)).Concat(components.Select(o => ComponentValues(o.Posed)));
-					var pose = new Pose { Objects = values.ToArray(), Places = new Placement[moved.Count], Shows = new bool[moved.Count], Fades = new byte[moved.Count] };
+					var pose = new Pose { Objects = values.ToArray(), Places = new Placement[moved.Count], Shows = new bool[moved.Count], Fades = new byte[moved.Count], Frames = new int[moved.Count] };
 					for (int i = 0; i < moved.Count; ++i)
 					{
 						pose.Places[i] = moved[i].place();
 						pose.Shows[i] = moved[i].shows();
 						pose.Fades[i] = moved[i].fade();
+						// A GameObject has one renderer, so that its own node holds its sprite.
+						if (animated.Sprites.TryGetValue(moved[i].node, out var shown)) { pose.Frames[i] = FrameOf(shown.sprites, shown.renderer); }
 					}
 					return pose;
 				}
@@ -3534,7 +3667,8 @@ namespace Editor
 						int intervals = length > 0.0f ? Mathf.Max(1, Mathf.RoundToInt(length * MeshExporter.SampleRate)) : 0;
 						// A looping clip's last key frame, a step before the end, is after its jumps.
 						int end = (int)FixedFromFloat(length) - (clip.isLooping ? 1 : 0);
-						var jumps = ObjectJumps(curves.Clips[c].Where(p => materials.Exists(m => m.Renderer == p.Key.Item1)).Select(p => p.Value).Concat(components.SelectMany(o => o.Curves[c])), end);
+						var jumps = ObjectJumps(curves.Clips[c].Where(p => materials.Exists(m => m.Renderer == p.Key.Item1)).Select(p => p.Value).Concat(components.SelectMany(o => o.Curves[c])),
+							animated.Sprites.Values.Select(s => MeshExporter.SpriteKeys(animated.Root.gameObject, clip, s.renderer)), end);
 						var times = new List<float>();
 						for (int i = 0; i <= intervals; ++i)
 						{
@@ -3577,7 +3711,7 @@ namespace Editor
 				for (int i = 0; i < moved.Count; ++i)
 				{
 					var at = rest.Places[i];
-					bool translated = false, turned = false, scaled = false, shown = false, faded = false;
+					bool translated = false, turned = false, scaled = false, shown = false, faded = false, flipped = false;
 					foreach (var (poses, _, _) in clips)
 					{
 						foreach (var pose in poses)
@@ -3588,6 +3722,7 @@ namespace Editor
 							scaled |= (p.Scale - at.Scale).magnitude * size > tolerance;
 							shown |= pose.Shows[i] != rest.Shows[i];
 							faded |= pose.Fades[i] != rest.Fades[i];
+							flipped |= pose.Frames[i] != rest.Frames[i];
 						}
 					}
 					if (translated) { channels.Add((i, ChannelTranslation)); }
@@ -3595,6 +3730,7 @@ namespace Editor
 					if (scaled) { channels.Add((i, ChannelScale)); }
 					if (shown) { channels.Add((i, ChannelVisible)); }
 					if (faded) { channels.Add((i, ChannelFade)); }
+					if (flipped) { channels.Add((i, ChannelFrame)); }
 				}
 				// Then those of what nodes hold, whose index is in objects.
 				bool Same(int index, byte property, Pose a, Pose b, float weight, Pose middle)
@@ -3664,8 +3800,11 @@ namespace Editor
 						case ChannelFade:
 							if (Mathf.Abs(Mathf.LerpUnclamped(a.Fades[i], b.Fades[i], weight) - middle.Fades[i]) > FadeTolerance) return false;
 							break;
+						// These are held until the next key frame.
+						case ChannelFrame:
+							if (middle.Frames[i] != a.Frames[i]) return false;
+							break;
 						default:
-							// Held until the next key frame.
 							if (middle.Shows[i] != a.Shows[i]) return false;
 							break;
 						}
@@ -3695,7 +3834,7 @@ namespace Editor
 					{
 						var end = poses[last];
 						jumps = channels.Exists(n => n.property >= ChannelMaterial && !stepped.Contains(n) && !Same(n.index, n.property, poses[0], poses[0], 0.0f, end));
-						poses[last] = jumps ? new Pose { Places = poses[0].Places, Shows = poses[0].Shows, Fades = poses[0].Fades, Objects = end.Objects } : poses[0];
+						poses[last] = jumps ? new Pose { Places = poses[0].Places, Shows = poses[0].Shows, Fades = poses[0].Fades, Frames = poses[0].Frames, Objects = end.Objects } : poses[0];
 						if (jumps) { times[last] = (FixedFromFloat(clip.length) - 1) / 4096.0f; }
 					}
 					var kept = new List<int> { 0 };
@@ -3755,6 +3894,7 @@ namespace Editor
 								break;
 							case ChannelScale: frame.AddRange(new[] { v[7], v[8], v[9] }); break;
 							case ChannelFade: frame.Add(poses[k].Fades[i]); break;
+							case ChannelFrame: frame.Add(poses[k].Frames[i]); break;
 							default: frame.Add(poses[k].Shows[i] ? 1 : 0); break;
 							}
 						}
@@ -3784,17 +3924,6 @@ namespace Editor
 				return true;
 			}
 
-			// The clips of t's Animator or Animation (MeshExporter.FindClips), or null if it has
-			// none or no clips. A model's Animator with no controller, which Unity adds to every model
-			// it imports, has its model's clips if a skin is under it, and else none.
-			private static List<AnimationClip> AnimatorClips(Transform t)
-			{
-				if (t.GetComponent<Animator>() == null && t.GetComponent<Animation>() == null) return null;
-				bool skinned = System.Array.Exists(t.GetComponentsInChildren<SkinnedMeshRenderer>(true), s => s.sharedMesh != null);
-				var clips = MeshExporter.FindClips(t.gameObject, skinned);
-				return clips.Count > 0 ? clips : null;
-			}
-
 			// What a GameObject holds that becomes nodes: its MeshFilter's or SkinnedMeshRenderer's
 			// mesh, its SpriteRenderer's sprite, its Camera, its Light and its ParticleSystem. A
 			// disabled renderer or light, which Unity doesn't draw or light with, is left out, and so are
@@ -3815,7 +3944,8 @@ namespace Editor
 					Skinned = skin != null && skin.sharedMesh != null && skin.enabled;
 					Mesh = Skinned || (meshFilter != null && meshFilter.sharedMesh != null && meshRenderer != null && meshRenderer.enabled);
 					var spriteRenderer = t.GetComponent<SpriteRenderer>();
-					Sprite = spriteRenderer != null && spriteRenderer.sprite != null && spriteRenderer.enabled ? spriteRenderer : null;
+					// One may have no sprite until a clip gives it one.
+					Sprite = spriteRenderer != null && spriteRenderer.enabled && (spriteRenderer.sprite != null || MeshExporter.SpritesShown(spriteRenderer).Exists(s => s != null)) ? spriteRenderer : null;
 					Camera = t.GetComponent<Camera>();
 					Light = ExportedLight(t.GetComponent<Light>(), warn);
 					Particles = ExportedParticles(t.GetComponent<ParticleSystem>(), warn);
@@ -3833,7 +3963,8 @@ namespace Editor
 				if (NamesAll && t.CompareTag("Untagged")) { UntaggedNames[t.name] = prefab.Nodes[index].Id = AssetHash(t.name); }
 				var held = new List<(byte kind, int index)>();
 				if (objects.Mesh) { held.Add((NodeKindMesh, MeshObject(prefab, t, objects.Skinned, objects.Skinned ? animated : null))); }
-				if (objects.Sprite != null) { held.Add((NodeKindSprite, SpriteObject(prefab, objects.Sprite))); }
+				var sprites = objects.Sprite != null ? MeshExporter.SpritesShown(objects.Sprite) : null;
+				if (sprites != null) { held.Add((NodeKindSprite, SpriteObject(prefab, objects.Sprite, sprites))); }
 				if (objects.Camera != null) { held.Add((NodeKindCamera, CameraObject(prefab, objects.Camera))); }
 				if (objects.Light != null) { held.Add((NodeKindLight, LightObject(prefab, objects.Light))); }
 				if (objects.Particles != null && ParticlesObject(prefab, objects.Particles) is var particles && particles >= 0) { held.Add((NodeKindParticles, particles)); }
@@ -3842,6 +3973,11 @@ namespace Editor
 					int node = i == 0 ? index : AddNode(prefab, t.name, index, Placement.Identity, scope, null, 0);
 					prefab.Nodes[node].Kind = held[i].kind;
 					prefab.Nodes[node].Object = held[i].index;
+					if (held[i].kind == NodeKindSprite)
+					{
+						prefab.Nodes[node].Frame = FrameOf(sprites, objects.Sprite);
+						animated?.Sprites.Add(node, (objects.Sprite, sprites));
+					}
 					if (held[i].kind == NodeKindCamera) { prefab.CameraNodes.Add((node, objects.Camera)); }
 					if (held[i].kind == NodeKindLight) { prefab.LightNodes.Add((node, objects.Light)); }
 					if (held[i].kind == NodeKindParticles) { prefab.ParticleNodes.Add((node, objects.Particles)); }
@@ -3975,15 +4111,23 @@ namespace Editor
 				return list.Count - 1;
 			}
 
-			// The index in the prefab's sprites of the renderer's sprite, a sheet of one frame.
-			private int SpriteObject(PackPrefab prefab, SpriteRenderer renderer)
+			// Which of sprites, those that renderer shows, it shows as it is now: its frame of their sheet.
+			private static int FrameOf(List<Sprite> sprites, SpriteRenderer renderer)
 			{
 				var sprite = renderer.sprite;
-				if (!spritesBySprite.TryGetValue(sprite, out var ps))
+				return sprites.FindIndex(s => s == sprite);
+			}
+
+			// The index in the prefab's sprites of the sheet of sprites, those that renderer shows
+			// (MeshExporter.SpritesShown): a frame each. It is named after its sprite, or the renderer if
+			// its clips show several.
+			private int SpriteObject(PackPrefab prefab, SpriteRenderer renderer, List<Sprite> sprites)
+			{
+				var key = string.Join(",", sprites.ConvertAll(s => s == null ? 0 : s.GetInstanceID()));
+				if (!spritesByKey.TryGetValue(key, out var ps))
 				{
-					var user = $"Sprite '{sprite.name}' of '{renderer.name}'";
-					ps = SheetOf(sprite.name, new List<SpriteCell> { CellOf(sprite.name, MeshExporter.CreateSimpleTexture(MeshExporter.SpriteSource(sprite), user), sprite, sprite.rect, Vector2.zero, user) });
-					spritesBySprite.Add(sprite, ps);
+					ps = SheetOf(sprites.Count == 1 ? sprites[0].name : renderer.name, CellsOf(sprites, renderer.name));
+					spritesByKey.Add(key, ps);
 					Sprites.Add(ps);
 				}
 				if ((renderer.transform.lossyScale - Vector3.one).sqrMagnitude > 1e-8f)
@@ -4494,7 +4638,7 @@ namespace Editor
 			if (node == null) { w.Write(new byte[64]); return; }
 			foreach (var v in PlacementValues(node.Placement, $"Node '{node.User}'")) { w.Write(v); }
 			w.Write(node.Id); w.Write(node.Scope);
-			w.Write((ushort)node.Object); w.Write((ushort)node.Parent); w.Write((ushort)0); w.Write((ushort)node.Animation);
+			w.Write((ushort)node.Object); w.Write((ushort)node.Parent); w.Write((ushort)node.Frame); w.Write((ushort)node.Animation);
 			w.Write(node.Bone); w.Write(node.Kind); w.Write(node.Flags); w.Write(node.Fade);
 			w.Write(0u);
 		}
