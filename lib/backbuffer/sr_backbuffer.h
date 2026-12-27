@@ -12506,13 +12506,14 @@ void sr_display_present(sr_display_t* display)
         assert(band->band_row_count == (display->band_rows < backbuffer->height ? display->band_rows : 0));
         band->band_first_row = (int16_t)y0;
         sr_scissor_reset(band);
+        SR_PROBE_BEGIN(band_draw);
         const uint64_t shown = sr_display_trim_band(display, calls, band) ? sr_recorder_band_hash(recorder, calls) : calls->hash;
-        if (shown == calls->shown && !display->redraw) { continue; }
+        const bool drawn = shown != calls->shown || display->redraw;
+        if (drawn) { sr_recording_replay(backbuffer, band); }
+        SR_PROBE_END(band_draw);
+        if (!drawn) { continue; }
         calls->shown = shown;
         display->next_band ^= 1;
-        SR_PROBE_BEGIN(band_draw);
-        sr_recording_replay(backbuffer, band);
-        SR_PROBE_END(band_draw);
         SR_PROBE_BEGIN(band_send);
         display->send(display, (const sr_pixel_t*)band->buffer, band->pitch, 0, (int16_t)y0, band->width, (uint16_t)(sr_backbuffer_band_last_row(band) - y0 + 1));
         SR_PROBE_END(band_send);
