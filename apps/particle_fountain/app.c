@@ -65,6 +65,7 @@ static const uint8_t glow_colors[GLOW_COLORS][3] = {
     { 200, 145, 30 }, { 210, 80, 60 }, { 170, 70, 160 }, { 70, 100, 220 }, { 30, 145, 200 }, { 90, 180, 80 },
 };
 static sr_backbuffer_t* glow_image;
+static sr_sprite_frame_t glow_frames[GLOW_COLORS][GLOW_FRAMES];
 static sr_sprite_sheet_t glow_sheets[GLOW_COLORS];
 static sr_3d_sprite_t glow_sprites[GLOW_COLORS];
 
@@ -159,8 +160,12 @@ static void glow_create(sr_allocator_t allocator)
                 }
                 sr_fill_rect(glow_image, SR_CLIP_CHECKED_NONE, (int16_t)(frame * GLOW_SIZE + x), (int16_t)(color * GLOW_SIZE + y), 1, 1, sr_pack_pixel(rgb[0], rgb[1], rgb[2]));
             }
+            // The square round the disc: the black outside it adds nothing, so it isn't drawn.
+            const int16_t edge_size = (int16_t)((frame + 1) / 2);
+            const int16_t disc_size = (int16_t)(GLOW_SIZE - edge_size * 2);
+            glow_frames[color][frame] = (sr_sprite_frame_t){ (int16_t)(frame * GLOW_SIZE + edge_size), (int16_t)(color * GLOW_SIZE + edge_size), disc_size, disc_size, edge_size, edge_size };
         }
-        glow_sheets[color] = (sr_sprite_sheet_t){ .image = glow_image, .y = (int16_t)(color * GLOW_SIZE), .w = GLOW_SIZE, .h = GLOW_SIZE, .count = GLOW_FRAMES };
+        glow_sheets[color] = (sr_sprite_sheet_t){ .image = glow_image, .w = GLOW_SIZE, .h = GLOW_SIZE, .count = GLOW_FRAMES, .frames = glow_frames[color] };
         glow_sprites[color] = (sr_3d_sprite_t){ .sheet = &glow_sheets[color], .size = { SR_FIXED_1 / 2, SR_FIXED_1 / 2 }, .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
     }
 }

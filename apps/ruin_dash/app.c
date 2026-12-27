@@ -1003,20 +1003,15 @@ static const scenery_layer_t scenery_layers[] = {
 #define IMPOSTOR_FOVY 10            // degrees: narrow, from far off, so nearly parallel
 #define MAX_SCENERY_SPRITES 96
 
-// A piece at a turn: a sprite of the box it covers in its frame, as most of the frame is empty (the
-// boxes are 14 to 34% of it) and an empty texel takes as long to look at as many others to draw.
-typedef struct
-{
-    sr_sprite_sheet_t sheet;
-    sr_3d_sprite_t sprite;
-    sr_fixed_t right;               // the box's middle from the frame's, on screen, unscaled
-    sr_fixed_t up;
-} impostor_turn_t;
-
+// A piece's sheet: its turns, with a table of the box that the piece covers in each, as most of a
+// frame is empty (the boxes are 14 to 34% of it) and an empty texel takes as long to look at as many
+// others to draw.
 typedef struct
 {
     sr_backbuffer_t* image;
-    impostor_turn_t* turns;
+    sr_sprite_frame_t turns[IMPOSTOR_TURNS];
+    sr_sprite_sheet_t sheet;
+    sr_3d_sprite_t sprite;
 } impostor_t;
 
 static impostor_t impostors[PIECE_COUNT];
@@ -1030,9 +1025,8 @@ static sr_fixed_t hypot_over(sr_fixed_t a, sr_fixed_t b)
     return a > b ? a + b / 2 : b + a / 2;
 }
 
-// Sets a turn's sprite to the box its frame's pixels cover, the frame being radius * 2 across and at
-// row y of the impostor's image.
-static void impostor_trim(impostor_turn_t* turn, const sr_backbuffer_t* image, const sr_backbuffer_t* frame, int32_t y, sr_fixed_t radius)
+// The box that a turn's pixels cover in its frame, which is at row y of the impostor's image.
+static sr_sprite_frame_t impostor_box(const sr_backbuffer_t* image, const sr_backbuffer_t* frame, int32_t y)
 {
     const int32_t size = frame->width;
     int32_t first_column = size;
@@ -1052,18 +1046,8 @@ static void impostor_trim(impostor_turn_t* turn, const sr_backbuffer_t* image, c
         }
     }
     assert(last_row >= 0);
-    const int32_t w = last_column - first_column + 1;
-    const int32_t h = last_row - first_row + 1;
-    turn->sheet = (sr_sprite_sheet_t){ .image = image, .x = (int16_t)first_column, .y = (int16_t)(y + first_row), .w = (int16_t)w, .h = (int16_t)h };
-    // A sprite has one depth, its middle's, so tested against each other a big one could
-    // wrongly hide a small one beside it. They are painted back to front instead, straight
-    // after the floor, without depth (testing or writing it cost 4-6 ms a frame on the
-    // Waveshare V2), and the meshes drawn over them: scenery stands far enough out that,
-    // as far ahead as it shares the screen with the path, it is off the screen's side.
-    turn->sprite = (sr_3d_sprite_t){ .sheet = &turn->sheet, .size = { radius * 2 * w / size, radius * 2 * h / size }, .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF };
-    // In half-pixels, each radius / size.
-    turn->right = radius * (first_column * 2 + w - size) / size;
-    turn->up = radius * (size - first_row * 2 - h) / size;
+    return (sr_sprite_frame_t){ .x = (int16_t)first_column, .y = (int16_t)(y + first_row), .w = (int16_t)(last_column - first_column + 1), .h = (int16_t)(last_row - first_row + 1),
+        .offset_x = (int16_t)first_column, .offset_y = (int16_t)first_row };
 }
 
 static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocator)
@@ -1079,11 +1063,16 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
     // Turned about its origin's axis, as draw_placed turns it, so round that axis.
     const sr_fixed_t across = hypot_over((center[0] < 0 ? -center[0] : center[0]) + extents[0], (center[2] < 0 ? -center[2] : center[2]) + extents[2]);
     const sr_fixed_t radius = hypot_over(across, extents[1]);
-    impostor->turns = (impostor_turn_t*)allocator.allocate(allocator.data, sizeof(impostor_turn_t) * IMPOSTOR_TURNS);
-    assert(impostor->turns != NULL);
     impostor->image = sr_pixmap_create((uint16_t)size, (uint16_t)(size * IMPOSTOR_TURNS), NULL, allocator, allocator);
     assert(impostor->image != NULL);
     impostor->image->type = (sr_backbuffer_type_t)(impostor->image->type | sr_backbuffer_type_keyed);
+    impostor->sheet = (sr_sprite_sheet_t){ .image = impostor->image, .w = (int16_t)size, .h = (int16_t)size, .count = IMPOSTOR_TURNS, .frames = impostor->turns };
+    // A sprite has one depth, its middle's, so tested against each other a big one could
+    // wrongly hide a small one beside it. They are painted back to front instead, straight
+    // after the floor, without depth (testing or writing it cost 4-6 ms a frame on the
+    // Waveshare V2), and the meshes drawn over them: scenery stands far enough out that,
+    // as far ahead as it shares the screen with the path, it is off the screen's side.
+    impostor->sprite = (sr_3d_sprite_t){ .sheet = &impostor->sheet, .size = { radius * 2, radius * 2 }, .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF };
     sr_3d_z_buffer_t* frame_z_buffer = sr_3d_z_buffer_create((uint16_t)size, (uint16_t)size, allocator);
     assert(frame_z_buffer != NULL);
 
@@ -1119,7 +1108,7 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
             sr_3d_transform_rotate_y(&model, sina, cosa);
         }
         sr_3d_draw_mesh(frame, frame_z_buffer, &view, &lighting, mesh, NULL, &model);
-        impostor_trim(&impostor->turns[turn], impostor->image, frame, turn * size, radius);
+        impostor->turns[turn] = impostor_box(impostor->image, frame, turn * size);
         sr_backbuffer_destroy(frame);
     }
     sr_3d_z_buffer_destroy(frame_z_buffer);
@@ -1187,17 +1176,10 @@ static void draw_scenery(void)
                         const sr_fixed_t seen = SR_INT32_TO_FIXED((int32_t)((h >> 24) * IMPOSTOR_TURNS / 256) * (360 / IMPOSTOR_TURNS)) + heading - camera_heading;
                         const sr_fixed_t frame_turn = SR_INT32_TO_FIXED(360 / IMPOSTOR_TURNS);
                         const int32_t frame = (seen + SR_FIXED_360 + frame_turn / 2) / frame_turn;
-                        const impostor_turn_t* turn = &impostors[piece->piece].turns[frame % IMPOSTOR_TURNS];
-                        sprite->sprite = &turn->sprite;
+                        sprite->sprite = &impostors[piece->piece].sprite;
+                        sprite->frame = (uint16_t)(frame % IMPOSTOR_TURNS);
                         sprite->scale[0] = piece->scale;
                         sprite->scale[1] = piece->scale;
-                        // To its box's middle, along the camera's right and up, so no nearer or farther.
-                        const sr_fixed_t right = SR_FIXED_MUL(turn->right, piece->scale);
-                        const sr_fixed_t up = SR_FIXED_MUL(turn->up, piece->scale);
-                        for (int32_t i = 0; i < 3; ++i)
-                        {
-                            sprite->position[i] += SR_FIXED_MUL(right, camera.transform.m[i][0]) + SR_FIXED_MUL(up, camera.transform.m[i][1]);
-                        }
                         scenery_depths[scenery_count++] = -SR_FIXED_MUL(sprite->position[0], sin_view) - SR_FIXED_MUL(sprite->position[2], cos_view);
                     }
                     continue;
@@ -1664,8 +1646,6 @@ void app_cleanup(void)
         {
             sr_backbuffer_destroy(impostors[piece].image);
             impostors[piece].image = NULL;
-            display->allocator.free(display->allocator.data, impostors[piece].turns);
-            impostors[piece].turns = NULL;
         }
     }
     sr_assets_unload(assets);

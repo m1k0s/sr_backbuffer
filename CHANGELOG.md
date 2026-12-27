@@ -792,6 +792,8 @@ to the pixels drawn is listed under Changed.
 
 - `sr_sprite_sheet_frame()` returns the frame's rect and offsets as an `sr_sprite_frame_t`, rather than
   setting four arguments. For the size to place or hit test, call `sr_sprite_sheet_frame_size()`.
+- `apps/ruin_dash`'s scenery and `apps/particle_fountain`'s sparks are sheets with a table. Some of their
+  pixels take the next texel.
 - Blending is faster in `SR_PIXEL_RGB565_SWAPPED` builds, as every ESP32's is: `sr_draw_image()` takes 15
   to 18% less with an alpha pixmap that blends, 3 to 9% less with `SR_DRAW_BILINEAR`, and sprites that
   blend 7 to 12% less. The pixels are the same. `SR_COVERAGE_MASK` changes for this, as a spread colour
