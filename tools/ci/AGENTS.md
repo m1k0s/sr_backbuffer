@@ -14,6 +14,17 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   started at boot as SYSTEM by the scheduled tasks `act_runner` and `act_runner2`: no one need be
   logged in. Not one runner of two: its jobs share its clones of actions, and fail when one has
   them open. After changing a config, copy it there and restart its task.
+- `no runner` for the Windows jobs, from `tools/ci.py`: both runners can hang, offline in Gitea
+  while their tasks still say `Running`, so nothing restarts them. No job is on them then:
+  restart both without asking the user, from the Mac:
+
+  ```bash
+  ssh -J debian.local 192.168.122.60 'Stop-ScheduledTask act_runner; Stop-ScheduledTask act_runner2; Start-Sleep 3; Start-ScheduledTask act_runner; Start-ScheduledTask act_runner2'
+  ```
+
+  Then follow the same run with `tools/ci.py --run N`: its queued jobs start by themselves, after
+  any older run's. If they still get `no runner`, use `tools/verify.sh --remote`, which needs no
+  runner. Say in the final report that you restarted them.
 - The Mac's runner is `~/act_runner/ActRunner.app`, started at login by the launchd agent
   `com.gitea.act_runner`. macOS's Local Network privacy blocks a background program from the LAN
   unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`
