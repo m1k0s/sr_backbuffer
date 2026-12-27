@@ -960,7 +960,8 @@ static uint32_t inputs_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, c
 
 // Draws a frame with a column of quads and sprites under one camera and light, a quad and a sprite in
 // each band, one of them turned by degrees or moved: how many bands sending it took. turner is the
-// quad's index, or 3 and the sprite's, or 6 for the last quad drawn once more after the sprites.
+// quad's index, or 3 and the sprite's, or 6 for the last quad drawn once more after the sprites, or 7
+// for every quad.
 static uint32_t column_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, const sr_3d_sprite_t* sprite, int32_t turner, int32_t degrees)
 {
     sr_backbuffer_t* bb = m->display->backbuffer;
@@ -969,7 +970,7 @@ static uint32_t column_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, c
     for (int32_t i = 0; i < 3; ++i)
     {
         sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.92f) * (1 - i), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
-        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(i == turner ? degrees : 0), 0, SR_FIXED_1, 0);
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(i == turner || turner == 7 ? degrees : 0), 0, SR_FIXED_1, 0);
         sr_3d_transform_t model;
         sr_3d_transform_from_placement(&model, &place);
         sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &model);
@@ -1012,6 +1013,18 @@ static void check_still_beside_moving(sr_allocator_t a, const band_meshes_t* m)
     // One drawn after the sprites, so apart from the others, that comes and goes.
     expect_sends("still meshes beside one that comes", column_frame(m, &mesh, &sprite, 6, 0), 1);
     expect_sends("still meshes beside one that goes", column_frame(m, &mesh, &sprite, 0, 0), 1);
+    // While every band keeps changing, which of them each mesh is in is only looked at now and then.
+    // Once they stop, the bands are skipped again within 8 frames, and stay skipped.
+    const uint32_t every = (uint32_t)((m->display->backbuffer->height + m->display->band_rows - 1) / m->display->band_rows);
+    for (int32_t frames = 20; frames < 28; ++frames)
+    {
+        for (int32_t k = 1; k <= frames; ++k) { expect_sends("meshes that all move", column_frame(m, &mesh, &sprite, 7, k), every); }
+        int32_t redundant = 0;
+        while (redundant < 8 && column_frame(m, &mesh, &sprite, 7, frames) != 0) { ++redundant; }
+        expect_sends("meshes that all stop", column_frame(m, &mesh, &sprite, 7, frames), 0);
+        column_frame(m, &mesh, &sprite, 0, 0);
+        expect_sends("still meshes beside one that moves, after all did", column_frame(m, &mesh, &sprite, 0, 20), 1);
+    }
     sr_backbuffer_destroy(image);
 }
 

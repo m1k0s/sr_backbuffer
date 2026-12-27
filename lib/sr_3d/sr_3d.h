@@ -12393,7 +12393,22 @@ static bool sr_3d_draw_mesh_record(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_
     queue->mesh_bands = (sr_3d_draw_mesh_bands_t*)room;
     if (queue->mesh_bands_capacity != capacity) { memset(queue->mesh_bands, 0, queue->mesh_bands_capacity); }
     memset(queue->band_inputs, 0, sizeof(*queue->band_inputs) * band_count);
-    for (uint32_t g = first; g < end; ++g) { sr_3d_draw_mesh_add_inputs(queue->band_inputs, backbuffer, queue, &queue->groups[g]); }
+    // Once every band has changed for 8 frames, as while the camera moves, finding which of them
+    // each mesh is in saves nothing, so most frames draw them all, with inputs that no other frame
+    // has. Two in every 8 still look, as the first's inputs can only differ from those.
+    const uint32_t whole_frames = backbuffer->display->whole_frames;
+    if (whole_frames >= 8 && whole_frames % 8 >= 2)
+    {
+        for (int32_t band = backbuffer->scissor_y0 / band_rows; band <= backbuffer->scissor_y1 / band_rows; ++band)
+        {
+            queue->band_inputs[band][0] = backbuffer->display->presents;
+            queue->band_inputs[band][1] = 1;
+        }
+    }
+    else
+    {
+        for (uint32_t g = first; g < end; ++g) { sr_3d_draw_mesh_add_inputs(queue->band_inputs, backbuffer, queue, &queue->groups[g]); }
+    }
 
     // Zeroed, padding and all, so that the same groups record the same bytes.
     sr_3d_draw_mesh_recorded_groups_t recorded;

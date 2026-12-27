@@ -31,7 +31,8 @@ Its Doxygen describes the pipeline. What a change can break:
   bands (`sr_display_t::changed_first_row`), so that still meshes elsewhere are culled. `sr_3d_bands`
   says which bands a mesh is hashed into: a band it misses keeps stale pixels, one too many only
   costs time. It runs once for a mesh that stands still, whose bands are kept by its hash and its
-  place in the queue (`sr_3d_draw_mesh_bands_t`), so what it reads goes into that hash too.
+  place in the queue (`sr_3d_draw_mesh_bands_t`), so what it reads goes into that hash too. Neither
+  runs in most frames once every band keeps changing (`sr_display_t::whole_frames`).
 - A mesh drawn with `.materials` is a copy (`sr_3d_draw_mesh_copy_t`) in blocks that never move and
   empty once nothing is queued or pending. What outlives that (a mesh recorded as it is) records
   the source mesh, never the copy; the hash takes its source and the copied materials' contents.

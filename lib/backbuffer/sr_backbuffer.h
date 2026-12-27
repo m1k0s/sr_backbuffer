@@ -3205,6 +3205,7 @@ struct sr_display_t
     uint32_t serial;                ///< Internal: a number no other display has, never 0, so that a library that remembers a display can tell it from one created later at its address.
     int16_t changed_first_row;      ///< Internal: while a banded display presents, the first row of the bands that it draws, so that a library can get ready to draw in them, and no others, once.
     int16_t changed_last_row;       ///< Internal: the last row of those bands.
+    uint32_t whole_frames;          ///< Internal: how many frames in a row a banded display has drawn every band of, so that a library needn't work out which bands change while they all do.
 };
 
 /**
@@ -12195,6 +12196,7 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
     display->recorder = NULL;
     display->deferred = NULL;
     display->presents = 0;
+    display->whole_frames = 0;
     display->serial = SR_ATOMIC_INCREMENT32(&sr_display_serials);
 
     bool created;
@@ -12423,12 +12425,17 @@ void sr_display_present(sr_display_t* display)
     assert(!recorder->overflowed);
     sr_recorder_band_t* calls = recorder->bands;
     display->changed_first_row = (int16_t)backbuffer->height;
+    ++display->whole_frames;
     for (uint32_t i = 0; i < recorder->band_count; ++i)
     {
         const uint64_t hash = sr_recorder_band_hash(recorder, &calls[i]);
         calls[i].changed = hash != calls[i].hash || display->redraw;
         calls[i].hash = hash;
-        if (!calls[i].changed) { continue; }
+        if (!calls[i].changed)
+        {
+            display->whole_frames = 0;
+            continue;
+        }
         const int32_t first_row = (int32_t)i * display->band_rows;
         const int32_t end_row = first_row + display->band_rows;
         if (first_row < display->changed_first_row) { display->changed_first_row = (int16_t)first_row; }
