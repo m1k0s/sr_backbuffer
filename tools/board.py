@@ -54,7 +54,8 @@
 # code before it, which --pads doesn't show, as it moves both. With the smaller side's function
 # padded to the size of the other's, what still differs isn't that. NAME is as in the source, or
 # with GCC's suffix (.constprop.0) when it has several copies. tools/check/codegen.py --sizes REV
-# prints the sizes, and these arguments. A pad that reaches no function fails the run. With --perf,
+# prints the sizes, and these arguments; with --match-addresses, those that start every function
+# at the same address in both builds. A pad that reaches no function fails the run. With --perf,
 # NAME=N,N,... is a run at each size, 0 among them for none, summed up as --pads does: an entry
 # that moves with the pad by as much as a slowdown did is placement. Functions with several sizes
 # step through them together, one with a single size keeps it in every run, and with --against each
@@ -101,7 +102,7 @@
 # /tmp/sr_backbuffer_boards/, where it writes its pid, checkout, arguments and start time. Another
 # run waits for the board, saying who has it, or with --no-wait exits with status 2. The lock goes
 # when its process ends, however it ends.
-import argparse, base64, collections, configparser, hashlib, json, os, re, shlex, shutil, struct, subprocess, sys, tempfile, time, zlib
+import argparse, base64, collections, configparser, json, os, re, shlex, shutil, struct, subprocess, sys, time, zlib
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
@@ -371,39 +372,13 @@ def claim_board():
 board_lock = claim_board()
 
 
-def with_pads(pads):
-    # A folder whose "as" pads those functions (tools/pad_function.py), for GCC's -B. ccache keys
-    # an object on the folder's name, not on what is in it: the name is its content's digest, so
-    # that the same pads hit the cache and others don't. It stays, for a run that shares it.
-    with open(pad_function.__file__, 'rb') as f:
-        source = f.read()
-    script = f'#!/bin/sh\nexec {shlex.join([sys.executable, "-I", pad_function.__file__, *pads, "--"])} "$@"\n'
-    digest = hashlib.sha256(source + script.encode()).hexdigest()[:16]
-    folder = os.path.join(tempfile.gettempdir(), f'board_pad_{digest}')
-    if not os.path.exists(folder):
-        made = tempfile.mkdtemp(prefix='board_pad_')
-        with open(os.path.join(made, 'as'), 'w') as f:
-            f.write(script)
-        os.chmod(os.path.join(made, 'as'), 0o755)
-        try:
-            os.rename(made, folder)
-        except OSError:
-            shutil.rmtree(made)   # another run made it first
-    return folder
-
-
 def check_pads(pads, tree, env):
     # Exits unless each pad is in the firmware just built: a function the build doesn't have, or
     # inlines everywhere, takes none, and the timings would be of an unpadded build.
     metadata = json.loads(subprocess.run([pio, 'project', 'metadata', '-e', args.env, '--json-output'], cwd=tree,
                                          env=env, check=True, capture_output=True, text=True).stdout)
-    with open(metadata[args.env]['prog_path'], 'rb') as f:
-        found = [symbol.decode() for symbol in
-                 re.findall(re.escape(pad_function.PREFIX.encode()) + rb'([^\0]+)\0', f.read())]
-    for pad in pads:
+    for pad, symbols in pad_function.reached(pads, metadata[args.env]['prog_path']).items():
         name, count = pad.rsplit('=', 1)
-        symbols = [s for s, n in (symbol.rsplit('.', 1) for symbol in found)
-                   if n == count and name in (s, pad_function.base(s))]
         if not symbols:
             sys.exit(f'board.py: no function {name} to pad in the firmware (not in this build, or inlined everywhere)')
         progress(f'padded {", ".join(symbols)} by {count} bytes')
@@ -441,7 +416,7 @@ def build_and_upload(flags, app, tree, at, pads):
     progress(f'flashing {args.env}' + (f' with {what}' if what else ', the normal build'))
     env = {k: v for k, v in os.environ.items() if k not in ('PLATFORMIO_BUILD_FLAGS', 'SR_APP')}
     if pads:
-        flags = f'{flags} {shlex.quote("-B" + with_pads(pads))}'.strip()
+        flags = f'{flags} {pad_function.compiler_flag(pads)}'.strip()
     if flags:
         env['PLATFORMIO_BUILD_FLAGS'] = flags
     if app:
