@@ -791,7 +791,7 @@ to the pixels drawn is listed under Changed.
   `sr_coverage_spread()` must change. `sr_coverage_spread()` also takes an alpha pixmap's texel, and
   `sr_spread_add_bits()` is `sr_spread_add()` for code that only stores the pixel.
 - Lit triangles that blend, by their material or an alpha texture, are faster in `sr_3d.h`: on the ESP32
-  filling them takes 4 to 22% less, or 1 to 5% less with a specular highlight. The pixels are the same.
+  filling them takes 3 to 22% less. The pixels are the same.
 - Texel edges on near surfaces seen almost edge-on are straight in `sr_3d.h`'s perspective-correct
   materials, where they bent by up to several pixels between corrections. Texture coordinates follow a
   curve where a straight line would be more than an eighth of a pixel out, and runs are as short as that

@@ -2947,9 +2947,10 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_3d_pack_pixel(sr_fixed_t r, sr_fixed_t g, 
 // sr_coverage_spread spreads a pixel: 5 instructions less than packing a pixel and spreading it.
 static SR_ALWAYS_INLINE uint32_t sr_3d_pack_channels(uint32_t r, uint32_t g, uint32_t b, const bool spread)
 {
-    // Red is added as on a swapped pixel it is shifted by 1, which Xtensa does in the add's one
-    // instruction. That also frees a register, without which some loops were 2.4% slower.
-    if (spread) { return (r << SR_3D_SPREAD_SHIFT_R) + ((g << SR_3D_SPREAD_SHIFT_G) | (b << SR_3D_SPREAD_SHIFT_B)); }
+    // Added rather than ORed: on a swapped pixel red is shifted by 1, which Xtensa does in the
+    // add's one instruction. With any two of them ORed, GCC kept more on the stack or joined two of
+    // the alpha maps' loops, and some fills with perspective were 1 to 2% slower than spreading a pixel.
+    if (spread) { return (r << SR_3D_SPREAD_SHIFT_R) + (g << SR_3D_SPREAD_SHIFT_G) + (b << SR_3D_SPREAD_SHIFT_B); }
     return (r << sr_pixel_shift_r) | (g << sr_pixel_shift_g) | (b << sr_pixel_shift_b);
 }
 
