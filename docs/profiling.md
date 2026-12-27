@@ -178,7 +178,7 @@ tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --trace ruin_dash.json 
 When the recording has finished, you see a line like this one:
 
 ```
-board.py: trace: wrote ruin_dash.json, 56 frames in 2.66 s, 4768 events on the worker's core, 8192 events on the app's core, 4 blocks allocated and 4 freed; the cores' clocks agree to 0.06 us
+board.py: trace: wrote ruin_dash.json, 57 frames in 2.00 s, 5118 events on the worker's core, 8180 events on the app's core, 4 blocks allocated and 4 freed; the cores' clocks agree to 0.06 us
 ```
 
 You don't have to change the app. The platform makes the recording, and `--trace` adds the build
@@ -217,7 +217,7 @@ room for 8,192 events on each core. Each time a probe runs, it uses two events, 
 memory that is allocated or freed uses one. If the recording stops in the middle of a frame, that
 frame is left out.
 
-For Ruin Dash, this is enough for 56 frames. Simpler apps use fewer events in each frame, so you can
+For Ruin Dash, this is enough for 57 frames. Simpler apps use fewer events in each frame, so you can
 record more of them. To make more space, add `-DTRACE_EVENTS=N` to `--flags`, where `N` is the
 number of events for each core. Each event uses 8 bytes of PSRAM on each core.
 
@@ -259,14 +259,16 @@ that can be done in parallel. A board has one other, `worker`, on its second cor
 - Drag across the tracks to select a period of time, and see the total for each probe in that
   period.
 
-This is one frame of Ruin Dash on a T-Display-S3-AMOLED-touch. The frame took 47.4 ms:
+This is one frame of Ruin Dash on a T-Display-S3-AMOLED-touch. The frame took 34.4 ms:
 
-![Perfetto showing one frame of Ruin Dash on a board. On the app core, two runs of prepare_meshes and
-then present, which holds a band_draw for each band; on the worker core, pool_work under the same
-stretches; below them, the allocated and allocated_change counters](profiling_perfetto.webp)
+![Perfetto showing one frame of Ruin Dash on a board. On the app core, present holds a band_draw for
+each band, and the first of them holds two runs of prepare_meshes; on the worker core, pool_work
+under the same stretches; below them, the allocated and allocated_change
+counters](profiling_perfetto.webp)
 
-Both cores are busy wherever you see `pool_work` on both tracks. The thin bars between one
-`band_draw` and the next are `band_send`.
+The first `band_draw` is much longer than the others, because the meshes for the whole frame are
+prepared inside it. Both cores are busy wherever you see `pool_work` on both tracks. The thin bars
+between one `band_draw` and the next are `band_send`.
 
 The small arrow in the first `band_draw` shows that a [buffer grew](#allocations) there. The
 `sort_triangles` probe was running, and the code allocated 2,100 bytes to replace a buffer of 1,044
@@ -274,37 +276,40 @@ bytes. You can see the change as a step in `allocated_change`. It is too small t
 `allocated`.
 
 A trace from a desktop looks a little different. Desktops draw whole frames by default, so
-`draw_triangles` comes before `present` instead of inside it, and there is a gap after each `frame`
-where the app waits for the screen.
+`prepare_meshes` and `draw_triangles` come before `present` instead of inside it, and there is a gap
+after each `frame` where the app waits for the screen.
 
 ### An example
 
-This table shows the main probes from a recording of 56 frames of Ruin Dash on a
-T-Display-S3-AMOLED-touch. The times are the average for one frame:
+This table shows the main probes from a recording of 57 frames of Ruin Dash on a
+T-Display-S3-AMOLED-touch. The times are the average for one frame. The time of each probe includes
+the probes that run inside it, so `prepare_meshes` and `draw_triangles` are both part of
+`band_draw`, which is part of `present`:
 
 | Probe | `app` core | `worker` core |
 |---|---|---|
-| `frame` | 46.7 ms | |
-| `prepare_meshes` | 10.6 ms (runs 2 times) | |
-| `present` | 33.2 ms | |
-| `band_draw` | 30.9 ms (runs 9 times) | |
-| `band_send` | 2.2 ms (runs 9 times) | |
-| `sort_triangles` | 0.4 ms | |
-| `pool_work` | 36.0 ms (runs 13 times) | 36.6 ms (runs 13 times) |
+| `frame` | 34.2 ms | |
+| `present` | 32.2 ms | |
+| `band_draw` | 30.1 ms (runs 9 times) | |
+| `prepare_meshes` | 11.0 ms (runs 2 times) | |
+| `draw_triangles` | 17.1 ms (runs 9 times) | |
+| `sort_triangles` | 0.3 ms | |
+| `band_send` | 2.0 ms (runs 9 times) | |
+| `pool_work` | 25.5 ms (runs 13 times) | 24.2 ms (runs 13 times) |
 
 Here is what you can learn from these numbers:
 
-- **Drawing takes the most time.** `band_draw` is two thirds of the frame, and nearly all of that is
-  `draw_triangles` (29.9 ms). If you wanted to make the game faster, you would start there, and look
-  at `prepare_meshes` afterwards.
+- **Drawing triangles takes the most time.** `draw_triangles` is half of the frame, and
+  `prepare_meshes` is another third. If you wanted to make the game faster, you would start with
+  `draw_triangles`, and look at `prepare_meshes` afterwards.
 - **Sending pixels to the screen isn't the problem.** `band_send` takes very little time, which
   means that the panel accepts the bands about as fast as the board can draw them.
 - **The two cores share the work evenly, but the worker isn't always busy.** It has nothing to do
   for about 10 ms of each frame. During that time, the `app` core does the work that can't be split,
   such as sending bands, sorting triangles, running the game and recording the drawing calls.
-- **The game's own code takes very little time.** If you subtract `prepare_meshes` and `present`
-  from `frame`, 2.9 ms are left. That includes the game logic, the animation and everything else
-  that has no probe.
+- **The game's own code takes very little time.** If you subtract `present` from `frame`, 2.0 ms are
+  left. That includes the game logic, the animation, recording the drawing calls and everything else
+  that the app does before `present`.
 
 ### In a program of your own
 
@@ -411,9 +416,9 @@ have `send` instead. You only see `wait` on a board, in an app built with `-DLCD
 
 - **Your app's own code.** Game logic, animation and layout have no probes unless you add them. The
   time they take appears as part of `frame`, with nothing below it.
-- **2D drawing.** There is no separate probe for this. On a banded display, 2D drawing is the part
-  of `band_draw` that isn't in `draw_triangles`. On a display that draws whole frames, it is part of
-  `frame`.
+- **2D drawing.** There is no separate probe for this. On a banded display, 2D drawing is in the
+  part of `band_draw` that isn't in `prepare_meshes` or `draw_triangles`. On a display that draws
+  whole frames, it is part of `frame`.
 - **Preparing sprites** with `sr_3d_draw_sprites()`.
 - **Individual triangles and rows.** If you need this much detail for 3D drawing, build with
   `-DSR_3D_PROFILE=1`, which counts the time spent inside the 3D pipeline (see
@@ -553,15 +558,17 @@ tools/board.py T-Display-S3-AMOLED-touch --app ruin_dash --grep '^probe:' \
 ```
 
 ```
-probe: frame: 99 calls, 8530908 ticks each
-probe: animate: 99 calls, 8875 ticks each
-probe: prepare_meshes: 198 calls, 947039 ticks each
-probe: pool_work: 2576 calls, 488093 ticks each
+probe: frame: 99 calls, 6193290 ticks each
+probe: animate: 99 calls, 8332 ticks each
+probe: present: 99 calls, 5796214 ticks each
+probe: band_draw: 860 calls, 608835 ticks each
+probe: prepare_meshes: 198 calls, 963772 ticks each
+probe: pool_work: 2512 calls, 324909 ticks each
 ...
 ```
 
-A board has 240 ticks in a microsecond, so in this example a frame took 8,530,908 / 240 = 35,545 µs,
-or about 35.5 ms. The `animate` probe that we added earlier took 37 µs of that.
+A board has 240 ticks in a microsecond, so in this example a frame took 6,193,290 / 240 = 25,805 µs,
+or about 25.8 ms. The `animate` probe that we added earlier took 35 µs of that.
 
 Some probes, such as `pool_work`, run on both cores at the same time. Their times are added
 together, so the total can be longer than the frame.
