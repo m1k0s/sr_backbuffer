@@ -25,6 +25,12 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   Then follow the same run with `tools/ci.py --run N`: its queued jobs start by themselves, after
   any older run's. If they still get `no runner`, use `tools/verify.sh --remote`, which needs no
   runner. Say in the final report that you restarted them.
+- debian's jobs share its 31 GB with the user's desktop session, the board runner and the VM. GCC
+  takes 2.9 GB for `sr_3d` under the sanitizers, so that job compiles five at once (`SR_JOBS` in
+  `build.yml`), and `runner.yaml` limits each job to 20 GB (the Linux job's peak is 15) and has the
+  kernel kill jobs before anything else. `Killed signal terminated program cc1` is that limit:
+  before CI, compare one compile's peak memory (`/usr/bin/time -v`) with master's when a change
+  adds copies of the scanline loops.
 - The Mac's runner is `~/act_runner/ActRunner.app`, started at login by the launchd agent
   `com.gitea.act_runner`. macOS's Local Network privacy blocks a background program from the LAN
   unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`
