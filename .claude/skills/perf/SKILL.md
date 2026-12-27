@@ -19,8 +19,10 @@ A run waits while another has the board (`--no-wait`: exit 2), so flash only thr
 ## Before a run
 
 Give the user an estimate first: each entry the change should move, now against expected (from
-a cycle count or the generated code, `tools/check/codegen.py --disasm FUNCTION`), and how long
-the run takes. After it, compare what was measured with the estimate.
+a cycle count or the generated code: `tools/check/codegen.py --against REV` lists the functions
+and loops that differ, `--disasm FUNCTION` prints one), and how long the run takes. Compare
+variants of a header with `--against` first: one whose loops are no better needs no run. After
+the run, compare what was measured with the estimate.
 
 ## The perf suite
 
@@ -34,8 +36,10 @@ the run takes. After it, compare what was measured with the estimate.
   today's perf suite on REV's `lib/`.
 - **Placement**: one build's timings repeat to a fraction of a percent, but code run from flash
   (3D prepare, Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any change moves
-  where it lands. Before bisecting a slowdown, time with `--against REV --pads 0,688,1376`
-  (`-DPLACEMENT_PAD`): a change within an entry's spread is placement. A function changing size
+  where it lands. Before bisecting a slowdown, run `tools/check/codegen.py --against REV` (45
+  seconds, no board): when it lists no function the entry runs, the slowdown is placement. When
+  it does, time with `board.py`'s `--against REV --pads 0,688,1376` (`-DPLACEMENT_PAD`): a
+  change within an entry's spread is placement. A function changing size
   moves code against other code, which pads don't (`crates 64 prepare` +18%):
   `tools/check/codegen.py --sizes REV --match-addresses` (with `--flags -DPERF_ONLY=...` to time
   some entries) prints the `board.py` command that times both builds with their functions at the
