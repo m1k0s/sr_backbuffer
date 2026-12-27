@@ -27,7 +27,9 @@ Unity attaches none from an Editor folder.
   refuse to export.
 - Textures are exported top row first, as the library's images are, and texcoords' v as
   1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first. A sprite's rect
-  is converted the same way (`SingleSprite`).
+  is converted the same way (`CellOf`).
+- A sheet gets a table when its frames have empty edges, an atlas trimmed them, or a pivot isn't at the
+  centre or the bottom, where the whole frame is enlarged to put it (`SheetOf`, `TableOf`).
 - A texture with Generate Mip Maps on exports with Unity's own levels (`AddMipmaps`), if its size is
   powers of two. `ExportTest.cs`'s textures have none, and `check.sh` can't reach Unity's.
 - A material exports its own emissive colour. A scene's sky ambient colour is its environment's last
