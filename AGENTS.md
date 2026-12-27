@@ -277,6 +277,7 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
 - **`tools/ci.py`** runs `build.yml` on the working tree on the local CI (8 minutes, in the
   background) and records a tree that passes; the same tree again returns at once. With the
   local CI down, `tools/verify.sh --remote` does the same. Its push to `local` needs no asking.
+  When its Windows jobs get `no runner`, restart the runners yourself (`tools/ci/AGENTS.md`).
 - **Issues** are on GitHub, through `tools/issues.py` (`-h` has examples). Open work,
   follow-ups and decisions not to do something are issues. Search before filing. An issue takes
   every label that fits (`tools/issues.py labels`): area, platforms, kind (`performance`,
