@@ -23,7 +23,7 @@ extern "C" {
  *    and makes the library's own structs for everything in it (sr_backbuffer_t, sr_sprite_sheet_t,
  *    sr_3d_sprite_t, sr_3d_material_t, sr_3d_mesh_t, sr_3d_animation_clip_t, sr_font_t,
  *    sr_3d_prefab_t, sr_3d_scene_t) in one allocation. Their arrays (positions, strips, key
- *    frames, pixels, glyphs, nodes) stay in the pack and are read in place. A pack that is damaged,
+ *    frames, pixels, glyphs, sheets' tables, nodes) stay in the pack and are read in place. A pack that is damaged,
  *    or that this build can't read, doesn't load, and sr_assets_error_t says why.
  *  - **Finding:** sr_assets_get() gives an asset by type and id. An id is a hash of the asset's
  *    name (sr_assets_hash()), so it can be a constant the exporter generates or a name hashed as
@@ -402,7 +402,7 @@ typedef struct
 typedef struct
 {
     uint32_t texture;           // Its texture's index.
-    int16_t x;                  // sr_sprite_sheet_t::x.
+    int16_t x;                  // sr_sprite_sheet_t::x. With a table, SR_ASSETS_SHEET_X_TABLE.
     int16_t y;                  // sr_sprite_sheet_t::y.
     int16_t w;                  // sr_sprite_sheet_t::w.
     int16_t h;                  // sr_sprite_sheet_t::h.
@@ -410,7 +410,14 @@ typedef struct
     int16_t stride_y;           // sr_sprite_sheet_t::stride_y.
     uint16_t columns;           // sr_sprite_sheet_t::columns.
     uint16_t count;             // sr_sprite_sheet_t::count.
+    uint32_t frames_offset;     // sr_sprite_sheet_t::frames: a table of count sr_sprite_frame_t, or 0 for the grid. Older packs' records end before it (SR_ASSETS_SHEET_SIZE_NO_FRAMES).
 } sr_assets_file_sheet_t;
+
+// The size of a sheet's record in packs from before it had a table.
+#define SR_ASSETS_SHEET_SIZE_NO_FRAMES 20
+// sr_assets_file_sheet_t::x of a sheet with a table, whose x isn't read. Builds from before tables
+// refuse a sheet left of its image, where they would otherwise draw the wrong pixels as a grid.
+#define SR_ASSETS_SHEET_X_TABLE (-1)
 
 // A 3D sprite: sr_3d_sprite_t, its sheet a sheet's index.
 typedef struct
@@ -608,7 +615,7 @@ typedef struct
 typedef char sr_assets_check_header_[sizeof(sr_assets_file_header_t) == 32 ? 1 : -1];
 typedef char sr_assets_check_section_[sizeof(sr_assets_file_section_t) == 20 ? 1 : -1];
 typedef char sr_assets_check_texture_[sizeof(sr_assets_file_texture_t) == 16 ? 1 : -1];
-typedef char sr_assets_check_sheet_[sizeof(sr_assets_file_sheet_t) == 20 ? 1 : -1];
+typedef char sr_assets_check_sheet_[sizeof(sr_assets_file_sheet_t) == 24 && offsetof(sr_assets_file_sheet_t, frames_offset) == SR_ASSETS_SHEET_SIZE_NO_FRAMES ? 1 : -1];
 typedef char sr_assets_check_sprite_[sizeof(sr_assets_file_sprite_t) == 20 && offsetof(sr_assets_file_sprite_t, layer) == SR_ASSETS_SPRITE_SIZE_NO_LAYER ? 1 : -1];
 typedef char sr_assets_check_material_[sizeof(sr_assets_file_material_t) == 80 && offsetof(sr_assets_file_material_t, texcoord_scale) == SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS ? 1 : -1];
 typedef char sr_assets_check_submesh_[sizeof(sr_assets_file_submesh_t) == 20 ? 1 : -1];
@@ -624,6 +631,10 @@ typedef char sr_assets_check_name_[sizeof(sr_assets_file_name_t) == 12 ? 1 : -1]
 typedef char sr_assets_check_glyph_[sizeof(sr_glyph_t) == 14 && offsetof(sr_glyph_t, x) == 0 && offsetof(sr_glyph_t, y) == 2 &&
     offsetof(sr_glyph_t, width) == 4 && offsetof(sr_glyph_t, height) == 6 && offsetof(sr_glyph_t, x_advance) == 8 &&
     offsetof(sr_glyph_t, x_offset) == 10 && offsetof(sr_glyph_t, y_offset) == 12 ? 1 : -1];
+// So is a sheet's table.
+typedef char sr_assets_check_frame_[sizeof(sr_sprite_frame_t) == 12 && offsetof(sr_sprite_frame_t, x) == 0 && offsetof(sr_sprite_frame_t, y) == 2 &&
+    offsetof(sr_sprite_frame_t, w) == 4 && offsetof(sr_sprite_frame_t, h) == 6 && offsetof(sr_sprite_frame_t, offset_x) == 8 &&
+    offsetof(sr_sprite_frame_t, offset_y) == 10 ? 1 : -1];
 // A skin's vertices are read in place, 3 bytes each.
 typedef char sr_assets_check_skin_vertex_[sizeof(sr_3d_skin_vertex_t) == 3 ? 1 : -1];
 // So are a prefab's nodes, cameras and lights, its animations' channels and a scene's fog.
@@ -678,7 +689,7 @@ static const uint32_t sr_assets_object_sizes[SR_ASSETS_TYPES] =
 // The smallest record each type's section can have: the oldest packs'.
 static const uint32_t sr_assets_smallest_record_sizes[SR_ASSETS_TYPES] =
 {
-    sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), SR_ASSETS_SPRITE_SIZE_NO_LAYER,
+    sizeof(sr_assets_file_texture_t), SR_ASSETS_SHEET_SIZE_NO_FRAMES, SR_ASSETS_SPRITE_SIZE_NO_LAYER,
     SR_ASSETS_MATERIAL_SIZE_NO_TEXCOORDS, sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t),
     SR_ASSETS_PREFAB_SIZE_NO_PARTICLES, sizeof(sr_assets_file_scene_t)
 };
@@ -898,6 +909,35 @@ static bool sr_assets_sheet_fits(const sr_sprite_sheet_t* sheet)
     const int32_t stride_y = sheet->stride_y == 0 ? sheet->h : sheet->stride_y;
     return sheet->x + (columns - 1) * stride_x + sheet->w <= image->width &&
         sheet->y + (rows - 1) * stride_y + sheet->h <= image->height;
+}
+
+// Gives a sheet its table, each frame of which must lie inside its image and the whole frame, as
+// sr_sprite_sheet_frame() asserts.
+static bool sr_assets_load_frames(const sr_assets_pack_t* pack, uint32_t frames_offset, sr_sprite_sheet_t* sheet, sr_assets_error_t* error)
+{
+    const sr_backbuffer_t* image = sheet->image;
+    const uint32_t count = sheet->count == 0 ? 1u : sheet->count;
+    const void* table;
+    if (sheet->w <= 0 || sheet->h <= 0) { return sr_assets_refuse(error, "a table of frames without a size", sheet->w <= 0 ? sheet->w : sheet->h); }
+    if (!sr_assets_array(pack, frames_offset, count, sizeof(sr_sprite_frame_t), 2, false, &table, error, SR_ASSETS_OUTSIDE("frames"))) { return false; }
+    const sr_sprite_frame_t* frames = (const sr_sprite_frame_t*)table;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const sr_sprite_frame_t* f = &frames[i];
+        if (f->w < 0 || f->h < 0 || f->x < 0 || f->y < 0 || (int32_t)f->x + f->w > image->width || (int32_t)f->y + f->h > image->height)
+        {
+            sr_assets_refuse(error, "a frame outside its texture", 0);
+            return sr_assets_refuse_part(error, "frame", i);
+        }
+        if (f->offset_x < 0 || f->offset_y < 0 || (int32_t)f->offset_x + f->w > sheet->w || (int32_t)f->offset_y + f->h > sheet->h)
+        {
+            sr_assets_refuse(error, "a frame's pixels outside its sheet's size", 0);
+            return sr_assets_refuse_part(error, "frame", i);
+        }
+    }
+    sheet->x = 0;
+    sheet->frames = frames;
+    return true;
 }
 
 // Makes a font, its image one of the textures. Every glyph that draws must lie in its image, as
@@ -1539,7 +1579,11 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
         sr_sprite_sheet_t* sheet = (sr_sprite_sheet_t*)sheets->objects + i;
         *sheet = (sr_sprite_sheet_t){ .image = (const sr_backbuffer_t*)textures->objects + record->texture, .x = record->x, .y = record->y,
             .w = record->w, .h = record->h, .stride_x = record->stride_x, .stride_y = record->stride_y, .columns = record->columns, .count = record->count };
-        if (!sr_assets_sheet_fits(sheet)) { return sr_assets_refuse(error, "frames outside its texture", 0); }
+        if (sheets->record_size > SR_ASSETS_SHEET_SIZE_NO_FRAMES && record->frames_offset != 0)
+        {
+            if (!sr_assets_load_frames(pack, record->frames_offset, sheet, error)) { return false; }
+        }
+        else if (!sr_assets_sheet_fits(sheet)) { return sr_assets_refuse(error, "frames outside its texture", 0); }
     }
 
     sr_assets_section_t* sprites = &sections[SR_ASSETS_TYPE_SPRITE];
@@ -2345,7 +2389,8 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
             {
                 const sr_sprite_sheet_t* sheet = (const sr_sprite_sheet_t*)object;
                 record.sheet = (sr_assets_file_sheet_t){ sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, sheet->image),
-                    sheet->x, sheet->y, sheet->w, sheet->h, sheet->stride_x, sheet->stride_y, sheet->columns, sheet->count };
+                    sheet->frames != NULL ? SR_ASSETS_SHEET_X_TABLE : sheet->x, sheet->y, sheet->w, sheet->h, sheet->stride_x, sheet->stride_y, sheet->columns, sheet->count,
+                    sr_assets_writer_array(writer, sheet->frames, (sheet->count == 0 ? 1u : sheet->count) * sizeof(sr_sprite_frame_t)) };
                 break;
             }
             case SR_ASSETS_TYPE_SPRITE:

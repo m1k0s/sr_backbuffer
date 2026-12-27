@@ -16,6 +16,8 @@ to the pixels drawn is listed under Changed.
   size, anchor, scale and flips are the whole frame's, as before, so frames line up. It works in
   `sr_draw_sprite()`, `sr_3d_draw_sprites()` and picking. `sr_sprite_sheet_frame_size()` gives the
   whole frame's size, and `sr_sprite_cut()` cuts a scaled sprite as both do, for other renderers.
+- Asset packs hold sprite sheets' tables, and `make_pack.py` and `apps/pack_viewer` show them. Older packs
+  load as before. Builds from before this refuse a pack with a table.
 - `sr_3d.h` has simple particles, for fire, smoke, sparks and fountains.
   An emitter (`sr_3d_particles_emitter_t`) says how they are born, move, grow and fade;
   `sr_3d_particles_advance()` moves a system of them on, `sr_3d_particles_burst()` adds many at once,

@@ -768,6 +768,93 @@ static void check_mipmaps_packed(void)
     assets_free((sr_handle_t){ NULL }, written);
 }
 
+// Sheets with a table of their frames, and one without: loaded, they are what was written, and one
+// whose frames would be read outside the pack or its image doesn't load.
+static void check_frames_packed(void)
+{
+    enum { TABLE, ONE, GRID, SHEETS, FRAMES = 3 };
+    // Of an 8 by 8 image: a part of it, no pixels, and all of a frame of 7 by 6.
+    static const sr_sprite_frame_t table[FRAMES] = { { 5, 2, 3, 6, 4, 0 }, { 0, 0, 0, 0, 0, 0 }, { 1, 2, 7, 6, 0, 0 } };
+    const sr_sprite_sheet_t sheets[SHEETS] =
+    {
+        [TABLE] = { .image = &star_image, .w = 7, .h = 6, .count = FRAMES, .frames = table },
+        [ONE] = { .image = &star_image, .w = 9, .h = 9, .frames = table },     // Larger than its image, and a count of 0 for 1.
+        [GRID] = { .image = &star_image, .x = 1, .y = 2, .w = 3, .h = 6, .stride_x = 4, .count = 2 },
+    };
+    static const char* const names[SHEETS] = { "table", "one", "grid" };
+    sr_assets_entry_t entries_of_sheets[SHEETS];
+    for (uint32_t i = 0; i < SHEETS; ++i) { entries_of_sheets[i] = (sr_assets_entry_t){ SR_ASSETS_TYPE_SHEET, names[i], &sheets[i] }; }
+
+    uint8_t* saved = pack;
+    const uint32_t saved_size = pack_size;
+    void* written = NULL;
+    expect(sr_assets_write(entries_of_sheets, SHEETS, assets_allocator, &written, &pack_size), "a pack of sheets isn't written");
+    if (written == NULL) { pack_size = saved_size; return; }
+    pack = (uint8_t*)written;
+    sr_assets_t* assets = sr_assets_load(pack, pack_size, assets_allocator);
+    expect(assets != NULL, "a pack of sheets doesn't load");
+    for (uint32_t i = 0; assets != NULL && i < SHEETS; ++i)
+    {
+        const sr_sprite_sheet_t* a = &sheets[i];
+        const sr_sprite_sheet_t* b = (const sr_sprite_sheet_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SHEET, sr_assets_hash(names[i]));
+        const bool right = b != NULL && a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h && a->stride_x == b->stride_x && a->stride_y == b->stride_y &&
+            a->columns == b->columns && a->count == b->count && (a->frames == NULL) == (b->frames == NULL);
+        expect(right, "a sheet loaded");
+        if (!right || a->frames == NULL) { continue; }
+        expect(memcmp(a->frames, b->frames, (a->count == 0 ? 1u : a->count) * sizeof(sr_sprite_frame_t)) == 0, "a sheet's table");
+        const uintptr_t at = (uintptr_t)b->frames;
+        expect(at >= (uintptr_t)pack && at < (uintptr_t)pack + pack_size, "a sheet's table copied out of the pack");
+    }
+    sr_assets_unload(assets);
+
+    sr_assets_file_section_t* section = pack_section(SR_ASSETS_TYPE_SHEET);
+    sr_assets_file_sheet_t* record = (sr_assets_file_sheet_t*)pack_at(section->records_offset);
+    sr_sprite_frame_t* frame = (sr_sprite_frame_t*)pack_at(record[TABLE].frames_offset);
+    refused_type = SR_ASSETS_TYPE_SHEET;
+    REFUSED(record[TABLE].frames_offset, uint32_t, pack_size - sizeof(table) + 2);
+    REFUSED(record[TABLE].frames_offset, uint32_t, record[TABLE].frames_offset + 1);
+    REFUSED(record[TABLE].count, uint16_t, 65535);
+    REFUSED(record[TABLE].w, int16_t, 0);
+    REFUSED(record[TABLE].w, int16_t, -7);
+    REFUSED(record[TABLE].h, int16_t, 0);
+    REFUSED(record[TABLE].w, int16_t, 6);
+    REFUSED(record[TABLE].h, int16_t, 5);
+    LOADED(record[TABLE].w, int16_t, INT16_MAX);
+    LOADED(frame[0].x, int16_t, 0);
+    REFUSED(frame[0].x, int16_t, -1);
+    REFUSED(frame[0].x, int16_t, 6);
+    REFUSED(frame[0].y, int16_t, -1);
+    REFUSED(frame[0].y, int16_t, 3);
+    REFUSED(frame[0].w, int16_t, -1);
+    REFUSED(frame[0].w, int16_t, INT16_MAX);
+    REFUSED(frame[0].h, int16_t, -1);
+    LOADED(frame[0].h, int16_t, 0);
+    LOADED(frame[0].offset_x, int16_t, 0);
+    REFUSED(frame[0].offset_x, int16_t, -1);
+    REFUSED(frame[0].offset_x, int16_t, 5);
+    REFUSED(frame[0].offset_y, int16_t, -1);
+    REFUSED(frame[0].offset_y, int16_t, 1);
+    REFUSED(frame[FRAMES - 1].y, int16_t, 3);
+    // Without its table, as builds from before tables read its record: refused, not drawn as a grid.
+    REFUSED(record[TABLE].frames_offset, uint32_t, 0);
+    REFUSED(record[ONE].frames_offset, uint32_t, 0);
+
+    // A pack from before tables, whose sheets' records are shorter.
+    uint8_t* records = (uint8_t*)record;
+    record[TABLE] = record[GRID];
+    record[ONE] = record[GRID];
+    for (uint32_t i = 1; i < SHEETS; ++i) { memmove(records + (size_t)i * SR_ASSETS_SHEET_SIZE_NO_FRAMES, records + (size_t)i * section->record_size, SR_ASSETS_SHEET_SIZE_NO_FRAMES); }
+    section->record_size = SR_ASSETS_SHEET_SIZE_NO_FRAMES;
+    assets = sr_assets_load(pack, pack_size, assets_allocator);
+    const sr_sprite_sheet_t* grid = assets != NULL ? (const sr_sprite_sheet_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SHEET, sr_assets_hash("grid")) : NULL;
+    expect(grid != NULL && grid->frames == NULL && grid->x == 1 && grid->count == 2, "a pack from before sheets had tables");
+    sr_assets_unload(assets);
+
+    pack = saved;
+    pack_size = saved_size;
+    assets_free((sr_handle_t){ NULL }, written);
+}
+
 // Every byte of some records changed in turn: what loads makes a world, with nothing asserted or,
 // under the sanitizers, read out of bounds.
 static void check_bytes(const char* scene_name, uint32_t offset, size_t size)
@@ -836,6 +923,7 @@ bool check_assets(void)
     check_short_prefabs();
         check_names();
         check_mipmaps_packed();
+        check_frames_packed();
 
         const sr_assets_file_section_t* prefabs = pack_section(SR_ASSETS_TYPE_PREFAB);
         const sr_assets_file_prefab_t file = *(const sr_assets_file_prefab_t*)pack_at(prefabs->records_offset);
