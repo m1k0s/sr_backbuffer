@@ -285,6 +285,8 @@ if previewing:
     at = '' if only_docs(args.branch) else f' --master {git("rev-parse", "--short=12", "master", cwd=repo)}'
     step(f'\nto land it, with a merge message the user has approved: tools/land.py {args.branch} -F FILE{at}'
          ' [--close N]')
+    step('in a long session (context past about 200k tokens), suggest that the user runs /compact first: '
+         'each turn of landing reads it all again (/land, step 6)')
     sys.exit(0)
 
 if uncommitted:

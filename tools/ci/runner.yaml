@@ -22,7 +22,10 @@ container:
   # The checkout URL is Gitea's ROOT_URL, http://debian.local:3000: map that name to the host,
   # as containers don't resolve .local names. Every job gets the Docker volume sr-ccache at
   # /ccache, the ESP32 job's ccache, kept between jobs (`docker volume rm sr-ccache` empties it).
-  options: --add-host=debian.local:host-gateway -v sr-ccache:/ccache
+  # A job that needs more than its memory limit is killed alone, in its container, without
+  # swapping first; and when debian runs out all the same, the jobs' processes are the first the
+  # kernel kills. Otherwise it takes debian's desktop session and board runner, which score higher.
+  options: --add-host=debian.local:host-gateway -v sr-ccache:/ccache --memory=20g --memory-swap=20g --oom-score-adj=1000
   valid_volumes:
     - sr-ccache
   # An image is pulled when missing (sr-ci-ubuntu never is); deploy again to update one.

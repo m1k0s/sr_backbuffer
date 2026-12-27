@@ -177,21 +177,25 @@ own_build()
 
 # run_examples BUILD ROOT MODE OUT: runs each example built in BUILD/examples, from the tree
 # ROOT it was built from, with --MODE (hashes or frames), all at once, and writes what they
-# print to OUT, in examples.txt's order.
+# print to OUT, in examples.txt's order. An example plays on past a line of its script that it
+# can't follow (a widget that isn't there): that is printed, and fails a run for hashes, so that
+# --update never writes it into the golden file. One for frames goes on, to compare what it drew.
 run_examples()
 {
-    local dir=$1 root=$2 mode=$3 out=$4 example pids=()
+    local dir=$1 root=$2 mode=$3 out=$4 example pids=() status=0
     for example in $examples; do
         (cd "$root" && "$dir/examples/$example/$example" "--$mode") > "$dir/examples/$example/$mode.txt" &
         pids+=($!)
     done
-    if ! wait_all "${pids[@]}"; then
+    wait_all "${pids[@]}" || status=1
+    for example in $examples; do
         # What is wrong with a script goes to stdout, as whatever an app logs.
-        for example in $examples; do
-            grep '^script: ' "$dir/examples/$example/$mode.txt" >&2 || true
-        done
-        return 1
-    fi
+        if grep -q '^script: ' "$dir/examples/$example/$mode.txt"; then
+            sed -n "s/^script: /$example: &/p" "$dir/examples/$example/$mode.txt" >&2
+            [ "$mode" = frames ] || status=1
+        fi
+    done
+    [ $status = 0 ] || return 1
     for example in $examples; do
         cat "$dir/examples/$example/$mode.txt"
     done > "$out"
