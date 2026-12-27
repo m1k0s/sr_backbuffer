@@ -12374,6 +12374,30 @@ static void sr_3d_draw_mesh_recorded_groups(sr_backbuffer_t* backbuffer, const v
     for (const sr_3d_draw_mesh_group_t* group = first; group <= last; ++group) { sr_3d_draw_mesh_group_as_is(backbuffer, recorded->z_buffer, queue, group); }
 }
 
+// Whether recorded groups draw anything within a band's scissor (sr_display_t::reaches): whether any
+// of their triangles is in its rows, once they are prepared, as a mesh's bounding box can reach bands
+// that its triangles don't.
+static bool sr_3d_draw_mesh_recorded_reaches(const sr_backbuffer_t* band, const void* data)
+{
+    const sr_3d_draw_mesh_recorded_groups_t* recorded = (const sr_3d_draw_mesh_recorded_groups_t*)data;
+    const sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
+    assert(recorded->backbuffer == sr_3d_draw_mesh_recording && recorded->first_group < queue->group_count);
+    const sr_3d_draw_mesh_group_t* first = &queue->groups[recorded->first_group];
+    const sr_3d_draw_mesh_group_t* last = &queue->groups[first->recorded_end - 1u];
+    if (first->first_segment == SR_3D_DRAW_MESH_UNPREPARED) { sr_3d_draw_mesh_prepare_recorded(recorded, band); }
+    // Drawn as they are, or not sorted into bands: they may.
+    sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list;
+    if (first->first_segment == last->end_segment || !sr_3d_triangle_list_sort(list)) { return true; }
+    const uint32_t first_band = sr_3d_triangle_list_band_of(list, band->scissor_y0);
+    const uint32_t end_band = sr_3d_triangle_list_band_of(list, band->scissor_y1) + 1u;
+    for (uint32_t s = first->first_segment; s < last->end_segment; ++s)
+    {
+        const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
+        if (segment->entry_count != 0 && segment->band_start[first_band] != segment->band_start[end_band]) { return true; }
+    }
+    return false;
+}
+
 // Records drawing the queue's groups from first to before end, none but the first led by a clear of
 // the z-buffer, into a display's backbuffer. Each band's call has a hash of what can draw in it
 // alone, so that one that moves leaves the bands that only others reach as they were. Returns
@@ -12393,9 +12417,11 @@ static bool sr_3d_draw_mesh_record(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_
     queue->mesh_bands = (sr_3d_draw_mesh_bands_t*)room;
     if (queue->mesh_bands_capacity != capacity) { memset(queue->mesh_bands, 0, queue->mesh_bands_capacity); }
     memset(queue->band_inputs, 0, sizeof(*queue->band_inputs) * band_count);
-    // Once every band has changed for 8 frames, as while the camera moves, finding which of them
-    // each mesh is in saves nothing, so most frames draw them all, with inputs that no other frame
-    // has. Two in every 8 still look, as the first's inputs can only differ from those.
+    // Once every band with meshes has changed for 8 frames, as while the camera moves, finding which
+    // of them each mesh is in saves nothing, so most frames record them in all, with inputs that no
+    // other frame has: those that no triangle turns out to be in are still skipped
+    // (sr_3d_draw_mesh_recorded_reaches). Two in every 8 still look, as the first's inputs can only
+    // differ from those.
     const uint32_t whole_frames = backbuffer->display->whole_frames;
     if (whole_frames >= 8 && whole_frames % 8 >= 2)
     {
@@ -12425,6 +12451,8 @@ static bool sr_3d_draw_mesh_record(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_
         recorded.source_serial = queue->z_buffer->source->serial;
         recorded.source_version = queue->z_buffer->source->version;
     }
+    backbuffer->display->reaching_draw = &sr_3d_draw_mesh_recorded_groups;
+    backbuffer->display->reaches = &sr_3d_draw_mesh_recorded_reaches;
     for (uint32_t band = 0; band < band_count; ++band)
     {
         memcpy(recorded.inputs, queue->band_inputs[band], sizeof(recorded.inputs));

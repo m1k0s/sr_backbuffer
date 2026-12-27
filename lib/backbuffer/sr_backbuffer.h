@@ -3205,7 +3205,9 @@ struct sr_display_t
     uint32_t serial;                ///< Internal: a number no other display has, never 0, so that a library that remembers a display can tell it from one created later at its address.
     int16_t changed_first_row;      ///< Internal: while a banded display presents, the first row of the bands that it draws, so that a library can get ready to draw in them, and no others, once.
     int16_t changed_last_row;       ///< Internal: the last row of those bands.
-    uint32_t whole_frames;          ///< Internal: how many frames in a row a banded display has drawn every band of, so that a library needn't work out which bands change while they all do.
+    sr_draw_callback_t reaching_draw; ///< Internal: the function of the callbacks (sr_draw_callback()) that a library has recorded in this frame before it knows which bands they draw in, or NULL.
+    bool (*reaches)(const sr_backbuffer_t* band, const void* data); ///< Internal: tells whether such a callback, given its data, draws anything within the scissor of a band pixmap. A banded display calls it just before it draws a band, and leaves out the callbacks that don't.
+    uint32_t whole_frames;          ///< Internal: how many frames in a row every band that such callbacks were recorded in has changed, so that the library needn't work out which bands change while they all do.
 };
 
 /**
@@ -4560,6 +4562,7 @@ typedef struct
     uint32_t count;
     uint32_t capacity;
     uint64_t hash;                      // The last frame's calls' (sr_recorder_band_hash).
+    uint64_t shown;                     // Of those that the band on the screen was drawn from: the hash without the callbacks that drew nothing (sr_display_t::reaches).
     bool changed;                       // Whether the frame being presented draws it.
 } sr_recorder_band_t;
 
@@ -5426,6 +5429,7 @@ static sr_recorder_t* sr_recorder_create(uint16_t h, uint16_t band_rows, sr_allo
         bands[band].count = 0;
         bands[band].capacity = 0;
         bands[band].hash = 0;
+        bands[band].shown = 0;
         bands[band].changed = false;
     }
     recorder->data = NULL;
@@ -12196,6 +12200,8 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
     display->recorder = NULL;
     display->deferred = NULL;
     display->presents = 0;
+    display->reaching_draw = NULL;
+    display->reaches = NULL;
     display->whole_frames = 0;
     display->serial = SR_ATOMIC_INCREMENT32(&sr_display_serials);
 
@@ -12326,6 +12332,7 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
                     bands[band].count = 0;
                     bands[band].capacity = 0;
                     bands[band].hash = 0;
+                    bands[band].shown = 0;
                     bands[band].changed = false;
                 }
             }
@@ -12389,6 +12396,52 @@ static uint64_t sr_recorder_band_hash(const sr_recorder_t* recorder, const sr_re
     return ((uint64_t)hash[0] << 32) | hash[1];
 }
 
+// The callback that a recorded call is, if it may turn out to draw nothing in a band
+// (sr_display_t::reaches), or NULL.
+static const sr_record_callback_t* sr_display_reaching_call(const sr_display_t* display, const sr_record_t* call)
+{
+    if (call->type != sr_record_type_callback) { return NULL; }
+    const sr_record_callback_t* callback = (const sr_record_callback_t*)((const uint8_t*)call + SR_RECORD_HEADER_SIZE);
+    return callback->draw == display->reaching_draw ? callback : NULL;
+}
+
+// Whether any of a band's calls is such a callback. A frame without any has no reaching_draw, so its
+// calls aren't looked through.
+static bool sr_display_band_has_reaching(const sr_display_t* display, const sr_recorder_band_t* band)
+{
+    if (display->reaching_draw == NULL) { return false; }
+    for (uint32_t i = 0; i < band->count; ++i)
+    {
+        if (sr_display_reaching_call(display, (const sr_record_t*)(display->recorder->data + band->calls[i])) != NULL) { return true; }
+    }
+    return false;
+}
+
+// Takes out of a band's calls the callbacks that draw nothing in it (sr_display_t::reaches), given
+// the band pixmap that it is about to be drawn into. Returns whether there were any.
+static bool sr_display_trim_band(const sr_display_t* display, sr_recorder_band_t* band, sr_backbuffer_t* pixmap)
+{
+    if (display->reaching_draw == NULL) { return false; }
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < band->count; ++i)
+    {
+        const sr_record_t* call = (const sr_record_t*)(display->recorder->data + band->calls[i]);
+        const sr_record_callback_t* callback = sr_display_reaching_call(display, call);
+        if (callback != NULL)
+        {
+            // The scissor that it would be drawn with (sr_recording_replay).
+            sr_scissor(pixmap, call->scissor_x0, call->scissor_y0, (int16_t)(call->scissor_x1 - call->scissor_x0 + 1), (int16_t)(call->scissor_y1 - call->scissor_y0 + 1));
+            const bool reaches = !sr_scissor_is_empty(pixmap) && display->reaches(pixmap, (const uint8_t*)callback + SR_RECORD_ALIGN(sizeof(sr_record_callback_t)));
+            sr_scissor_reset(pixmap);
+            if (!reaches) { continue; }
+        }
+        band->calls[kept++] = band->calls[i];
+    }
+    const bool trimmed = kept != band->count;
+    band->count = kept;
+    return trimmed;
+}
+
 void sr_display_invalidate(sr_display_t* display)
 {
     assert(display != NULL);
@@ -12417,8 +12470,10 @@ void sr_display_present(sr_display_t* display)
 
     // A band at a time, each drawn into the band pixmap sent two bands ago (sent by the time
     // the band after it was given to send) and sent while the next is drawn. A band whose calls
-    // are the last frame's is neither drawn nor sent: the screen still shows it. Those that are
-    // drawn are found before the first is.
+    // are the last frame's is neither drawn nor sent: the screen still shows it. Those that have
+    // changed are found before the first is drawn. One that has only gained or lost callbacks that
+    // draw nothing in it is skipped too, which is known once it is about to be drawn, as they get
+    // ready then.
     sr_recorder_t* recorder = display->recorder;
     assert(recorder != NULL);
     // Calls were dropped: the allocator ran out of memory.
@@ -12429,11 +12484,11 @@ void sr_display_present(sr_display_t* display)
     for (uint32_t i = 0; i < recorder->band_count; ++i)
     {
         const uint64_t hash = sr_recorder_band_hash(recorder, &calls[i]);
-        calls[i].changed = hash != calls[i].hash || display->redraw;
+        calls[i].changed = (hash != calls[i].hash && hash != calls[i].shown) || display->redraw;
         calls[i].hash = hash;
         if (!calls[i].changed)
         {
-            display->whole_frames = 0;
+            if (display->whole_frames != 0 && sr_display_band_has_reaching(display, &calls[i])) { display->whole_frames = 0; }
             continue;
         }
         const int32_t first_row = (int32_t)i * display->band_rows;
@@ -12445,13 +12500,16 @@ void sr_display_present(sr_display_t* display)
     {
         if (!calls->changed) { continue; }
         sr_backbuffer_t* band = display->bands[display->next_band];
-        display->next_band ^= 1;
         // Move the band pixmap to the band: its buffer now holds rows y0 on (its pixels are
         // left as they were, for the replay to draw over), and its scissor, which never
         // reaches past them, starts out as all of them.
         assert(band->band_row_count == (display->band_rows < backbuffer->height ? display->band_rows : 0));
         band->band_first_row = (int16_t)y0;
         sr_scissor_reset(band);
+        const uint64_t shown = sr_display_trim_band(display, calls, band) ? sr_recorder_band_hash(recorder, calls) : calls->hash;
+        if (shown == calls->shown && !display->redraw) { continue; }
+        calls->shown = shown;
+        display->next_band ^= 1;
         SR_PROBE_BEGIN(band_draw);
         sr_recording_replay(backbuffer, band);
         SR_PROBE_END(band_draw);
@@ -12461,6 +12519,7 @@ void sr_display_present(sr_display_t* display)
     }
     // A frame missing calls hashed what it had: the next draws every band.
     display->redraw = recorder->overflowed;
+    display->reaching_draw = NULL;
     sr_recorder_reset(recorder);
     ++display->presents;
     SR_PROBE_END(present);

@@ -802,10 +802,12 @@ to the pixels drawn is listed under Changed.
   that something changed in. There is no longer a limit to how many groups of meshes, each with its own
   camera or light, can skip their bands. Meshes are prepared during `sr_display_present()` rather than
   `sr_display_wait()`, so fog, like materials and textures, must stay as it is until the frame is presented,
-  as its documentation says. A mesh's bands are those that its bounding box covers on the screen. The
-  pixels are the same. On the V1, Scene Raid averages 44 fps rather than 36. A frame in which
-  everything moves takes up to 4% longer, and about 1% or less in the games. Once every band has changed
-  for 8 frames in a row, up to 8 more are drawn whole after everything stops.
+  as its documentation says. A mesh's bands are those that its bounding box covers on the screen, but a
+  band that no triangle turns out to be in, now or in the last frame, is skipped too, such as one that
+  an animated character's box reaches and its pose doesn't. The pixels are the same. On the V1, Scene
+  Raid averages 44 fps rather than 36. A frame in which everything moves takes as long as before, give
+  or take 2%. Once every band with meshes in it has changed for 8 frames in a row, those bands are drawn
+  for up to 8 more after everything stops.
 - The Waveshare boards draw faster in landscape, which their panels can't show by themselves, so each
   band is turned before it is sent. Drawing the next band now overlaps the whole of a band's transfer,
   where it waited for half of it, and turning a band takes a small part of the time. On the V1 the test
