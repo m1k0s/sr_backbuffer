@@ -28,9 +28,10 @@ Its Doxygen describes the pipeline. What a change can break:
   drawing reads goes into the hash, with a case in `check_changed_inputs`; anything else that changes
   stays out of the call, or every band is drawn again.
 - Recorded groups are prepared by the first band drawn, with the scissor narrowed to the changed
-  bands (`sr_display_t::changed_first_row`), so that still meshes elsewhere are culled. `sr_3d_rows`
-  says which bands a mesh is hashed into: rows it misses keep stale pixels, and rows too many only
-  cost time, so its rounding goes outwards.
+  bands (`sr_display_t::changed_first_row`), so that still meshes elsewhere are culled. `sr_3d_bands`
+  says which bands a mesh is hashed into: a band it misses keeps stale pixels, one too many only
+  costs time. It runs once for a mesh that stands still, whose bands are kept by its hash and its
+  place in the queue (`sr_3d_draw_mesh_bands_t`), so what it reads goes into that hash too.
 - A mesh drawn with `.materials` is a copy (`sr_3d_draw_mesh_copy_t`) in blocks that never move and
   empty once nothing is queued or pending. What outlives that (a mesh recorded as it is) records
   the source mesh, never the copy; the hash takes its source and the copied materials' contents.
@@ -47,7 +48,7 @@ Its Doxygen describes the pipeline. What a change can break:
   sees: after changing its sums, count the runs that fail it. Judge how runs are chosen by pictures of
   `3d`'s frame 0, not by the total error: its texel edges lie almost on pixel centres, where an error
   that differs from row to row shows as bumps.
-- The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
+- The bounding-box cull (`sr_3d_culled`) and the bands recorded for it (`sr_3d_bands`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Instances that differ only in `.submeshes` share a geometry on threads
   (`sr_3d_prepare_meshes_share`), so `sr_3d_begin` may not depend on which are drawn, and a new

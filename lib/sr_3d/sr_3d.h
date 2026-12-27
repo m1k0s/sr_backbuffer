@@ -7484,6 +7484,15 @@ typedef struct
 // A group's first segment before it is prepared.
 #define SR_3D_DRAW_MESH_UNPREPARED UINT32_MAX
 
+// The bands that a queued mesh can draw in (first_band past last_band for none), as found the last
+// time that one in its place in the queue had these inputs, for one that stands still to find again.
+typedef struct
+{
+    uint32_t inputs[2];
+    int16_t first_band;
+    int16_t last_band;
+} sr_3d_draw_mesh_bands_t;
+
 // A run of what is queued, drawn with one camera: meshes, whose lights differ in omni and spot ones
 // at most, prepared together in one sr_3d_prepare_meshes run, or the sprites of one or more sr_3d_draw_sprites calls, in one
 // segment.
@@ -7539,6 +7548,8 @@ typedef struct
     bool holds_list;                    // Whether any are prepared: they then hold the list as a recording does (sr_3d_draw_mesh_pending).
     uint32_t (*band_inputs)[2];         // sr_3d_draw_mesh_record's, for each of a banded display's bands.
     size_t band_inputs_capacity;        // In bytes.
+    sr_3d_draw_mesh_bands_t* mesh_bands; // For each of the instances of a banded display, kept from frame to frame.
+    size_t mesh_bands_capacity;         // In bytes.
     sr_allocator_t allocator;
 } sr_3d_draw_mesh_queue_t;
 
@@ -9709,97 +9720,37 @@ static SR_NOINLINE bool sr_3d_culled_orthographic(const sr_3d_mesh_t* mesh, cons
     return sr_3d_culled_with(mesh, modelview, camera, backbuffer, scale_x, scale_y, true);
 }
 
-// The lowest and the highest slope, y / depth, of a mesh's bounding box, each as a fraction. A depth
-// of 0 before there is any.
-typedef struct
+// The bands of a display that a mesh can draw in, by its bounding box: false if it can draw in none
+// (sr_3d_culled), otherwise the scissor's, but for those that the box is wholly above or below, as
+// sr_3d_culled finds it beyond the scissor's top or bottom. view is the camera's
+// (sr_3d_camera_view), and scale_x and scale_y its scales.
+static bool sr_3d_bands(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_backbuffer_t* backbuffer, const sr_3d_transform_t* model, int32_t* first_band, int32_t* last_band)
 {
-    sr_fixed_t low;
-    sr_fixed_t low_depth;
-    sr_fixed_t high;
-    sr_fixed_t high_depth;
-} sr_3d_slopes_t;
-
-// Widens the slopes to a point's, give or take the rounding of the transforms: the mesh's
-// positions', the box's centre's and its three axes'. Compared without dividing.
-#define SR_3D_SLOPES_SLACK (SR_3D_BOX_SLACK + 4)
-static SR_ALWAYS_INLINE void sr_3d_slopes_add(sr_3d_slopes_t* slopes, sr_fixed_t y, sr_fixed_t depth, bool orthographic)
-{
-    const sr_fixed_t low = y - SR_3D_SLOPES_SLACK;
-    const sr_fixed_t high = y + SR_3D_SLOPES_SLACK;
-    // Orthographic, a slope is y alone.
-    const sr_fixed_t low_depth = orthographic ? SR_FIXED_1 : depth + (low < 0 ? -SR_3D_SLOPES_SLACK : SR_3D_SLOPES_SLACK);
-    const sr_fixed_t high_depth = orthographic ? SR_FIXED_1 : depth + (high < 0 ? SR_3D_SLOPES_SLACK : -SR_3D_SLOPES_SLACK);
-    if (slopes->low_depth == 0 || (int64_t)low * slopes->low_depth < (int64_t)slopes->low * low_depth) { slopes->low = low; slopes->low_depth = low_depth; }
-    if (slopes->high_depth == 0 || (int64_t)high * slopes->high_depth > (int64_t)slopes->high * high_depth) { slopes->high = high; slopes->high_depth = high_depth; }
-}
-
-// The rows of the scissor a mesh can draw in, from its bounding box: false if it can draw in
-// none (sr_3d_culled), otherwise the scissor's rows, narrowed to those that the part of the box in
-// front of the near plane projects onto. A slope only grows or only shrinks along an edge, so the
-// extremes are at that part's corners: the box's, and where its edges cross the plane. view is the
-// camera's (sr_3d_camera_view), and scale_x and scale_y its scales.
-static bool sr_3d_rows(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_backbuffer_t* backbuffer, const sr_3d_transform_t* model, int32_t* first_row, int32_t* last_row)
-{
-    *first_row = backbuffer->scissor_y0;
-    *last_row = backbuffer->scissor_y1;
+    const int32_t band_rows = sr_backbuffer_band_rows(backbuffer);
+    int32_t first = backbuffer->scissor_y0 / band_rows;
+    int32_t last = backbuffer->scissor_y1 / band_rows;
     const sr_fixed_t* e = mesh->positions_extents;
-    if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return true; }
-
-    sr_3d_transform_t modelview;
-    sr_3d_transform_multiply(&modelview, view, model);
-    const bool orthographic = sr_3d_camera_orthographic(camera);
-    if (orthographic ? sr_3d_culled_orthographic(mesh, &modelview, camera, backbuffer, scale_x, scale_y) : sr_3d_culled(mesh, &modelview, camera, backbuffer, scale_x, scale_y)) { return false; }
-
-    // The centre's y and z, and how far the box reaches from them along each of its axes.
-    sr_fixed_t c[3];
-    sr_3d_transform_point(c, &modelview, mesh->positions_center);
-    sr_fixed_t y[3];
-    sr_fixed_t z[3];
-    int64_t furthest = 0;
-    for (int32_t k = 0; k < 3; ++k)
+    if (e[0] != 0 || e[1] != 0 || e[2] != 0)
     {
-        const int64_t along_y = ((int64_t)modelview.m[1][k] * e[k]) >> SR_FIXED_SHIFT;
-        const int64_t along_z = ((int64_t)modelview.m[2][k] * e[k]) >> SR_FIXED_SHIFT;
-        furthest += (along_y < 0 ? -along_y : along_y) + (along_z < 0 ? -along_z : along_z);
-        y[k] = (sr_fixed_t)along_y;
-        z[k] = (sr_fixed_t)along_z;
-    }
-    // Every corner's fit sr_fixed_t if these do in half of it.
-    if (furthest > SR_FIXED_MAX / 4 || c[1] > SR_FIXED_MAX / 2 || c[1] < -(SR_FIXED_MAX / 2) || c[2] > SR_FIXED_MAX / 2 || c[2] < -(SR_FIXED_MAX / 2)) { return true; }
-
-    // The near plane, nearer by the rounding, so that it cuts off nothing that is drawn.
-    const sr_fixed_t near = camera->projection.near - SR_3D_SLOPES_SLACK;
-    sr_fixed_t corner_y[8];
-    sr_fixed_t corner_depth[8];
-    for (uint32_t i = 0; i < 8; ++i)
-    {
-        corner_y[i] = c[1] + ((i & 1u) != 0 ? y[0] : -y[0]) + ((i & 2u) != 0 ? y[1] : -y[1]) + ((i & 4u) != 0 ? y[2] : -y[2]);
-        corner_depth[i] = -(c[2] + ((i & 1u) != 0 ? z[0] : -z[0]) + ((i & 2u) != 0 ? z[1] : -z[1]) + ((i & 4u) != 0 ? z[2] : -z[2]));
-        // A plane this near doesn't keep depths clear of the rounding.
-        if (near <= SR_3D_SLOPES_SLACK && corner_depth[i] <= SR_3D_SLOPES_SLACK) { return true; }
-    }
-    sr_3d_slopes_t slopes = { 0, 0, 0, 0 };
-    for (uint32_t i = 0; i < 8; ++i)
-    {
-        if (corner_depth[i] < near) { continue; }
-        sr_3d_slopes_add(&slopes, corner_y[i], corner_depth[i], orthographic);
-        for (uint32_t k = 1; k < 8; k <<= 1)
+        sr_3d_transform_t modelview;
+        sr_3d_transform_multiply(&modelview, view, model);
+        const bool orthographic = sr_3d_camera_orthographic(camera);
+        if (orthographic ? sr_3d_culled_orthographic(mesh, &modelview, camera, backbuffer, scale_x, scale_y) : sr_3d_culled(mesh, &modelview, camera, backbuffer, scale_x, scale_y)) { return false; }
+        sr_fixed_t c[3];
+        sr_3d_transform_point(c, &modelview, mesh->positions_center);
+        for (; first < last; ++first)
         {
-            const uint32_t behind = i ^ k;
-            if (corner_depth[behind] >= near) { continue; }
-            const int64_t cut = ((int64_t)corner_y[behind] - corner_y[i]) * (corner_depth[i] - near) / ((int64_t)corner_depth[i] - corner_depth[behind]);
-            sr_3d_slopes_add(&slopes, corner_y[i] + (sr_fixed_t)cut, near, orthographic);
+            const sr_fixed_t below = SR_INT32_TO_FIXED((first + 1) * band_rows + 1) - camera->half_height;
+            if (!sr_3d_box_outside(&modelview, e, c, 0, scale_y, orthographic ? 0 : -below, orthographic ? below : 0)) { break; }
+        }
+        for (; last > first; --last)
+        {
+            const sr_fixed_t above = SR_INT32_TO_FIXED(last * band_rows - 1) - camera->half_height;
+            if (!sr_3d_box_outside(&modelview, e, c, 0, -scale_y, orthographic ? 0 : above, orthographic ? -above : 0)) { break; }
         }
     }
-    if (slopes.low_depth == 0) { return false; }
-    // The extreme slopes, times scale_y (at SR_FIXED_SHIFT fraction bits).
-    const int64_t lowest = (int64_t)scale_y * slopes.low / slopes.low_depth;
-    const int64_t highest = (int64_t)scale_y * slopes.high / slopes.high_depth;
-    // Screen y is half_height minus those, a row's margin either side.
-    const int64_t first = ((int64_t)camera->half_height - highest) >> SR_FIXED_SHIFT;
-    const int64_t last = ((int64_t)camera->half_height - lowest + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
-    if (first - 1 > *first_row) { *first_row = first - 1 > *last_row ? *last_row : (int32_t)(first - 1); }
-    if (last + 1 < *last_row) { *last_row = last + 1 < *first_row ? *first_row : (int32_t)(last + 1); }
+    *first_band = first;
+    *last_band = last;
     return true;
 }
 
@@ -12112,14 +12063,16 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
         if (pose != NULL) { recorded.pose = *pose; }
         recorded.model = *model;
         recorded.version = backbuffer->version;
-        // Only into the bands of the rows its bounding box can reach, if any.
-        int32_t first_row;
-        int32_t last_row;
+        // Only into the bands its bounding box can reach, if any.
+        int32_t first_band;
+        int32_t last_band;
         sr_3d_transform_t view;
         sr_3d_camera_view(&view, camera);
         const bool orthographic = sr_3d_camera_orthographic(camera);
-        if (sr_scissor_is_empty(backbuffer) || !sr_3d_rows(mesh, camera, &view, sr_3d_camera_scale_x(camera, orthographic), sr_3d_camera_scale_y(camera, orthographic), backbuffer, model, &first_row, &last_row)) { return; }
-        sr_draw_callback(backbuffer, (int16_t)first_row, (int16_t)last_row, &sr_3d_draw_mesh_recorded, &recorded, sizeof(recorded));
+        if (sr_scissor_is_empty(backbuffer) || !sr_3d_bands(mesh, camera, &view, sr_3d_camera_scale_x(camera, orthographic), sr_3d_camera_scale_y(camera, orthographic), backbuffer, model, &first_band, &last_band)) { return; }
+        const int32_t band_rows = sr_backbuffer_band_rows(backbuffer);
+        const int32_t end_row = (last_band + 1) * band_rows;
+        sr_draw_callback(backbuffer, (int16_t)(first_band * band_rows), (int16_t)((end_row < backbuffer->height ? end_row : backbuffer->height) - 1), &sr_3d_draw_mesh_recorded, &recorded, sizeof(recorded));
         sr_3d_z_buffer_note_recorded(z_buffer, backbuffer);
         return;
     }
@@ -12294,13 +12247,23 @@ static void sr_3d_draw_mesh_add_inputs(uint32_t (*bands)[2], const sr_backbuffer
     const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera, orthographic);
     const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera, orthographic);
     if (group->sprites) { sr_3d_hash_fog(group_inputs, group->fog); }
-    else { sr_3d_draw_mesh_light_group(queue, group); }
+    else
+    {
+        // What the bands a mesh can draw in depend on besides.
+        const uint32_t words[3] = {
+            (uint32_t)(uint16_t)backbuffer->scissor_x0 | ((uint32_t)(uint16_t)backbuffer->scissor_y0 << 16),
+            (uint32_t)(uint16_t)backbuffer->scissor_x1 | ((uint32_t)(uint16_t)backbuffer->scissor_y1 << 16),
+            (uint32_t)band_rows,
+        };
+        sr_3d_hash_words(group_inputs, words, sizeof(words));
+        sr_3d_draw_mesh_light_group(queue, group);
+    }
     const sr_3d_mesh_instance_t* last = NULL;
     uint32_t shared[2] = { 0, 0 };
     for (uint32_t i = group->first; i < group->first + group->count; ++i)
     {
-        int32_t first_row;
-        int32_t last_row;
+        int32_t first_band;
+        int32_t last_band;
         uint32_t inputs[2] = { group_inputs[0], group_inputs[1] };
         if (group->sprites)
         {
@@ -12308,14 +12271,13 @@ static void sr_3d_draw_mesh_add_inputs(uint32_t (*bands)[2], const sr_backbuffer
             sr_3d_sprite_placed_t placed;
             if (!(orthographic ? sr_3d_sprite_place_orthographic(&placed, instance, backbuffer, z_buffer, camera, &view, scale_x, scale_y, group->fog) :
                 sr_3d_sprite_place(&placed, instance, backbuffer, z_buffer, camera, &view, scale_x, scale_y, group->fog))) { continue; }
-            first_row = placed.first_row;
-            last_row = placed.last_row;
+            first_band = placed.first_row / band_rows;
+            last_band = placed.last_row / band_rows;
             sr_3d_draw_mesh_hash_sprite(inputs, instance);
         }
         else
         {
             const sr_3d_mesh_instance_t* instance = &queue->instances[i];
-            if (!sr_3d_rows(instance->mesh, camera, &view, scale_x, scale_y, backbuffer, &instance->model, &first_row, &last_row)) { continue; }
             // Meshes in a row often differ only in where they are.
             if (last == NULL || instance->mesh != last->mesh || instance->material != last->material || instance->submeshes != last->submeshes ||
                 instance->fog != last->fog || instance->lighting != last->lighting)
@@ -12331,8 +12293,18 @@ static void sr_3d_draw_mesh_add_inputs(uint32_t (*bands)[2], const sr_backbuffer
             sr_3d_hash_words(inputs, &instance->model, sizeof(instance->model));
             sr_3d_hash_words(inputs, &instance->pose, sizeof(instance->pose));
             sr_3d_hash_words(inputs, &instance->fade, sizeof(instance->fade));
+            sr_3d_draw_mesh_bands_t* found = &queue->mesh_bands[i];
+            if (found->inputs[0] != inputs[0] || found->inputs[1] != inputs[1])
+            {
+                if (!sr_3d_bands(instance->mesh, camera, &view, scale_x, scale_y, backbuffer, &instance->model, &first_band, &last_band)) { first_band = 0; last_band = -1; }
+                memcpy(found->inputs, inputs, sizeof(inputs));
+                found->first_band = (int16_t)first_band;
+                found->last_band = (int16_t)last_band;
+            }
+            first_band = found->first_band;
+            last_band = found->last_band;
         }
-        for (int32_t band = first_row / band_rows; band <= last_row / band_rows; ++band) { sr_3d_hash_words(bands[band], inputs, sizeof(inputs)); }
+        for (int32_t band = first_band; band <= last_band; ++band) { sr_3d_hash_words(bands[band], inputs, sizeof(inputs)); }
     }
 }
 
@@ -12403,6 +12375,11 @@ static bool sr_3d_draw_mesh_record(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_
     void* room = sr_3d_draw_mesh_queue_grow(queue->band_inputs, &queue->band_inputs_capacity, sizeof(*queue->band_inputs), 0, band_count, 8);
     if (room == NULL) { return false; }
     queue->band_inputs = (uint32_t (*)[2])room;
+    const size_t capacity = queue->mesh_bands_capacity;
+    room = sr_3d_draw_mesh_queue_grow(queue->mesh_bands, &queue->mesh_bands_capacity, sizeof(*queue->mesh_bands), 0, queue->count, 32);
+    if (room == NULL) { return false; }
+    queue->mesh_bands = (sr_3d_draw_mesh_bands_t*)room;
+    if (queue->mesh_bands_capacity != capacity) { memset(queue->mesh_bands, 0, queue->mesh_bands_capacity); }
     memset(queue->band_inputs, 0, sizeof(*queue->band_inputs) * band_count);
     for (uint32_t g = first; g < end; ++g) { sr_3d_draw_mesh_add_inputs(queue->band_inputs, backbuffer, queue->z_buffer, queue, &queue->groups[g]); }
 
