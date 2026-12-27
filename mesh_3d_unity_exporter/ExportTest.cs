@@ -33,6 +33,12 @@
 //   Unity's own material and its texture, which isn't readable. Their particles are where Unity's are
 //   on the whole, not one by one.
 //
+//   Unity -batchmode -projectPath <project> -executeMethod Editor.ExportTest.BatchAtlas -logFile <log>
+//
+// exports sprites with empty edges and a pivot at a corner into <project>/atlas_test/ three ways: from their
+// textures, from an atlas that packs them, and from a prefab that shows them while the atlas does.
+// make_pack.py --view must draw each sprite alike in all three (the coins are one sheet in the first).
+//
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one's ExportMesh.PackOf is missing or takes other arguments. Install it by copying it into the project:
 //
@@ -46,6 +52,7 @@ using System.Reflection;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
+using UnityEditor.U2D;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -69,11 +76,15 @@ namespace Editor
 		}
 
 		// For -executeMethod: exits Unity, with 1 if the export failed.
-		public static void Batch()
+		public static void Batch() { Exit(() => Run()); }
+
+		public static void BatchAtlas() { Exit(RunAtlas); }
+
+		private static void Exit(Action run)
 		{
 			try
 			{
-				Run();
+				run();
 				EditorApplication.Exit(0);
 			}
 			catch (Exception e)
@@ -81,6 +92,56 @@ namespace Editor
 				Debug.LogException(e);
 				EditorApplication.Exit(1);
 			}
+		}
+
+		// Exports sprites from their textures, an atlas and a prefab.
+		private static void RunAtlas()
+		{
+			var output = Path.Combine(Path.GetDirectoryName(Application.dataPath), "atlas_test");
+			Directory.CreateDirectory(output);
+			if (AssetDatabase.IsValidFolder(Folder)) { AssetDatabase.DeleteAsset(Folder); }
+			AssetDatabase.CreateFolder("Assets", "ExportTest");
+			var packerMode = EditorSettings.spritePackerMode;
+			EditorSettings.spritePackerMode = SpritePackerMode.SpriteAtlasV2;
+			try
+			{
+				var (root, coins) = Sprites(Vector3.zero);
+				var flag = SpriteTexture("flag", 20, 14, 1, 1, 24.0f, SpriteAlignment.BottomLeft, (_, x, y) =>
+					x >= 2 && x < 4 ? Color.gray : x >= 4 && x < 15 && y >= 6 && y < 12 ? new Color(0.8f, y * 0.05f, 0.1f) : Color.clear);
+				ShowSprite("flag", root, new Vector3(0.0f, 0.0f, 0.0f), flag, "flag");
+				var path = $"{Folder}/packed.spriteatlasv2";
+				var packed = new SpriteAtlasAsset();
+				packed.Add(new Object[] { AssetDatabase.LoadAssetAtPath<DefaultAsset>($"{Folder}/sprites") });
+				SpriteAtlasAsset.Save(packed, path);
+				AssetDatabase.ImportAsset(path);
+				var importer = (SpriteAtlasImporter)AssetImporter.GetAtPath(path);
+				importer.packingSettings = new SpriteAtlasPackingSettings { enableRotation = false, enableTightPacking = false, padding = 2, blockOffset = 1 };
+				importer.textureSettings = new SpriteAtlasTextureSettings { readable = true, sRGB = true, filterMode = FilterMode.Point };
+				var platform = importer.GetPlatformSettings("DefaultTexturePlatform");
+				platform.textureCompression = TextureImporterCompression.Uncompressed;
+				importer.SetPlatformSettings(platform);
+				importer.SaveAndReimport();
+				var tree = AssetDatabase.LoadAssetAtPath<Texture2D>($"{Folder}/sprites/tree.png");
+				var prefab = SavePrefab(root);
+				Object.DestroyImmediate(root.gameObject);
+				File.WriteAllBytes(Path.Combine(output, "textures.srpack"), Export(new List<GameObject>(), new List<Object> { coins, flag, tree }, new List<SceneAsset>(), "textures").pack);
+				File.WriteAllBytes(Path.Combine(output, "atlas.srpack"), Export(new List<GameObject>(), new List<Object> { AssetDatabase.LoadAssetAtPath<UnityEngine.U2D.SpriteAtlas>(path) }, new List<SceneAsset>(), "atlas").pack);
+				File.WriteAllBytes(Path.Combine(output, "prefab.srpack"), Export(new List<GameObject> { prefab }, new List<Object>(), new List<SceneAsset>(), "prefab").pack);
+			}
+			finally
+			{
+				EditorSettings.spritePackerMode = packerMode;
+			}
+			Debug.Log($"ExportTest: sprites three ways, in {output}.");
+		}
+
+		// The pack that Export Asset Pack makes, with names, and its ids header.
+		private static (byte[] pack, string ids) Export(List<GameObject> prefabs, List<Object> sprites, List<SceneAsset> scenes, string name)
+		{
+			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
+			if (packOf == null || packOf.GetParameters().Length != 8) { throw new InvalidOperationException("ExportTest: the synced exporter's ExportMesh.PackOf isn't this ExportTest.cs's: sync the exporter of the same checkout."); }
+			Action<string, float> progress = (_, _) => { };
+			return ((byte[], string))packOf.Invoke(null, new object[] { "ExportTest", prefabs, sprites, scenes, false, true, name + ".srpack", progress });
 		}
 
 		// Builds, exports and renders the cases, and returns the folder written.
@@ -178,11 +239,7 @@ namespace Editor
 			var scenePath = $"{Folder}/{Name}.unity";
 			EditorSceneManager.SaveScene(scene, scenePath);
 
-			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
-			if (packOf == null || packOf.GetParameters().Length != 8) { throw new InvalidOperationException("ExportTest: the synced exporter's ExportMesh.PackOf isn't this ExportTest.cs's: sync the exporter of the same checkout."); }
-			var scenes = new List<SceneAsset> { AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) };
-			Action<string, float> progress = (_, _) => { };
-			var (pack, ids) = ((byte[], string))packOf.Invoke(null, new object[] { "ExportTest", prefabs, new List<Object> { coins }, scenes, false, true, Name + ".srpack", progress });
+			var (pack, ids) = Export(prefabs, new List<Object> { coins }, new List<SceneAsset> { AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) }, Name);
 			File.WriteAllBytes(Path.Combine(output, Name + ".srpack"), pack);
 			File.WriteAllText(Path.Combine(output, Name + "_assets.h"), ids);
 

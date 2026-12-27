@@ -10,6 +10,16 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A sprite sheet can have a frame table (`sr_sprite_sheet_t::frames`). For each frame, the table gives the
+  rectangle of the image that holds its pixels, and the position of that rectangle in the whole frame. An
+  image can therefore leave out the empty edges of its frames and pack them tightly, as Unity's sprite atlases
+  do, and drawing skips the edges. A sprite's position, size, anchor, scale and flips still apply to the whole
+  frame. `sr_draw_sprite()`, `sr_3d_draw_sprites()` and picking all support frame tables.
+  `sr_sprite_sheet_frame_size()` returns the size of the whole frame.
+- Asset packs hold sprite sheets' tables, and `make_pack.py` and `apps/pack_viewer` show them. Older packs
+  load as before. Builds from before this refuse a pack with a table.
+- `MeshExporter.cs` leaves out the empty edges of sprites' frames, so they draw faster. It exports
+  sprites with any pivot, which it refused unless it was at the centre or the bottom.
 - `sr_3d.h` has simple particles, for fire, smoke, sparks and fountains.
   An emitter (`sr_3d_particles_emitter_t`) says how they are born, move, grow and fade;
   `sr_3d_particles_advance()` moves a system of them on, `sr_3d_particles_burst()` adds many at once,
@@ -784,6 +794,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_sprite_sheet_frame()` returns the frame's rect and offsets as an `sr_sprite_frame_t`, rather than
+  setting four arguments. For the size to place or hit test, call `sr_sprite_sheet_frame_size()`.
+- `apps/ruin_dash`'s scenery and `apps/particle_fountain`'s sparks are sheets with a table. Some of their
+  pixels take the next texel.
 - Blending is faster in `SR_PIXEL_RGB565_SWAPPED` builds, as every ESP32's is: `sr_draw_image()` takes 15
   to 18% less with an alpha pixmap that blends, 3 to 9% less with `SR_DRAW_BILINEAR`, and sprites that
   blend 7 to 12% less. The pixels are the same. `SR_COVERAGE_MASK` changes for this, as a spread colour
@@ -1161,6 +1175,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `MeshExporter.cs` exports sprite atlases. It refused every one as not packed. It needs Unity's Sprite Atlas
+  V2, and refuses an atlas's variant, and an atlas while Unity's packer is off, which gave an empty pack. A
+  sprite that a prefab shows exports from its own texture when an atlas packs it, rather than from the wrong
+  part of the atlas's page.
 - On macOS an app gets the mouse's moves only while they are over its window and the window has the focus. It
   got every move on the screen, behind other windows too, so that one drawing only after an event, such as
   `pack_viewer`, kept drawing. A click or scroll in a window without the focus sends its place as a move first.

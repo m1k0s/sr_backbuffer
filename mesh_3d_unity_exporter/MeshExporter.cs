@@ -374,13 +374,20 @@ namespace Editor
 			VertexColorsWarned.Clear();
 		}
 
+		// The texture that a sprite was cut from, which its rect is in. Its texture is instead the atlas's
+		// page that holds it, if one does and Sprite Packer Mode packs in the editor.
+		internal static Texture2D SpriteSource(Sprite sprite)
+		{
+			return UnityEditor.Sprites.SpriteUtility.GetSpriteTexture(sprite, false);
+		}
+
 		// Adds the textures an export of renderer reads: its sprite's, or its materials' diffuse
 		// maps.
 		internal static void AddTextures(Renderer renderer, HashSet<Texture2D> into)
 		{
 			if (renderer is SpriteRenderer spriteRenderer)
 			{
-				if (spriteRenderer.sprite != null) { into.Add(spriteRenderer.sprite.texture); }
+				if (spriteRenderer.sprite != null) { into.Add(SpriteSource(spriteRenderer.sprite)); }
 				return;
 			}
 			if (renderer is ParticleSystemRenderer) return; // Read whether or not they are readable (DrawnPixels).
@@ -2338,13 +2345,24 @@ namespace Editor
 			public int[] BoneSources;
 		}
 
+		// Where a frame's pixels are in its sheet's texture, y from the top, and in the whole frame
+		// (sr_sprite_frame_t).
+		private struct PackFrame
+		{
+			public int X, Y, W, H, OffsetX, OffsetY;
+		}
+
 		// A sprite going into a pack: an sr_3d_sprite_t and its sheet, both under its name. Its
 		// sheet is in the texture's pixels top row first: y from the top.
 		private sealed class PackSprite
 		{
 			public string Name;
 			public MeshExporter.SimpleTexture Texture;
+			// The whole frame is W by H. The frames are in a grid, unless Frames says where each is.
 			public int X, Y, W, H, StrideX, StrideY, Columns, Count;
+			public List<PackFrame> Frames;
+			// Whether its texture is filtered in Unity, so it may be drawn with SR_DRAW_BILINEAR.
+			public bool Smooth;
 			// Its size in world units, and SR_3D_SPRITE_CENTER (0) or SR_3D_SPRITE_BOTTOM (1).
 			public float Width, Height;
 			public byte Anchor;
@@ -2353,6 +2371,20 @@ namespace Editor
 			public byte Compositing;
 			public int Layer;
 			public bool AfterOpaque;
+		}
+
+		// A Unity sprite, on its way into a sheet's frames (SheetOf).
+		private sealed class SpriteCell
+		{
+			public string Name;
+			public MeshExporter.SimpleTexture Texture;
+			// Its pixels, in the texture and in its rect, as an atlas can leave its empty edges out.
+			public PackFrame Pixels;
+			// Its rect's size, and its pivot from the rect's top left corner in half pixels, as the
+			// middle of an odd size is.
+			public int W, H, PivotX, PivotY;
+			public float PixelsPerUnit;
+			public bool Smooth;
 		}
 
 		// The sprites, sprite textures and sprite atlases selected in the Project window.
@@ -2367,18 +2399,6 @@ namespace Editor
 			return assets;
 		}
 
-		// SR_3D_SPRITE_CENTER or SR_3D_SPRITE_BOTTOM for the sprite's pivot; throws for another.
-		private static byte SpriteAnchor(Sprite sprite, string user)
-		{
-			var pivot = new Vector2(sprite.pivot.x / sprite.rect.width, sprite.pivot.y / sprite.rect.height);
-			if (Mathf.Abs(pivot.x - 0.5f) < 0.001f)
-			{
-				if (Mathf.Abs(pivot.y - 0.5f) < 0.001f) return 0;
-				if (Mathf.Abs(pivot.y) < 0.001f) return 1;
-			}
-			throw new System.InvalidOperationException($"{user}: its pivot ({pivot.x}, {pivot.y}) is neither Center nor Bottom, the only anchors sr_3d sprites have.");
-		}
-
 		// A rect in a texture's pixels, which an exported sprite's must be.
 		private static int WholePixels(float value, string user)
 		{
@@ -2387,105 +2407,207 @@ namespace Editor
 			return pixels;
 		}
 
-		// A sprite as a sheet of one frame: rect is its place in texture, y from the bottom.
-		private static PackSprite SingleSprite(string name, MeshExporter.SimpleTexture texture, Sprite sprite, Rect rect, string user)
+		// A Unity sprite's cell: rect is where its pixels are in texture and offset where they are in its
+		// own rect, both with y from the bottom.
+		private static SpriteCell CellOf(string name, MeshExporter.SimpleTexture texture, Sprite sprite, Rect rect, Vector2 offset, string user)
 		{
-			int w = WholePixels(rect.width, user), h = WholePixels(rect.height, user);
-			return new PackSprite
+			int w = WholePixels(rect.width, user), h = WholePixels(rect.height, user), wholeH = WholePixels(sprite.rect.height, user);
+			return new SpriteCell
 			{
 				Name = name, Texture = texture,
-				X = WholePixels(rect.x, user), Y = texture.Height - WholePixels(rect.y, user) - h, W = w, H = h,
-				StrideX = w, StrideY = h, Columns = 1, Count = 1,
-				Width = sprite.rect.width / sprite.pixelsPerUnit, Height = sprite.rect.height / sprite.pixelsPerUnit,
-				Anchor = SpriteAnchor(sprite, user)
+				Pixels = new PackFrame
+				{
+					X = WholePixels(rect.x, user), Y = texture.Height - WholePixels(rect.y, user) - h, W = w, H = h,
+					OffsetX = WholePixels(offset.x, user), OffsetY = wholeH - WholePixels(offset.y, user) - h
+				},
+				W = WholePixels(sprite.rect.width, user), H = wholeH,
+				PivotX = Mathf.RoundToInt(sprite.pivot.x * 2.0f), PivotY = Mathf.RoundToInt((sprite.rect.height - sprite.pivot.y) * 2.0f),
+				PixelsPerUnit = sprite.pixelsPerUnit, Smooth = sprite.texture.filterMode != FilterMode.Point
 			};
+		}
+
+		// A sheet with a frame for each cell. An sr_3d sprite is placed by its whole frame's centre or
+		// the middle of its bottom edge, so the frame is as large as it takes for every cell's pivot to be
+		// there: at the bottom if no cell goes below its pivot, else at the centre. The empty edges
+		// that adds cost nothing to draw. A pivot is to the nearest half pixel, or, among cells
+		// some of whose pivots are whole and some half ones, a half pixel off.
+		private static PackSprite SheetOf(string name, List<SpriteCell> cells)
+		{
+			bool halfX = cells.TrueForAll(c => (c.PivotX & 1) != 0), halfY = cells.TrueForAll(c => (c.PivotY & 1) != 0);
+			int PivotX(SpriteCell c) => halfX ? c.PivotX : c.PivotX & ~1;
+			int PivotY(SpriteCell c) => halfY ? c.PivotY : c.PivotY & ~1;
+			bool bottom = !halfY && cells.TrueForAll(c => PivotY(c) >= c.H * 2);
+			int w = 1, h = 1;
+			foreach (var c in cells)
+			{
+				w = Mathf.Max(w, Mathf.Max(PivotX(c), c.W * 2 - PivotX(c)));
+				h = Mathf.Max(h, bottom ? PivotY(c) / 2 : Mathf.Max(PivotY(c), c.H * 2 - PivotY(c)));
+			}
+			if (w > short.MaxValue || h > short.MaxValue) { throw new System.InvalidOperationException($"Sprite '{name}': its pivot is too far from it."); }
+			var first = cells[0];
+			var sprite = new PackSprite
+			{
+				Name = name, Texture = first.Texture, X = first.Pixels.X, Y = first.Pixels.Y, W = w, H = h, StrideX = w, StrideY = h, Columns = 1, Count = cells.Count,
+				Frames = new List<PackFrame>(), Smooth = first.Smooth, Width = w / first.PixelsPerUnit, Height = h / first.PixelsPerUnit, Anchor = (byte)(bottom ? 1 : 0)
+			};
+			foreach (var c in cells)
+			{
+				var frame = c.Pixels;
+				frame.OffsetX += (w - PivotX(c)) / 2;
+				frame.OffsetY += bottom ? h - PivotY(c) / 2 : (h - PivotY(c)) / 2;
+				sprite.Frames.Add(frame);
+			}
+			// One stored whole needs no table.
+			if (cells.Count == 1 && first.Pixels.W == w && first.Pixels.H == h) { sprite.Frames = null; }
+			return sprite;
 		}
 
 		// A texture's selected sprites (GridSheet).
 		private static void AddTextureSprites(Texture2D map, List<Sprite> sprites, List<PackSprite> into)
 		{
 			var texture = MeshExporter.CreateSimpleTexture(map, $"Sprite '{sprites[0].name}'");
-			GridSheet(map.name, sprites.ConvertAll(sprite => SingleSprite(sprite.name, texture, sprite, sprite.rect, $"Sprite '{sprite.name}'")), into);
+			GridSheet(map.name, sprites.ConvertAll(sprite => CellOf(sprite.name, texture, sprite, sprite.rect, Vector2.zero, $"Sprite '{sprite.name}'")), into);
 		}
 
-		// Sprites of one texture, each a sheet of one frame: one sheet of frames under name, in
-		// rows from the top left, if they are as big as each other, anchored and scaled alike and
-		// laid out in a grid (as Sprite Editor's Grid slicing makes them); else a sheet each, in
-		// that order.
-		private static void GridSheet(string name, List<PackSprite> singles, List<PackSprite> into)
+		// Sprites of one texture: one sheet of frames under name, in rows from the top left, if they
+		// are as big as each other, scaled alike and laid out in a grid (as Sprite Editor's Grid
+		// slicing makes them), wherever their pivots are; else a sheet each, in that order.
+		private static void GridSheet(string name, List<SpriteCell> cells, List<PackSprite> into)
 		{
-			var order = new List<int>();
-			for (int i = 0; i < singles.Count; ++i) { order.Add(i); }
-			order.Sort((a, b) => singles[a].Y != singles[b].Y ? singles[a].Y.CompareTo(singles[b].Y) : singles[a].X.CompareTo(singles[b].X));
-			var first = singles[order[0]];
-			bool alike = singles.Count > 1 && singles.Count <= ushort.MaxValue && singles.TrueForAll(p =>
-				p.W == first.W && p.H == first.H && p.Anchor == first.Anchor && p.Width == first.Width && p.Height == first.Height);
-			if (alike)
+			var sorted = new List<SpriteCell>(cells);
+			sorted.Sort((a, b) => a.Pixels.Y != b.Pixels.Y ? a.Pixels.Y.CompareTo(b.Pixels.Y) : a.Pixels.X.CompareTo(b.Pixels.X));
+			var first = sorted[0];
+			if (sorted.Count > 1 && sorted.Count <= ushort.MaxValue && sorted.TrueForAll(c => c.W == first.W && c.H == first.H && c.PixelsPerUnit == first.PixelsPerUnit))
 			{
-				int columns = singles.FindAll(p => p.Y == first.Y).Count;
-				int strideX = columns > 1 ? singles[order[1]].X - first.X : first.W;
-				int strideY = order.Count > columns ? singles[order[columns]].Y - first.Y : first.H;
+				int columns = sorted.FindAll(c => c.Pixels.Y == first.Pixels.Y).Count;
+				int strideX = columns > 1 ? sorted[1].Pixels.X - first.Pixels.X : first.W;
+				int strideY = sorted.Count > columns ? sorted[columns].Pixels.Y - first.Pixels.Y : first.H;
 				bool grid = strideX >= first.W && strideY >= first.H;
-				for (int i = 0; grid && i < order.Count; ++i)
+				for (int i = 0; grid && i < sorted.Count; ++i)
 				{
-					var p = singles[order[i]];
-					grid = p.X == first.X + i % columns * strideX && p.Y == first.Y + i / columns * strideY;
+					grid = sorted[i].Pixels.X == first.Pixels.X + i % columns * strideX && sorted[i].Pixels.Y == first.Pixels.Y + i / columns * strideY;
 				}
 				if (grid)
 				{
-					into.Add(new PackSprite
+					var sheet = SheetOf(name, sorted);
+					if (sheet.W == first.W && sheet.H == first.H && sheet.Frames.TrueForAll(f => f.OffsetX == 0 && f.OffsetY == 0))
 					{
-						Name = name, Texture = first.Texture, X = first.X, Y = first.Y, W = first.W, H = first.H,
-						StrideX = strideX, StrideY = strideY, Columns = columns, Count = singles.Count,
-						Width = first.Width, Height = first.Height, Anchor = first.Anchor
-					});
+						// Stored whole, so the grid says where they are.
+						sheet.Frames = null;
+						sheet.StrideX = strideX; sheet.StrideY = strideY; sheet.Columns = columns;
+					}
+					into.Add(sheet);
 					return;
 				}
 			}
-			foreach (int i in order) { into.Add(singles[i]); }
+			foreach (var c in sorted) { into.Add(SheetOf(c.Name, new List<SpriteCell> { c })); }
+		}
+
+		// Where a sheet's frames are, with the empty columns and rows round each one's pixels left out, so
+		// that drawing skips them; or null if there are none and the grid will do. Empty is what draws
+		// nothing: the key, an alpha of 0, and black that is added by a sprite that writes no depth. A
+		// smooth sprite keeps one empty column or row where it has it, for SR_DRAW_BILINEAR to fade its
+		// edge into.
+		private static List<PackFrame> TableOf(PackSprite sprite)
+		{
+			var texture = sprite.Texture;
+			bool blended = Blended(texture), added = (sprite.Compositing & 10) == 10; // SR_3D_DEPTH_WRITE_OFF and SR_3D_BLEND_ADD.
+			bool Empty(int x, int y)
+			{
+				var c = texture.Pixels[y * texture.Width + x];
+				return blended ? c.a == 0 : c.a != 255 || (added && Color565(c) == 0);
+			}
+			var table = new List<PackFrame>();
+			bool needed = sprite.Frames != null;
+			for (int i = 0; i < sprite.Count; ++i)
+			{
+				var whole = sprite.Frames != null ? sprite.Frames[i] : new PackFrame { X = sprite.X + i % sprite.Columns * sprite.StrideX, Y = sprite.Y + i / sprite.Columns * sprite.StrideY, W = sprite.W, H = sprite.H };
+				int left = whole.W, top = whole.H, right = -1, bottom = -1;
+				for (int y = 0; y < whole.H; ++y)
+				{
+					for (int x = 0; x < whole.W; ++x)
+					{
+						if (Empty(whole.X + x, whole.Y + y)) continue;
+						left = Mathf.Min(left, x); right = Mathf.Max(right, x);
+						top = Mathf.Min(top, y); bottom = y;
+					}
+				}
+				if (right < 0)
+				{
+					table.Add(new PackFrame());
+					needed = true;
+					continue;
+				}
+				if (sprite.Smooth)
+				{
+					left = Mathf.Max(left - 1, 0); right = Mathf.Min(right + 1, whole.W - 1);
+					top = Mathf.Max(top - 1, 0); bottom = Mathf.Min(bottom + 1, whole.H - 1);
+				}
+				var frame = new PackFrame { X = whole.X + left, Y = whole.Y + top, W = right - left + 1, H = bottom - top + 1, OffsetX = whole.OffsetX + left, OffsetY = whole.OffsetY + top };
+				table.Add(frame);
+				needed |= frame.W != whole.W || frame.H != whole.H;
+			}
+			return needed ? table : null;
+		}
+
+		// What an atlas needs for its sprites to be on its pages in the editor. Measured in Unity 2022.3 in
+		// batch mode: in Sprite Atlas V1 - Always Enabled they never are.
+		private const string PackerMode = "Set Sprite Packer Mode (Project Settings > Editor) to Sprite Atlas V2 - Enabled.";
+
+		// The sprite assets that an atlas packs, by name: they know the page that they are on, which in the
+		// editor the copies SpriteAtlas.GetSprites() makes don't.
+		private static List<Sprite> SpritesOf(SpriteAtlas atlas)
+		{
+			// The files it packs, and those in the folders it packs.
+			var paths = new HashSet<string>(AssetDatabase.GetDependencies(AssetDatabase.GetAssetPath(atlas), true));
+			foreach (var packable in atlas.GetPackables()) { paths.Add(AssetDatabase.GetAssetPath(packable)); }
+			var folders = new List<string>(paths).FindAll(AssetDatabase.IsValidFolder);
+			paths.ExceptWith(folders);
+			if (folders.Count > 0)
+			{
+				foreach (var guid in AssetDatabase.FindAssets("t:Sprite", folders.ToArray())) { paths.Add(AssetDatabase.GUIDToAssetPath(guid)); }
+			}
+			var sprites = new List<Sprite>();
+			foreach (var path in paths)
+			{
+				foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path)) { if (asset is Sprite sprite && atlas.CanBindTo(sprite)) { sprites.Add(sprite); } }
+			}
+			// Without a packer mode it has none.
+			if (sprites.Count == 0 || sprites.Count != atlas.spriteCount) { throw new System.InvalidOperationException($"Sprite atlas '{atlas.name}': found {sprites.Count} of its {atlas.spriteCount} sprites. {PackerMode}"); }
+			sprites.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+			return sprites;
 		}
 
 		// An atlas's sprites, each a sheet of one frame on the page Unity packed it on, which
 		// becomes a texture named after the atlas (and _2, _3 for the pages after its first). Its
-		// packing must keep each sprite an upright rect, and its pages readable.
+		// packing must keep each sprite an upright rect, which it may trim, and its pages readable.
 		private static void AddAtlasSprites(SpriteAtlas atlas, List<PackSprite> into)
 		{
+			// Its sprites are on its master's pages.
+			if (atlas.isVariant) { throw new System.InvalidOperationException($"Sprite atlas '{atlas.name}' is a variant: select its master."); }
 			SpriteAtlasUtility.PackAtlases(new[] { atlas }, EditorUserBuildSettings.activeBuildTarget, false);
-			var packed = new Sprite[atlas.spriteCount];
-			atlas.GetSprites(packed);
-			try
+			var pages = new Dictionary<Texture2D, MeshExporter.SimpleTexture>();
+			foreach (var sprite in SpritesOf(atlas))
 			{
-				var pages = new Dictionary<Texture2D, MeshExporter.SimpleTexture>();
-				var sprites = new List<Sprite>(packed);
-				sprites.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
-				foreach (var sprite in sprites)
+				var user = $"Sprite atlas '{atlas.name}', sprite '{sprite.name}'";
+				if (!sprite.packed) { throw new System.InvalidOperationException($"{user}: it isn't packed. {PackerMode}"); }
+				if (sprite.packingMode != SpritePackingMode.Rectangle) { throw new System.InvalidOperationException($"{user}: it is tightly packed: turn off the atlas's Tight Packing."); }
+				if (sprite.packingRotation != SpritePackingRotation.None) { throw new System.InvalidOperationException($"{user}: it is packed rotated: turn off the atlas's Allow Rotation."); }
+				var page = sprite.texture;
+				if (!page.isReadable) { throw new System.InvalidOperationException($"{user}: the atlas isn't readable: turn on its Read/Write."); }
+				if (!pages.TryGetValue(page, out var texture))
 				{
-					var name = sprite.name.Replace("(Clone)", "");
-					var user = $"Sprite atlas '{atlas.name}', sprite '{name}'";
-					if (!sprite.packed) { throw new System.InvalidOperationException($"{user}: it isn't packed: set Sprite Packer Mode (Project Settings > Editor) to Sprite Atlas V1 - Always Enabled or Sprite Atlas V2 - Enabled."); }
-					if (sprite.packingMode != SpritePackingMode.Rectangle) { throw new System.InvalidOperationException($"{user}: it is tightly packed: turn off the atlas's Tight Packing."); }
-					if (sprite.packingRotation != SpritePackingRotation.None) { throw new System.InvalidOperationException($"{user}: it is packed rotated: turn off the atlas's Allow Rotation."); }
-					if (sprite.textureRect.size != sprite.rect.size) { throw new System.InvalidOperationException($"{user}: the atlas trimmed it, which an exported sprite can't be."); }
-					var page = sprite.texture;
-					if (!page.isReadable) { throw new System.InvalidOperationException($"{user}: the atlas isn't readable: turn on its Read/Write."); }
-					if (!pages.TryGetValue(page, out var texture))
+					texture = new MeshExporter.SimpleTexture
 					{
-						texture = new MeshExporter.SimpleTexture
-						{
-							Source = page,
-							Name = (pages.Count == 0 ? atlas.name : $"{atlas.name}_{pages.Count + 1}").ToLower().Replace(" ", "_").Replace("-", "_"),
-							Width = page.width,
-							Height = page.height,
-							Pixels = MeshExporter.TopRowFirst(page.GetPixels32(), page.width, page.height)
-						};
-						pages.Add(page, texture);
-					}
-					into.Add(SingleSprite(name, texture, sprite, sprite.textureRect, user));
+						Source = page,
+						Name = (pages.Count == 0 ? atlas.name : $"{atlas.name}_{pages.Count + 1}").ToLower().Replace(" ", "_").Replace("-", "_"),
+						Width = page.width,
+						Height = page.height,
+						Pixels = MeshExporter.TopRowFirst(page.GetPixels32(), page.width, page.height)
+					};
+					pages.Add(page, texture);
 				}
-			}
-			finally
-			{
-				foreach (var sprite in packed) { if (sprite != null) { Object.DestroyImmediate(sprite); } }
+				into.Add(SheetOf(sprite.name, new List<SpriteCell> { CellOf(sprite.name, texture, sprite, sprite.textureRect, sprite.textureRectOffset, user) }));
 			}
 		}
 
@@ -3860,7 +3982,7 @@ namespace Editor
 				if (!spritesBySprite.TryGetValue(sprite, out var ps))
 				{
 					var user = $"Sprite '{sprite.name}' of '{renderer.name}'";
-					ps = SingleSprite(sprite.name, MeshExporter.CreateSimpleTexture(sprite.texture, user), sprite, sprite.rect, user);
+					ps = SheetOf(sprite.name, new List<SpriteCell> { CellOf(sprite.name, MeshExporter.CreateSimpleTexture(MeshExporter.SpriteSource(sprite), user), sprite, sprite.rect, Vector2.zero, user) });
 					spritesBySprite.Add(sprite, ps);
 					Sprites.Add(ps);
 				}
@@ -4468,7 +4590,7 @@ namespace Editor
 		// The names section's type, SR_ASSETS_TYPE_NAMES, and its records' size, sr_assets_file_name_t's.
 		private const int PackTypeNames = 9, PackNameSize = 12;
 		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5, PackTypePrefab = 7, PackTypeScene = 8;
-		private static readonly int[] PackRecordSizes = { 16, 20, 20, 80, 88, 16, 28, 44, 28 };
+		private static readonly int[] PackRecordSizes = { 16, 24, 20, 80, 88, 16, 28, 44, 28 };
 		private const uint PackNone = 0xffffffffu;
 
 		// The pack of meshes, sprites, prefabs and scenes, and the ids header's text. The prefabs
@@ -4703,11 +4825,21 @@ namespace Editor
 			for (int i = 0; i < sprites.Count; ++i)
 			{
 				var p = sprites[i];
-				pack.Put(records[PackTypeSheet] + (uint)(i * 20), Bytes(w =>
+				var table = TableOf(p);
+				var frames = pack.Array(table == null ? null : Bytes(w =>
 				{
+					foreach (var f in table)
+					{
+						foreach (var v in new[] { f.X, f.Y, f.W, f.H, f.OffsetX, f.OffsetY }) { w.Write((short)v); }
+					}
+				}));
+				pack.Put(records[PackTypeSheet] + (uint)(i * 24), Bytes(w =>
+				{
+					// With a table the grid isn't read, and its x is SR_ASSETS_SHEET_X_TABLE.
+					var grid = table == null ? new[] { p.X, p.Y, p.W, p.H, p.StrideX, p.StrideY } : new[] { -1, 0, p.W, p.H, 0, 0 };
 					w.Write((uint)TextureIndex(p.Texture));
-					foreach (var v in new[] { p.X, p.Y, p.W, p.H, p.StrideX, p.StrideY }) { w.Write((short)v); }
-					w.Write((ushort)p.Columns); w.Write((ushort)p.Count);
+					foreach (var v in grid) { w.Write((short)v); }
+					w.Write((ushort)(table == null ? p.Columns : 0)); w.Write((ushort)p.Count); w.Write(frames);
 				}));
 				pack.Put(records[PackTypeSprite] + (uint)(i * 20), Bytes(w =>
 				{
@@ -4949,7 +5081,7 @@ namespace Editor
 			}
 			foreach (var asset in spriteAssets)
 			{
-				if (asset is Sprite sprite) { textures.Add(sprite.texture); }
+				if (asset is Sprite sprite) { textures.Add(MeshExporter.SpriteSource(sprite)); }
 				else if (asset is Texture2D map) { textures.Add(map); }
 			}
 			foreach (var sceneAsset in sceneAssets) { AddSceneTextures(AssetDatabase.GetAssetPath(sceneAsset), textures); }

@@ -131,6 +131,91 @@ static class PackCheck
 		return true;
 	}
 
+	static object Cell(object texture, int x, int y, int w, int h, int pivotX, int pivotY, int offsetX, int offsetY, int wholeW, int wholeH)
+	{
+		var pixels = New("PackFrame");
+		foreach (var (field, value) in new[] { ("X", x), ("Y", y), ("W", w), ("H", h), ("OffsetX", offsetX), ("OffsetY", offsetY) }) { Set(pixels, field, value); }
+		var cell = New("SpriteCell");
+		Set(cell, "Name", $"cell_{x}_{y}"); Set(cell, "Texture", texture); Set(cell, "Pixels", pixels); Set(cell, "PixelsPerUnit", 8.0f);
+		foreach (var (field, value) in new[] { ("W", wholeW), ("H", wholeH), ("PivotX", pivotX), ("PivotY", pivotY) }) { Set(cell, field, value); }
+		return cell;
+	}
+
+	// Sheets as text: name, whole frame, size, anchor, then the grid, or each frame of the table.
+	static string Sheets(IList sheets, bool trimmed)
+	{
+		var lines = new List<string>();
+		foreach (var sheet in sheets)
+		{
+			var frames = (IList)(trimmed ? E.GetMethod("TableOf", Any).Invoke(null, new[] { sheet }) : Get(sheet, "Frames"));
+			var line = FormattableString.Invariant($"{Get(sheet, "Name")} {Get(sheet, "W")}x{Get(sheet, "H")} {Get(sheet, "Width")}x{Get(sheet, "Height")} {Get(sheet, "Anchor")}:");
+			if (frames == null) { line += $" grid {Get(sheet, "X")} {Get(sheet, "Y")} {Get(sheet, "StrideX")} {Get(sheet, "StrideY")} {Get(sheet, "Columns")} {Get(sheet, "Count")}"; }
+			else { foreach (var f in frames) { line += $" {Get(f, "X")},{Get(f, "Y")} {Get(f, "W")}x{Get(f, "H")} at {Get(f, "OffsetX")},{Get(f, "OffsetY")};"; } }
+			lines.Add(line);
+		}
+		return string.Join(" | ", lines);
+	}
+
+	// Whether sprites' pivots, trimmed rects and empty edges become the sheets that they should.
+	static bool ChecksSheets(Type exporter)
+	{
+		// 32 by 32, empty but for a pixel at 3, 5 and a block of 4 by 2 at 20, 6.
+		var texture = Activator.CreateInstance(exporter.GetNestedType("SimpleTexture"));
+		var pixels = new Color32[32 * 32];
+		pixels[5 * 32 + 3] = new Color32(9, 9, 9, 255);
+		for (int i = 0; i < 8; ++i) { pixels[(6 + i / 4) * 32 + 20 + i % 4] = new Color32(200, 9, 9, 255); }
+		Set(texture, "Width", 32); Set(texture, "Height", 32); Set(texture, "Pixels", pixels);
+		bool right = true;
+		void Expect(string what, string found, string expected)
+		{
+			if (found == expected) return;
+			Console.Error.WriteLine($"PackCheck: {what}: {found}, not {expected}");
+			right = false;
+		}
+		IList Made(params object[] cells)
+		{
+			var list = ListOf(Nested("SpriteCell"));
+			foreach (var c in cells) { list.Add(c); }
+			var into = ListOf(Nested("PackSprite"));
+			E.GetMethod("GridSheet", Any).Invoke(null, new object[] { "sheet", list, into });
+			return into;
+		}
+		// A sprite of 16 by 10 with its pivot, in half pixels from its top left, at its centre, its bottom, its
+		// top left corner, 2 pixels below it and a pixel up from its bottom.
+		Expect("a central pivot", Sheets(Made(Cell(texture, 0, 0, 16, 10, 16, 10, 0, 0, 16, 10)), false), "cell_0_0 16x10 2x1.25 0: grid 0 0 16 10 1 1");
+		Expect("a pivot at the bottom", Sheets(Made(Cell(texture, 0, 0, 16, 10, 16, 20, 0, 0, 16, 10)), false), "cell_0_0 16x10 2x1.25 1: grid 0 0 16 10 1 1");
+		Expect("a pivot at a corner", Sheets(Made(Cell(texture, 0, 0, 16, 10, 0, 0, 0, 0, 16, 10)), false), "cell_0_0 32x20 4x2.5 0: 0,0 16x10 at 16,10;");
+		Expect("a pivot below", Sheets(Made(Cell(texture, 0, 0, 16, 10, 16, 24, 0, 0, 16, 10)), false), "cell_0_0 16x12 2x1.5 1: 0,0 16x10 at 0,0;");
+		Expect("a pivot above the bottom", Sheets(Made(Cell(texture, 0, 0, 16, 10, 16, 18, 0, 0, 16, 10)), false), "cell_0_0 16x18 2x2.25 0: 0,0 16x10 at 0,0;");
+		// An odd size's centre is a half pixel.
+		Expect("a central pivot of an odd size", Sheets(Made(Cell(texture, 0, 0, 7, 5, 7, 5, 0, 0, 7, 5)), false), "cell_0_0 7x5 0.875x0.625 0: grid 0 0 7 5 1 1");
+		// 16 by 10 that an atlas trimmed to the 4 by 2 at 20, 6, 3 from its left and 8 from its top.
+		Expect("a trimmed sprite", Sheets(Made(Cell(texture, 20, 6, 4, 2, 16, 20, 3, 8, 16, 10)), true), "cell_20_6 16x10 2x1.25 1: 20,6 4x2 at 3,8;");
+		// A grid of 2, trimmed as it is written, and with a pivot each, which are at one place of the frames.
+		var grid = new[] { Cell(texture, 0, 0, 16, 10, 16, 20, 0, 0, 16, 10), Cell(texture, 16, 0, 16, 10, 16, 20, 0, 0, 16, 10) };
+		Expect("a grid", Sheets(Made(grid), false), "sheet 16x10 2x1.25 1: grid 0 0 16 10 2 2");
+		Expect("a grid's empty edges", Sheets(Made(grid), true), "sheet 16x10 2x1.25 1: 3,5 1x1 at 3,5; 20,6 4x2 at 4,6;");
+		Set(grid[1], "PivotX", 20);
+		Expect("a grid's pivots", Sheets(Made(grid), true), "sheet 20x10 2.5x1.25 1: 3,5 1x1 at 5,5; 20,6 4x2 at 4,6;");
+		Set(grid[1], "PivotX", 21);
+		Expect("a grid's whole and half pivots", Sheets(Made(grid), true), "sheet 20x10 2.5x1.25 1: 3,5 1x1 at 5,5; 20,6 4x2 at 4,6;");
+		// Smooth, a pixel more each way.
+		var smooth = Made(Cell(texture, 0, 0, 16, 10, 16, 20, 0, 0, 16, 10));
+		Set(smooth[0], "Smooth", true);
+		Expect("a smooth sprite", Sheets(smooth, true), "cell_0_0 16x10 2x1.25 1: 2,4 3x3 at 2,4;");
+		// Without pixels; and black, which is empty only when added without depth.
+		Expect("a sprite without pixels", Sheets(Made(Cell(texture, 0, 16, 8, 8, 8, 8, 0, 0, 8, 8)), true), "cell_0_16 8x8 1x1 0: 0,0 0x0 at 0,0;");
+		for (int i = 0; i < pixels.Length; ++i) { pixels[i].a = 255; }
+		pixels[5 * 32 + 3] = new Color32(9, 0, 0, 255);
+		var black = Made(Cell(texture, 0, 0, 16, 10, 16, 20, 0, 0, 16, 10));
+		Expect("black", Sheets(black, true), "cell_0_0 16x10 2x1.25 1: grid 0 0 16 10 1 1");
+		Set(black[0], "Compositing", (byte)8);
+		Expect("black added with depth", Sheets(black, true), "cell_0_0 16x10 2x1.25 1: grid 0 0 16 10 1 1");
+		Set(black[0], "Compositing", (byte)10);
+		Expect("black added", Sheets(black, true), "cell_0_0 16x10 2x1.25 1: 3,5 1x1 at 3,5;");
+		return right;
+	}
+
 	// The tiled squares' texture, as above.
 	static object Quarters(Type exporter)
 	{
@@ -331,7 +416,7 @@ static class PackCheck
 		var exporter = assembly.GetType("Editor.MeshExporter");
 		Debug.unityLogger.logHandler = new ConsoleLog();
 		var quarters = Quarters(exporter);
-		if (!ChecksMoves(exporter) || !ChecksRanges(exporter, quarters) || !ChecksJumps() || !ChecksAlpha(exporter)) { return 1; }
+		if (!ChecksMoves(exporter) || !ChecksSheets(exporter) || !ChecksRanges(exporter, quarters) || !ChecksJumps() || !ChecksAlpha(exporter)) { return 1; }
 		var hash = E.GetMethod("AssetHash", Any);
 		uint Hash(string name) => (uint)hash.Invoke(null, new object[] { name });
 
@@ -547,6 +632,12 @@ static class PackCheck
 			emitters += $", {BitConverter.ToUInt32(pack, at)} {BitConverter.ToUInt16(pack, at + 76)} {BitConverter.ToUInt16(pack, at + 78)} {pack[at + 82]} {BitConverter.ToInt32(pack, at + 36)}";
 		}
 		if (emitters != "2 10 10, 1 50 0 0 0, 1 12 20 1 -4096") { Console.Error.WriteLine($"PackCheck: the particles are {emitters}"); return 1; }
+		// The disc's sheet: a table of the 14 by 14 pixels that it covers, for which the record's x is -1.
+		int disc = Record(pack, 1, 0), table = (int)BitConverter.ToUInt32(pack, disc + 20);
+		var sheet = "";
+		for (int i = 0; i < 8; ++i) { sheet += $"{BitConverter.ToInt16(pack, disc + 4 + i * 2)} "; }
+		for (int i = 0; i < 6; ++i) { sheet += $" {BitConverter.ToInt16(pack, table + i * 2)}"; }
+		if (sheet != "-1 0 16 16 0 0 0 1  1 1 14 14 1 1") { Console.Error.WriteLine($"PackCheck: the disc's sheet and its table are {sheet}"); return 1; }
 		File.WriteAllBytes(args[1], pack);
 		File.WriteAllText(args[2], ids);
 		Console.WriteLine($"{pack.Length} bytes");

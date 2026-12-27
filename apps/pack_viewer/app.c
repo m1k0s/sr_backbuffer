@@ -2094,12 +2094,12 @@ static struct nk_color swatch_color(const sr_3d_color_t* color)
         (int)clamp((int32_t)((int64_t)color->b * 255 / SR_FIXED_1), 0, 255));
 }
 
-// A frame of a sprite sheet, to draw as an image.
+// The pixels of a sprite sheet's frame, to draw as an image. A frame without any gives its image's
+// first pixel.
 static struct nk_image frame_image(const sr_sprite_sheet_t* sheet, uint32_t frame)
 {
-    int16_t x, y, w, h;
-    sr_sprite_sheet_frame(sheet, frame, &x, &y, &w, &h);
-    return nk_subimage_ptr((void*)sheet->image, sheet->image->width, sheet->image->height, nk_rect(x, y, w, h));
+    const sr_sprite_frame_t rect = sr_sprite_sheet_frame(sheet, frame);
+    return nk_subimage_ptr((void*)sheet->image, sheet->image->width, sheet->image->height, nk_rect(rect.x, rect.y, rect.w > 0 ? rect.w : 1, rect.h > 0 ? rect.h : 1));
 }
 
 // A line to choose, after a small picture, or if that is NULL a swatch of a colour. chosen is whether
@@ -2926,27 +2926,41 @@ static void inspect_geometry(const sr_3d_mesh_t* mesh)
 // The width of a picture that fills the inspector's.
 #define WIDE_PICTURE_SIZE (RIGHT_WIDTH - 40)
 
-// A sprite sheet's frames: the one at *frame, a bitmap's in color, then, unless it is all of it, the
-// sheet's image with it outlined. The slider, or a click on another there, changes *frame.
+// A sprite sheet's frames: the one at *frame, a bitmap's in color, where its pixels are in the whole
+// frame, then, unless it is all of it, the sheet's image with it outlined. The slider, or a click on
+// another there, changes *frame.
 static void inspect_frames(const sr_sprite_sheet_t* sheet, int32_t* frame, struct nk_color color)
 {
     const int32_t count = sheet->count != 0 ? sheet->count : 1;
     const sr_backbuffer_t* image = sheet->image;
-    int16_t x, y, w, h;
     if (count > 1) { *frame = edit_slider("Frame", 0, *frame, count - 1); }
-    sr_sprite_sheet_frame(sheet, (uint32_t)*frame, &x, &y, &w, &h);
+    int16_t frame_w, frame_h;
+    sr_sprite_sheet_frame_size(sheet, &frame_w, &frame_h);
+    sr_sprite_frame_t rect = sr_sprite_sheet_frame(sheet, (uint32_t)*frame);
     property_row("Frame size", 1);
-    nk_labelf(&nk, NK_TEXT_LEFT, "%d x %d", (int)w, (int)h);
-    picture_row(w, h, TEXTURE_PICTURE_SIZE, PROPERTY_NAME_WIDTH);
+    nk_labelf(&nk, NK_TEXT_LEFT, "%d x %d", (int)frame_w, (int)frame_h);
+    if (sheet->frames != NULL)
+    {
+        property_row("Its pixels", 1);
+        nk_labelf(&nk, NK_TEXT_LEFT, "%d x %d at %d, %d", (int)rect.w, (int)rect.h, (int)rect.offset_x, (int)rect.offset_y);
+    }
+    const struct nk_vec2i whole = picture_row(frame_w, frame_h, TEXTURE_PICTURE_SIZE, PROPERTY_NAME_WIDTH);
     nk_backbuffer_name_widget(&nk, NULL);
-    nk_image_color(&nk, frame_image(sheet, (uint32_t)*frame), color);
+    struct nk_rect picture;
+    if (nk_widget(&picture, &nk) != NK_WIDGET_INVALID && rect.w > 0)
+    {
+        const struct nk_image pixels = frame_image(sheet, (uint32_t)*frame);
+        const int32_t left = rect.offset_x * whole.x / frame_w, right = (rect.offset_x + rect.w) * whole.x / frame_w;
+        const int32_t top = rect.offset_y * whole.y / frame_h, bottom = (rect.offset_y + rect.h) * whole.y / frame_h;
+        nk_draw_image(nk_window_get_canvas(&nk), nk_rect(picture.x + (float)left, picture.y + (float)top, (float)(right - left), (float)(bottom - top)), &pixels, color);
+    }
 
     separator();
     char name[96];
     texture_text(image, name, sizeof(name));
     property_text("Texture", name);
     texture_size(image);
-    if (w == image->width && h == image->height) { return; }
+    if (rect.w == image->width && rect.h == image->height) { return; }
     const struct nk_vec2i size = picture_row(image->width, image->height, WIDE_PICTURE_SIZE, 0);
     const struct nk_rect bounds = nk_widget_bounds(&nk);
     const bool clicked = nk_widget_is_mouse_clicked(&nk, NK_BUTTON_LEFT);
@@ -2957,28 +2971,28 @@ static void inspect_frames(const sr_sprite_sheet_t* sheet, int32_t* frame, struc
     {
         char part[12];
         snprintf(part, sizeof(part), "%d", (int)i);
-        sr_sprite_sheet_frame(sheet, (uint32_t)i, &x, &y, &w, &h);
-        nk_backbuffer_name_part(&nk, part, nk_rect(bounds.x + (float)(x * size.x / image->width), bounds.y + (float)(y * size.y / image->height),
-            (float)(w * size.x / image->width), (float)(h * size.y / image->height)));
+        const sr_sprite_frame_t other = sr_sprite_sheet_frame(sheet, (uint32_t)i);
+        nk_backbuffer_name_part(&nk, part, nk_rect(bounds.x + (float)(other.x * size.x / image->width), bounds.y + (float)(other.y * size.y / image->height),
+            (float)(other.w * size.x / image->width), (float)(other.h * size.y / image->height)));
     }
-    sr_sprite_sheet_frame(sheet, (uint32_t)*frame, &x, &y, &w, &h);
     if (clicked)
     {
         const int32_t image_x = ((int32_t)nk.input.mouse.pos.x - (int32_t)bounds.x) * image->width / size.x;
         const int32_t image_y = ((int32_t)nk.input.mouse.pos.y - (int32_t)bounds.y) * image->height / size.y;
         for (int32_t i = 0; i < count; ++i)
         {
-            sr_sprite_sheet_frame(sheet, (uint32_t)i, &x, &y, &w, &h);
-            if (image_x >= x && image_x < x + w && image_y >= y && image_y < y + h)
+            const sr_sprite_frame_t other = sr_sprite_sheet_frame(sheet, (uint32_t)i);
+            if (image_x >= other.x && image_x < other.x + other.w && image_y >= other.y && image_y < other.y + other.h)
             {
                 *frame = i;
                 break;
             }
         }
-        sr_sprite_sheet_frame(sheet, (uint32_t)*frame, &x, &y, &w, &h);
+        rect = sr_sprite_sheet_frame(sheet, (uint32_t)*frame);
     }
-    const int32_t left = x * size.x / image->width, right = (x + w) * size.x / image->width;
-    const int32_t top = y * size.y / image->height, bottom = (y + h) * size.y / image->height;
+    if (rect.w <= 0) { return; }
+    const int32_t left = rect.x * size.x / image->width, right = (rect.x + rect.w) * size.x / image->width;
+    const int32_t top = rect.y * size.y / image->height, bottom = (rect.y + rect.h) * size.y / image->height;
     nk_stroke_rect(nk_window_get_canvas(&nk), nk_rect(bounds.x + (float)left, bounds.y + (float)top, (float)(right - left), (float)(bottom - top)),
         0, 1, nk_rgb(255, 102, 0));
 }

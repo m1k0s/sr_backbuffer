@@ -2603,9 +2603,46 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color);
 
 /**
- *  A sprite sheet stores equal-sized frames in a grid within an image, for sr_draw_sprite() and
- *  sr_3d.h's sprites. Frames run along each row, then continue on the next row, starting with
- *  frame 0 at (x, y):
+ *  Describes one frame of a sprite sheet that has a frame table (sr_sprite_sheet_t::frames). It
+ *  gives the rectangle of the image that holds the frame's pixels, and the position of that
+ *  rectangle in the whole frame.
+ *
+ *  All the frames of an animation have the same size, so most of them have empty space around their
+ *  pixels. With a frame table, the image does not have to store that space, and drawing skips it.
+ *  In this diagram, the whole frame is sr_sprite_sheet_t::w by sr_sprite_sheet_t::h pixels:
+ *  @code
+ *      in the image                 in the whole frame
+ *
+ *      (x, y)                       +--------------------+
+ *         +------+                  |   (offset_x,       |
+ *         |      |                  |    offset_y)       |
+ *         |      | h                |       +------+     |
+ *         |      |                  |       |      |     |
+ *         +------+                  |       |      |     |
+ *            w                      +-------+------+-----+
+ *  @endcode
+ *  A sprite's position, size and mirroring always apply to the whole frame. The frames of an
+ *  animation therefore stay aligned with each other, however much their rectangles differ. Empty
+ *  space in the whole frame uses no memory and takes no time to draw, so the whole frame can be as
+ *  large as necessary. For example, the offsets can place a character's feet at the middle of the
+ *  bottom edge in every frame.
+ */
+typedef struct
+{
+    int16_t x;                      ///< The left column of the rectangle in the image.
+    int16_t y;                      ///< The top row of the rectangle in the image.
+    int16_t w;                      ///< The width of the rectangle, or 0 if the frame has no pixels. Such a frame draws nothing.
+    int16_t h;                      ///< The height of the rectangle.
+    int16_t offset_x;               ///< The distance from the left edge of the whole frame to the left edge of the rectangle.
+    int16_t offset_y;               ///< The distance from the top edge of the whole frame to the top edge of the rectangle.
+} sr_sprite_frame_t;
+
+/**
+ *  Describes a sprite sheet: an image that contains the frames of a sprite. sr_draw_sprite() and
+ *  the sprites of sr_3d.h draw from sprite sheets. All the frames of a sheet have the same size.
+ *
+ *  By default, the frames are stored in a grid. They run along each row, then continue on the next
+ *  row, starting with frame 0 at (x, y):
  *  @code
  *  (x, y)
  *     +----+ +----+ +----+ +----+    columns = 4
@@ -2617,21 +2654,42 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16
  *  @endcode
  *  A single image can be treated as a one-frame sheet, using its scissor rectangle:
  *  { .image = image }. If an image contains several animations, with one animation per row, make
- *  a separate sheet for each and give it the appropriate y coordinate. Every frame must lie
- *  within the image (asserted). Sheet metadata is read when drawing; keep the image's pixels
- *  unchanged until the frame is presented.
+ *  a separate sheet for each and give it the appropriate y coordinate.
+ *
+ *  A sheet can have a frame table instead of a grid. In that case, frames points to an array of
+ *  sr_sprite_frame_t that gives the position of each frame's pixels. The frames can then be
+ *  anywhere in the image, in any order, and several frames can use the same pixels. The members x,
+ *  y, stride_x, stride_y and columns are ignored. Several sheets can share one table, with each
+ *  sheet starting at a different entry:
+ *  @code
+ *  static const sr_sprite_frame_t hero_frames[] = { { 16, 11, 79, 104, 30, 28 }, { 110, 10, 79, 105, 30, 27 }, ... };
+ *  static const sr_sprite_sheet_t idle = { .image = &hero, .w = 138, .h = 132, .count = 10, .frames = hero_frames };
+ *  static const sr_sprite_sheet_t walk = { .image = &hero, .w = 138, .h = 132, .count = 11, .frames = hero_frames + 10 };
+ *  @endcode
+ *  A frame drawn from a table looks the same as it would if the image stored the whole frame. The
+ *  table's rectangle can leave out only texels that are never drawn: the key colour of a keyed
+ *  pixmap, texels with an alpha of 0, and the clear bits of a bitmap. There are two exceptions:
+ *  - When sr_3d.h draws a sprite whose edges are not on whole pixels, some pixels can show the
+ *    texel next to the one that they would otherwise show.
+ *  - SR_DRAW_BILINEAR does not read texels outside the rectangle. To keep the soft outline of a
+ *    whole frame, the rectangle must include a border of empty texels, one texel wide.
+ *
+ *  Every frame must lie within the image, and every rectangle in a table must lie within the whole
+ *  frame (asserted). Sheet metadata is read when drawing. Keep the image's pixels unchanged until
+ *  the frame is presented.
  */
 typedef struct
 {
-    const sr_backbuffer_t* image;   ///< The image: a pixmap or a bitmap.
-    int16_t x;                      ///< Frame 0's left column in the image.
-    int16_t y;                      ///< Frame 0's top row in the image.
-    int16_t w;                      ///< A frame's width, or 0 for a single frame: the image's scissor rect.
-    int16_t h;                      ///< A frame's height.
-    int16_t stride_x;               ///< From one frame's left column to the next one's, or 0 for w.
-    int16_t stride_y;               ///< From one row of frames' top row to the next one's, or 0 for h.
-    uint16_t columns;               ///< How many frames a row has, or 0 for every frame in one row.
-    uint16_t count;                 ///< How many frames there are, or 0 for 1.
+    const sr_backbuffer_t* image;       ///< The image: a pixmap or a bitmap.
+    int16_t x;                          ///< Frame 0's left column in the image.
+    int16_t y;                          ///< Frame 0's top row in the image.
+    int16_t w;                          ///< A frame's width, or 0 for a single frame that covers the image's scissor rectangle. With a frame table, this is the whole frame's width and must not be 0.
+    int16_t h;                          ///< A frame's height.
+    int16_t stride_x;                   ///< From one frame's left column to the next one's, or 0 for w.
+    int16_t stride_y;                   ///< From one row of frames' top row to the next one's, or 0 for h.
+    uint16_t columns;                   ///< How many frames a row has, or 0 for every frame in one row.
+    uint16_t count;                     ///< How many frames there are, or 0 for 1.
+    const sr_sprite_frame_t* frames;    ///< The frame table, which has count entries, or NULL if the frames are in a grid. The table must stay valid and unchanged for as long as the sheet.
 } sr_sprite_sheet_t;
 
 /// Mirrors a sprite left to right.
@@ -2640,43 +2698,24 @@ typedef struct
 #define SR_SPRITE_FLIP_Y 0x2
 
 /**
- *  Gives a frame's rect in its sheet's image: for drawing it, and for a caller that needs a
- *  frame's size, as for a hit test.
+ *  Gets the size of a sheet's frames, for example to place a sprite or to test whether a point is
+ *  inside a sprite. If the sheet has a frame table (sr_sprite_sheet_t::frames), this is the size of
+ *  the whole frame, not the size of the rectangle that holds its pixels.
  *  @param sheet    the sprite sheet.
- *  @param frame    the frame, under the sheet's count (asserted).
- *  @param x        the frame's left column in the image.
- *  @param y        the frame's top row in the image.
- *  @param w        its width.
- *  @param h        its height.
+ *  @param w        receives the width of a frame, in pixels.
+ *  @param h        receives the height of a frame, in pixels.
  */
-static inline void sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame, int16_t* x, int16_t* y, int16_t* w, int16_t* h)
-{
-    assert(sheet != NULL && sheet->image != NULL);
-    const sr_backbuffer_t* image = sheet->image;
-    if (sheet->w == 0)
-    {
-        assert(frame == 0 && sheet->count <= 1);
-        *x = image->scissor_x0;
-        *y = image->scissor_y0;
-        *w = (int16_t)(image->scissor_x1 - image->scissor_x0 + 1);
-        *h = (int16_t)(image->scissor_y1 - image->scissor_y0 + 1);
-        return;
-    }
-    const uint32_t count = sheet->count != 0 ? sheet->count : 1u;
-    const uint32_t columns = sheet->columns != 0 ? sheet->columns : count;
-    const int32_t stride_x = sheet->stride_x != 0 ? sheet->stride_x : sheet->w;
-    const int32_t stride_y = sheet->stride_y != 0 ? sheet->stride_y : sheet->h;
-    assert(frame < count);
-    SR_UNUSED(count);
-    const int32_t frame_x = sheet->x + (int32_t)(frame % columns) * stride_x;
-    const int32_t frame_y = sheet->y + (int32_t)(frame / columns) * stride_y;
-    assert(frame_x >= 0 && frame_x + sheet->w <= image->width);
-    assert(frame_y >= 0 && frame_y + sheet->h <= image->height);
-    *x = (int16_t)frame_x;
-    *y = (int16_t)frame_y;
-    *w = sheet->w;
-    *h = sheet->h;
-}
+void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int16_t* h);
+
+/**
+ *  Returns the rectangle of the image that holds a frame's pixels, and the position of that
+ *  rectangle in the whole frame. If the sheet has no frame table (sr_sprite_sheet_t::frames), the
+ *  rectangle is the whole frame and both offsets are 0.
+ *  @param sheet    the sprite sheet.
+ *  @param frame    the index of the frame. It must be less than the sheet's count (asserted).
+ *  @return         the frame's rectangle and offsets.
+ */
+sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame);
 
 /**
  *  sr_draw_sprite()'s last argument and the optional ones after it, given by name. Those left out
@@ -2697,7 +2736,9 @@ typedef struct
  *  pixmaps are blended. Scaling samples the nearest pixel, or blends the four nearest with
  *  SR_DRAW_BILINEAR, without reading outside the frame. SR_SPRITE_FLIP_X and
  *  SR_SPRITE_FLIP_Y mirror the frame at no extra cost. The image's scissor is ignored unless the
- *  sheet contains a single frame.
+ *  sheet contains a single frame. If the sheet has a frame table (sr_sprite_sheet_t::frames), the
+ *  position and the size are those of the whole frame, and only the pixels in the frame's rectangle
+ *  are drawn.
  *  @param backbuffer   the backbuffer, not the sheet's image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_BILINEAR).
@@ -3280,6 +3321,15 @@ void sr_display_invalidate(sr_display_t* display);
 void sr_display_wait(sr_display_t* display);
 
 /** @} */
+
+/// @cond SR_INTERNAL
+// What sr_3d.h shares with this library's implementation. It is not part of the API: apps don't call it,
+// the documentation leaves it out, and any release can change it. It is declared here, rather than in
+// sr_3d.h too, so that the compiler checks both sides against one declaration.
+
+// Finds which pixels of a scaled sprite to draw when its sheet has a frame table. See its definition.
+bool sr_internal_sprite_cut(sr_fixed_t edges[2], sr_fixed_t texels[2], int32_t size, int32_t first, int32_t count);
+/// @endcond
 
 #ifdef  __cplusplus
 }
@@ -4425,13 +4475,15 @@ typedef struct
     sr_pixel_t color;
 } sr_record_poly_t;
 
+// Followed by an sr_image_frame_t, if flags have SR_RECORD_IMAGE_FRAME.
 typedef struct
 {
     sr_backbuffer_t image;              // As it was when drawn (its chroma key), with the part drawn as its scissor.
     int16_t x, y, w, h;
     sr_pixel_t color;
-    uint8_t flags;                      // SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y.
+    uint8_t flags;                      // SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y and SR_RECORD_IMAGE_FRAME.
 } sr_record_image_t;
+#define SR_RECORD_IMAGE_FRAME 0x80
 
 // Followed by count sr_record_glyph_t.
 typedef struct
@@ -4739,13 +4791,231 @@ static void sr_record_arc(sr_backbuffer_t* backbuffer, sr_record_type_t type, ui
     arc->color = color;
 }
 
-// Records drawing the part of image from src_x0, src_y0 to src_x1, src_y1 (inclusive).
+// The whole frame of a scaled sprite whose sheet has a table: it fills the rect on the screen, and the
+// part of the image drawn is a rect of it.
+typedef struct
+{
+    int16_t offset_x, offset_y;         // The part's corner in the frame.
+    int16_t w, h;                       // The frame's size.
+} sr_image_frame_t;
+
+// Where a scaled image is drawn: its edges on the screen, whole pixels, and the texel coordinate at each.
+typedef struct
+{
+    sr_fixed_t x[2];
+    sr_fixed_t y[2];
+    sr_fixed_t u[2];
+    sr_fixed_t v[2];
+} sr_image_placed_t;
+
+void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int16_t* h)
+{
+    assert(sheet != NULL && sheet->image != NULL);
+    if (sheet->w == 0)
+    {
+        const sr_backbuffer_t* image = sheet->image;
+        *w = (int16_t)(image->scissor_x1 - image->scissor_x0 + 1);
+        *h = (int16_t)(image->scissor_y1 - image->scissor_y0 + 1);
+        return;
+    }
+    *w = sheet->w;
+    *h = sheet->h;
+}
+
+sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
+{
+    assert(sheet != NULL && sheet->image != NULL);
+    const sr_backbuffer_t* image = sheet->image;
+    const uint32_t count = sheet->count != 0 ? sheet->count : 1u;
+    assert(frame < count);
+    sr_sprite_frame_t rect;
+    if (sheet->frames != NULL)
+    {
+        rect = sheet->frames[frame];
+        assert(sheet->w > 0 && sheet->h > 0);
+        assert(rect.w >= 0 && rect.h >= 0 && rect.offset_x >= 0 && rect.offset_y >= 0);
+        assert((int32_t)rect.offset_x + rect.w <= sheet->w && (int32_t)rect.offset_y + rect.h <= sheet->h);
+        assert(rect.x >= 0 && (int32_t)rect.x + rect.w <= image->width);
+        assert(rect.y >= 0 && (int32_t)rect.y + rect.h <= image->height);
+        return rect;
+    }
+    rect.offset_x = 0;
+    rect.offset_y = 0;
+    sr_sprite_sheet_frame_size(sheet, &rect.w, &rect.h);
+    if (sheet->w == 0)
+    {
+        assert(count == 1);
+        rect.x = image->scissor_x0;
+        rect.y = image->scissor_y0;
+        return rect;
+    }
+    const uint32_t columns = sheet->columns != 0 ? sheet->columns : count;
+    const int32_t stride_x = sheet->stride_x != 0 ? sheet->stride_x : sheet->w;
+    const int32_t stride_y = sheet->stride_y != 0 ? sheet->stride_y : sheet->h;
+    const int32_t frame_x = sheet->x + (int32_t)(frame % columns) * stride_x;
+    const int32_t frame_y = sheet->y + (int32_t)(frame / columns) * stride_y;
+    assert(frame_x >= 0 && frame_x + sheet->w <= image->width);
+    assert(frame_y >= 0 && frame_y + sheet->h <= image->height);
+    rect.x = (int16_t)frame_x;
+    rect.y = (int16_t)frame_y;
+    return rect;
+}
+
+// The interpolators' step in texels from one pixel to the next (sr_gradients_initialize), for a
+// sprite's rect: size texels over extent, the distance between its edges snapped to the subpixel
+// grid, rounded down. The extent's low bits are 0, so 32 bits hold what is divided.
+static inline int32_t sr_sprite_step(int32_t size, sr_fixed_t extent)
+{
+    const uint32_t down = SR_FIXED_SHIFT - SR_SUBPIXEL_BITS;
+    return (int32_t)(((uint32_t)size << (2 * SR_FIXED_SHIFT - down)) / ((uint32_t)extent >> down));
+}
+
+// Finds which pixels of a scaled sprite to draw when its sheet has a frame table, along one axis.
+// sr_draw_sprite() and sr_3d.h's sprites call it once for the columns and once for the rows.
+//
+// A sprite's position and size on the screen are those of the whole frame, but the image stores only
+// a rectangle of the frame. The function moves the whole frame's edges inwards, until they enclose
+// only the pixels that show the stored rectangle, and works out the texel coordinates there. The
+// result is on whole pixels and keeps the whole frame's scale. Scaling the rectangle by itself would
+// round its edges differently in each frame, and an animation would jitter.
+//
+// For example, a frame is 16 texels wide, and the image stores 8 of its columns, from column 2. It is
+// drawn at twice its size, from x = 100:
+//
+//      x       100     104             120         132
+//               +-------+---------------+-----------+
+//               | empty |    stored     |   empty   |
+//               +-------+---------------+-----------+
+//      texel    0       2               10          16
+//
+// Pixels are sampled at their centres, a quarter of a texel in here. edges go in as 100 and 132 and
+// texels as 0.25 and 16.25, with size 16, first 2 and count 8. They come back as 104 and 120, and 2.25
+// and 10.25.
+//
+// edges:   the whole frame's edges on the screen, left and right or top and bottom, in that order. They
+//          are replaced by the edges of the part to draw.
+// texels:  the texel coordinate at each edge, measured from the corner of the whole frame. The two differ
+//          by size, and the first is the greater one if the sprite is mirrored along this axis. They are
+//          replaced by the coordinates at the new edges.
+// size:    the whole frame's width or height, in texels.
+// first:   the first column or row that the image stores: the frame's offset_x or offset_y.
+// count:   how many columns or rows the image stores: the frame's w or h.
+//
+// Returns false, and changes nothing, if no pixel shows the stored rectangle. Rounding can put a pixel's
+// coordinate just outside the rectangle at the sprite's edges, so the scanline functions clamp to it.
+bool sr_internal_sprite_cut(sr_fixed_t edges[2], sr_fixed_t texels[2], int32_t size, int32_t first, int32_t count)
+{
+    assert(edges != NULL && texels != NULL && edges[0] <= edges[1]);
+    assert(size > 0 && size <= INT16_MAX && first >= 0 && first + count <= size);
+    if (count <= 0) { return false; }
+    const sr_fixed_t snap = ~((((sr_fixed_t)1) << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) - 1);
+    const sr_fixed_t edge = edges[0] & snap;
+    const int32_t pixel = sr_dda_row(edges[0]);
+    const int32_t pixels = sr_dda_row(edges[1]) - pixel;
+    if (pixels <= 0) { return false; }
+
+    // The first pixel's texel coordinate, as sr_attribute_plane_row works it out, then a step a pixel.
+    const int32_t step = sr_sprite_step(size, (edges[1] & snap) - edge);
+    const bool mirrored = texels[1] < texels[0];
+    const sr_fixed_t signed_step = mirrored ? -step : step;
+    const sr_fixed_t start = texels[0] + SR_FIXED_MUL(-(edge & SR_FIXED_FRAC_MASK), signed_step) + (pixel - SR_FIXED_TO_INT32(edge)) * signed_step;
+
+    // How far the rect's near and far ends are from there. A side of the rect that is the frame's own
+    // cuts nothing, as rounding can take a sample past the frame, where the scanline functions
+    // keep it inside.
+    const sr_fixed_t low = SR_INT32_TO_FIXED(first);
+    const sr_fixed_t high = SR_INT32_TO_FIXED(first + count) - 1;
+    const sr_fixed_t to_near = mirrored ? start - high : low - start;
+    const sr_fixed_t to_far = mirrored ? start - low : high - start;
+    const bool cuts_near = mirrored ? first + count < size : first > 0;
+    const bool cuts_far = mirrored ? first > 0 : first + count < size;
+    int32_t skipped = 0;
+    int32_t end = pixels;
+    if (cuts_near && to_near > 0)
+    {
+        // Magnified so far that every pixel samples one texel.
+        if (step == 0) { return false; }
+        skipped = (to_near - 1) / step + 1;
+    }
+    if (cuts_far)
+    {
+        if (to_far < 0) { return false; }
+        if (step != 0 && to_far / step < end - 1) { end = to_far / step + 1; }
+    }
+    if (skipped >= end) { return false; }
+    edges[0] = SR_INT32_TO_FIXED(pixel + skipped);
+    edges[1] = SR_INT32_TO_FIXED(pixel + end);
+    texels[0] = start + skipped * signed_step;
+    texels[1] = start + end * signed_step;
+    return true;
+}
+
+// Places a scaled image: its part of src_w by src_h texels from src_x0, src_y0, or the frame that it
+// is a rect of unless that is NULL, fills the rect at x, y, mirrored as flags say (SR_SPRITE_FLIP_X,
+// SR_SPRITE_FLIP_Y). Returns false if no pixel samples the part.
+static bool sr_image_place(sr_image_placed_t* placed, int16_t x, int16_t y, int16_t w, int16_t h,
+    int32_t src_x0, int32_t src_y0, int32_t src_w, int32_t src_h, uint32_t flags, const sr_image_frame_t* frame)
+{
+    placed->x[0] = SR_INT32_TO_FIXED(x);
+    placed->x[1] = SR_INT32_TO_FIXED(x + w);
+    placed->y[0] = SR_INT32_TO_FIXED(y);
+    placed->y[1] = SR_INT32_TO_FIXED(y + h);
+    // Sample at destination pixel centres: offset U/V by half a destination
+    // pixel's worth of source, so fixed-point rounding can't tip a sample
+    // across a texel boundary (which made texel widths uneven). The far edges are
+    // exclusive on the screen, so the texel coordinates there must be too (otherwise the
+    // last source column/row gets no coverage). Mirrored, U or V runs the other way from the
+    // far edge, still sampling at destination pixel centres.
+    const sr_fixed_t size_u = SR_INT32_TO_FIXED(frame != NULL ? frame->w : src_w);
+    const sr_fixed_t size_v = SR_INT32_TO_FIXED(frame != NULL ? frame->h : src_h);
+    const sr_fixed_t half_u = size_u / (2 * w);
+    const sr_fixed_t half_v = size_v / (2 * h);
+    const bool flip_x = (flags & SR_SPRITE_FLIP_X) != 0;
+    const bool flip_y = (flags & SR_SPRITE_FLIP_Y) != 0;
+    placed->u[0] = flip_x ? size_u - half_u : half_u;
+    placed->u[1] = flip_x ? -half_u : size_u + half_u;
+    placed->v[0] = flip_y ? size_v - half_v : half_v;
+    placed->v[1] = flip_y ? -half_v : size_v + half_v;
+    if (frame != NULL)
+    {
+        if (src_w != frame->w && !sr_internal_sprite_cut(placed->x, placed->u, frame->w, frame->offset_x, src_w)) { return false; }
+        if (src_h != frame->h && !sr_internal_sprite_cut(placed->y, placed->v, frame->h, frame->offset_y, src_h)) { return false; }
+        src_x0 -= frame->offset_x;
+        src_y0 -= frame->offset_y;
+    }
+    // From the frame to the image.
+    const sr_fixed_t to_image_u = SR_INT32_TO_FIXED(src_x0);
+    const sr_fixed_t to_image_v = SR_INT32_TO_FIXED(src_y0);
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        placed->u[i] += to_image_u;
+        placed->v[i] += to_image_v;
+    }
+    return true;
+}
+
+// Records drawing the part of image from src_x0, src_y0 to src_x1, src_y1 (inclusive), a rect of
+// frame unless that is NULL.
 static void sr_record_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, const sr_backbuffer_t* image,
-    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags)
+    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags, const sr_image_frame_t* frame)
 {
     if (w <= 0 || h <= 0 || image == NULL) { return; }
     assert(!sr_backbuffer_is_recording(image));
-    sr_record_image_t* call = (sr_record_image_t*)sr_record_call(backbuffer, sr_record_type_image, checked, x, y, (int32_t)x + w - 1, (int32_t)y + h - 1, sizeof(sr_record_image_t));
+    int32_t x0 = x;
+    int32_t y0 = y;
+    int32_t x1 = (int32_t)x + w - 1;
+    int32_t y1 = (int32_t)y + h - 1;
+    if (frame != NULL)
+    {
+        sr_image_placed_t placed;
+        if (!sr_image_place(&placed, x, y, w, h, src_x0, src_y0, src_x1 - src_x0 + 1, src_y1 - src_y0 + 1, flags, frame)) { return; }
+        x0 = SR_FIXED_TO_INT32(placed.x[0]);
+        y0 = SR_FIXED_TO_INT32(placed.y[0]);
+        x1 = SR_FIXED_TO_INT32(placed.x[1]) - 1;
+        y1 = SR_FIXED_TO_INT32(placed.y[1]) - 1;
+    }
+    const uint32_t size = sizeof(sr_record_image_t) + (frame != NULL ? sizeof(*frame) : 0);
+    sr_record_image_t* call = (sr_record_image_t*)sr_record_call(backbuffer, sr_record_type_image, checked, x0, y0, x1, y1, size);
     if (call == NULL) { return; }
     // Copied byte for byte, so that its padding is the same each frame too.
     memcpy(&call->image, image, sizeof(*image));
@@ -4759,6 +5029,11 @@ static void sr_record_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16
     call->h = h;
     call->color = color;
     call->flags = (uint8_t)flags;
+    if (frame != NULL)
+    {
+        call->flags |= SR_RECORD_IMAGE_FRAME;
+        memcpy(call + 1, frame, sizeof(*frame));
+    }
 }
 
 // The box a vertex's (subpixel) x, y can draw pixels in, added to x0, y0, x1, y1.
@@ -11112,9 +11387,10 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
 
 // sr_draw_image's drawing, the part of the image from src_x0, src_y0 to src_x1, src_y1
 // (inclusive) mirrored as flags say (SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y): what sr_draw_sprite
-// and replaying either draw. The image's own scissor is not read.
+// and replaying either draw. The image's own scissor is not read. The part fills the rect at x, y, or
+// is a rect of the frame that does, unless frame is NULL: only a scaled sprite has one.
 static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image,
-    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags)
+    int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color, uint32_t flags, const sr_image_frame_t* frame)
 {
     if (w <= 0 || h <= 0) { return; }
 
@@ -11137,7 +11413,7 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
     const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
     const bool alpha = (image->type & sr_backbuffer_type_alpha) != 0;
     assert(!alpha || pixmap);
-    if (w == src_w && h == src_h && (flags == 0 || pixmap))
+    if (w == src_w && h == src_h && frame == NULL && (flags == 0 || pixmap))
     {
         if (alpha)
         {
@@ -11168,39 +11444,15 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
     }
     else
     {
-        uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
-        if (clip == SR_CLIP_REJECTED) { return; }
+        // Of a frame, the sides that are inside the scissor are for its part too.
+        if (sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1) == SR_CLIP_REJECTED) { return; }
+        sr_image_placed_t placed;
+        if (!sr_image_place(&placed, x, y, w, h, src_x0, src_y0, src_w, src_h, flags, frame)) { return; }
 
-        ++x1;
-        ++y1;
-
-        // Sample at destination pixel centres: offset U/V by half a destination
-        // pixel's worth of source, so fixed-point rounding can't tip a sample
-        // across a texel boundary (which made texel widths uneven).
-        sr_fixed_t half_u = SR_INT32_TO_FIXED(src_w) / (2 * w);
-        sr_fixed_t half_v = SR_INT32_TO_FIXED(src_h) / (2 * h);
-        sr_fixed_t src_x0_ = SR_INT32_TO_FIXED(src_x0) + half_u;
-        sr_fixed_t src_y0_ = SR_INT32_TO_FIXED(src_y0) + half_v;
-        // Destination x1/y1 are exclusive edges, so the source edges must be too
-        // (otherwise the last source column/row gets no coverage).
-        sr_fixed_t src_x1_ = SR_INT32_TO_FIXED(src_x1 + 1) + half_u;
-        sr_fixed_t src_y1_ = SR_INT32_TO_FIXED(src_y1 + 1) + half_v;
-        // Mirrored, U or V runs the other way from the far edge, still sampling at destination
-        // pixel centres.
-        if ((flags & SR_SPRITE_FLIP_X) != 0)
-        {
-            src_x0_ = SR_INT32_TO_FIXED(src_x1 + 1) - half_u;
-            src_x1_ = SR_INT32_TO_FIXED(src_x0) - half_u;
-        }
-        if ((flags & SR_SPRITE_FLIP_Y) != 0)
-        {
-            src_y0_ = SR_INT32_TO_FIXED(src_y1 + 1) - half_v;
-            src_y1_ = SR_INT32_TO_FIXED(src_y0) - half_v;
-        }
-        sr_fixed_t l0[] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0), src_x0_, src_y0_ };
-        sr_fixed_t l1[] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y1), src_x0_, src_y1_ };
-        sr_fixed_t r0[] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y0), src_x1_, src_y0_ };
-        sr_fixed_t r1[] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1), src_x1_, src_y1_ };
+        const sr_fixed_t l0[] = { placed.x[0], placed.y[0], placed.u[0], placed.v[0] };
+        const sr_fixed_t l1[] = { placed.x[0], placed.y[1], placed.u[0], placed.v[1] };
+        const sr_fixed_t r0[] = { placed.x[1], placed.y[0], placed.u[1], placed.v[0] };
+        const sr_fixed_t r1[] = { placed.x[1], placed.y[1], placed.u[1], placed.v[1] };
 
         sr_image_interpolation_info_t info = { .image = image, .src_x0 = src_x0, .src_y0 = src_y0, .src_x1 = src_x1, .src_y1 = src_y1 };
         if (pixmap && (checked & SR_DRAW_BILINEAR) != 0)
@@ -11252,7 +11504,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16
     {
         if (image != NULL)
         {
-            sr_record_image(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0);
+            sr_record_image(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0, NULL);
         }
         return;
     }
@@ -11264,7 +11516,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16
         return;
     }
 
-    sr_draw_image_flipped(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0);
+    sr_draw_image_flipped(backbuffer, flags, x, y, w, h, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, color, 0, NULL);
 }
 
 void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, const sr_sprite_sheet_t* sheet, sr_draw_sprite_args_t args)
@@ -11277,21 +11529,43 @@ void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
     // An image drawn from is drawn into first, by whatever was deferred into it.
     if (sr_backbuffer_has_deferred(image)) { sr_backbuffer_run_deferred(image, sr_deferred_mode_draw); }
 
-    // The frame: the part of the image drawn.
-    int16_t frame_x;
-    int16_t frame_y;
-    int16_t frame_w;
-    int16_t frame_h;
-    sr_sprite_sheet_frame(sheet, args.frame, &frame_x, &frame_y, &frame_w, &frame_h);
-    const int32_t frame_x1 = (int32_t)frame_x + frame_w - 1;
-    const int32_t frame_y1 = (int32_t)frame_y + frame_h - 1;
-    const int16_t w = args.w != 0 ? args.w : frame_w;
-    const int16_t h = args.h != 0 ? args.h : frame_h;
+    // The frame's rect: the part of the image drawn.
+    const sr_sprite_frame_t rect = sr_sprite_sheet_frame(sheet, args.frame);
+    if (rect.w <= 0 || rect.h <= 0) { return; }
+    const int32_t rect_x1 = (int32_t)rect.x + rect.w - 1;
+    const int32_t rect_y1 = (int32_t)rect.y + rect.h - 1;
     const uint32_t flip = args.flags & (SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y);
+    int16_t w = args.w;
+    int16_t h = args.h;
+    const sr_image_frame_t* frame = NULL;
+    sr_image_frame_t whole;
+    if (sheet->frames == NULL)
+    {
+        if (w == 0) { w = rect.w; }
+        if (h == 0) { h = rect.h; }
+    }
+    else if ((w == 0 || w == sheet->w) && (h == 0 || h == sheet->h))
+    {
+        // At its own size the rect is an image of its own.
+        x = (int16_t)(x + ((flip & SR_SPRITE_FLIP_X) != 0 ? sheet->w - rect.offset_x - rect.w : rect.offset_x));
+        y = (int16_t)(y + ((flip & SR_SPRITE_FLIP_Y) != 0 ? sheet->h - rect.offset_y - rect.h : rect.offset_y));
+        w = rect.w;
+        h = rect.h;
+    }
+    else
+    {
+        if (w == 0) { w = sheet->w; }
+        if (h == 0) { h = sheet->h; }
+        whole.offset_x = rect.offset_x;
+        whole.offset_y = rect.offset_y;
+        whole.w = sheet->w;
+        whole.h = sheet->h;
+        frame = &whole;
+    }
 
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_image(backbuffer, flags, x, y, w, h, image, frame_x, frame_y, frame_x1, frame_y1, args.color, flip);
+        sr_record_image(backbuffer, flags, x, y, w, h, image, rect.x, rect.y, rect_x1, rect_y1, args.color, flip, frame);
         return;
     }
 
@@ -11301,7 +11575,7 @@ void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
         return;
     }
 
-    sr_draw_image_flipped(backbuffer, flags, x, y, w, h, image, frame_x, frame_y, frame_x1, frame_y1, args.color, flip);
+    sr_draw_image_flipped(backbuffer, flags, x, y, w, h, image, rect.x, rect.y, rect_x1, rect_y1, args.color, flip, frame);
 }
 
 typedef void (*sr_blit_image_t)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, int32_t, sr_backbuffer_t*, int32_t, int32_t, int32_t, int32_t, sr_pixel_t);
@@ -11620,8 +11894,10 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
         case sr_record_type_image:
         {
             const sr_record_image_t* image = (const sr_record_image_t*)p;
+            const sr_image_frame_t* frame = (image->flags & SR_RECORD_IMAGE_FRAME) != 0 ? (const sr_image_frame_t*)(image + 1) : NULL;
             sr_draw_image_flipped(target, checked, image->x, image->y, image->w, image->h, (sr_backbuffer_t*)&image->image,
-                image->image.scissor_x0, image->image.scissor_y0, image->image.scissor_x1, image->image.scissor_y1, image->color, image->flags);
+                image->image.scissor_x0, image->image.scissor_y0, image->image.scissor_x1, image->image.scissor_y1, image->color,
+                image->flags & (SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y), frame);
             break;
         }
         case sr_record_type_text_glyphs:

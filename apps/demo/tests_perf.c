@@ -1201,8 +1201,10 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
 // scaled up 2x from a quarter of the image, and as perf_fills' quad textured with the same
 // image (unlit, affine). The image is keyed by a key no pixel of it matches, so every pixel is
 // drawn and tested; then the same sprite opaque, faded and as an alpha pixmap, and the same quad
-// opaque.
+// opaque. Last, a frame of which only the middle PERF_SPRITE_MIDDLE pixels a side aren't keyed out,
+// whole and from a table that leaves the rest out.
 #define PERF_SPRITE_PIXELS 128
+#define PERF_SPRITE_MIDDLE 48
 static sr_3d_sprite_t perf_sprite;
 static sr_sprite_sheet_t perf_sprite_sheet;
 static sr_3d_sprite_instance_t perf_sprite_instance;
@@ -1358,6 +1360,20 @@ static void perf_sprites(sr_backbuffer_t* backbuffer)
     perf_run_fill(backbuffer, "3d sprite as a textured quad opaque tested", true);
     image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
     perf_run_fill(backbuffer, "3d sprite as a textured quad tested keyed", true);
+
+    const int16_t edge = (PERF_SPRITE_PIXELS - PERF_SPRITE_MIDDLE) / 2;
+    const int16_t far_edge = edge + PERF_SPRITE_MIDDLE;
+    sr_fill_rect(image, SR_CLIP_CHECKED_NONE, 0, 0, PERF_SPRITE_PIXELS, (uint16_t)edge, image->key);
+    sr_fill_rect(image, SR_CLIP_CHECKED_NONE, 0, far_edge, PERF_SPRITE_PIXELS, (uint16_t)edge, image->key);
+    sr_fill_rect(image, SR_CLIP_CHECKED_NONE, 0, edge, (uint16_t)edge, PERF_SPRITE_MIDDLE, image->key);
+    sr_fill_rect(image, SR_CLIP_CHECKED_NONE, far_edge, edge, (uint16_t)edge, PERF_SPRITE_MIDDLE, image->key);
+    const sr_sprite_frame_t middle = { edge, edge, PERF_SPRITE_MIDDLE, PERF_SPRITE_MIDDLE, edge, edge };
+    perf_sprite_sheet.w = PERF_SPRITE_PIXELS;
+    perf_sprite_sheet.h = PERF_SPRITE_PIXELS;
+    perf_run(backbuffer, "3d sprite empty edges", &perf_op_sprite, 1);
+    perf_sprite_sheet.frames = &middle;
+    perf_run(backbuffer, "3d sprite empty edges table", &perf_op_sprite, 1);
+    perf_sprite_sheet.frames = NULL;
 
     sr_backbuffer_destroy(image);
 }

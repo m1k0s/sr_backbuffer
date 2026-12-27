@@ -10,8 +10,8 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   Anything else raises `SR_ASSETS_FORMAT_VERSION`. The record sizes are checked at compile time.
   Records in arrays of their own (submeshes, a prefab's animations) have no size in the pack, so
   they can't grow: only their reserved bytes are left.
-- A struct with no pointers is read in place: `sr_glyph_t`, and a prefab's nodes, cameras, lights
-  and channels and a scene's fog. Its layout is the format. Keep new ones so, with indices for
+- A struct with no pointers is read in place: `sr_glyph_t`, `sr_sprite_frame_t`, and a prefab's
+  nodes, cameras, lights and channels and a scene's fog. Its layout is the format. Keep new ones so, with indices for
   pointers, rather than a record copied field by field.
   A prefab's particles are the exception: their emitter, `sr_3d.h`'s own, points to its sprite.
 - A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
