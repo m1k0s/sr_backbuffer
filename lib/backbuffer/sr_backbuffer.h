@@ -3203,6 +3203,8 @@ struct sr_display_t
     sr_deferred_draw_t deferred;    ///< Internal: what a library deferred into the backbuffer (sr_backbuffer_defer()), or NULL.
     uint32_t presents;              ///< Internal: how many frames a banded display has presented, each discarding its recording, so that a library that recorded calls knows their data is done with even where their bands were skipped.
     uint32_t serial;                ///< Internal: a number no other display has, never 0, so that a library that remembers a display can tell it from one created later at its address.
+    int16_t changed_first_row;      ///< Internal: while a banded display presents, the first row of the bands that it draws, so that a library can get ready to draw in them, and no others, once.
+    int16_t changed_last_row;       ///< Internal: the last row of those bands.
 };
 
 /**
@@ -4557,6 +4559,7 @@ typedef struct
     uint32_t count;
     uint32_t capacity;
     uint64_t hash;                      // The last frame's calls' (sr_recorder_band_hash).
+    bool changed;                       // Whether the frame being presented draws it.
 } sr_recorder_band_t;
 
 struct sr_recorder_t
@@ -5422,6 +5425,7 @@ static sr_recorder_t* sr_recorder_create(uint16_t h, uint16_t band_rows, sr_allo
         bands[band].count = 0;
         bands[band].capacity = 0;
         bands[band].hash = 0;
+        bands[band].changed = false;
     }
     recorder->data = NULL;
     recorder->size = 0;
@@ -12320,6 +12324,7 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
                     bands[band].count = 0;
                     bands[band].capacity = 0;
                     bands[band].hash = 0;
+                    bands[band].changed = false;
                 }
             }
             recorder->allocator.free(recorder->allocator.data, recorder->bands);
@@ -12410,17 +12415,28 @@ void sr_display_present(sr_display_t* display)
 
     // A band at a time, each drawn into the band pixmap sent two bands ago (sent by the time
     // the band after it was given to send) and sent while the next is drawn. A band whose calls
-    // are the last frame's is neither drawn nor sent: the screen still shows it.
+    // are the last frame's is neither drawn nor sent: the screen still shows it. Those that are
+    // drawn are found before the first is.
     sr_recorder_t* recorder = display->recorder;
     assert(recorder != NULL);
     // Calls were dropped: the allocator ran out of memory.
     assert(!recorder->overflowed);
     sr_recorder_band_t* calls = recorder->bands;
+    display->changed_first_row = (int16_t)backbuffer->height;
+    for (uint32_t i = 0; i < recorder->band_count; ++i)
+    {
+        const uint64_t hash = sr_recorder_band_hash(recorder, &calls[i]);
+        calls[i].changed = hash != calls[i].hash || display->redraw;
+        calls[i].hash = hash;
+        if (!calls[i].changed) { continue; }
+        const int32_t first_row = (int32_t)i * display->band_rows;
+        const int32_t end_row = first_row + display->band_rows;
+        if (first_row < display->changed_first_row) { display->changed_first_row = (int16_t)first_row; }
+        display->changed_last_row = (int16_t)((end_row < backbuffer->height ? end_row : backbuffer->height) - 1);
+    }
     for (int32_t y0 = 0; y0 < backbuffer->height; y0 += display->band_rows, ++calls)
     {
-        const uint64_t hash = sr_recorder_band_hash(recorder, calls);
-        if (hash == calls->hash && !display->redraw) { continue; }
-        calls->hash = hash;
+        if (!calls->changed) { continue; }
         sr_backbuffer_t* band = display->bands[display->next_band];
         display->next_band ^= 1;
         // Move the band pixmap to the band: its buffer now holds rows y0 on (its pixels are

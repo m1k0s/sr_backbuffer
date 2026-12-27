@@ -958,6 +958,57 @@ static uint32_t inputs_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, c
     return present_counting_sends(m->display);
 }
 
+// Draws a frame with a column of quads and sprites under one camera and light, a quad and a sprite in
+// each band, one of them turned by degrees or moved: how many bands sending it took. turner is the
+// quad's index, or 3 and the sprite's.
+static uint32_t column_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, const sr_3d_sprite_t* sprite, int32_t turner, int32_t degrees)
+{
+    sr_backbuffer_t* bb = m->display->backbuffer;
+    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.92f) * (1 - i), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(i == turner ? degrees : 0), 0, SR_FIXED_1, 0);
+        sr_3d_transform_t model;
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &model);
+    }
+    sr_3d_sprite_instance_t sprites[3];
+    memset(sprites, 0, sizeof(sprites));
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sprites[i].sprite = sprite;
+        sprites[i].position[0] = SR_INT32_TO_FIXED(2) + (i + 3 == turner ? degrees * (SR_FIXED_1 / 90) : 0);
+        sprites[i].position[1] = SR_FLOAT_TO_FIXED(1.92f) * (1 - i);
+    }
+    sr_3d_draw_sprites(bb, m->z_buffer, &m->camera, sprites, 3);
+    sr_display_wait(m->display);
+    return present_counting_sends(m->display);
+}
+
+// A mesh that turns, or a sprite that moves, has its own band drawn again, not those of the still ones
+// drawn with it.
+static void check_still_beside_moving(sr_allocator_t a, const band_meshes_t* m)
+{
+    static const int16_t positions[12] = { -16000, 16000, 0, -16000, -16000, 0, 16000, 16000, 0, 16000, -16000, 0 };
+    sr_3d_mesh_t mesh = { .positions = positions, .vertices_count = 4, .color = { 255, 255, 255, 255 }, .submeshes = &quad_submesh, .submeshes_count = 1 };
+    // Without its bounding box, it can draw in every band.
+    sr_3d_mesh_compute_extents(&mesh);
+    sr_backbuffer_t* image = sr_pixmap_create(4, 4, NULL, a, a);
+    sr_clear(image, SR_PIXEL_RED);
+    const sr_sprite_sheet_t sheet = { .image = image };
+    const sr_3d_sprite_t sprite = { .sheet = &sheet };
+    column_frame(m, &mesh, &sprite, 0, 0);
+    expect_sends("a column of meshes, the same frame", column_frame(m, &mesh, &sprite, 0, 0), 0);
+    for (int32_t i = 0; i < 6; ++i)
+    {
+        for (int32_t k = 1; k < 4; ++k) { expect_sends("still meshes beside one that moves", column_frame(m, &mesh, &sprite, i, 20 * k), 1); }
+        expect_sends("still meshes beside one that stops", column_frame(m, &mesh, &sprite, i, 60), 0);
+        expect_sends("still meshes beside one that moves back", column_frame(m, &mesh, &sprite, i, 0), 1);
+    }
+    sr_backbuffer_destroy(image);
+}
+
 // Everything that a draw reaches by pointer and reads as the frame is prepared or drawn, changed
 // in place, has its bands drawn again, once: a still mesh isn't prepared, so what it was
 // recorded with is all that tells. Each field of a material, of fog, of a sprite and of its sheet.
@@ -1080,36 +1131,68 @@ static void banded_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const 
     sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, (int16_t)f, 40, 4, 4, SR_PIXEL_RED);
 }
 
-// Meshes on a banded display draw the pixels they do on a whole pixmap, prepared at the wait or as
-// they are drawn, whatever changes over them, between them and in some of them.
+// Frame f of check_banded_meshes: a grid of meshes that overlap under one camera and light, where some
+// turn for a few frames among others that stand still, one leaves the screen and comes back, and a
+// rect passes over them all.
+#define GRID_COLUMNS 5
+#define GRID_ROWS 4
+static void grid_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const band_meshes_t* m, int32_t f, bool late_wait)
+{
+    sr_display_t* display = bb->display;
+    if (late_wait && display != NULL) { sr_display_wait(display); }
+    sr_3d_clear(bb, z_buffer, SR_PIXEL_BLUE);
+    for (int32_t i = 0; i < GRID_COLUMNS * GRID_ROWS; ++i)
+    {
+        int32_t turned = 0;
+        if (i == 7) { turned = f < 3 ? 0 : f < 9 ? f : 9; }                     // alone
+        if (i % 3 == 0) { turned = f < 6 ? 0 : f < 8 ? f : 8; }                 // with still ones between
+        if (i >= 12) { turned = f < 10 ? turned : f < 12 ? f : 12; }            // side by side
+        const sr_fixed_t away = i == 4 && f >= 13 && f < 16 ? SR_INT32_TO_FIXED(40) : 0;
+        sr_3d_placement_t place = { { SR_FLOAT_TO_FIXED(1.4f) * (i % GRID_COLUMNS - 2) + away, SR_FLOAT_TO_FIXED(1.2f) * (i / GRID_COLUMNS) - SR_FLOAT_TO_FIXED(1.8f), 0 },
+            { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(20 * i + 10 * turned), 0, SR_FIXED_1, 0);
+        sr_3d_transform_t model;
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_draw_mesh(bb, z_buffer, &m->camera, &m->lighting, i == 9 ? &utah_teapot_mesh : &cube_mesh, NULL, &model);
+    }
+    if (!late_wait && display != NULL) { sr_display_wait(display); }
+    if (f >= 17) { sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 4, (int16_t)((f - 17) * 8), 50, 12, SR_PIXEL_GREEN); }
+}
+
+// Meshes on a banded display draw the pixels they do on a whole pixmap, waited for first or
+// not, whatever changes over them, between them and in some of them.
 static void check_banded_meshes(sr_allocator_t a, const band_meshes_t* m)
 {
     sr_backbuffer_t* reference = sr_pixmap_create(BANDED_WIDTH, BANDED_HEIGHT, NULL, a, a);
     sr_3d_z_buffer_t* reference_depth = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
-    for (int32_t late_wait = 0; late_wait < 2; ++late_wait)
+    for (int32_t grid = 0; grid < 2; ++grid)
     {
-        for (int32_t threads = 0; threads < 2; ++threads)
+        void (*const draw)(sr_backbuffer_t*, sr_3d_z_buffer_t*, const band_meshes_t*, int32_t, bool) = grid != 0 ? &grid_frame : &banded_frame;
+        for (int32_t late_wait = 0; late_wait < 2; ++late_wait)
         {
-            sr_display_t* display = sr_display_create(BANDED_WIDTH, BANDED_HEIGHT, 8, a, NULL, &send, NULL, a);
-            if (threads != 0) { display->run = &platform_run_parallel; display->run_threads = 4; }
-            sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
-            for (int32_t f = 0; f < 22; ++f)
+            for (int32_t threads = 0; threads < 2; ++threads)
             {
-                banded_frame(reference, reference_depth, m, f, false);
-                banded_frame(display->backbuffer, z_buffer, m, f, late_wait != 0);
-                // Every band, whatever changed.
-                if (f == 11) { sr_display_invalidate(display); }
-                sr_display_present(display);
-                for (int32_t y = 0; y < BANDED_HEIGHT; ++y)
+                sr_display_t* display = sr_display_create(BANDED_WIDTH, BANDED_HEIGHT, 8, a, NULL, &send, NULL, a);
+                if (threads != 0) { display->run = &platform_run_parallel; display->run_threads = 4; }
+                sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
+                for (int32_t f = 0; f < 22; ++f)
                 {
-                    if (memcmp(sr_backbuffer_row(reference, (int16_t)y), &screen[y * CAPTURE_MAX_WIDTH], sizeof(sr_pixel_t) * BANDED_WIDTH) == 0) { continue; }
-                    fprintf(stderr, "banded meshes, frame %d%s%s: row %d isn't as on a whole pixmap\n", (int)f, late_wait != 0 ? ", waited first" : "", threads != 0 ? ", on threads" : "", (int)y);
-                    check.failed = true;
-                    break;
+                    draw(reference, reference_depth, m, f, false);
+                    draw(display->backbuffer, z_buffer, m, f, late_wait != 0);
+                    // Every band, whatever changed.
+                    if (f == 11) { sr_display_invalidate(display); }
+                    sr_display_present(display);
+                    for (int32_t y = 0; y < BANDED_HEIGHT; ++y)
+                    {
+                        if (memcmp(sr_backbuffer_row(reference, (int16_t)y), &screen[y * CAPTURE_MAX_WIDTH], sizeof(sr_pixel_t) * BANDED_WIDTH) == 0) { continue; }
+                        fprintf(stderr, "banded meshes, %sframe %d%s%s: row %d isn't as on a whole pixmap\n", grid != 0 ? "grid, " : "", (int)f, late_wait != 0 ? ", waited first" : "", threads != 0 ? ", on threads" : "", (int)y);
+                        check.failed = true;
+                        break;
+                    }
                 }
+                sr_3d_z_buffer_destroy(z_buffer);
+                sr_display_destroy(display);
             }
-            sr_3d_z_buffer_destroy(z_buffer);
-            sr_display_destroy(display);
         }
     }
     sr_3d_z_buffer_destroy(reference_depth);
@@ -1346,6 +1429,7 @@ static void check_band_skipping(sr_allocator_t a)
     check_replaced_font(a, m.display);
     check_replaced_mesh(a, &m);
     check_changed_inputs(a, &m);
+    check_still_beside_moving(a, &m);
     check_banded_meshes(a, &m);
     sr_display_destroy(m.display);
 
@@ -5091,7 +5175,8 @@ static void mesh_checks(sr_allocator_t a)
 
     // Two cameras and two lights in one frame: the pixels of a pixmap, which draws each call at
     // once. A call with another camera or light draws nothing queued before it, and one wait
-    // prepares them all: the fog, which preparing reads and drawing doesn't, changes after it.
+    // prepares them all, but for a banded display's: the fog, which preparing reads and drawing
+    // doesn't, changes after it.
     const sr_3d_fog_t near_fog = { { 40, 120, 200 }, SR_INT32_TO_FIXED(3), SR_INT32_TO_FIXED(8) };
     sr_backbuffer_t* sprite_image = sr_pixmap_create(6, 6, NULL, a, a);
     sr_clear(sprite_image, SR_PIXEL_WHITE);
@@ -5116,8 +5201,11 @@ static void mesh_checks(sr_allocator_t a)
             fprintf(stderr, "two cameras into a display, %s: pixels written before anything else was drawn\n", what);
             check.failed = true;
         }
-        fog.color[0] = 255;
-        fog.near_distance = 0;
+        if (display->band_rows == 0)
+        {
+            fog.color[0] = 255;
+            fog.near_distance = 0;
+        }
         sr_display_present(display);
         bool same = true;
         for (int32_t row = 0; row < 48; ++row)
