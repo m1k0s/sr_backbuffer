@@ -803,7 +803,7 @@ to the pixels drawn is listed under Changed.
   camera or light, can skip their bands. Meshes are prepared during `sr_display_present()` rather than
   `sr_display_wait()`, so fog, like materials and textures, must stay as it is until the frame is presented,
   as its documentation says. A mesh's bands are those that its bounding box covers on the screen. The
-  pixels are the same. On the V1, Scene Raid runs at 39.9 fps rather than 33.0. A frame in which
+  pixels are the same. On the V1, Scene Raid averages 44 fps rather than 36. A frame in which
   everything moves takes a few per cent longer, as the bands of each mesh and sprite are found again.
 - The Waveshare boards draw faster in landscape, which their panels can't show by themselves, so each
   band is turned before it is sent. Drawing the next band now overlaps the whole of a band's transfer,
