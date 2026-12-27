@@ -15,8 +15,7 @@ to the pixels drawn is listed under Changed.
   image can therefore leave out the empty edges of its frames and pack them tightly, as Unity's sprite atlases
   do, and drawing skips the edges. A sprite's position, size, anchor, scale and flips still apply to the whole
   frame. `sr_draw_sprite()`, `sr_3d_draw_sprites()` and picking all support frame tables.
-  `sr_sprite_sheet_frame_size()` returns the size of the whole frame. Code that draws its own scaled sprites
-  can call `sr_sprite_cut()` to find which pixels to draw.
+  `sr_sprite_sheet_frame_size()` returns the size of the whole frame.
 - Asset packs hold sprite sheets' tables, and `make_pack.py` and `apps/pack_viewer` show them. Older packs
   load as before. Builds from before this refuse a pack with a table.
 - `MeshExporter.cs` leaves out the empty edges of sprites' frames, so they draw faster. It exports

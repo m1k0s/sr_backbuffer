@@ -375,20 +375,20 @@ static void make_cameras(sr_3d_camera_t cameras[3])
     sr_3d_transform_translate(&cameras[2].transform, 0, 0, SR_INT32_TO_FIXED(10));
 }
 
-// One call of sr_sprite_cut(): the edges in pixels, the texel coordinates in quarters.
+// One call of sr_internal_sprite_cut(): the edges in pixels, the texel coordinates in quarters.
 static void check_cut(const char* what, const int32_t texels_in[2], int32_t first, bool draws, const int32_t edges_out[2], const int32_t texels_out[2])
 {
     sr_fixed_t edges[2] = { SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(132) };
     sr_fixed_t texels[2] = { texels_in[0] * (SR_FIXED_1 / 4), texels_in[1] * (SR_FIXED_1 / 4) };
-    const bool drew = sr_sprite_cut(edges, texels, 16, first, draws ? 8 : 0);
+    const bool drew = sr_internal_sprite_cut(edges, texels, 16, first, draws ? 8 : 0);
     if (drew == draws && edges[0] == SR_INT32_TO_FIXED(edges_out[0]) && edges[1] == SR_INT32_TO_FIXED(edges_out[1]) &&
         texels[0] == texels_out[0] * (SR_FIXED_1 / 4) && texels[1] == texels_out[1] * (SR_FIXED_1 / 4)) { return; }
-    fprintf(stderr, "check_sprites: sr_sprite_cut %s: %s, edges %d and %d, texels %d and %d in 4096ths\n", what, drew ? "true" : "false",
+    fprintf(stderr, "check_sprites: sr_internal_sprite_cut %s: %s, edges %d and %d, texels %d and %d in 4096ths\n", what, drew ? "true" : "false",
         (int)SR_FIXED_TO_INT32(edges[0]), (int)SR_FIXED_TO_INT32(edges[1]), (int)texels[0], (int)texels[1]);
     failed = true;
 }
 
-// The example in sr_sprite_cut()'s documentation, then mirrored, then without a texel stored.
+// The example in sr_internal_sprite_cut()'s comment, then mirrored, then without a texel stored.
 static void check_cuts(void)
 {
     static const int32_t along[2] = { 1, 65 };      // 0.25 and 16.25.

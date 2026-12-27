@@ -11289,8 +11289,8 @@ static SR_NOINLINE bool sr_3d_sprite_cut(sr_3d_sprite_placed_t* placed, const sr
     sr_fixed_t y[2] = { near_corner[1], far_corner[1] };
     sr_fixed_t u[2] = { near_corner[2] - frame_u, far_corner[2] - frame_u };
     sr_fixed_t v[2] = { near_corner[3] - frame_v, far_corner[3] - frame_v };
-    if (rect.w != sheet->w && !sr_sprite_cut(x, u, sheet->w, rect.offset_x, rect.w)) { return false; }
-    if (rect.h != sheet->h && !sr_sprite_cut(y, v, sheet->h, rect.offset_y, rect.h)) { return false; }
+    if (rect.w != sheet->w && !sr_internal_sprite_cut(x, u, sheet->w, rect.offset_x, rect.w)) { return false; }
+    if (rect.h != sheet->h && !sr_internal_sprite_cut(y, v, sheet->h, rect.offset_y, rect.h)) { return false; }
     if (!sr_3d_sprite_reach(placed, backbuffer, x[0], y[0], x[1], y[1])) { return false; }
     const sr_fixed_t u0 = u[0] + frame_u;
     const sr_fixed_t u1 = u[1] + frame_u;

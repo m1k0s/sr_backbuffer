@@ -2718,59 +2718,6 @@ void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int1
 sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame);
 
 /**
- *  Finds which pixels of a scaled sprite to draw when its sheet has a frame table
- *  (sr_sprite_sheet_t::frames). sr_draw_sprite() and sr_3d_draw_sprites() do this themselves. This
- *  function is for code that draws its own sprites with sr_interpolate_triangle() or
- *  sr_interpolate_polygon().
- *
- *  A sprite's position and size on the screen are those of the whole frame, but the image stores
- *  only a rectangle of the frame. The function starts with the edges of the whole frame and moves
- *  them inwards, until they enclose only the pixels that show the stored rectangle. It also works
- *  out the texel coordinates at the new edges. It handles one axis at a time, so call it once for
- *  the columns and once for the rows.
- *
- *  For example, suppose that a frame is 16 texels wide, and that the image stores 8 of its columns,
- *  starting at column 2. The sprite is drawn at twice its size, from x = 100 to x = 132. Each texel
- *  is 2 pixels wide, so the stored columns are drawn from x = 104 to x = 120:
- *  @code
- *      x       100     104             120         132
- *               +-------+---------------+-----------+
- *               | empty |    stored     |   empty   |
- *               +-------+---------------+-----------+
- *      texel    0       2               10          16
- *
- *      // Pixels are sampled at their centres. Half a pixel is a quarter of a texel here, so the
- *      // texel coordinates start at 0.25 rather than 0.
- *      sr_fixed_t edges[2] = { SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(132) };
- *      sr_fixed_t texels[2] = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(16.25f) };
- *      if (sr_sprite_cut(edges, texels, 16, 2, 8))
- *      {
- *          // edges is now { 104, 120 } and texels is { 2.25, 10.25 }, in fixed point.
- *      }
- *  @endcode
- *  The texel coordinates are measured from the corner of the whole frame. To convert them to
- *  coordinates in the image, add sr_sprite_frame_t::x - sr_sprite_frame_t::offset_x to the columns,
- *  and sr_sprite_frame_t::y - sr_sprite_frame_t::offset_y to the rows.
- *
- *  @note Texel coordinates are rounded. At the edges of the sprite, a pixel's coordinate can fall
- *  just outside the stored rectangle, so the scanline function must clamp coordinates to the
- *  rectangle. If the whole frame's edges are not on whole pixels, some pixels can show the texel
- *  next to the one that they would show if the whole frame were drawn.
- *  @param edges    on entry, the edges of the whole frame on the screen: left and right, or top and
- *                  bottom. edges[0] must not be greater than edges[1] (asserted). On return, the
- *                  edges of the part to draw, which are whole pixels.
- *  @param texels   on entry, the texel coordinate at each edge. The two coordinates must differ by
- *                  size. If the sprite is mirrored along this axis, texels[0] is greater than
- *                  texels[1]. On return, the texel coordinates at the new edges.
- *  @param size     the width or height of the whole frame, in texels.
- *  @param first    the first column or row that the image stores: the frame's offset_x or offset_y.
- *  @param count    the number of columns or rows that the image stores: the frame's w or h.
- *  @return         true if there are pixels to draw. If no pixel shows the stored rectangle, the
- *                  function returns false and leaves edges and texels unchanged.
- */
-bool sr_sprite_cut(sr_fixed_t edges[2], sr_fixed_t texels[2], int32_t size, int32_t first, int32_t count);
-
-/**
  *  sr_draw_sprite()'s last argument and the optional ones after it, given by name. Those left out
  *  are zero, which means their defaults.
  */
@@ -3374,6 +3321,15 @@ void sr_display_invalidate(sr_display_t* display);
 void sr_display_wait(sr_display_t* display);
 
 /** @} */
+
+/// @cond SR_INTERNAL
+// What sr_3d.h shares with this library's implementation. It is not part of the API: apps don't call it,
+// the documentation leaves it out, and any release can change it. It is declared here, rather than in
+// sr_3d.h too, so that the compiler checks both sides against one declaration.
+
+// Finds which pixels of a scaled sprite to draw when its sheet has a frame table. See its definition.
+bool sr_internal_sprite_cut(sr_fixed_t edges[2], sr_fixed_t texels[2], int32_t size, int32_t first, int32_t count);
+/// @endcond
 
 #ifdef  __cplusplus
 }
@@ -4914,7 +4870,40 @@ static inline int32_t sr_sprite_step(int32_t size, sr_fixed_t extent)
     return (int32_t)(((uint32_t)size << (2 * SR_FIXED_SHIFT - down)) / ((uint32_t)extent >> down));
 }
 
-bool sr_sprite_cut(sr_fixed_t edges[2], sr_fixed_t texels[2], int32_t size, int32_t first, int32_t count)
+// Finds which pixels of a scaled sprite to draw when its sheet has a frame table, along one axis.
+// sr_draw_sprite() and sr_3d.h's sprites call it once for the columns and once for the rows.
+//
+// A sprite's position and size on the screen are those of the whole frame, but the image stores only
+// a rectangle of the frame. The function moves the whole frame's edges inwards, until they enclose
+// only the pixels that show the stored rectangle, and works out the texel coordinates there. The
+// result is on whole pixels and keeps the whole frame's scale. Scaling the rectangle by itself would
+// round its edges differently in each frame, and an animation would jitter.
+//
+// For example, a frame is 16 texels wide, and the image stores 8 of its columns, from column 2. It is
+// drawn at twice its size, from x = 100:
+//
+//      x       100     104             120         132
+//               +-------+---------------+-----------+
+//               | empty |    stored     |   empty   |
+//               +-------+---------------+-----------+
+//      texel    0       2               10          16
+//
+// Pixels are sampled at their centres, a quarter of a texel in here. edges go in as 100 and 132 and
+// texels as 0.25 and 16.25, with size 16, first 2 and count 8. They come back as 104 and 120, and 2.25
+// and 10.25.
+//
+// edges:   the whole frame's edges on the screen, left and right or top and bottom, in that order. They
+//          are replaced by the edges of the part to draw.
+// texels:  the texel coordinate at each edge, measured from the corner of the whole frame. The two differ
+//          by size, and the first is the greater one if the sprite is mirrored along this axis. They are
+//          replaced by the coordinates at the new edges.
+// size:    the whole frame's width or height, in texels.
+// first:   the first column or row that the image stores: the frame's offset_x or offset_y.
+// count:   how many columns or rows the image stores: the frame's w or h.
+//
+// Returns false, and changes nothing, if no pixel shows the stored rectangle. Rounding can put a pixel's
+// coordinate just outside the rectangle at the sprite's edges, so the scanline functions clamp to it.
+bool sr_internal_sprite_cut(sr_fixed_t edges[2], sr_fixed_t texels[2], int32_t size, int32_t first, int32_t count)
 {
     assert(edges != NULL && texels != NULL && edges[0] <= edges[1]);
     assert(size > 0 && size <= INT16_MAX && first >= 0 && first + count <= size);
@@ -4989,8 +4978,8 @@ static bool sr_image_place(sr_image_placed_t* placed, int16_t x, int16_t y, int1
     placed->v[1] = flip_y ? -half_v : size_v + half_v;
     if (frame != NULL)
     {
-        if (src_w != frame->w && !sr_sprite_cut(placed->x, placed->u, frame->w, frame->offset_x, src_w)) { return false; }
-        if (src_h != frame->h && !sr_sprite_cut(placed->y, placed->v, frame->h, frame->offset_y, src_h)) { return false; }
+        if (src_w != frame->w && !sr_internal_sprite_cut(placed->x, placed->u, frame->w, frame->offset_x, src_w)) { return false; }
+        if (src_h != frame->h && !sr_internal_sprite_cut(placed->y, placed->v, frame->h, frame->offset_y, src_h)) { return false; }
         src_x0 -= frame->offset_x;
         src_y0 -= frame->offset_y;
     }
