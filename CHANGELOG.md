@@ -20,6 +20,9 @@ to the pixels drawn is listed under Changed.
   load as before. Builds from before this refuse a pack with a table.
 - `MeshExporter.cs` leaves out the empty edges of sprites' frames, so they draw faster. It exports
   sprites with any pivot, which it refused unless it was at the centre or the bottom.
+- `MeshExporter.cs`'s Export Asset Pack exports clips that change a `SpriteRenderer`'s sprite, which is how
+  Unity animates 2D sprites. The sprites that a renderer's clips show become the frames of one sheet, so
+  they must be in one texture or on one page of a sprite atlas: otherwise it refuses, naming them.
 - `sr_3d.h` has simple particles, for fire, smoke, sparks and fountains.
   An emitter (`sr_3d_particles_emitter_t`) says how they are born, move, grow and fade;
   `sr_3d_particles_advance()` moves a system of them on, `sr_3d_particles_burst()` adds many at once,
@@ -820,7 +823,7 @@ to the pixels drawn is listed under Changed.
   with the most triangles first, so that cores wait less for each other at the end of each band of the
   display.
 - `ruin_dash` runs at a higher frame rate on the ESP32: its scenery's sprites are trimmed to what they show,
-  rather than squares that are mostly empty.
+  rather than squares that are mostly empty. Their images hold only that, which takes 0.9 MB less PSRAM.
 - Untextured triangles of one colour are faster in triangle lists, and so in all that sr_3d draws, most of
   all large ones and those without depth: they are filled two pixels at a time, and step no colour from
   row to row. The pixels are the same.

@@ -1005,7 +1005,7 @@ static const scenery_layer_t scenery_layers[] = {
 
 // A piece's sheet: its turns, with a table of the box that the piece covers in each, as most of a
 // frame is empty (the boxes are 14 to 34% of it) and an empty texel takes as long to look at as many
-// others to draw.
+// others to draw. The image holds the boxes alone.
 typedef struct
 {
     sr_backbuffer_t* image;
@@ -1025,7 +1025,7 @@ static sr_fixed_t hypot_over(sr_fixed_t a, sr_fixed_t b)
     return a > b ? a + b / 2 : b + a / 2;
 }
 
-// The box that a turn's pixels cover in its frame, which is at row y of the impostor's image.
+// The box that a turn's pixels cover in its frame, which is at row y of the image.
 static sr_sprite_frame_t impostor_box(const sr_backbuffer_t* image, const sr_backbuffer_t* frame, int32_t y)
 {
     const int32_t size = frame->width;
@@ -1050,6 +1050,40 @@ static sr_sprite_frame_t impostor_box(const sr_backbuffer_t* image, const sr_bac
         .offset_x = (int16_t)first_column, .offset_y = (int16_t)first_row };
 }
 
+// Makes the impostor's image from one of whole frames, whose boxes its table has: each turn's box
+// under the last one's, and the table changed to where they are. Side by side they would take 29 KB
+// less in all, but a turn's rows would be further apart: a frame took 0.07 ms longer on the
+// Waveshare V1.
+static void impostor_pack(impostor_t* impostor, const sr_backbuffer_t* frames, sr_allocator_t allocator)
+{
+    int32_t w = 0;
+    int32_t h = 0;
+    for (int32_t turn = 0; turn < IMPOSTOR_TURNS; ++turn)
+    {
+        const sr_sprite_frame_t* box = &impostor->turns[turn];
+        if (w < box->w) { w = box->w; }
+        h += box->h;
+    }
+    impostor->image = sr_pixmap_create((uint16_t)w, (uint16_t)h, NULL, allocator, allocator);
+    assert(impostor->image != NULL);
+    impostor->image->type = (sr_backbuffer_type_t)(impostor->image->type | sr_backbuffer_type_keyed);
+    impostor->image->key = frames->key;
+    sr_clear(impostor->image, frames->key);
+
+    // The sheet is of the whole frames until each is copied.
+    impostor->sheet.image = frames;
+    int32_t y = 0;
+    for (int32_t turn = 0; turn < IMPOSTOR_TURNS; ++turn)
+    {
+        sr_sprite_frame_t* box = &impostor->turns[turn];
+        sr_draw_sprite(impostor->image, SR_CLIP_CHECKED_NONE, (int16_t)-box->offset_x, (int16_t)(y - box->offset_y), &impostor->sheet, (uint16_t)turn);
+        box->x = 0;
+        box->y = (int16_t)y;
+        y += box->h;
+    }
+    impostor->sheet.image = impostor->image;
+}
+
 static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocator)
 {
     impostor_t* impostor = &impostors[piece];
@@ -1063,10 +1097,11 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
     // Turned about its origin's axis, as draw_placed turns it, so round that axis.
     const sr_fixed_t across = hypot_over((center[0] < 0 ? -center[0] : center[0]) + extents[0], (center[2] < 0 ? -center[2] : center[2]) + extents[2]);
     const sr_fixed_t radius = hypot_over(across, extents[1]);
-    impostor->image = sr_pixmap_create((uint16_t)size, (uint16_t)(size * IMPOSTOR_TURNS), NULL, allocator, allocator);
-    assert(impostor->image != NULL);
-    impostor->image->type = (sr_backbuffer_type_t)(impostor->image->type | sr_backbuffer_type_keyed);
-    impostor->sheet = (sr_sprite_sheet_t){ .image = impostor->image, .w = (int16_t)size, .h = (int16_t)size, .count = IMPOSTOR_TURNS, .frames = impostor->turns };
+    // Whole frames, one under another, as a turn's box isn't known until it is drawn.
+    sr_backbuffer_t* frames = sr_pixmap_create((uint16_t)size, (uint16_t)(size * IMPOSTOR_TURNS), NULL, allocator, allocator);
+    assert(frames != NULL);
+    frames->type = (sr_backbuffer_type_t)(frames->type | sr_backbuffer_type_keyed);
+    impostor->sheet = (sr_sprite_sheet_t){ .w = (int16_t)size, .h = (int16_t)size, .count = IMPOSTOR_TURNS, .frames = impostor->turns };
     // A sprite has one depth, its middle's, so tested against each other a big one could
     // wrongly hide a small one beside it. They are painted back to front instead, straight
     // after the floor, without depth (testing or writing it cost 4-6 ms a frame on the
@@ -1094,9 +1129,9 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
 
     for (int32_t turn = 0; turn < IMPOSTOR_TURNS; ++turn)
     {
-        sr_backbuffer_t* frame = sr_pixmap_create((uint16_t)size, (uint16_t)size, impostor->image->buffer + turn * size * impostor->image->pitch, allocator, allocator);
+        sr_backbuffer_t* frame = sr_pixmap_create((uint16_t)size, (uint16_t)size, frames->buffer + turn * size * frames->pitch, allocator, allocator);
         assert(frame != NULL);
-        sr_3d_clear(frame, frame_z_buffer, impostor->image->key);
+        sr_3d_clear(frame, frame_z_buffer, frames->key);
         sr_3d_transform_t model;
         sr_3d_transform_identity(&model);
         sr_3d_transform_translate(&model, 0, -center[1], 0);
@@ -1108,10 +1143,12 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
             sr_3d_transform_rotate_y(&model, sina, cosa);
         }
         sr_3d_draw_mesh(frame, frame_z_buffer, &view, &lighting, mesh, NULL, &model);
-        impostor->turns[turn] = impostor_box(impostor->image, frame, turn * size);
+        impostor->turns[turn] = impostor_box(frames, frame, turn * size);
         sr_backbuffer_destroy(frame);
     }
     sr_3d_z_buffer_destroy(frame_z_buffer);
+    impostor_pack(impostor, frames, allocator);
+    sr_backbuffer_destroy(frames);
 }
 
 static void impostors_create(sr_allocator_t allocator)
