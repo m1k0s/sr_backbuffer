@@ -33,7 +33,11 @@ of your own. Reading the main checkout is fine.
    ```
 
    If it is `status/blocked` or waits on another issue, say so before starting.
-5. **Public API**: when the task adds or changes any, read what it touches, then stop before the
+5. **Performance**: before building an optimisation that adds real complexity, name an app in
+   `apps/` that would gain and time it on a board (`/perf`): what the change could save of its
+   frame. A scene made up for the purpose doesn't count. If no app gains, say so and stop there:
+   whether to build it is the user's decision.
+6. **Public API**: when the task adds or changes any, read what it touches, then stop before the
    first edit and show the user, even when a `TODO_<topic>.md` or the issue has the design:
    - the declarations as they will be in the header, every name included, and a call or two;
    - what it allocates, copies and keeps, and what it costs each frame;
