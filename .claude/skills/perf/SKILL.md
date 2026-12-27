@@ -37,10 +37,11 @@ the run takes. After it, compare what was measured with the estimate.
   where it lands. Before bisecting a slowdown, time with `--against REV --pads 0,688,1376`
   (`-DPLACEMENT_PAD`): a change within an entry's spread is placement. A function changing size
   moves code against other code, which pads don't (`crates 64 prepare` +18%):
-  `tools/check/codegen.py --sizes REV --flags -DTEST_PERF=1` prints those that did, and the
-  `--pad-function` arguments that make them the same size in both builds. A slowdown gone with
-  them is placement. `--pad-function NAME=0,32,64` times one build at each size: an entry that
-  moves by as much as the slowdown is placement too.
+  `tools/check/codegen.py --sizes REV --match-addresses` (with `--flags -DPERF_ONLY=...` to time
+  some entries) prints the `board.py` command that times both builds with their functions at the
+  same addresses, and the functions it couldn't match (5 minutes, no board). A slowdown gone with
+  it is placement; one that stays, in code it matched, is real. `--pad-function NAME=0,32,64`
+  times one build at each size: an entry that moves by as much as the slowdown is placement too.
 - **Heap addresses**: an entry whose data nearly fills the 32 KB data cache (`advance 112`) moves
   by several percent with where its blocks land, which any change to an allocation's size moves
   and pads don't. Count its misses (`EXTMEM_DBUS_ACS_SPIRAM_MISS_CNT_REG`; clear with

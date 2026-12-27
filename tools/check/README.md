@@ -222,4 +222,6 @@ innermost loops; `--build --flags "-DTEST_PERF=1"` builds those flags first, sin
 `tools/board.py` puts the normal build back in `.pio` after flashing another. `--sizes REV`
 builds a git revision and the working tree apart from `.pio`, prints each function of the
 firmware whose size differs, and gives the `tools/board.py` arguments that pad them to the same
-size, to tell a slowdown from code that moved.
+size, to tell a slowdown from code that moved. The constants between functions change size too:
+`--match-addresses` with it builds the perf suite of both, padded, until the functions in flash
+start at the same addresses, and gives the arguments for that.
