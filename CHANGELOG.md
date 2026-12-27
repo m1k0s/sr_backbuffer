@@ -792,6 +792,13 @@ to the pixels drawn is listed under Changed.
   `sr_spread_add_bits()` is `sr_spread_add()` for code that only stores the pixel.
 - Lit triangles that blend, by their material or an alpha texture, are faster in `sr_3d.h`: on the ESP32
   filling them takes 4 to 22% less, or 1 to 5% less with a specular highlight. The pixels are the same.
+- Texel edges on near surfaces seen almost edge-on are straight in `sr_3d.h`'s perspective-correct
+  materials, where they bent by up to several pixels between corrections. Texture coordinates follow a
+  curve where a straight line would be more than an eighth of a pixel out, and runs are as short as that
+  needs. `SR_3D_PERSPECTIVE_STEP`, the most pixels between corrections, is 64 by default rather than
+  32. The curves take about 120 KB of flash on the ESP32; a step of 8 or less leaves them out.
+- Textured materials with perspective correction are up to 20% faster to fill on the ESP32 where they are
+  opaque, and up to 14% where they blend.
 - Triangles are faster, most of all small ones and those in several bands: an edge is set up only where
   it is drawn, and the rows of a triangle that needs no clipping no longer test for it. The pixels are
   the same.

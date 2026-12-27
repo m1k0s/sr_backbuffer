@@ -43,6 +43,11 @@ Its Doxygen describes the pipeline. What a change can break:
   the segment it leads, or in a recording every band's by a call of its own. The source may be
   destroyed once its frame is presented, so after such a clear (`source_covered`) nothing
   dereferences it.
+- Perspective runs (`sr_3d_curve_reach`, `sr_3d_curve_run`): a curved run whose `within` is wrongly
+  false draws the same pixels in the clamping loop at nearly twice the time, which no check of pixels
+  sees: after changing its sums, count the runs that fail it. Judge how runs are chosen by pictures of
+  `3d`'s frame 0, not by the total error: its texel edges lie almost on pixel centres, where an error
+  that differs from row to row shows as bumps.
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Instances that differ only in `.submeshes` share a geometry on threads
