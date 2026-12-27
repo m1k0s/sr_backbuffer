@@ -2705,19 +2705,7 @@ typedef struct
  *  @param w        receives the width of a frame, in pixels.
  *  @param h        receives the height of a frame, in pixels.
  */
-static inline void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int16_t* h)
-{
-    assert(sheet != NULL && sheet->image != NULL);
-    if (sheet->w == 0)
-    {
-        const sr_backbuffer_t* image = sheet->image;
-        *w = (int16_t)(image->scissor_x1 - image->scissor_x0 + 1);
-        *h = (int16_t)(image->scissor_y1 - image->scissor_y0 + 1);
-        return;
-    }
-    *w = sheet->w;
-    *h = sheet->h;
-}
+void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int16_t* h);
 
 /**
  *  Returns the rectangle of the image that holds a frame's pixels, and the position of that
@@ -2727,44 +2715,7 @@ static inline void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, in
  *  @param frame    the index of the frame. It must be less than the sheet's count (asserted).
  *  @return         the frame's rectangle and offsets.
  */
-static inline sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
-{
-    assert(sheet != NULL && sheet->image != NULL);
-    const sr_backbuffer_t* image = sheet->image;
-    const uint32_t count = sheet->count != 0 ? sheet->count : 1u;
-    assert(frame < count);
-    sr_sprite_frame_t rect;
-    if (sheet->frames != NULL)
-    {
-        rect = sheet->frames[frame];
-        assert(sheet->w > 0 && sheet->h > 0);
-        assert(rect.w >= 0 && rect.h >= 0 && rect.offset_x >= 0 && rect.offset_y >= 0);
-        assert((int32_t)rect.offset_x + rect.w <= sheet->w && (int32_t)rect.offset_y + rect.h <= sheet->h);
-        assert(rect.x >= 0 && (int32_t)rect.x + rect.w <= image->width);
-        assert(rect.y >= 0 && (int32_t)rect.y + rect.h <= image->height);
-        return rect;
-    }
-    rect.offset_x = 0;
-    rect.offset_y = 0;
-    sr_sprite_sheet_frame_size(sheet, &rect.w, &rect.h);
-    if (sheet->w == 0)
-    {
-        assert(count == 1);
-        rect.x = image->scissor_x0;
-        rect.y = image->scissor_y0;
-        return rect;
-    }
-    const uint32_t columns = sheet->columns != 0 ? sheet->columns : count;
-    const int32_t stride_x = sheet->stride_x != 0 ? sheet->stride_x : sheet->w;
-    const int32_t stride_y = sheet->stride_y != 0 ? sheet->stride_y : sheet->h;
-    const int32_t frame_x = sheet->x + (int32_t)(frame % columns) * stride_x;
-    const int32_t frame_y = sheet->y + (int32_t)(frame / columns) * stride_y;
-    assert(frame_x >= 0 && frame_x + sheet->w <= image->width);
-    assert(frame_y >= 0 && frame_y + sheet->h <= image->height);
-    rect.x = (int16_t)frame_x;
-    rect.y = (int16_t)frame_y;
-    return rect;
-}
+sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame);
 
 /**
  *  Finds which pixels of a scaled sprite to draw when its sheet has a frame table
@@ -4900,6 +4851,59 @@ typedef struct
     sr_fixed_t u[2];
     sr_fixed_t v[2];
 } sr_image_placed_t;
+
+void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int16_t* h)
+{
+    assert(sheet != NULL && sheet->image != NULL);
+    if (sheet->w == 0)
+    {
+        const sr_backbuffer_t* image = sheet->image;
+        *w = (int16_t)(image->scissor_x1 - image->scissor_x0 + 1);
+        *h = (int16_t)(image->scissor_y1 - image->scissor_y0 + 1);
+        return;
+    }
+    *w = sheet->w;
+    *h = sheet->h;
+}
+
+sr_sprite_frame_t sr_sprite_sheet_frame(const sr_sprite_sheet_t* sheet, uint32_t frame)
+{
+    assert(sheet != NULL && sheet->image != NULL);
+    const sr_backbuffer_t* image = sheet->image;
+    const uint32_t count = sheet->count != 0 ? sheet->count : 1u;
+    assert(frame < count);
+    sr_sprite_frame_t rect;
+    if (sheet->frames != NULL)
+    {
+        rect = sheet->frames[frame];
+        assert(sheet->w > 0 && sheet->h > 0);
+        assert(rect.w >= 0 && rect.h >= 0 && rect.offset_x >= 0 && rect.offset_y >= 0);
+        assert((int32_t)rect.offset_x + rect.w <= sheet->w && (int32_t)rect.offset_y + rect.h <= sheet->h);
+        assert(rect.x >= 0 && (int32_t)rect.x + rect.w <= image->width);
+        assert(rect.y >= 0 && (int32_t)rect.y + rect.h <= image->height);
+        return rect;
+    }
+    rect.offset_x = 0;
+    rect.offset_y = 0;
+    sr_sprite_sheet_frame_size(sheet, &rect.w, &rect.h);
+    if (sheet->w == 0)
+    {
+        assert(count == 1);
+        rect.x = image->scissor_x0;
+        rect.y = image->scissor_y0;
+        return rect;
+    }
+    const uint32_t columns = sheet->columns != 0 ? sheet->columns : count;
+    const int32_t stride_x = sheet->stride_x != 0 ? sheet->stride_x : sheet->w;
+    const int32_t stride_y = sheet->stride_y != 0 ? sheet->stride_y : sheet->h;
+    const int32_t frame_x = sheet->x + (int32_t)(frame % columns) * stride_x;
+    const int32_t frame_y = sheet->y + (int32_t)(frame / columns) * stride_y;
+    assert(frame_x >= 0 && frame_x + sheet->w <= image->width);
+    assert(frame_y >= 0 && frame_y + sheet->h <= image->height);
+    rect.x = (int16_t)frame_x;
+    rect.y = (int16_t)frame_y;
+    return rect;
+}
 
 // The interpolators' step in texels from one pixel to the next (sr_gradients_initialize), for a
 // sprite's rect: size texels over extent, the distance between its edges snapped to the subpixel
