@@ -797,6 +797,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The Waveshare boards draw faster in landscape, which their panels can't show by themselves, so each
+  band is turned before it is sent. Drawing the next band now overlaps the whole of a band's transfer,
+  where it waited for half of it, and turning a band takes a small part of the time. On the V1 the test
+  app runs at 36 fps rather than 29 and its 3D scene at 21.5 rather than 18.6. The display takes 22 KB
+  less internal RAM.
 - `sr_sprite_sheet_frame()` returns the frame's rect and offsets as an `sr_sprite_frame_t`, rather than
   setting four arguments. For the size to place or hit test, call `sr_sprite_sheet_frame_size()`.
 - `apps/ruin_dash`'s scenery and `apps/particle_fountain`'s sparks are sheets with a table. Some of their

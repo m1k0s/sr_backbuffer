@@ -49,16 +49,17 @@
 #endif
 // The clock column windows (lcd_columns_begin) are sent at, commands and pixels alike: a
 // device of their own, so that it can differ from LCD_SPI_CLOCK_HZ. The SH8601 loses pixels
-// of narrow windows at 80 MHz, whatever the commands' clock and up to 8 columns at least:
-// landscape runs at 49 fps at 40 rather than the CO5300's 68 at 80. The S3's SPI clock
-// divides 80 MHz: nothing lies between.
+// of narrow windows at 80 MHz, whatever the commands' clock and up to 8 columns at least. The
+// S3's SPI clock divides 80 MHz: nothing lies between.
 #define LCD_SH8601_COLUMNS_CLOCK_HZ (40 * 1000 * 1000)
 #define LCD_CO5300_COLUMNS_CLOCK_HZ LCD_SPI_CLOCK_HZ
 // Column windows go in segmented-configure transfers (SCT), two segments each (its columns,
 // then its pixels), so that the hardware sends their commands too: one at a time, each window
 // waited on, three commands a window took 40% of the frame rate. This many windows a
-// transfer, two transfers taking turns, and CS high for this many clocks between segments.
+// transfer, this many transfers queued at once, a 64-row band's, so that it is sent while the
+// next is drawn, and CS high for this many clocks between segments.
 #define LCD_SCT_WINDOWS 4
+#define LCD_SCT_BATCHES 4
 #define LCD_SCT_GAP_CLOCKS 16
 #define LCD_SPI_MODE SPI_MODE0
 #define LCD_SPI_HOST SPI2_HOST
@@ -93,9 +94,9 @@
 // interrupt frees it once the transfer has been sent: with none to be had the transfer isn't
 // queued. lcd_columns_begin makes a block this size a heap of its own, which only allocations
 // asking for MALLOC_CAP_DMA alone can use, and only once the other heaps can't give it: malloc
-// never takes it, so both batches' buffers fit however full the app has made internal RAM.
-// The heap's own bookkeeping takes some of it: 1,676 bytes are left, room for three.
-#define LCD_SCT_HEAP_BYTES 2048
+// never takes it, so every batch's buffer fits however full the app has made internal RAM.
+// The heap's own bookkeeping takes 372 bytes of it.
+#define LCD_SCT_HEAP_BYTES (372 + LCD_SCT_BATCHES * (LCD_SCT_WINDOWS * 120 + 32))
 
 // The panel's brightness by default (Write Display Brightness, 0x51): the brightest.
 #define LCD_DEFAULT_BRIGHTNESS 0xFF
@@ -107,18 +108,17 @@ static bool s_initialized;
 static bool s_co5300;
 static uint32_t s_x_offset;
 
-// Column windows (lcd_columns_begin): a transfer's windows, filled while the other is sent.
+// Column windows (lcd_columns_begin): a transfer's windows, filled while others are sent.
 typedef struct {
     spi_multi_transaction_t segments[2 * LCD_SCT_WINDOWS];
     uint8_t *columns;                       // Each window's CASET data, 4 bytes, DMA capable.
-    uint16_t *pixels[LCD_SCT_WINDOWS];      // Each window's pixels, DMA capable.
     uint32_t count;                         // Windows filled.
     bool queued;                            // Being sent: collect it before filling it.
 } lcd_sct_batch_t;
 // The device column windows go through, with CS its own: NULL outside lcd_columns_begin and
 // lcd_columns_end.
 static spi_device_handle_t s_sct_spi;
-static lcd_sct_batch_t s_sct_batches[2];
+static lcd_sct_batch_t s_sct_batches[LCD_SCT_BATCHES];
 static uint32_t s_sct_filling = 0;
 // The last batch couldn't be queued: logged once until one is.
 static bool s_sct_failing = false;
@@ -221,10 +221,10 @@ void lcd_init(void)
         .sclk_io_num = LCD_SCLK_GPIO,
         .quadwp_io_num = LCD_DATA2_GPIO,
         .quadhd_io_num = LCD_DATA3_GPIO,
-        // Sets how many DMA descriptors the bus has: also room for two column window transfers.
-        .max_transfer_sz = LCD_MAX_PIXELS_PER_TRANSFER * 2 + 8 > 2 * LCD_SCT_DESCRIPTORS * 4092
+        // Sets how many DMA descriptors the bus has: also room for the column window transfers.
+        .max_transfer_sz = LCD_MAX_PIXELS_PER_TRANSFER * 2 + 8 > LCD_SCT_BATCHES * LCD_SCT_DESCRIPTORS * 4092
             ? LCD_MAX_PIXELS_PER_TRANSFER * 2 + 8
-            : 2 * LCD_SCT_DESCRIPTORS * 4092,
+            : LCD_SCT_BATCHES * LCD_SCT_DESCRIPTORS * 4092,
         .flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_GPIO_PINS,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(LCD_SPI_HOST, &bus_config, SPI_DMA_CH_AUTO));
@@ -363,7 +363,7 @@ static void lcd_sct_collect(void)
 {
     spi_multi_transaction_t *done = NULL;
     ESP_ERROR_CHECK(spi_device_get_multi_trans_result(s_sct_spi, &done, portMAX_DELAY));
-    for (uint32_t i = 0; i < 2; ++i)
+    for (uint32_t i = 0; i < LCD_SCT_BATCHES; ++i)
     {
         if (s_sct_batches[i].segments == done)
         {
@@ -372,7 +372,20 @@ static void lcd_sct_collect(void)
     }
 }
 
-// Queues the windows of the batch being filled, if any, and starts filling the other. A batch
+// Whether any batch is being sent.
+static bool lcd_sct_sending(void)
+{
+    for (uint32_t i = 0; i < LCD_SCT_BATCHES; ++i)
+    {
+        if (s_sct_batches[i].queued)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Queues the windows of the batch being filled, if any, and starts filling the next. A batch
 // that can't be queued is dropped, and the panel keeps what its windows had: the builds' NDEBUG
 // makes ESP_ERROR_CHECK do nothing, and lcd_sct_collect would wait for it for ever.
 static void lcd_sct_flush(void)
@@ -383,9 +396,9 @@ static void lcd_sct_flush(void)
         return;
     }
     esp_err_t result = spi_device_queue_multi_trans(s_sct_spi, batch->segments, 2 * batch->count, portMAX_DELAY);
-    if (result == ESP_ERR_NO_MEM && s_sct_batches[s_sct_filling ^ 1].queued)
+    while (result == ESP_ERR_NO_MEM && lcd_sct_sending())
     {
-        // The other batch's buffer is freed once it has been sent.
+        // A batch's buffer is freed once it has been sent.
         lcd_sct_collect();
         result = spi_device_queue_multi_trans(s_sct_spi, batch->segments, 2 * batch->count, portMAX_DELAY);
     }
@@ -404,7 +417,7 @@ static void lcd_sct_flush(void)
     }
     s_sct_failing = false;
     batch->queued = true;
-    s_sct_filling ^= 1;
+    s_sct_filling = (s_sct_filling + 1) % LCD_SCT_BATCHES;
 }
 
 uint16_t lcd_column_window_width(void)
@@ -412,9 +425,9 @@ uint16_t lcd_column_window_width(void)
     return LCD_COLUMN_WINDOW_WIDTH;
 }
 
-// The buffers are allocated the first time and kept: 2 x LCD_SCT_WINDOWS windows' pixels
-// (28 KB) and LCD_SCT_HEAP_BYTES in internal RAM. ESP-IDF's SCT API is private
-// (esp_private), and polling commands can't go while it is on.
+// The buffers are allocated the first time and kept: LCD_SCT_HEAP_BYTES and each window's
+// columns, in internal RAM. ESP-IDF's SCT API is private (esp_private), and polling commands
+// can't go while it is on.
 void lcd_columns_begin(void)
 {
     assert(s_sct_spi == NULL);
@@ -430,7 +443,7 @@ void lcd_columns_begin(void)
     device_config.clock_speed_hz = s_co5300 ? LCD_CO5300_COLUMNS_CLOCK_HZ : LCD_SH8601_COLUMNS_CLOCK_HZ;
     device_config.spics_io_num = LCD_CS_GPIO;
     device_config.flags = SPI_DEVICE_HALFDUPLEX;
-    device_config.queue_size = 2;
+    device_config.queue_size = LCD_SCT_BATCHES;
     ESP_ERROR_CHECK(spi_bus_add_device(LCD_SPI_HOST, &device_config, &s_sct_spi));
     ESP_ERROR_CHECK(spi_bus_multi_trans_mode_enable(s_sct_spi, true));
 
@@ -445,18 +458,13 @@ void lcd_columns_begin(void)
             ESP_LOGE(LCD_TAG, "no heap for the column windows' configuration buffers");
         }
     }
-    for (uint32_t b = 0; b < 2; ++b)
+    for (uint32_t b = 0; b < LCD_SCT_BATCHES; ++b)
     {
         lcd_sct_batch_t *batch = &s_sct_batches[b];
         if (batch->columns == NULL)
         {
             batch->columns = (uint8_t *)heap_caps_malloc(4 * LCD_SCT_WINDOWS, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
             assert(batch->columns != NULL);
-            for (uint32_t i = 0; i < LCD_SCT_WINDOWS; ++i)
-            {
-                batch->pixels[i] = (uint16_t *)heap_caps_malloc(sizeof(uint16_t) * LCD_COLUMN_WINDOW_PIXELS, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-                assert(batch->pixels[i] != NULL);
-            }
         }
         batch->count = 0;
         batch->queued = false;
@@ -476,24 +484,17 @@ void lcd_columns_end(void)
     s_window_next_row = UINT32_MAX;
 }
 
-uint16_t *lcd_columns_buffer(void)
-{
-    assert(s_sct_spi != NULL);
-    lcd_sct_batch_t *batch = &s_sct_batches[s_sct_filling];
-    // The batch queued before the other one: the oldest.
-    while (batch->queued)
-    {
-        lcd_sct_collect();
-    }
-    return batch->pixels[batch->count];
-}
-
-void lcd_columns_push(uint16_t x)
+void lcd_columns_push(uint16_t x, const uint16_t *pixels)
 {
     assert(s_sct_spi != NULL);
     assert(x % LCD_COLUMN_WINDOW_WIDTH == 0 && x + LCD_COLUMN_WINDOW_WIDTH <= LCD_WIDTH);
     lcd_sct_batch_t *batch = &s_sct_batches[s_sct_filling];
-    assert(!batch->queued && batch->count < LCD_SCT_WINDOWS);
+    // The batch queued before the others: the oldest.
+    while (batch->queued)
+    {
+        lcd_sct_collect();
+    }
+    assert(batch->count < LCD_SCT_WINDOWS);
     const uint32_t i = batch->count;
     const uint32_t first = x + s_x_offset;
     const uint32_t last = first + LCD_COLUMN_WINDOW_WIDTH - 1;
@@ -519,7 +520,7 @@ void lcd_columns_push(uint16_t x)
     write->base.cmd = 0x32;
     write->base.addr = (uint32_t)0x2C << 8;
     write->base.length = LCD_COLUMN_WINDOW_PIXELS * 16;
-    write->base.tx_buffer = batch->pixels[i];
+    write->base.tx_buffer = pixels;
     write->sct_gap_len = LCD_SCT_GAP_CLOCKS;
 
     if (++batch->count == LCD_SCT_WINDOWS)
@@ -539,7 +540,7 @@ void lcd_wait(void)
     if (s_sct_spi != NULL)
     {
         lcd_sct_flush();
-        while (s_sct_batches[0].queued || s_sct_batches[1].queued)
+        while (lcd_sct_sending())
         {
             lcd_sct_collect();
         }

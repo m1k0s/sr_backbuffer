@@ -981,12 +981,9 @@ static struct
     bool sending;               // this one is going
 } snapshot;
 
-// The panel display's send, which also sends a requested frame to the host. The band's pixels
-// stay as they are until this returns (see sr_display_send_t), so they are written after the
-// panel has started on them.
-static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+// Sends the host what the display sends to the panel, when it has asked for a frame.
+static void snapshot_write(const sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
-    snapshot.send(display, pixels, pitch, x, y, w, h);
     const sr_backbuffer_t* backbuffer = display->backbuffer;
     if (snapshot.requested && y == 0)
     {
@@ -1014,6 +1011,14 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
     if (y + h < backbuffer->height) { return; }
     host_end("snap");
     snapshot.sending = false;
+}
+
+// The panel display's send, which also sends a requested frame to the host: first, as it can
+// change a band's pixels (lcd_display_send_columns).
+static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    snapshot_write(display, pixels, pitch, x, y, w, h);
+    snapshot.send(display, pixels, pitch, x, y, w, h);
 }
 
 #if REPORT_TRACE

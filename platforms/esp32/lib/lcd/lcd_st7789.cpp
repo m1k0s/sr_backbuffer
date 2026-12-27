@@ -365,13 +365,7 @@ void lcd_columns_end(void)
     assert(false);
 }
 
-uint16_t *lcd_columns_buffer(void)
-{
-    assert(false);
-    return NULL;
-}
-
-void lcd_columns_push(uint16_t)
+void lcd_columns_push(uint16_t, const uint16_t *)
 {
     assert(false);
 }
