@@ -185,6 +185,11 @@ jobs:
       - run: |
           dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm >/dev/null 2>&1 ||
             (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm)
+      # GCC takes 2.9 GB for sr_3d under the sanitizers, in each of ten configurations: at sixteen
+      # compiles at once the job took 24 GB of debian's 31, beside the Linux job's 15.
+      - name: five compiles at once
+        if: ${{ github.server_url != 'https://github.com' }}
+        run: echo SR_JOBS=5 >> "$GITHUB_ENV"
       - run: tools/check/regression.sh --sanitize
       - name: ccache's hits
         if: ${{ !cancelled() }}

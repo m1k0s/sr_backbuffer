@@ -1136,6 +1136,9 @@ static const char *const clang_warnings[] = {
     "-Wstrict-prototypes", "-Wshadow", "-Wunguarded-availability", "-Wdeprecated-declarations",
     "-Wno-missing-braces", "-Wno-trigraphs", "-Wno-unknown-pragmas", "-Wno-four-char-constants",
     "-Wno-newline-eof",
+    // A const without an initialiser, which cl rejects (C4132). Clang has it from version 21: an
+    // older one is told to pass over what it doesn't know.
+    "-Wdefault-const-init-var", "-Wno-unknown-warning-option",
     // Objective-C
     "-Werror=deprecated-objc-isa-usage", "-Werror=objc-root-class", "-Wimplicit-retain-self",
     "-Wduplicate-method-match", "-Wobjc-literal-conversion", "-Wundeclared-selector",
