@@ -9637,50 +9637,54 @@ static void sr_3d_camera_view(sr_3d_transform_t* view, const sr_3d_camera_t* cam
     }
 }
 
-// How far a mesh's bounding box reaches along a view-space direction n from its centre:
-// sum_j |n . M_j| e_j, where M_j are the modelview's columns and e_j the box's extents, plus
-// SR_3D_BOX_SLACK units of the transforms' rounding per component of n (in SR_FIXED_SHIFT * 2
-// fraction bits, as n . p is).
-#define SR_3D_BOX_SLACK 2
-static int64_t sr_3d_box_reach(const sr_3d_transform_t* modelview, const sr_fixed_t* extents, sr_fixed_t nx, sr_fixed_t ny, sr_fixed_t nz)
+// A mesh's bounding box in view space.
+typedef struct
 {
-    const sr_fixed_t (*m)[3] = modelview->m;
-    int64_t reach = (int64_t)SR_3D_BOX_SLACK * ((nx < 0 ? -(int64_t)nx : nx) + (ny < 0 ? -(int64_t)ny : ny) + (nz < 0 ? -(int64_t)nz : nz));
-    for (int32_t j = 0; j < 3; ++j)
+    sr_fixed_t center[3];
+    sr_fixed_t axes[3][3];              // How far along view-space x, y and z (the rows) each of its three half axes goes.
+} sr_3d_view_box_t;
+
+// Places a mesh's bounding box in view space. Returns false for a mesh with none.
+static bool sr_3d_view_box(sr_3d_view_box_t* box, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview)
+{
+    const sr_fixed_t* e = mesh->positions_extents;
+    if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return false; }
+    sr_3d_transform_point(box->center, modelview, mesh->positions_center);
+    for (int32_t i = 0; i < 3; ++i)
     {
-        const int64_t along = (int64_t)nx * m[0][j] + (int64_t)ny * m[1][j] + (int64_t)nz * m[2][j];
-        // |n . M_j| rounded up to SR_FIXED_SHIFT fraction bits, then times the extent.
-        const int64_t magnitude = ((along < 0 ? -along : along) + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
-        reach += magnitude * extents[j];
+        for (int32_t j = 0; j < 3; ++j) { box->axes[i][j] = SR_FIXED_MUL(modelview->m[i][j], e[j]); }
     }
-    return reach;
+    return true;
 }
 
-// Whether a mesh's bounding box, its centre c already in view space, lies wholly where
-// n . p + offset < 0.
-static SR_ALWAYS_INLINE bool sr_3d_box_outside(const sr_3d_transform_t* modelview, const sr_fixed_t* extents, const sr_fixed_t* c, sr_fixed_t nx, sr_fixed_t ny, sr_fixed_t nz, sr_fixed_t offset)
+// Whether a box lies wholly where n * p[side] + nz * p[2] + offset < 0, side 0 for x and 1 for y,
+// give or take SR_3D_BOX_SLACK units of the transforms' rounding: of the mesh's positions, and of
+// the box's centre and axes.
+#define SR_3D_BOX_SLACK 5
+static bool sr_3d_box_outside(const sr_3d_view_box_t* box, int32_t side, sr_fixed_t n, sr_fixed_t nz, sr_fixed_t offset)
 {
-    const int64_t at_centre = (int64_t)nx * c[0] + (int64_t)ny * c[1] + (int64_t)nz * c[2] + (int64_t)offset * SR_FIXED_1;
-    return at_centre + sr_3d_box_reach(modelview, extents, nx, ny, nz) < 0;
+    int64_t most = (int64_t)n * box->center[side] + (int64_t)nz * box->center[2] + (int64_t)offset * SR_FIXED_1;
+    most += (int64_t)SR_3D_BOX_SLACK * ((n < 0 ? -(int64_t)n : n) + (nz < 0 ? -(int64_t)nz : nz));
+    for (int32_t j = 0; j < 3; ++j)
+    {
+        const int64_t along = (int64_t)n * box->axes[side][j] + (int64_t)nz * box->axes[2][j];
+        most += along < 0 ? -along : along;
+    }
+    return most < 0;
 }
 
 // Whether a mesh's bounding box shows it can draw nothing into the scissor: the box wholly
 // behind the near plane, as sr_3d_bound would find every position, or wholly beyond a plane
 // through the eye (along the view, orthographic) and a pixel outside one of the scissor's sides, so that each of its
 // triangles, clipped or not, projects outside that side, where sr_3d_bound would find them
-// all or the scissor would clip them away. False for a mesh with no box. scale_x and scale_y
+// all or the scissor would clip them away. scale_x and scale_y
 // are sr_3d_camera_scale_x and sr_3d_camera_scale_y. A copy for each projection
 // (sr_3d_culled, sr_3d_culled_orthographic).
-static SR_ALWAYS_INLINE bool sr_3d_culled_with(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y, bool orthographic)
+static SR_ALWAYS_INLINE bool sr_3d_culled_with(const sr_3d_view_box_t* box, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y, bool orthographic)
 {
-    const sr_fixed_t* e = mesh->positions_extents;
-    if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return false; }
-    sr_fixed_t c[3];
-    sr_3d_transform_point(c, modelview, mesh->positions_center);
-
     // In front of the near plane where -z + near_z >= 0.
     const sr_fixed_t near_z = -camera->projection.near;
-    bool culled = sr_3d_box_outside(modelview, e, c, 0, 0, -SR_FIXED_1, near_z);
+    bool culled = sr_3d_box_outside(box, 0, 0, -SR_FIXED_1, near_z);
     // Right of a vertical line at viewport x = left, where x = half_width + scale_x x / -z,
     // where scale_x x + (left - half_width) z >= 0, and likewise for the others (view-space
     // +y is up, and screen y grows downwards). Orthographic, x = half_width + scale_x x, where
@@ -9693,31 +9697,31 @@ static SR_ALWAYS_INLINE bool sr_3d_culled_with(const sr_3d_mesh_t* mesh, const s
     const sr_fixed_t bottom = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 2);
     if (SR_NEVER_TAKEN(orthographic))
     {
-        culled = culled || sr_3d_box_outside(modelview, e, c, scale_x, 0, 0, half_width - left);
-        culled = culled || sr_3d_box_outside(modelview, e, c, -scale_x, 0, 0, right - half_width);
-        culled = culled || sr_3d_box_outside(modelview, e, c, 0, -scale_y, 0, half_height - top);
-        culled = culled || sr_3d_box_outside(modelview, e, c, 0, scale_y, 0, bottom - half_height);
+        culled = culled || sr_3d_box_outside(box, 0, scale_x, 0, half_width - left);
+        culled = culled || sr_3d_box_outside(box, 0, -scale_x, 0, right - half_width);
+        culled = culled || sr_3d_box_outside(box, 1, -scale_y, 0, half_height - top);
+        culled = culled || sr_3d_box_outside(box, 1, scale_y, 0, bottom - half_height);
 #if SR_3D_PROFILE_COUNTERS
         if (culled) { ++sr_3d_profile_counters.meshes_culled; }
 #endif
         return culled;
     }
-    culled = culled || sr_3d_box_outside(modelview, e, c, scale_x, 0, left - half_width, 0);
-    culled = culled || sr_3d_box_outside(modelview, e, c, -scale_x, 0, half_width - right, 0);
-    culled = culled || sr_3d_box_outside(modelview, e, c, 0, -scale_y, top - half_height, 0);
-    culled = culled || sr_3d_box_outside(modelview, e, c, 0, scale_y, half_height - bottom, 0);
+    culled = culled || sr_3d_box_outside(box, 0, scale_x, left - half_width, 0);
+    culled = culled || sr_3d_box_outside(box, 0, -scale_x, half_width - right, 0);
+    culled = culled || sr_3d_box_outside(box, 1, -scale_y, top - half_height, 0);
+    culled = culled || sr_3d_box_outside(box, 1, scale_y, half_height - bottom, 0);
 #if SR_3D_PROFILE_COUNTERS
     if (culled) { ++sr_3d_profile_counters.meshes_culled; }
 #endif
     return culled;
 }
-static bool sr_3d_culled(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
+static bool sr_3d_culled(const sr_3d_view_box_t* box, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
 {
-    return sr_3d_culled_with(mesh, modelview, camera, backbuffer, scale_x, scale_y, false);
+    return sr_3d_culled_with(box, camera, backbuffer, scale_x, scale_y, false);
 }
-static SR_NOINLINE bool sr_3d_culled_orthographic(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
+static SR_NOINLINE bool sr_3d_culled_orthographic(const sr_3d_view_box_t* box, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
 {
-    return sr_3d_culled_with(mesh, modelview, camera, backbuffer, scale_x, scale_y, true);
+    return sr_3d_culled_with(box, camera, backbuffer, scale_x, scale_y, true);
 }
 
 // The bands of a display that a mesh can draw in, by its bounding box: false if it can draw in none
@@ -9729,24 +9733,22 @@ static bool sr_3d_bands(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, 
     const int32_t band_rows = sr_backbuffer_band_rows(backbuffer);
     int32_t first = backbuffer->scissor_y0 / band_rows;
     int32_t last = backbuffer->scissor_y1 / band_rows;
-    const sr_fixed_t* e = mesh->positions_extents;
-    if (e[0] != 0 || e[1] != 0 || e[2] != 0)
+    sr_3d_transform_t modelview;
+    sr_3d_transform_multiply(&modelview, view, model);
+    sr_3d_view_box_t box;
+    if (sr_3d_view_box(&box, mesh, &modelview))
     {
-        sr_3d_transform_t modelview;
-        sr_3d_transform_multiply(&modelview, view, model);
         const bool orthographic = sr_3d_camera_orthographic(camera);
-        if (orthographic ? sr_3d_culled_orthographic(mesh, &modelview, camera, backbuffer, scale_x, scale_y) : sr_3d_culled(mesh, &modelview, camera, backbuffer, scale_x, scale_y)) { return false; }
-        sr_fixed_t c[3];
-        sr_3d_transform_point(c, &modelview, mesh->positions_center);
+        if (orthographic ? sr_3d_culled_orthographic(&box, camera, backbuffer, scale_x, scale_y) : sr_3d_culled(&box, camera, backbuffer, scale_x, scale_y)) { return false; }
         for (; first < last; ++first)
         {
             const sr_fixed_t below = SR_INT32_TO_FIXED((first + 1) * band_rows + 1) - camera->half_height;
-            if (!sr_3d_box_outside(&modelview, e, c, 0, scale_y, orthographic ? 0 : -below, orthographic ? below : 0)) { break; }
+            if (!sr_3d_box_outside(&box, 1, scale_y, orthographic ? 0 : -below, orthographic ? below : 0)) { break; }
         }
         for (; last > first; --last)
         {
             const sr_fixed_t above = SR_INT32_TO_FIXED(last * band_rows - 1) - camera->half_height;
-            if (!sr_3d_box_outside(&modelview, e, c, 0, -scale_y, orthographic ? 0 : above, orthographic ? -above : 0)) { break; }
+            if (!sr_3d_box_outside(&box, 1, -scale_y, orthographic ? 0 : above, orthographic ? -above : 0)) { break; }
         }
     }
     *first_band = first;
@@ -10074,8 +10076,10 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     sr_3d_transform_multiply(&geometry->modelview, &view->view, model);
     geometry->scale_x = view->scale_x;
     geometry->scale_y = view->scale_y;
-    if (SR_NEVER_TAKEN(orthographic) ? sr_3d_culled_orthographic(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y) :
-        sr_3d_culled(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y)) { return false; }
+    sr_3d_view_box_t box;
+    if (sr_3d_view_box(&box, mesh, &geometry->modelview) &&
+        (SR_NEVER_TAKEN(orthographic) ? sr_3d_culled_orthographic(&box, camera, backbuffer, geometry->scale_x, geometry->scale_y) :
+            sr_3d_culled(&box, camera, backbuffer, geometry->scale_x, geometry->scale_y))) { return false; }
 
     // Stored positions to view space. A stored coordinate q stands for q * 2^range_log2 with
     // SR_3D_POSITION_SHIFT fraction bits: up from a range of 1 by a 32-bit multiply, down from it
