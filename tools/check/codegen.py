@@ -11,7 +11,7 @@
 #   tools/check/codegen.py [--update] [--build] [env]
 #   tools/check/codegen.py --disasm FUNCTION [--build [--flags FLAGS]] [env]
 #   tools/check/codegen.py --disasm FUNCTION --obj FILE.o
-#   tools/check/codegen.py --sizes REV [--flags FLAGS] [env]
+#   tools/check/codegen.py --sizes REV [--match-addresses] [--flags FLAGS] [env]
 #
 # env is a platformio.ini env (T-Display-S3-AMOLED-touch, the one timed, by default). --update
 # rewrites codegen.txt from the build, after a change that makes a loop better, or worse on
@@ -33,10 +33,18 @@
 # the same size in both builds, to time them without that. --flags builds both with those flags:
 # -DTEST_PERF=1 for the code tools/board.py --perf times. It checks nothing.
 #
+# Same sizes still leave code at other addresses, as the constants (literals) the linker puts
+# between functions change size too, and functions change order. --match-addresses pads from the
+# addresses instead: it builds both with pads until the functions in flash that both have start
+# at the same address, but for those in another order, and ends with the arguments for that and
+# the functions it left elsewhere. An entry that is then no slower was slowed by placement. It
+# builds the perf suite (-DTEST_PERF=1) with --flags added, and the addresses hold for those flags
+# alone, so time with the ones it prints. Two or three rounds of two builds take 5 minutes.
+#
 # The check and --disasm read the object file the scanlines are compiled into, not the linked firmware: there,
 # PC-relative operands (an l32r's literal) change with the link layout, which changes how padding
 # inside a function decodes, and with it the loops found, when the code hasn't changed at all.
-import argparse, json, os, re, shlex, shutil, subprocess, sys, tempfile
+import argparse, bisect, collections, itertools, json, os, re, shlex, shutil, subprocess, sys, tempfile
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
@@ -52,6 +60,7 @@ parser.add_argument('--update', action='store_true', help='rewrite codegen.txt f
 parser.add_argument('--build', action='store_true', help='pio run -e env first')
 parser.add_argument('--flags', help='with --sizes, or --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
 parser.add_argument('--sizes', metavar='REV', help='print each function whose size differs from this git revision\'s')
+parser.add_argument('--match-addresses', action='store_true', help='with --sizes: the pads that start each function at the same address in both')
 parser.add_argument('--disasm', metavar='FUNCTION', help='print FUNCTION\'s instructions and loops')
 parser.add_argument('--obj', metavar='FILE', help='with --disasm: read this object file rather than the env\'s build')
 arguments = sys.argv[1:]
@@ -64,6 +73,13 @@ update = options.update
 env = options.env
 if options.sizes and (options.update or options.build or options.disasm or options.obj):
     sys.exit('codegen: --sizes goes with --flags and an env alone (it always builds)')
+if options.match_addresses:
+    if not options.sizes:
+        sys.exit('codegen: --match-addresses goes with --sizes')
+    if os.name == 'nt':
+        sys.exit('codegen: --match-addresses needs macOS or Linux (tools/pad_function.py)')
+    if '-DTEST_PERF=1' not in shlex.split(options.flags or ''):
+        options.flags = f'-DTEST_PERF=1 {options.flags or ""}'.strip()
 if options.flags is not None and not options.sizes and not (options.build and options.disasm):
     sys.exit('codegen: --flags needs --sizes, or --build and --disasm (codegen.txt is of the normal build)')
 if options.obj is not None and (not options.disasm or options.build):
@@ -78,57 +94,199 @@ if options.build or options.sizes:
     if options.flags:
         build_env['PLATFORMIO_BUILD_FLAGS'] = options.flags
 
-# The functions of the firmware the tree's build links: {(section, name): its symbols' sizes}.
-def firmware_functions(tree, folder):
+Function = collections.namedtuple('Function', 'section address size symbol')
+
+# The functions of the firmware the tree's build links, by address, with pads (NAME=BYTES,
+# tools/pad_function.py) in it.
+def firmware_functions(tree, folder, pads=()):
     environment = dict(build_env, PLATFORMIO_BUILD_DIR=folder)
+    if pads:
+        # As tools/board.py builds it, for the same firmware.
+        environment['PLATFORMIO_BUILD_FLAGS'] = f'{options.flags or ""} {pad_function.compiler_flag(pads)}'.strip()
     done = subprocess.run([pio, 'run', '-e', env], cwd=tree, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
     if done.returncode:
         sys.exit('\n'.join(done.stdout.splitlines()[-40:]) + f'\ncodegen: pio run -e {env} failed in {tree}')
-    def output(*command):
-        return subprocess.run(command, cwd=tree, env=environment, capture_output=True, text=True, check=True).stdout
-    metadata = json.loads(output(pio, 'project', 'metadata', '-e', env, '--json-output'))[env]
+    metadata = json.loads(output(pio, 'project', 'metadata', '-e', env, '--json-output', cwd=tree, env=environment))[env]
+    for pad, symbols in pad_function.reached(pads, metadata['prog_path']).items():
+        if not symbols:
+            sys.exit(f'codegen: the pad {pad} is not in the firmware')
+    # The chip's ROM functions are absolute symbols, not code of the firmware.
+    return sorted((f for f in function_symbols(metadata, metadata['prog_path']) if f.section != '*ABS*'), key=lambda f: f.address), metadata
+
+def output(*command, **settings):
+    return subprocess.run(command, capture_output=True, text=True, check=True, **settings).stdout
+
+# The functions in ELF files, objects or the firmware, that have a size.
+def function_symbols(metadata, *files):
     objdump = output(metadata['cc_path'], '-print-prog-name=objdump').strip()
-    found = {}
-    for line in output(objdump, '-t', metadata['prog_path']).splitlines():
-        m = re.match(r'[0-9a-f]+ .{6}F (\S+)\t([0-9a-f]+) (?:\.hidden )?(\S+)$', line)
-        # The chip's ROM functions are absolute symbols, not code of the firmware.
-        if m and m.group(1) != '*ABS*' and int(m.group(2), 16):
-            found.setdefault((m.group(1), pad_function.base(m.group(3)) or m.group(3)), []).append(int(m.group(2), 16))
-    return found
+    for line in output(objdump, '-t', *files).splitlines():
+        m = re.match(r'([0-9a-f]+) .{6}F (\S+)\t([0-9a-f]+) (?:\.hidden )?(\S+)$', line)
+        if m and int(m.group(3), 16):
+            yield Function(m.group(2), int(m.group(1), 16), int(m.group(3), 16), m.group(4))
+
+# The name in the source, without the suffixes GCC gives a copy.
+def source_name(symbol):
+    return pad_function.base(symbol) or symbol
+
+# The symbols of a build that a pad can name: functions compiled here, not in a library that comes
+# compiled, and in one object only, as a pad goes in every function of its name.
+def paddable_symbols(folder, metadata):
+    objects = [os.path.join(directory, name) for directory, _, names in os.walk(folder) for name in names if name.endswith(('.c.o', '.cpp.o'))]
+    symbols = [f.symbol for f in function_symbols(metadata, *objects)]
+    copies = collections.Counter(symbols)
+    of_name = collections.Counter(source_name(symbol) for symbol in symbols)
+    return {symbol for symbol in symbols if copies[symbol] == 1 and (symbol != source_name(symbol) or of_name[symbol] == 1)}
+
+# --match-addresses compares the code that runs from flash through the cache, where an address
+# decides what it shares its cache lines' places with: IRAM's is as fast anywhere.
+MATCHED_SECTION = '.flash.text'
+MATCH_ROUNDS = 6                        # It settles in two or three, or goes round in circles.
+
+# The functions of MATCHED_SECTION in both builds: their names, and of each build its functions
+# there and each name's index among them. A name with several copies in a build is its symbol
+# there, and one that isn't unique even so is left out.
+def functions_in_both(builds):
+    layouts, indices = [], []
+    for build in builds:
+        layout = [f for f in build if f.section == MATCHED_SECTION]
+        of_name = collections.Counter(source_name(f.symbol) for f in layout)
+        names = [source_name(f.symbol) if of_name[source_name(f.symbol)] == 1 else f.symbol for f in layout]
+        copies = collections.Counter(names)
+        layouts.append(layout)
+        indices.append({name: i for i, name in enumerate(names) if copies[name] == 1})
+    return [name for name in indices[0] if name in indices[1]], layouts, indices
+
+# The longest increasing subsequence of values, as indices into them.
+def longest_increasing(values):
+    ends, last, before = [], [], []     # Of the subsequences of each length: the lowest end.
+    for i, value in enumerate(values):
+        at = bisect.bisect_left(ends, value)
+        before.append(last[at - 1] if at else None)
+        ends[at:at + 1], last[at:at + 1] = [value], [i]
+    found = []
+    i = last[-1] if last else None
+    while i is not None:
+        found.append(i)
+        i = before[i]
+    return found[::-1]
+
+# The pads (two dictionaries, a symbol's bytes) that would start the functions of both builds at
+# the same addresses, from the builds' functions with the pads given. Functions keep their
+# order, so it takes those in the same order in both, as many as it can, and pads whichever build
+# has one earlier, in the nearest function before it that takes a pad. What is between two such
+# functions, the constants (literals) before each function included, needn't match.
+def closing_pads(builds, pads, paddable):
+    pads = [dict(side) for side in pads]
+    names, layouts, indices = functions_in_both(builds)
+    added = [0, 0]
+    previous = [0, 0]
+    for k in longest_increasing([indices[1][name] for name in names]):
+        at = [indices[side][names[k]] for side in (0, 1)]
+        gap = layouts[1][at[1]].address + added[1] - layouts[0][at[0]].address - added[0]
+        early, late = (0, 1) if gap > 0 else (1, 0)
+        gap = abs(gap)
+        # A pad of an earlier round that is now too much shrinks before the other build grows.
+        for f in layouts[late][previous[late]:at[late]]:
+            back = min(gap, pads[late].get(f.symbol, 0))
+            if back:
+                pads[late][f.symbol] -= back
+                added[late] -= back
+                gap -= back
+        takers = [f.symbol for f in layouts[early][previous[early]:at[early]] if f.symbol in paddable[early]]
+        if gap and gap % 4 == 0 and takers:
+            pads[early][takers[-1]] = pads[early].get(takers[-1], 0) + gap
+            added[early] += gap
+        # With nothing to pad here the gap stays, for the next function that has something.
+        previous = at
+    return [{symbol: count for symbol, count in side.items() if count} for side in pads]
+
+# The functions in both builds, in the first's order: [(name, how much later the second has it)].
+def shifts(builds):
+    names, layouts, indices = functions_in_both(builds)
+    return [(name, layouts[1][indices[1][name]].address - layouts[0][indices[0][name]].address) for name in names]
+
+def pad_arguments(side):
+    return [f'{symbol}={count}' for symbol, count in side.items()]
+
+def print_board_command(what, was_pads, now_pads):
+    # --perf adds this flag itself.
+    flags = shlex.join(flag for flag in shlex.split(options.flags or '') if flag != '-DTEST_PERF=1')
+    command = ['tools/board.py', env, '--perf', '--against', options.sizes] + (['--flags', flags] if flags else [])
+    for option, pads in (('--pad-function-against', was_pads), ('--pad-function', now_pads)):
+        for pad in pads:
+            command += [option, pad]
+    print(f'codegen: {what}:\n  {shlex.join(command)}')
 
 if options.sizes:
+    def progress(text):
+        print(f'codegen: {text}', file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix='codegen_sizes_') as folder:
-        def progress(text):
-            print(f'codegen: {text}', file=sys.stderr)
+        folders = [os.path.join(folder, side) for side in ('was', 'now')]
         tree = revision.checkout(repo, options.sizes, progress)
         try:
-            progress(f'building {options.sizes}')
-            was = firmware_functions(tree, os.path.join(folder, 'was'))
+            trees = [tree, repo]
+            builds, metadata = [], []
+            for what, *where in zip((options.sizes, 'the working tree'), trees, folders):
+                progress(f'building {what}')
+                functions, about = firmware_functions(*where)
+                builds.append(functions)
+                metadata.append(about)
+            was, now = {}, {}
+            for side, build in zip((was, now), builds):
+                for f in build:
+                    side.setdefault((f.section, source_name(f.symbol)), []).append(f.size)
+            changes = [(sum(now.get(key, [])) - sum(was.get(key, [])), key) for key in set(was) | set(now)]
+            pads = [[], []]
+            for change, (section, name) in sorted(changes, key=lambda c: (-abs(c[0]), c[1])):
+                before, after = was.get((section, name), []), now.get((section, name), [])
+                if sorted(before) == sorted(after):
+                    continue
+                note = 'new' if not before else 'gone' if not after else f'{change:+d}, {change * 100 / sum(before):+.1f}%'
+                if len(before) > 1 or len(after) > 1:
+                    note += f'; {len(before)} copies, now {len(after)}'
+                print(f'{name:<44} {sum(before):6} -> {sum(after):6} bytes ({note}) {section}')
+                if len(before) == len(after) == 1:
+                    # Functions start at multiples of 4: what moves the next is the sizes rounded up.
+                    pad = (after[0] + 3) // 4 * 4 - (before[0] + 3) // 4 * 4
+                    if pad:
+                        pads[0 if pad > 0 else 1].append(f'{name}={abs(pad)}')
+            for section in sorted({section for section, _ in set(was) | set(now)}):
+                before, after = (sum(sum(sizes) for (s, _), sizes in side.items() if s == section) for side in (was, now))
+                print(f'codegen: {section}: {before} -> {after} bytes of functions ({after - before:+d})')
+            if not options.match_addresses:
+                if any(pads):
+                    print_board_command('to time both with these the same size (new, gone and copied functions aside)', *pads)
+                sys.exit(0)
+
+            # Pads move code in and out of the linker's reach, and with it how it shortens calls
+            # and which constants it shares, so the gaps are closed again from each round's build.
+            paddable = [paddable_symbols(*side) for side in zip(folders, metadata)]
+            pads = [{}, {}]
+            best = None
+            tried = []
+            while True:
+                moved = shifts(builds)
+                matched = sum(1 for _, shift in moved if not shift)
+                progress(f'{matched} of {len(moved)} functions at the same address with {sum(map(len, pads))} padded')
+                if best is None or matched > best[0]:
+                    best = (matched, moved, pads)
+                tried.append(pads)
+                pads = closing_pads(builds, pads, paddable)
+                if pads in tried or len(tried) > MATCH_ROUNDS:
+                    break
+                progress(f'building both with {sum(map(len, pads))} functions padded')
+                builds = [firmware_functions(*where, pad_arguments(side))[0] for *where, side in zip(trees, folders, pads)]
         finally:
             shutil.rmtree(tree, ignore_errors=True)
-        progress('building the working tree')
-        now = firmware_functions(repo, os.path.join(folder, 'now'))
-    changes = [(sum(now.get(key, [])) - sum(was.get(key, [])), key) for key in set(was) | set(now)]
-    pads = []
-    for change, (section, name) in sorted(changes, key=lambda c: (-abs(c[0]), c[1])):
-        before, after = was.get((section, name), []), now.get((section, name), [])
-        if sorted(before) == sorted(after):
-            continue
-        note = 'new' if not before else 'gone' if not after else f'{change:+d}, {change * 100 / sum(before):+.1f}%'
-        if len(before) > 1 or len(after) > 1:
-            note += f'; {len(before)} copies, now {len(after)}'
-        print(f'{name:<44} {sum(before):6} -> {sum(after):6} bytes ({note}) {section}')
-        if len(before) == len(after) == 1:
-            # Functions start at multiples of 4: what moves the next is the sizes rounded up.
-            pad = (after[0] + 3) // 4 * 4 - (before[0] + 3) // 4 * 4
-            if pad:
-                pads += ['--pad-function-against' if pad > 0 else '--pad-function', f'{name}={abs(pad)}']
-    for section in sorted({section for section, _ in set(was) | set(now)}):
-        before, after = (sum(sum(sizes) for (s, _), sizes in side.items() if s == section) for side in (was, now))
-        print(f'codegen: {section}: {before} -> {after} bytes of functions ({after - before:+d})')
-    if pads:
-        print(f'codegen: to time both with these the same size (new, gone and copied functions aside):\n'
-              f'  tools/board.py {env} --perf --against {shlex.quote(options.sizes)} {shlex.join(pads)}')
+    matched, moved, pads = best
+    # Runs of functions out by as much, in the revision's order.
+    for shift, run in itertools.groupby(moved, key=lambda m: m[1]):
+        names = [name for name, _ in run]
+        if shift:
+            print(f'{names[0]:<44} {shift:+7} bytes away' + (f', and the {len(names) - 1} after it, to {names[-1]}' if len(names) > 1 else ''))
+    print(f'codegen: {MATCHED_SECTION}: {matched} of {len(moved)} functions in both builds are at the same address' + (', with the pads below' if any(pads) else ''))
+    if any(pads):
+        print_board_command('to time both with those at the same address', *map(pad_arguments, pads))
     sys.exit(0)
 
 if options.build:
