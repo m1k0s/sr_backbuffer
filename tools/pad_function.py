@@ -27,7 +27,10 @@ def padded(text, pads):
         if len(symbols) > 1:
             sys.exit(f'pad_function.py: {name} has {len(symbols)} copies, pad one: {", ".join(sorted(symbols))}')
         if symbols:
-            found[sizes[symbols[0]]] = f'{PREFIX}{symbols[0]}.{count}:\n\t.fill\t{count}, 1, 0\n'
+            # Aligned, so that the linker still shortens the function as it does without the pad:
+            # what it takes out must end at an alignment, or it goes back in as filler, and the
+            # code after moves by up to 12 bytes more than the pad.
+            found[sizes[symbols[0]]] = f'\t.align\t4\n{PREFIX}{symbols[0]}.{count}:\n\t.fill\t{count}, 1, 0\n'
     for at in sorted(found, reverse=True):
         text = text[:at] + found[at] + text[at:]
     return text if found else None
