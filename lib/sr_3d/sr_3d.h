@@ -154,7 +154,7 @@ extern "C" {
  *  that is almost edge-on, texture coordinates follow a quadratic curve, and the divisions are as
  *  close together as keep that within an eighth of a pixel too, but no closer than 8 pixels. The
  *  value must be a power of two. A value of 1 corrects every pixel, and values up to 8 only step
- *  linearly, which leaves the curves' pixel loops out of the build: about 165 KB of flash on the
+ *  linearly, which leaves the curves' pixel loops out of the build: about 120 KB of flash on the
  *  ESP32. Depth remains exact at every step.
  */
 #ifndef SR_3D_PERSPECTIVE_STEP
@@ -4082,11 +4082,11 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         }
         sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade, keyed, alpha, blend, blend_keep, blend_cover);
     }
-    else if (untouched == 0)
+    else if (!perspective && untouched == 0)
     {
         sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed, alpha, blend, blend_keep, blend_cover);
     }
-    else if (untouched == touched)
+    else if (!perspective && untouched == touched)
     {
         // Nothing in front: every pixel passes.
 #if SR_3D_PROFILE_COUNTERS
@@ -4097,17 +4097,26 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
     else
     {
         // Partly in front of something: in runs of segments that have, or haven't, been
-        // cleared, tested or not.
+        // cleared, tested or not. With perspective, any span, as one run where its segments are
+        // alike: skip costs its loops nothing a pixel, and two copies of them rather than four take
+        // a third to a half off these functions, the largest there are.
         const int32_t shift = z_buffer->segment_shift;
         int32_t x = x0;
         while (x < x1)
         {
             const bool in_cleared = ((cleared >> (x >> shift)) & 1u) != 0;
             int32_t end = x;
-            do
+            if (perspective && (untouched == 0 || untouched == touched))
             {
-                end = ((end >> shift) + 1) << shift;
-            } while (end < x1 && (((cleared >> (end >> shift)) & 1u) != 0) == in_cleared);
+                end = x1;
+            }
+            else
+            {
+                do
+                {
+                    end = ((end >> shift) + 1) << shift;
+                } while (end < x1 && (((cleared >> (end >> shift)) & 1u) != 0) == in_cleared);
+            }
             if (end > x1) { end = x1; }
             const int32_t skip = x - x0;
             if (in_cleared)
