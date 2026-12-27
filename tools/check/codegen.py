@@ -1025,9 +1025,9 @@ for name in sorted(set(budget) | set(found)):
                 print(f'{name}: loop {i + 1} better: {describe(n)} (was {describe(w)})')
                 better = True
 if failed:
-    print('codegen: worse (time it on the device; --update if it is meant)')
+    print('codegen: worse (--against master says what changed, constants loaded again too; then time it on the device; --update if it is meant)')
 elif better:
-    print('codegen: better (--update to keep it)')
+    print('codegen: better (--against master shows constants loaded again, not counted here, which can make it slower; --update to keep it)')
 else:
     print(f'codegen: {sum(len(v) for v in found.values())} loops in {len(found)} functions as codegen.txt')
 sys.exit(1 if failed else 0)
