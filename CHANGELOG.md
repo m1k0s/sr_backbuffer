@@ -784,6 +784,14 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Blending is faster in `SR_PIXEL_RGB565_SWAPPED` builds, as every ESP32's is: `sr_draw_image()` takes 15
+  to 18% less with an alpha pixmap that blends, 3 to 9% less with `SR_DRAW_BILINEAR`, and sprites that
+  blend 7 to 12% less. The pixels are the same. `SR_COVERAGE_MASK` changes for this, as a spread colour
+  has a new layout in those builds: code that makes one by hand rather than with
+  `sr_coverage_spread()` must change. `sr_coverage_spread()` also takes an alpha pixmap's texel, and
+  `sr_spread_add_bits()` is `sr_spread_add()` for code that only stores the pixel.
+- Lit triangles that blend, by their material or an alpha texture, are faster in `sr_3d.h`: on the ESP32
+  filling them takes 3 to 22% less. The pixels are the same.
 - Texel edges on near surfaces seen almost edge-on are straight in `sr_3d.h`'s perspective-correct
   materials, where they bent by up to several pixels between corrections. Texture coordinates follow a
   curve where a straight line would be more than an eighth of a pixel out, and runs are as short as that

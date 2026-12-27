@@ -1044,7 +1044,8 @@ typedef uint32_t sr_alpha_texel_t;
  *  calls, such as sr_3d.h's sprite renderer. sr_blend_alpha_texel() and
  *  sr_blend_alpha_store() blend an alpha texel over a pixel. For other blends, spread colours
  *  with sr_coverage_spread(), scale them with sr_spread_scale() and add them with
- *  sr_spread_add(), which returns a pixel.
+ *  sr_spread_add(), which returns a pixel. Each pixel format has its own layout of a spread
+ *  colour, so make one with sr_coverage_spread() rather than by hand.
  *  @{
  */
 
@@ -1071,11 +1072,23 @@ typedef uint32_t sr_alpha_texel_t;
 
 /**
  *  @def SR_COVERAGE_MASK
- *  The bits of a spread colour. On 565, green moved up 16 bits, clear of red and blue. On
- *  XRGB8888, the pixel's three channels.
+ *  The bits of a spread colour, whose layout depends on the pixel format. On 565 each channel has
+ *  SR_COVERAGE_BITS clear bits above it, for a multiply by a weight. On XRGB8888, the bits are
+ *  the pixel's three channels.
+ *  @code
+ *  bit                 31    27 26   22 21    17 16  11 10     6 5     1  0
+ *  RGB565_SWAPPED:     |   0   |  blue |   0   | green |   0   |  red  | 0 |
+ *
+ *  bit                 31    27 26   21 20    16 15  11 10     5 4        0
+ *  RGB565:             |   0   | green |   0   |  red  |   0   |   blue    |
+ *  @endcode
  */
 #if defined(SR_PIXEL_XRGB8888)
 #define SR_COVERAGE_MASK (SR_COVERAGE_MASK_RB | SR_COVERAGE_MASK_G)
+#elif defined(SR_PIXEL_RGB565_SWAPPED)
+// Where a swapped pixel's two copies, side by side, hold each channel whole, moved down 2 bits
+// so that blue has its clear bits: no byte swap either way.
+#define SR_COVERAGE_MASK ((uint32_t)0x1f << 22 | (uint32_t)0x3f << 11 | (uint32_t)0x1f << 1)
 #else
 #define SR_COVERAGE_MASK ((uint32_t)sr_pixel_mask_g << 16 | (uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
 #endif
@@ -1093,24 +1106,20 @@ static SR_ALWAYS_INLINE uint32_t sr_rotate_right(uint32_t x, uint32_t n)
 }
 
 /**
- *  Spreads a pixel out for blending, so that one multiply weighs all its channels. On 565 green
- *  moves up 16 bits, clear of red and blue, and a swapped pixel is unswapped. On XRGB8888 the
- *  pixel stays as it is.
- *  @param color    the pixel.
+ *  Spreads a pixel out for blending, so that one multiply weighs all its channels. On 565 the
+ *  channels move apart, as SR_COVERAGE_MASK shows. On XRGB8888 the pixel stays as it is.
+ *  @param color    the pixel, or an alpha texel (sr_alpha_texel_t), whose alpha is ignored.
  *  @return the spread colour, for sr_spread_scale() and sr_spread_add().
  */
-static SR_ALWAYS_INLINE uint32_t sr_coverage_spread(sr_pixel_t color)
+static SR_ALWAYS_INLINE uint32_t sr_coverage_spread(uint32_t color)
 {
 #if defined(SR_PIXEL_XRGB8888)
-    return (uint32_t)color;
+    return color;
 #elif defined(SR_PIXEL_RGB565_SWAPPED)
-    // The byte swap and the spread in one: rotated left a byte, the pixel's two copies hold each
-    // channel where the unswapped pixel's spread does (checked for every pixel).
-    const uint32_t c = (uint32_t)color;
-    return sr_rotate_right(c | (c << 16), 24) & SR_COVERAGE_MASK;
+    // An alpha texel's alpha lands above blue, where the mask clears it.
+    return (((color & 0xffffu) >> 2) | (color << 14)) & SR_COVERAGE_MASK;
 #else
-    const uint32_t c = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(color);
-    return (c | (c << 16)) & SR_COVERAGE_MASK;
+    return ((color & 0xffffu) | (color << 16)) & SR_COVERAGE_MASK;
 #endif
 }
 
@@ -1144,13 +1153,31 @@ static SR_ALWAYS_INLINE uint32_t sr_spread_scale(uint32_t spread, uint32_t weigh
 #endif
 }
 
+#if !defined(SR_PIXEL_XRGB8888)
+// A spread colour folded back into a 565 pixel in memory's byte order, in a word's low 16 bits.
+// The bits above them are junk.
+static SR_ALWAYS_INLINE uint32_t sr_spread_fold(uint32_t c)
+{
+#if defined(SR_PIXEL_RGB565_SWAPPED)
+    // sr_coverage_spread's shifts undone. The two parts share no bit of the low 16, so an add,
+    // which Xtensa does in one instruction with the shift by 2, joins them as an or would.
+    return (c << 2) + (c >> 14);
+#else
+    return c | (c >> 16);
+#endif
+}
+#endif
+
 /**
- *  Adds two spread colours, saturating each channel, and packs the sum as a pixel.
+ *  Adds two spread colours as sr_spread_add() does, but returns the pixel in a word whose other
+ *  bits are undefined. For code that only stores the pixel, this saves an instruction on 565,
+ *  the one that clears them. Convert the word to sr_pixel_t before comparing it or packing it with
+ *  anything else.
  *  @param a    a spread colour, from sr_coverage_spread() or sr_spread_scale().
  *  @param b    another.
- *  @return the sum, a pixel in the build's format.
+ *  @return the sum. Its low bits, as many as sr_pixel_t has, are the pixel.
  */
-static SR_ALWAYS_INLINE sr_pixel_t sr_spread_add(uint32_t a, uint32_t b)
+static SR_ALWAYS_INLINE uint32_t sr_spread_add_bits(uint32_t a, uint32_t b)
 {
 #if defined(SR_PIXEL_XRGB8888)
     // The bit above each channel, which a sum past the channel's top carries into.
@@ -1164,25 +1191,35 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_spread_add(uint32_t a, uint32_t b)
     const uint32_t over_g = g & carry_g;
     rb = (rb | (over_rb - (over_rb >> 8))) & SR_COVERAGE_MASK_RB;
     g = (g | (over_g - (over_g >> 8))) & SR_COVERAGE_MASK_G;
-    return (sr_pixel_t)(rb | g);
+    return rb | g;
 #else
     const uint32_t carry = (SR_COVERAGE_MASK << 1) & ~SR_COVERAGE_MASK;
     uint32_t c = a + b;
-    // A channel that carried fills with ones: the carry less the carry shifted down by red's
-    // and blue's width reaches their lowest bits and all but green's lowest, which the carry
-    // shifted down by green's width sets (with a spare bit the mask clears).
+    // A channel that carried fills with ones: the carry less the carry shifted down to the
+    // channel's lowest bit.
     const uint32_t over = c & carry;
-    c = (c | (over - (over >> sr_pixel_size_r)) | (over >> sr_pixel_size_g)) & SR_COVERAGE_MASK;
 #if defined(SR_PIXEL_RGB565_SWAPPED)
-    // The fold and the byte swap in one, undoing sr_coverage_spread's rotate: rotated right a
-    // byte, the masked channels land where the swapped pixel's are, green's split across its
-    // halves, which the fold joins (checked for every pixel).
-    const uint32_t r = sr_rotate_right(c, 8);
-    return (sr_pixel_t)(r | (r >> 16));
+    // Shifted down by green's width, red's and blue's carries reach the spare bit below their
+    // lowest, which the mask clears.
+    c = (c | (over - (over >> sr_pixel_size_g))) & SR_COVERAGE_MASK;
 #else
-    return (sr_pixel_t)(c | (c >> 16));
+    // Blue has no spare bit below it. Shifted down by red's and blue's width, the carry reaches
+    // all but green's lowest bit, which the carry shifted down by green's width sets.
+    c = (c | (over - (over >> sr_pixel_size_r)) | (over >> sr_pixel_size_g)) & SR_COVERAGE_MASK;
 #endif
+    return sr_spread_fold(c);
 #endif
+}
+
+/**
+ *  Adds two spread colours, saturating each channel, and packs the sum as a pixel.
+ *  @param a    a spread colour, from sr_coverage_spread() or sr_spread_scale().
+ *  @param b    another.
+ *  @return the sum, a pixel in the build's format.
+ */
+static SR_ALWAYS_INLINE sr_pixel_t sr_spread_add(uint32_t a, uint32_t b)
+{
+    return (sr_pixel_t)sr_spread_add_bits(a, b);
 }
 
 /**
@@ -1227,7 +1264,7 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_blend_alpha_texel(sr_alpha_texel_t texel, 
     // what the texel covers of it takes fewer instructions than weighing it by 1 - alpha.
     const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
     const uint32_t behind = sr_coverage_spread(pixel);
-    return sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), behind - sr_spread_scale(behind, a + (a >> 7), offset));
+    return sr_spread_add(sr_coverage_spread(texel), behind - sr_spread_scale(behind, a + (a >> 7), offset));
 }
 
 /**
@@ -1256,7 +1293,7 @@ static SR_ALWAYS_INLINE void sr_blend_alpha_store(sr_pixel_t* dst, sr_alpha_texe
         // instructions it saves pay for rounding in loops that have no register to spare.
         const uint32_t behind = sr_coverage_spread(*dst);
         const uint32_t cover = sizeof(sr_pixel_t) == 2 ? a : a + (a >> 7);
-        pixel = sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), behind - sr_spread_scale(behind, cover, offset));
+        pixel = sr_spread_add_bits(sr_coverage_spread(texel), behind - sr_spread_scale(behind, cover, offset));
     }
     *dst = (sr_pixel_t)pixel;
 }
@@ -1283,7 +1320,7 @@ static SR_ALWAYS_INLINE sr_alpha_texel_t sr_alpha_texel_fade(sr_alpha_texel_t te
     const uint32_t a = (SR_ALPHA_TEXEL_ALPHA(texel) * keep) >> 8;
     const uint32_t color_weight = (keep * (256u - share)) >> 8;
     const uint32_t fog_weight = ((a + (a >> 7)) * share) >> 8;
-    const sr_pixel_t color = sr_spread_add(sr_spread_scale(sr_coverage_spread((sr_pixel_t)texel), color_weight, offset), sr_spread_scale(sr_coverage_spread(fog), fog_weight, offset));
+    const sr_pixel_t color = sr_spread_add(sr_spread_scale(sr_coverage_spread(texel), color_weight, offset), sr_spread_scale(sr_coverage_spread(fog), fog_weight, offset));
     return (sr_alpha_texel_t)color | (sr_alpha_texel_t)a << SR_ALPHA_TEXEL_SHIFT;
 }
 
@@ -5709,16 +5746,7 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_blend_coverage(uint32_t color, sr_pixel_t 
     return (sr_pixel_t)(rb | g);
 #else
     const uint32_t bg = sr_coverage_spread(pixel);
-    const uint32_t c = (((color - bg) * coverage >> SR_COVERAGE_BITS) + bg) & SR_COVERAGE_MASK;
-#if defined(SR_PIXEL_RGB565_SWAPPED)
-    // The fold and the byte swap in one, undoing sr_coverage_spread's rotate: rotated right a
-    // byte, the masked channels land where the swapped pixel's are, green's split across its
-    // halves, which the fold joins (checked for every pixel).
-    const uint32_t r = sr_rotate_right(c, 8);
-    return (sr_pixel_t)(r | (r >> 16));
-#else
-    return (sr_pixel_t)(c | (c >> 16));
-#endif
+    return (sr_pixel_t)sr_spread_fold((((color - bg) * coverage >> SR_COVERAGE_BITS) + bg) & SR_COVERAGE_MASK);
 #endif
 }
 
@@ -9936,7 +9964,7 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
 
 // The bits of fraction sr_interpolate_scanline_UV_pixmap_bilinear weighs texels with: 8 on
 // XRGB8888, each channel apart; on 565, SR_COVERAGE_BITS, all three channels side by side in
-// sr_coverage_spread's layout, where 5 spare bits above red and green leave room for nothing more.
+// sr_coverage_spread's layout, where 5 spare bits above each leave room for nothing more.
 #if defined(SR_PIXEL_XRGB8888)
 #define SR_BILINEAR_BITS 8
 #else
@@ -9959,9 +9987,9 @@ typedef struct
     // Added to each channel, with SR_BILINEAR_BITS of fraction, before the fraction is dropped:
     // the dither offsets as fractions of a step, by column mod 4, or a half to round without
     // dithering, for each address in pixels mod 4, which frees the loops of a column count. On
-    // 565 each is spread (sr_coverage_spread), blue's copy at bit 0. On XRGB8888 the four go a
-    // byte each into a word, the next pixel's at bit SR_FIXED_SHIFT, the scale it is added at,
-    // and each after it 8 bits further round, which a pixel rotates on.
+    // 565 each is spread, a copy at each channel's lowest bit (SR_COVERAGE_MASK). On XRGB8888 the
+    // four go a byte each into a word, the next pixel's at bit SR_FIXED_SHIFT, the scale it is
+    // added at, and each after it 8 bits further round, which a pixel rotates on.
     uint32_t dither[4];
 } sr_bilinear_scanline_t;
 
@@ -10042,15 +10070,7 @@ static SR_ALWAYS_INLINE void sr_bilinear_column(uint32_t* blend_rb, uint32_t* bl
 // memory's byte order.
 static SR_ALWAYS_INLINE sr_pixel_t sr_bilinear_fold_565(uint32_t sum)
 {
-#if defined(SR_PIXEL_RGB565_SWAPPED)
-    // The shift and the byte swap in one: rotated right a byte further, each channel's high
-    // bits land where the swapped pixel's are, green's split across its halves, which the fold
-    // joins (checked for every sum).
-    const uint32_t c = sr_rotate_right(sum, SR_BILINEAR_BITS + 8) & sr_rotate_right(SR_COVERAGE_MASK, 8);
-#else
-    const uint32_t c = (sum >> SR_BILINEAR_BITS) & SR_COVERAGE_MASK;
-#endif
-    return (sr_pixel_t)(c | (c >> 16));
+    return (sr_pixel_t)sr_spread_fold((sum >> SR_BILINEAR_BITS) & SR_COVERAGE_MASK);
 }
 
 // Whether either of two texels is the chroma key, in one test: each texel's xor with the key is
@@ -10250,7 +10270,8 @@ static void sr_bilinear_dither_build(uint32_t dither[4][4])
                 dither[y][phase] |= (offset << shift) | (offset >> ((32u - shift) & 31u));
             }
 #else
-            dither[y][k] = (offset << sr_pixel_shift_r) | (offset << (sr_pixel_shift_g + 16)) | (offset << sr_pixel_shift_b);
+            // At each channel's lowest bit.
+            dither[y][k] = offset * (SR_COVERAGE_MASK & ~(SR_COVERAGE_MASK << 1));
 #endif
         }
     }
@@ -11051,11 +11072,11 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
         const uint32_t g_twist = g11 - g10 - g_down_left;
         const uint32_t g_base = g00 * whole + g_down_left * fy;
 #else
-        const uint32_t top_left = sr_coverage_spread((sr_pixel_t)t00);
-        const uint32_t down_left = sr_coverage_spread((sr_pixel_t)t01) - top_left;
-        const uint32_t top_right = sr_coverage_spread((sr_pixel_t)t10);
+        const uint32_t top_left = sr_coverage_spread(t00);
+        const uint32_t down_left = sr_coverage_spread(t01) - top_left;
+        const uint32_t top_right = sr_coverage_spread(t10);
         const uint32_t across = top_right - top_left;
-        const uint32_t twist = sr_coverage_spread((sr_pixel_t)t11) - top_right - down_left;
+        const uint32_t twist = sr_coverage_spread(t11) - top_right - down_left;
         const uint32_t base = top_left * whole + down_left * fy;
 #endif
         uint32_t us = (uint32_t)uc;
