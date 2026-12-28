@@ -163,20 +163,15 @@
  *  SR_PIXEL_RGB565_SWAPPED   uint16_t    R5 G6 B5, bytes swapped  high byte, low byte
  *  @endcode
  *  SR_PIXEL_RGB565_SWAPPED is the order SPI panels take. An XRGB8888 pixel's top byte is 0, so
- *  as ARGB it is transparent. The names SR_PIXEL_888, SR_PIXEL_565 and SR_PIXEL_565_SWAP16 are
- *  still accepted for these three.
+ *  as ARGB it is transparent.
  */
-#if defined(SR_PIXEL_888) && !defined(SR_PIXEL_XRGB8888)
-#define SR_PIXEL_XRGB8888
-#endif
-#if defined(SR_PIXEL_565) && !defined(SR_PIXEL_RGB565)
-#define SR_PIXEL_RGB565
-#endif
-#if defined(SR_PIXEL_565_SWAP16) && !defined(SR_PIXEL_RGB565_SWAPPED)
-#define SR_PIXEL_RGB565_SWAPPED
-#endif
 #if !defined(SR_PIXEL_XRGB8888) && !defined(SR_PIXEL_RGB565) && !defined(SR_PIXEL_RGB565_SWAPPED)
 #define SR_PIXEL_RGB565_SWAPPED
+#endif
+
+// 0.9's names. Without this, a build that defines one would draw in the default format.
+#if defined(SR_PIXEL_888) || defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
+#error "SR_PIXEL_888 is SR_PIXEL_XRGB8888, SR_PIXEL_565 is SR_PIXEL_RGB565 and SR_PIXEL_565_SWAP16 is SR_PIXEL_RGB565_SWAPPED"
 #endif
 
 /**
