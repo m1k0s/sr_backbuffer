@@ -101,6 +101,7 @@ set "c=%~2"
 set "out=!build!\!c!"
 set "what=run_driver"
 if "!c!"=="examples" set "what=run_examples"
+del /q "!out!\hashes.txt" 2>nul
 if defined CI (call :!what!) else (call :!what! >"!out!\run.log" 2>&1)
 set "status=ok"
 if errorlevel 1 set "status=run"
@@ -110,23 +111,32 @@ move /y "!out!\status.tmp" "!out!\status.txt" >nul
 exit /b 0
 
 :run_driver
-set "command="!out!\check.exe" --hashes"
-call :run >"!out!\hashes.txt" || exit /b 1
+set "program=!out!\check.exe"
+call :run || exit /b 1
 exit /b 0
 
 rem The examples, one after another, from the repository, where they find their resources.
 :run_examples
-del /q "!out!\hashes.txt" 2>nul
 cd /d "!repo!"
 for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
-    set "command="!out!\%%e\%%e.exe" --hashes"
-    call :run >>"!out!\hashes.txt" || exit /b 1
+    set "program=!out!\%%e\%%e.exe"
+    call :run || exit /b 1
 )
 exit /b 0
 
-rem Runs command: printed first, to stderr as set -x does, on a CI runner (CI set, as Actions
-rem does), so that a caller can redirect the command's output alone.
+rem Runs program with --hashes and adds what it prints to hashes.txt. The command is printed first,
+rem to stderr as set -x does, on a CI runner (CI set, as Actions does). A program that prints no
+rem hashes fails whatever it exits with: Defender, which takes a new program for malware now and
+rem then, kills it with an exit code of 0 and moves its file into quarantine.
 :run
-if defined CI 1>&2 echo(+ !command!
-!command!
-exit /b
+if defined CI 1>&2 echo(+ "!program!" --hashes
+set "began=!time!"
+"!program!" --hashes >"!out!\printed.txt"
+set "code=!errorlevel!"
+set "size=0"
+for %%f in ("!out!\printed.txt") do set "size=%%~zf"
+type "!out!\printed.txt" >>"!out!\hashes.txt"
+if "!code!"=="0" if not "!size!"=="0" exit /b 0
+1>&2 echo !program!: exit code !code!, !size! bytes of hashes, ran from !began! to !time!
+if not exist "!program!" 1>&2 echo   its file is gone since it was built: Get-MpThreatDetection says whether Defender took it
+exit /b 1
