@@ -73,11 +73,22 @@ git push local master
 ```
 
 `origin` stays GitHub. Sessions push to `local` only: `wip/<checkout>` branches through
-`tools/ci.py`, and `master` when you say so. You push `master` to GitHub when you choose; until
-the repository is public, bring GitHub's changes in by hand:
+`tools/ci.py`, and `master` when you say so. You push `master` to GitHub when you choose.
+
+What GitHub's `master` gains by itself, from pull requests merged there, comes in every hour: the
+workflow `follow_github.yml` fast-forwards Gitea's `master` to it, and `tools/land.py` the main
+checkout's to Gitea's. For it at once: **Actions → follow_github → Run workflow**.
+
+The workflow fails when both have moved: something landed here that you hadn't pushed to GitHub
+when a pull request was merged there. Merge the two in the main checkout, on `master` (the merge is
+signed), and push the result to both:
 
 ```bash
-git fetch origin && git push local origin/master:master
+git fetch origin && git merge origin/master
+```
+
+```bash
+git push local master && git push origin master
 ```
 
 ## 5. The API token for `tools/ci.py`

@@ -60,6 +60,11 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share
   (SQLite over NFS can corrupt). Upgrade by changing an image's version and deploying again.
+- `follow_github.yml` fast-forwards its `master` to GitHub's every hour. It fails when both have
+  moved: the user merges them (`2_first_setup.md`, "The `local` remote"). A push made with a job's
+  token, as its is, starts no workflow.
+- A workflow with a `schedule` is disabled on GitHub (`gh workflow disable <file>`), where it would
+  make an empty run each time.
 - Its backups (`1_server.md`): a nightly `gitea dump` into `~/gitea_backups` on debian, copied to
   the Mac's `~/Backups/gitea` by `backup.yml`. Restore a dump by its SQL, not the `gitea.db`
   inside it.
