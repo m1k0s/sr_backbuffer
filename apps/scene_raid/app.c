@@ -436,9 +436,10 @@ static void draw_text(sr_backbuffer_t* backbuffer)
 void app_configure(app_config_t* config)
 {
     // A desktop's window. A board's display is its panel, whatever these say.
-    config->width = 480;
-    config->height = 320;
+    config->width = 320;
+    config->height = 480;
     config->resize = APP_RESIZE_FOLLOW;
+    config->orientation = APP_ORIENTATION_LANDSCAPE;
 }
 
 void app_init(sr_display_t* app_display)
