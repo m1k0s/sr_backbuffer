@@ -294,10 +294,10 @@ to the pixels drawn is listed under Changed.
 - `sr_3d_world_node_reparent(world, sword, world->root, .in_place = true)` keeps a node where it is
   in the world as it changes parent, such as a sword dropped from a hand. Without it, the node
   keeps its placement. `sr_3d_world_node_reparent_to_bone()` takes it too.
-- `apps/scene_raid`: a game loop over a scene graph, its prefabs and scene in an asset pack: a yard
-  whose placeholders the game finds, gates and raiders instantiated under them, a sword on a
-  raider's hand that it drops where it is, gates' and raiders' animation events, and taps picked by
-  scope against hidden boxes.
+- `apps/scene_raid`: a game loop over a scene graph, its scene and prefabs in an asset pack that Unity
+  exported: an arena, from Kenney's Mini Arena, whose gates and trophy the game finds, soldiers
+  instantiated at the gates, a sword or a spear on a soldier's hand that it drops where it is,
+  soldiers' animation events, and taps picked by scope against hidden boxes.
 - The scene graph's world transforms: `sr_3d_world_node_transform()` gives where a node is in the
   world, from its ancestors' placements, or the pose of the skin whose bone it hangs from.
 - Drawing a scene graph's world: `sr_3d_world_draw()` draws its meshes and sprites through its

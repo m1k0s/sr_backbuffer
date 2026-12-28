@@ -1,9 +1,10 @@
-// scene_raid's prefabs and scene, written by hand as an exporter would write them: the source of
-// resources/raid.srpack and raid_assets.h. The app doesn't include it, so a change here needs both
-// made again, from the repository's root, in one line:
+// Prefabs and a scene written by hand as an exporter would write them, which make_pack.py packs: a
+// gate that a clip opens, a raider whose skin its animation poses, a sword for its hand, and a yard
+// with a place for each gate. check_make_pack.py packs it. To look at it, from the repository's
+// root, in one line:
 //
-//   tools/assets/make_pack.py RAID apps/scene_raid/resources/raid.srpack apps/scene_raid/raid_assets.h
-//       apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
+//   tools/assets/make_pack.py --names RAID apps/pack_viewer/resources/raid.srpack -
+//       tools/assets/samples/raid.h apps/content/meshes/character_male_g.h
 //
 // The raider is character-male-g from Mini Characters 2.0 by Kenney (www.kenney.nl, CC0:
 // apps/content/meshes/kenney_mini_characters_license.txt). Everything else is boxes.
@@ -50,8 +51,7 @@ extern const sr_3d_scene_t yard_scene;
 #define RAID_ID_GATE 0x1660eb12u
 #define RAID_ID_HAND 0xc4ba2f20u
 
-// What is seen, and what the game picks: the boxes round the raiders alone (SCOPE_TARGET in app.c
-// too).
+// What is seen, and what a game would pick: the boxes round the raiders alone.
 #define SCOPE_SCENERY 1u
 #define SCOPE_TARGET 2u
 
@@ -156,7 +156,7 @@ static const sr_3d_node_t yard_nodes[YARD_COUNT] =
 {
     // 50 degrees down, from over the camera's right shoulder.
     [YARD_SUN] = { .placement.rotation = { Q(-0.403058), Q(0.272532), Q(0.127084), Q(0.864361) }, .kind = SR_3D_NODE_KIND_LIGHT },
-    // 40 degrees down. resize() moves it back until the yard fits.
+    // 40 degrees down.
     [YARD_CAMERA] = { .placement = TURNED(0, 8, 10, { Q(-0.342020), 0, 0, Q(0.939693) }), .kind = SR_3D_NODE_KIND_CAMERA },
     [YARD_FLOOR] = BOX(BOX_FLOOR, YARD, AT(0, -0.1f, 3, 8.4f, 0.1f, 11.4f)),
     [YARD_CHEST] = { .kind = SR_3D_NODE_KIND_GROUP },
