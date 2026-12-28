@@ -116,7 +116,7 @@ hide all of theirs but a band at their feet.
 Built (`sr_3d_fog_t`, the optional `.fog` of the mesh and sprite draw calls): it hides pieces
 appearing at the far plane and gives each theme its colour. A mesh is fogged at each vertex, a
 flat triangle at its middle, a sprite at its position; textured materials aren't. ruin_dash
-fogs from 7 units to 18 along the view and clears to the fog's colour, so the world fades into the
+fogs from 7 units to 17 along the view and clears to the fog's colour, so the world fades into the
 sky. Long triangles fog wrongly, so the floor is in rows half a unit long.
 
 ## HUD

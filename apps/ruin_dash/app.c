@@ -114,7 +114,7 @@
 // view starts at the camera, 3.7 units behind the runner, so the path DRAW_UNITS ahead is 3.4
 // units further along it on a straight and about 2.4 in the tightest bend.
 #define FOG_NEAR 7
-#define FOG_FAR (DRAW_UNITS + 2)
+#define FOG_FAR (DRAW_UNITS + 1)
 static const sr_3d_fog_t fog = { { 150, 200, 235 }, SR_INT32_TO_FIXED(FOG_NEAR), SR_INT32_TO_FIXED(FOG_FAR) };
 
 // The colours: the sky (the fog's), and the floor's: grass, the verge, stone and water, each in

@@ -672,7 +672,7 @@ to the pixels drawn is listed under Changed.
   obstacles and scenery are Kenney's Mini Forest. The path winds through bends of 30 to 90
   degrees. It plays upright on every screen, its camera low behind the runner, turning with
   the bends and looking 20 degrees down the path, the floor meeting the bottom edge just
-  behind the runner and the world fading into fog 15 units ahead. The path is lined with plants
+  behind the runner and the world fading into fog 13 units ahead. The path is lined with plants
   and rocks, trees and camps behind them, drawn as impostors: sprites of their meshes, drawn
   once at start-up at 8 turns. The runner, the obstacles, the arrows and the relics cast a
   shadow straight down, so how far ahead each is reads from where it meets the floor. The best
