@@ -116,8 +116,8 @@ hide all of theirs but a band at their feet.
 Built (`sr_3d_fog_t`, the optional `.fog` of the mesh and sprite draw calls): it hides pieces
 appearing at the far plane and gives each theme its colour. A mesh is fogged at each vertex, a
 flat triangle at its middle, a sprite at its position; textured materials aren't. ruin_dash
-fogs from 9 units to 19 and clears to the fog's colour, so the world fades into the sky. Long
-triangles fog wrongly, so the floor is in rows half a unit long.
+fogs from 7 units to 18 along the view and clears to the fog's colour, so the world fades into the
+sky. Long triangles fog wrongly, so the floor is in rows half a unit long.
 
 ## HUD
 
@@ -161,7 +161,7 @@ over screens are the scene itself with the character idling and text over it.
 - **Portrait** on every screen (`app_config_t::orientation`), as one path fits a tall screen.
 - **The camera** is fixed, the same on every panel: 2.8 units up, 20 degrees down, as Temple
   Run's shallow view, placed so the floor meets the bottom edge 0.6 units behind the runner
-  (`camera_place`). Everything is drawn to 20 units and fogged into the sky before then. Left
+  (`camera_place`). Everything is drawn to 16 units and fogged into the sky before then. Left
   and right are what the panel gives. The text keeps above the runner, which is at the bottom.
 
 ## Frame rate

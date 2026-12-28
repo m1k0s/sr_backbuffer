@@ -66,7 +66,7 @@
 #define CAMERA_HEIGHT F(2.8f)
 #define CAMERA_FOVY 45
 #define VIEW_BEHIND F(0.6f)
-#define DRAW_UNITS 20
+#define DRAW_UNITS 16
 
 // The floor, in rows of ROW_LENGTH (game.h) along the track: FLOOR_BEHIND of them behind the
 // runner, where the bottom of the screen meets the floor, and the rest ahead. Each row is
@@ -110,9 +110,11 @@
 #define HINT_TICKS 240              // the controls at the start of a run
 
 // The fog everything is drawn in, from FOG_NEAR units along the view to all fog by FOG_FAR,
-// just short of how far things are drawn: the sky is its colour, so the world fades into it.
+// just short of how far things are drawn: the sky is its colour, so the world fades into it. The
+// view starts at the camera, 3.7 units behind the runner, so the path DRAW_UNITS ahead is 3.4
+// units further along it on a straight and about 2.4 in the tightest bend.
 #define FOG_NEAR 7
-#define FOG_FAR (DRAW_UNITS - 1)
+#define FOG_FAR (DRAW_UNITS + 2)
 static const sr_3d_fog_t fog = { { 150, 200, 235 }, SR_INT32_TO_FIXED(FOG_NEAR), SR_INT32_TO_FIXED(FOG_FAR) };
 
 // The colours: the sky (the fog's), and the floor's: grass, the verge, stone and water, each in
