@@ -2,7 +2,7 @@
 // from Mini Characters 2.0 by Kenney, the track's obstacles, archers and scenery Mini Forest
 // 1.0's (www.kenney.nl, CC0: kenney_mini_characters_license.txt in
 // apps/content/meshes, kenney_mini_forest_license.txt in make_pack_reference/), baked by
-// mesh_3d_unity_exporter. The rules are game.h's; this file shows them. Build it with an app
+// unity_exporter. The rules are game.h's; this file shows them. Build it with an app
 // name after the configuration, such as platforms/macos/run.sh release ruin_dash (see AGENTS.md).
 //
 // The runner stays at the origin, facing -z, and the world moves past it, as 20.12 fixed point

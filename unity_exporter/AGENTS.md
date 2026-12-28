@@ -1,4 +1,4 @@
-# mesh_3d_unity_exporter
+# unity_exporter
 
 `MeshExporter.cs` (File > Export > Export Mesh; Assets > Export Meshes... for a Project
 selection) and `TriangleStripper.cs` (no Unity dependencies, so it can be compiled and tested

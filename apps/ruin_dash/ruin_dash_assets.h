@@ -1,5 +1,5 @@
 // The ids of the assets in ruin_dash.srpack, for sr_assets_get(): sr_assets_hash() of each
-// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and
+// asset's name, as unity_exporter/MeshExporter.cs exported them. A mesh's clips and
 // bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them.
 
 #ifndef RUIN_DASH_ASSETS_H_

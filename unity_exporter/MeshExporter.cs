@@ -2023,7 +2023,7 @@ namespace Editor
 			sb.Append("\n");
 			if (mesh.Clips.Count > 0)
 			{
-				sb.Append($"// The clips of {baseName}_mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append($"// The clips of {baseName}_mesh, as exported by unity_exporter/MeshExporter.cs:\n");
 				sb.Append("// indices into its sr_3d_mesh_t::clips.\n");
 				sb.Append("typedef enum\n");
 				sb.Append("{\n");
@@ -2046,7 +2046,7 @@ namespace Editor
 			}
 			if (mesh.Skinned)
 			{
-				sb.Append($"// The bones of {baseName}_mesh's skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append($"// The bones of {baseName}_mesh's skin, as exported by unity_exporter/MeshExporter.cs:\n");
 				sb.Append("// for sr_3d_skin_bone_transform().\n");
 				sb.Append("typedef enum\n");
 				sb.Append("{\n");
@@ -2055,7 +2055,7 @@ namespace Editor
 				sb.Append($"}} {baseName}_bone_t;\n");
 				sb.Append("\n");
 			}
-			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
+			sb.Append("// The mesh, as exported by unity_exporter/MeshExporter.cs.\n");
 			sb.Append($"extern const sr_3d_mesh_t {baseName}_mesh;\n");
 			sb.Append("\n");
 			sb.Append("#ifdef  __cplusplus\n");
@@ -4829,7 +4829,7 @@ namespace Editor
 			}
 			var header = new StringBuilder();
 			header.Append($"// The ids of the assets in {packName}, for sr_assets_get(): sr_assets_hash() of each\n");
-			header.Append("// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and\n");
+			header.Append("// asset's name, as unity_exporter/MeshExporter.cs exported them. A mesh's clips and\n");
 			header.Append("// bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them. A\n");
 			header.Append("// sprite's sheet has the sprite's name.");
 			if (prefabs.Count > 0)

@@ -8,7 +8,7 @@
 // exporter it copied doesn't compile. It never overwrites itself: install it, and update it when
 // it changes, by copying its folder into the Unity project:
 //
-//   cp mesh_3d_unity_exporter/sync/ExporterSync.* <project>/Assets/Editor/ExporterSync/
+//   cp unity_exporter/sync/ExporterSync.* <project>/Assets/Editor/ExporterSync/
 
 using System;
 using System.Collections.Generic;
@@ -36,7 +36,7 @@ namespace Editor.ExporterSync
 			("MeshExporter.cs", "Editor", false),
 			("TriangleStripper.cs", "Editor", false),
 		};
-		private const string ExporterFolder = "mesh_3d_unity_exporter";
+		private const string ExporterFolder = "unity_exporter";
 
 		private sealed class Checkout
 		{

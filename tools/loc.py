@@ -33,7 +33,7 @@ SKIPPED = re.compile(r'^external/|\.(webp|png|ico|icns|jpg|bin|xbm|pbxproj|xcsch
                      r'entitlements|storyboard|xib)$')
 GENERATED = re.compile(r'^(apps/content/|apps/[^/]+/meshes/|tools/check/golden/)|^tools/check/codegen\.txt$|'
                        r'^platforms/linux/src/app_icon\.h$|\.dox$')
-MESH_MARK = 'exported by mesh_3d_unity_exporter'
+MESH_MARK = 'exported by unity_exporter'
 
 # Areas in the order they print, each with the path prefixes it takes. Anything else is config.
 AREAS = [
@@ -44,7 +44,7 @@ AREAS = [
     ('demo app + tests', ('apps/',)),
     ('platforms', ('platforms/',)),
     ('tools / CI', ('tools/', '.github/')),
-    ('Unity exporter', ('mesh_3d_unity_exporter/',)),
+    ('Unity exporter', ('unity_exporter/',)),
     ('config', ()),
 ]
 DOCS = 'docs (.md)'

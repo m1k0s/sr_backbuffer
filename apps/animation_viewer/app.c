@@ -1,6 +1,6 @@
 // An animated character's clips, the same on every platform: character-male-g from Mini Characters
 // 2.0 by Kenney (www.kenney.nl, CC0: apps/content/meshes/kenney_mini_characters_license.txt), baked
-// by mesh_3d_unity_exporter into apps/content/meshes/character_male_g.h, on a floor, with the
+// by unity_exporter into apps/content/meshes/character_male_g.h, on a floor, with the
 // camera turning slowly round it. It shows what sr_3d_animation_pose() and the pose's blend do, and
 // checks an export clip by clip. Build it with an app name after the configuration, such as
 // platforms/macos/run.sh release animation_viewer (see AGENTS.md).

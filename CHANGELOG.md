@@ -1068,7 +1068,7 @@ to the pixels drawn is listed under Changed.
 - `alien_march_3d`'s figures are skinned, a bone a part, in place of key frames of their
   positions. The jelly's dome pulses rather than squashing, and a shield's chunks shrink as they
   crumble, their feet on the floor, rather than flattening, as a bone's scale is uniform.
-- `mesh_3d_unity_exporter` exports an animated mesh with a skin in place of key frames of its
+- `unity_exporter` exports an animated mesh with a skin in place of key frames of its
   positions: each vertex on its two heaviest bones, renormalised, and the bones' names as an enum.
   A vertex on no bone stays with its renderer, as in M3G's `SkinnedMesh`. Each clip logs how far
   two bones a vertex put it from Unity's own skinning.
