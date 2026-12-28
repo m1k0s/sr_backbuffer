@@ -49,10 +49,10 @@ same shared code behind a thin platform layer:
   images and the README's; `issue_numbers.json` and `commit_map.txt`
   (commit hashes from before the history rewrite to today's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c` the
-  examples' (their input in `scripts/`); `regression.sh` (`.bat` on Windows) compares them with
-  `golden/` in each of `configurations.txt`; `coverage.sh` measures what they and the perf suite
-  run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`; `check_trace.py`
-  checks a `--trace` recording.
+  examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
+  `configurations.txt`; `coverage.sh` measures what they and the perf suite run; `standalone.sh`
+  builds the headers alone, in C and C++; `codegen.py` checks the ESP32 build's pixel loops
+  against `codegen.txt`, `check_trace.py` a `--trace` recording.
 - `tools/docs/`: `doxygen2md.py`, the API wiki's pages from the headers' Doxygen;
   `tools/land_wiki.py` publishes them. `perfetto_picture.py`: a trace's frame as a picture. Notes:
   `tools/docs/AGENTS.md`.
@@ -269,7 +269,7 @@ The local CI (`tools/ci/`, notes in `tools/ci/AGENTS.md`) is Gitea on debian, wi
 debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (see their notes).
 
 - **Work in a worktree of your own, always**, made by `/start` before the first edit or build:
-  the main checkout may hold another agent's uncommitted work. Reading it is fine.
+  the main checkout may hold another agent's uncommitted work.
 - **`/land`** lands finished work after the user's OK, or drops it (`--drop`); `/sync` brings
   master in. Start `/land` yourself when work is finished: it shows the merge message while CI
   runs, so that one "land it if CI passes" lands it. A session lands or drops its work, or says

@@ -3,7 +3,8 @@
 # Windows VM: the gate before tools/land.py when the local CI is down. At the same time, with a
 # line for each step as it ends:
 #
-#   tools/verify.sh            this machine: arduino.sh, check_m3g.py and check_make_pack.py, the regression tests (every
+#   tools/verify.sh            this machine: arduino.sh, standalone.sh, check_m3g.py and
+#                              check_make_pack.py, the regression tests (every
 #                              configuration), the test app in debug and release and the other
 #                              apps in release (build.sh on macOS and Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
@@ -101,7 +102,7 @@ esp32()
 
 on_linux()
 {
-    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release particle_fountain && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash --trace && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release pack_viewer && platforms/linux/build.sh release power_test && tools/check/regression.sh"
+    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release particle_fountain && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash --trace && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release pack_viewer && platforms/linux/build.sh release power_test && tools/check/standalone.sh clang gcc && tools/check/regression.sh"
 }
 
 # on_windows COMPILER CONFIGURATION: the test app in debug and release, the other apps in
@@ -126,12 +127,13 @@ if $remote; then
     ssh -o BatchMode=yes -J "$linux" "$windows" "robocopy Z:\\verify\\$checkout C:\\verify\\$checkout /MIR /XD .pio C:\\verify\\$checkout\\tools\\build\\bin /NFL /NDL /NJH /NJS /NP; if (\$LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }" > /dev/null
 fi
 
-steps="arduino assets regression app"
+steps="arduino standalone assets regression app"
 assets()
 {
     python3 -I tools/assets/check_m3g.py && python3 -I tools/assets/check_make_pack.py
 }
 step arduino tools/check/arduino.sh
+step standalone tools/check/standalone.sh
 step assets assets
 step regression tools/check/regression.sh
 step app app
