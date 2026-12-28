@@ -115,6 +115,12 @@ where `--compare` shows it. A failure on Windows alone means cl or clang-cl comp
 differently (a conversion, a shift, an intrinsic): build the app there with the same
 configuration's defines and compare by eye.
 
+`the check driver failed` with `exit code 0, 0 bytes of hashes` means that something killed the
+program. Defender takes a newly built one for malware now and then (`Trojan:Win32/Sabsik.FL.A!ml`,
+a guess from how it looks), kills it, which leaves an exit code of 0, and moves its file into
+quarantine. `Get-MpThreatDetection`, in an elevated PowerShell, names the files it took. The test
+has checked nothing then: run it again.
+
 ### Memory errors and undefined behaviour
 
 ```bash

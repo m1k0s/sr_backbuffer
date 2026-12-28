@@ -148,6 +148,26 @@ Remove-Item $zip, "$env:TEMP\ccache_x" -Recurse
 The hash line must print `True`, as in step 2. No restart: the runners' `PATH` is left alone.
 `Remove-Item -Recurse C:\ccache` empties the cache.
 
+## 7. Defender's exclusions
+
+Defender can take a program that a job has just built for malware, kill it and quarantine its file,
+which fails the job (`tools/check/README.md`, "Failing on Windows alone"). So it leaves both
+runners' work folders alone:
+
+```powershell
+Add-MpPreference -ExclusionPath C:\actions, C:\actions2
+```
+
+They apply within a minute. Each line of this check must end in `is excluded. Exit code is 0.`:
+
+```powershell
+"C:\actions", "C:\actions2" | ForEach-Object { & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -CheckExclusion -Path $_ }
+```
+
+Defender then scans nothing that a job checks out or builds there, the actions it downloads
+included. `C:\build` and `C:\verify`, where `tools/verify.sh --remote` builds, are still scanned.
+`Remove-MpPreference -ExclusionPath C:\actions, C:\actions2` undoes it.
+
 ## Running it
 
 - `tools/ci.py` waits for the Windows jobs too, `clang-cl` and `cl` at the same time, one on
