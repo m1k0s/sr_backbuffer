@@ -21,8 +21,11 @@ A run waits while another has the board (`--no-wait`: exit 2), so flash only thr
 Give the user an estimate first: each entry the change should move, now against expected (from
 a cycle count or the generated code: `tools/check/codegen.py --against REV` lists the functions
 and loops that differ, `--disasm FUNCTION` prints one), and how long the run takes. Compare
-variants of a header with `--against` first: one whose loops are no better needs no run. After
-the run, compare what was measured with the estimate.
+variants of a header with `--against` first: one whose loops are no better needs no run. Then run it
+on the final code before every board run, and look at each loop it calls worse, those you didn't mean
+to change too: moving code beside a pixel loop can cost it instructions and constants (3% of
+`sr_draw_image`'s alpha pixmaps, for 2 of each). After the run, compare what was measured with the
+estimate.
 
 ## The perf suite
 
