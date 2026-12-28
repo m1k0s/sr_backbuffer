@@ -86,96 +86,182 @@ Other changes to make:
 **`sr_backbuffer.h`: 2D drawing**
 
 - Antialiasing, with the flag `SR_DRAW_ANTIALIAS`: lines, curves, polylines, triangles, polygons,
-  circles, ellipses, rounded rects and arcs, outlined and filled. `SR_ANTIALIAS 0` leaves it out of
-  a build.
+  circles, ellipses, rounded rects and arcs, outlined and filled. Only the edge pixels are blended,
+  so the cost is in the edge. Triangles that share an edge each blend it, so a shape built of them
+  shows its seams: draw it as one polygon. `SR_ANTIALIAS 0` leaves antialiasing out of a build, and
+  the flag is then ignored.
 - Thick outlines: `sr_draw_rect()`, `sr_draw_rect_rounded()`, `sr_draw_circle()` and `sr_draw_arc()`
-  take an optional `.thickness`.
-- Alpha pixmaps (`sr_backbuffer_type_alpha`), whose texels carry an alpha and blend over what is
-  drawn already.
-- `SR_DRAW_BILINEAR`, which scales images and sprites smoothly.
-- Sprites: `sr_draw_sprite()` draws a frame of a sheet (`sr_sprite_sheet_t`), scaled and flipped. A
-  sheet is a grid, or has a table of frames whose empty edges are trimmed.
-- Mipmaps for textures: `sr_pixmap_create()` with `.mipmapped = true`, and
-  `sr_pixmap_update_mipmaps()`.
-- Polygons with any number of points.
+  take an optional `.thickness`, measured inwards from the shape's edge.
+- Alpha pixmaps (`sr_backbuffer_type_alpha`): images whose texels (`sr_alpha_texel_t`, made with
+  `sr_alpha_texel()`) hold a premultiplied colour and an 8-bit alpha. `sr_draw_image()` and
+  `sr_draw_sprite()` blend them over what is drawn already, dithered on 565 under `SR_DITHER`.
+  `sr_blend_alpha_texel()` and the functions beside it do the same in a scanline function of your
+  own.
+- `SR_DRAW_BILINEAR`, which scales images and sprites smoothly. A keyed image keeps a smooth
+  outline.
+- Sprites: `sr_draw_sprite()` draws a frame of a sheet (`sr_sprite_sheet_t`) at its own size or
+  scaled, and flipped with `SR_SPRITE_FLIP_X` and `SR_SPRITE_FLIP_Y`. A sheet is a grid of frames,
+  or has a table of them (`sr_sprite_frame_t`), as Unity's sprite atlases do. A table leaves out the
+  empty edges of each frame, which then draw faster, while positions and sizes still apply to the
+  whole frame (`sr_sprite_sheet_frame_size()`).
+- Mipmaps, so that far or slanted textures no longer shimmer: `sr_pixmap_create()` with `.mipmapped`
+  set makes a pixmap with smaller levels in the same buffer, `sr_pixmap_update_mipmaps()` averages
+  them from its pixels, and `sr_pixmap_mipmap()` gives a level to draw into. The size must be powers
+  of two.
+- Polygons with any number of points, filled or interpolated.
 - `sr_display_invalidate()`, which has the next frame send every band, for a screen that has lost
   what it showed.
 - `sr_backbuffer_identify()` and `sr_font_identify()`, which tell an image or a font that an app
-  defines itself from another that was at the same address before.
-- `sr_allocator_usage()`, which gives how much memory an allocator holds.
-- Probes, `SR_PROBE_BEGIN()` and `SR_PROBE_END()`, which time parts of the code and can feed a
-  profiler.
+  defines itself from another that was at the same address before, so that a banded display redraws
+  it.
+- Drawing without a screen: the documentation covers drawing into a pixmap of your own pixels, or
+  into a region of a larger image, with no display.
+- `sr_allocator_usage()`, which gives the memory that an allocator holds, the most it has held and
+  its largest free block. An allocator supports it through `sr_allocator_t::usage`.
+- Probes: `SR_PROBE_BEGIN()` and `SR_PROBE_END()` time a part of a function on any thread. They
+  count in builds with `SR_PROBES`, where `sr_probe()` lists them, and feed a profiler in builds
+  with `SR_PROBE_HOOKS`. Otherwise they compile to nothing.
+- `sr_hash_string()`, `sr_run_serial()`, and more compiler shims: `SR_MAY_ALIAS`, `SR_NEVER_TAKEN`,
+  `SR_EVEN_ODDS`, `SR_CLEANUP()`, `SR_ATOMIC_ADD32()` and `SR_ATOMIC_INCREMENT32()`.
 
 **`sr_3d.h`: 3D drawing**
 
-- Skinned meshes (`sr_3d_skin_t`), with animation clips, poses that blend two key frames, and an
-  animator (`sr_3d_animator_t`) that plays clips and blends from one to the next.
-- An ambient light and up to `SR_3D_MAX_LIGHTS` (4) others: directional, omni or spot.
-- Blending: a material's transparency, additive blending (`SR_3D_BLEND_ADD`), alpha textures and a
-  fade for a whole mesh.
-- Textures with a chroma key, cut out of the colour and the depth.
-- Mipmaps, chosen along each row of a triangle, and a scale and an offset for texture coordinates.
-- Fog (`sr_3d_fog_t`).
-- Billboards: `sr_3d_draw_sprites()` draws sprites that stand in the world and face the camera.
-- Particles (`sr_3d_particles_create()`), for fire, smoke and sparks.
-- Orthographic cameras (`sr_3d_orthographic_init()`).
-- Picking: `sr_3d_camera_ray()`, `sr_3d_pick_mesh()` and `sr_3d_pick_sprite()`.
-- `sr_3d_clear()`, which starts a frame from a colour, or from an image and a depth drawn before.
-- Drawing the depth alone, or without a z-buffer, and depth offsets for decals.
-- Drawing some of a mesh's submeshes, or all of them with other materials.
-- `sr_3d_z_buffer_read()`, which copies depths out of a z-buffer.
+- Skinned meshes (`sr_3d_skin_t`): each vertex is on one bone, or on two blended by a weight. A
+  bone's key frame takes 16 bytes. `sr_3d_skin_bone_transform()` gives where a bone is in a pose, to
+  put a sword in a hand.
+- Animation: clips (`sr_3d_animation_clip_t`), and poses (`sr_3d_pose_t`) that blend two key frames
+  as the mesh is drawn. An animator (`sr_3d_animator_t`) plays clips, once or looping, and blends
+  into the next from its start or in step with the last (`SR_3D_PLAY_SYNCED`). It has a speed,
+  pauses and seeks, and `sr_3d_animator_passed()` tells whether a step went past a time, such as a
+  footstep. `sr_3d_linear_interpolate()` animates values of your own in the same way.
+- Lights (`sr_3d_lighting_t`): an ambient light and up to `SR_3D_MAX_LIGHTS` (4) others, each
+  directional, omni or spot, the last two fading with distance. `sr_3d_mesh_instance_t::lighting`
+  gives an instance lights of its own.
+- Blending: a material's `transparency`, additive blending (`SR_3D_BLEND_ADD`), alpha pixmaps as
+  textures, and a `.fade` for a whole mesh. Nothing is sorted: draw what blends after what is behind
+  it, or let `sr_3d_scene.h` order it.
+- Textures with a chroma key, whose key is cut out of the colour and the depth, for leaves and
+  fences.
+- Texture coordinates: a material can scale and offset them (`texcoord_scale`, `texcoord_offset`),
+  to tile or scroll a texture. Mipmaps are chosen for each run of pixels, or for each triangle
+  without perspective correction.
+- Fog (`sr_3d_fog_t`), an optional argument of each draw. It is worked out at each vertex, and
+  textured materials aren't fogged, but sprites are.
+- Billboards: `sr_3d_draw_sprites()` draws sprites (`sr_3d_sprite_t`) that stand in the world, face
+  the camera and are depth tested with the meshes. Each instance has a scale and a fade, and a size
+  in the world or in pixels.
+- Particles, for fire, smoke, sparks and fountains: an emitter (`sr_3d_particles_emitter_t`) says
+  how they are born, move, grow and fade. `sr_3d_particles_create()` allocates all their memory,
+  `sr_3d_particles_advance()` moves them, `sr_3d_particles_burst()` adds many at once and
+  `sr_3d_draw_sprites()` draws them.
+- Orthographic cameras (`sr_3d_orthographic_init()`), for isometric views.
+- Picking: `sr_3d_camera_ray()` makes the ray through a point of the screen, and `sr_3d_pick_mesh()`
+  and `sr_3d_pick_sprite()` find where it meets a mesh, posed if it is animated, or a pixel that a
+  sprite draws. A hit (`sr_3d_hit_t`) gives the triangle, the point, the normal and the distance,
+  and `sr_3d_hit_texcoords()` the texture coordinates.
+- `sr_3d_clear()`, which starts a frame. It clears to a colour, or starts from an image (`.image`)
+  and a depth (`.depth`) drawn before, so that the still part of a scene is drawn once.
+  `.z_buffer_only` clears the depth between two passes, such as a world and a weapon drawn over it.
+- Drawing the depth alone (`SR_3D_COLOR_WRITE_OFF`, or a `NULL` backbuffer), and drawing without a
+  z-buffer, which saves its 2 bytes a pixel.
+- Depth offsets (`depth_offset_factor`, `depth_offset_units`), for a decal on the surface that it
+  lies on.
+- Drawing some of a mesh's submeshes (`.submeshes`), or drawing it with other materials: `.material`
+  for them all, or `.materials` for one each. A mesh can have up to `SR_3D_MESH_MAX_SUBMESHES` (32).
+- `sr_3d_z_buffer_read()`, which copies depths out of a z-buffer, and `sr_3d_mesh_identify()`, which
+  tells that an app changed a mesh's arrays in place.
 
 **`sr_3d_scene.h`: a scene graph (new)**
 
-- Prefabs, which are templates of nodes, and worlds that they are instantiated into. A node holds a
-  mesh, a sprite, a camera, a light or particles, under another node or on a bone.
-- `sr_3d_world_advance()` plays the world's animations. They move nodes, and change their visibility
-  and fade, materials, lights, cameras and particles.
-- `sr_3d_world_draw()` draws a world in one call, ordered by layer and distance.
-- `sr_3d_world_pick()` finds the node at a point of the screen.
+- Prefabs (`sr_3d_prefab_t`) are read-only templates, scenes (`sr_3d_scene_t`) add a camera, fog and
+  a background to one, and worlds (`sr_3d_world_t`) hold the live nodes. `sr_3d_world_instantiate()`
+  puts a prefab under any node of a world, as many times as needed.
+- A node holds a mesh, a sprite, a camera, a light or particles, and is placed under another node or
+  on a bone of a skin. Nodes are added, removed, walked, found by id and moved to other parents, in
+  place if asked (`sr_3d_world_node_reparent()`). A handle kept after its node has gone is caught.
+- `sr_3d_world_advance()` plays each instance's animations. They move nodes, pose skins and change
+  visibility, picking, fades, materials, lights, cameras and emitters, blended between key frames or
+  held until the next. `sr_3d_world_node_play()` changes a clip, and `sr_3d_world_node_animator()`
+  gives a node's animator.
+- Nodes share their prefab's materials, lights and cameras until one is given a copy of its own to
+  change: `sr_3d_world_node_unshare_material()`, `sr_3d_world_node_unshare_light()` and
+  `sr_3d_world_node_unshare_camera()`.
+- `sr_3d_world_draw()` draws a world in one call: by layer, and in each layer what is opaque from
+  front to back, then what blends from back to front. It lights each mesh with the lights that reach
+  it, the strongest if there are too many. It can draw over what is drawn already.
+- `sr_3d_world_pick()` finds the nearest pickable node at a point of the last draw. A hidden node
+  can be picked, so a simple mesh can stand in for a detailed one.
 
 **`sr_assets.h`: asset packs (new)**
 
-- One file of textures, sprites, materials, meshes, clips, fonts, prefabs and scenes, read in place.
-  `sr_assets_load()` checks all of a pack before it is used, and can say why it refuses one.
+- A pack is one file of textures, sprite sheets, sprites, materials, meshes, clips, fonts, prefabs
+  and scenes. Its arrays are read in place, so a pack in flash costs little RAM. So are its pixels
+  in `SR_PIXEL_RGB565_SWAPPED` builds, which every board's is; others convert them as it loads.
+- `sr_assets_load()` makes the libraries' own structs for everything in a pack, in one allocation.
+  It checks every array, index and reference first, and `sr_assets_error_t` says why it refuses a
+  pack.
+- `sr_assets_get()` finds an asset by the hash of its name, and `sr_assets_count()` and
+  `sr_assets_at()` list them. A pack can store the names too (`sr_assets_name()`).
+- `sr_assets_write()` writes packs from the libraries' structs, in builds with `SR_ASSETS_WRITER`.
 
 **`nuklear_backbuffer.h`: a Nuklear backend**
 
-- `NK_BACKBUFFER_ANTIALIAS`, which antialiases circles, rounded rects and arcs.
+- `NK_BACKBUFFER_ANTIALIAS`, which antialiases circles, rounded rects and arcs. It is off by
+  default.
 - `nk_backbuffer_changed()`, which tells whether a frame draws anything different from the last one,
-  so that an app can skip it.
-- `NK_BACKBUFFER_WIDGETS`, which records where widgets are, for scripts to find them by name.
+  so that an app can skip drawing and sending it.
+- `NK_BACKBUFFER_WIDGETS`, which records where widgets are, so that a script finds them by name
+  (`nk_backbuffer_find_widget()`).
 
 **Platforms**
 
-- Files (an app's resources, data and cache), motion sensors, the battery, the screen's brightness
-  and keeping it on, and turning the display while an app runs.
-- An app chooses portrait or landscape (`app_config_t::orientation`). The Waveshare boards show
-  landscape.
-- Boards turn their panel off after 5 minutes without input, and pace frames at 30 a second by
-  default.
+- Files: `platform_file_open()` and `platform_file_write()` read and write whole files in an app's
+  resources, data and cache. The desktops map large files and the boards map their resources from
+  flash, so they take no heap. The boards keep data and cache in LittleFS. `platform_filesystem()`
+  gives the space left.
+- `platform_motion()` reads a board's accelerometer and gyroscope (the Waveshare boards), and
+  `platform_power()` the battery and what charges it.
+- `platform_set_rotation()` turns the display while an app runs, and `app_config_t::orientation`
+  asks for portrait or landscape whatever the screen's shape. The Waveshare boards show landscape,
+  which their panels can't do by themselves.
+- `platform_set_brightness()` and `platform_keep_screen_on()`. A board turns its panel off after 5
+  minutes without input (`IDLE_SECONDS`), so that an AMOLED panel doesn't burn in, and wakes at a
+  press.
+- `app_config_t::vsync` paces boards too, at 30 frames a second by default (`VSYNC_FPS`), so that
+  the processor rests between frames.
 - A trackpad's pinch arrives as `APP_EVENT_ZOOM`.
-- The desktops choose the pixel size from the display's density, unless an app sets one.
-- Desktop apps can save a frame (`--snap`), record frames (`--record`) and run a script of clicks,
-  drags and keys (`--script`): see `docs/scripting.md`.
-- Boards and desktops can record a timeline of every thread that Perfetto opens (`--trace`), and
-  desktops can show one live in Tracy: see `docs/profiling.md` and `docs/live_profiling.md`.
+- On the desktops, `app_config_t::pixel_size` 0, the default, sizes pixels for the display's
+  density. On Linux and Windows, Ctrl-1 to 4 choose a size, as Command-1 to 4 do on macOS.
+- Built with `REPORT_SNAPSHOT`, a desktop app saves a frame (`--snap`), records a video's frames
+  (`--record`), and runs a script of clicks, drags, touches and keys, with widgets found by name
+  (`--script`). The app's clock moves by a fixed step, so each run draws the same frames. See
+  `docs/scripting.md`.
+- A timeline of every thread's probes: a board (`board.py --trace`) or a desktop app (`--trace`)
+  records one that Perfetto opens, and a desktop app can show it live in Tracy. See
+  `docs/profiling.md` and `docs/live_profiling.md`.
 
 **Apps**
 
-- Games: `alien_march`, `alien_march_3d` and `ruin_dash`.
-- Examples: `hello_platform`, `animation_viewer`, `animated_crate`, `particle_fountain`,
-  `procedural_worlds` and `scene_raid`.
-- `pack_viewer`, a desktop app that shows the contents of asset packs.
+- Games: `alien_march`, a fixed shooter; `alien_march_3d`, the same rules in 3D; and `ruin_dash`, a
+  one-button runner with a skinned character, whose course gets harder as it goes.
+- Examples: `hello_platform` (what the platform offers), `animation_viewer` and `animated_crate`
+  (animation), `particle_fountain`, `procedural_worlds` (endless landscapes with no mesh or
+  z-buffer) and `scene_raid` (a game loop over a scene exported from Unity).
+- `pack_viewer`, a desktop app that shows an asset pack: its scenes, prefabs and meshes with their
+  animations, a hierarchy and an inspector to edit nodes and materials, and its textures, sprites
+  and fonts.
 
 **Tools**
 
-- The Unity exporter writes asset packs: prefabs and scenes with their materials, animations,
-  sprites, lights, cameras and particles.
-- `m3g_to_header.py` converts M3G (JSR 184) files, and `make_pack.py` makes a pack from mesh, font
-  and scene headers.
-- `make_fonts.py` makes the fonts.
-- `board.py --fps` times an app's frames on a board, against another revision if asked.
+- The Unity exporter writes asset packs. Prefabs and scenes keep their hierarchy, with materials and
+  their blending, skinned meshes, animation clips, sprites and atlases, lights, cameras, fog and
+  particle systems. It warns of what the libraries can't draw.
+- `m3g_to_header.py` converts M3G (JSR 184) files to prefabs and scenes, animation included.
+  `make_pack.py` makes a pack from mesh, font and scene headers, and compares or views one.
+- `make_fonts.py` makes the fonts from their sources.
+- `board.py` times any app's frames on a board (`--fps`), against another revision and on the same
+  frames in each build if asked. It also takes a frame's picture (`--snap`) and plays input
+  (`--input`).
 - `regression.sh --sanitize` runs the regression tests under the address and undefined behaviour
   sanitizers.
 - `THIRD_PARTY_NOTICES.md` lists the work of others in the repository, and what a product that
@@ -185,49 +271,85 @@ Other changes to make:
 
 - The licence is zlib rather than MIT: a product built with the library no longer has to carry its
   notice. Versions up to 0.9.0 stay MIT.
-- A banded display draws and sends only the bands that changed since the last frame. Every ESP32
-  board's display is banded by default, in 64 rows.
-- `sr_3d_draw_mesh()` into a display's backbuffer prepares a mesh once for all its bands, on every
-  thread, while the last frame is being sent. It is about as fast as a triangle list that an app
-  prepares itself.
-- Triangles, blended or not, take less time to fill on the ESP32, as do circles, rounded rects and
-  arcs.
+- A banded display draws and sends only the bands that changed since the last frame. What an app
+  changes behind a pointer counts too: an image has a version, which every draw into it changes, and
+  code that writes pixels any other way adds 1 to it (`sr_backbuffer_t::version`). Every ESP32
+  board's display is banded by default, in 64 rows (`LCD_BAND_ROWS`).
+- `sr_3d_draw_mesh()` into a display's backbuffer is deferred: meshes drawn one after another are
+  prepared together, on every thread, and can be prepared while the last frame is still being sent.
+  An app no longer needs a triangle list for speed.
+- A mesh takes less memory: half as much for positions and a quarter for normals. A triangle's
+  colour can come from a palette, so that meshes with flat colours split into fewer strips.
 - `SR_ATTRIBUTES_MAX_SIZE` is 9 by default rather than 8, and `sr_3d.h` needs at least 9.
-- `SR_3D_PERSPECTIVE_STEP` is 64 by default rather than 32. Texture coordinates follow a curve
-  between corrections, which takes about 120 KB of flash on the ESP32. A step of 8 or less leaves
-  the curves out.
-- Pixels: arcs without antialiasing match the circle that they are part of. An untextured material
-  is drawn without perspective correction. The affine textures of large triangles no longer leave
-  seams, and lit colours can differ by a step.
+- `SR_3D_PERSPECTIVE_STEP`, the most pixels between perspective corrections, is 64 by default rather
+  than 32. Texture coordinates follow a curve between corrections where a straight line would show,
+  which takes about 120 KB of flash on the ESP32. A step of 8 or less leaves the curves out.
+- Pixels: `sr_fill_arc()` and `sr_draw_arc()` without antialiasing draw exactly a part of
+  `sr_fill_circle()`'s and `sr_draw_circle()`'s circle. Materials without a texture are drawn
+  without perspective correction. Large triangles with affine textures no longer leave seams. Lit
+  colours can differ by a step, as normals have 8 bits.
+- Nuklear's filled polygons with many points are filled, where they were drawn as an outline, and
+  its thick outlines are one shape each.
 - The desktops build without Xcode or any other build system: `build.sh` (`build.bat`) runs
-  `tools/build/build.c`. The Mac needs only the Command Line Tools.
+  `tools/build/build.c`, which compiles several files at once. The Mac needs only the Command Line
+  Tools.
 - The ESP32 platform uses ESP-IDF's APIs alone, not Arduino's, though it still builds with
-  PlatformIO's Arduino framework.
-- Linux and Windows present frames on a thread of their own, and Linux follows the display's own
-  refresh rate.
+  PlatformIO's Arduino framework. About 12 KB more internal RAM is free at start.
+- Linux and Windows present frames on a thread of their own. Linux shows each frame at the display's
+  own refresh rate, through the X Present extension, rather than at 60 Hz.
 - The fonts in `apps/content/fonts` are all under licences that let a product include them. The Noto
   fonts come in sizes whose strokes have an even width: Sans and Sans Mono at 8 and 13 points, and
   Serif at 7 and 12.
 
+**Faster**
+
+Each was measured as it was made, on an ESP32-S3 unless it says otherwise, against the code just
+before it:
+
+- What stands still costs almost nothing on a banded display: `orbit_camera` at rest takes 0.3 ms a
+  frame rather than 26.2.
+- On the T-Display-S3-AMOLED, a banded display runs the test scene at 113 fps, against 85 for a
+  whole frame, as each band is sent while the next is drawn. The Nuklear demo alone runs at 412
+  rather than 125 while only its frame rate changes. A 3D scene that fills the screen is a little
+  slower, at 28 rather than 30.
+- `sr_3d_draw_mesh()` draws on both cores: `animation_viewer` runs at 39 to 44 fps, against 26 to 30
+  on one.
+- Filled arcs take 65% less time and outlined ones 67% less (48 pixels in radius, 240 degrees),
+  though a very small outlined arc takes longer. On a banded display, a filled circle 224 pixels
+  across takes 30% less, and its outline 43% less.
+- Opaque textured triangles with perspective correction take up to 20% less time to fill, and
+  triangles in general cost less to set up, above all small ones and those in several bands.
+- Smooth meshes wholly in view are prepared up to 11% faster, and `sr_3d_transform_multiply()` is
+  about twice as fast.
+- A 64 KB data cache makes 3D frames up to 5% faster. It takes 32 KB of internal RAM, which
+  `-DDATA_CACHE_KB=32` gives back.
+- The desktops convert frames to 32-bit pixels on every thread: 70 microseconds a frame rather than
+  235 at 720x1280 on an M3 Pro.
+- The Unity exporter writes big scenes in minutes rather than hours.
+
 ### Fixed
 
 - Perspective-correct textures stay in place far from the camera, on large triangles and on surfaces
-  seen almost edge-on.
-- Textures, colours and depth are right on triangles that reach far off the screen.
-- The colours of a lit, textured material no longer wrap where the light is very bright.
+  seen almost edge-on. With a 1024-texel texture 500 units away, texels were up to 116 from their
+  places, which showed as seams.
+- Textures, colours and depth are right on triangles that reach far off the screen, such as a wall
+  that passes the camera. The texture could jump by hundreds of texels from one frame to the next.
+- The colours of a lit, textured material no longer wrap where the light is very bright, which drew
+  streaks of the wrong colour.
 - Circles, ellipses and sectors are right at any size. From a radius of about 800 they drew the
   wrong pixels.
 - A vertex can have `SR_ATTRIBUTES_MAX_SIZE` attributes, as documented, rather than one fewer.
-- On a banded display, clearing a z-buffer between two passes of a frame takes effect between them.
+- On a banded display, clearing a z-buffer between two passes of a frame takes effect between them,
+  not before the first.
 - A triangle list that runs out of memory keeps what fits, and no longer asks the allocator again
-  for every triangle.
+  for every triangle. A size that would wrap counts as running out.
 - The headers' implementations compile as C++20, as `sr_backbuffer.h` says they may, and not as C
   alone.
 - `sr_3d.h` compiles with `SR_3D_DEBUG_STRIPS`, `SR_3D_DEBUG_VERTICES` and `SR_3D_DEBUG_CLIP`.
 - A Nuklear window that is still active when the mouse moves to another no longer takes the wheel
   from it.
-- On macOS, an app gets the mouse's moves only over its own window, and a pixel size too large for
-  the screen no longer makes a window that overflows it.
+- On macOS, an app gets the mouse's moves only over its own window and while it has the focus, and a
+  pixel size too large for the screen no longer makes a window that overflows it.
 - On macOS and Windows, `APP_EVENT_FOCUSED` no longer arrives before `app_init()`.
 - On boards with a CST816 or CST820 touch controller, a tap that starts and ends between two frames
   is no longer lost.
