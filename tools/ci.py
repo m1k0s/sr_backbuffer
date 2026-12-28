@@ -10,6 +10,8 @@
 #                                 nothing is pushed (--output FILE and -v still apply); N is the
 #                                 number in the run's URL, or the URL itself, a job's too
 #   --steps                       then lists each job's steps with their times
+#   tools/ci.py --started COMMIT  names the run that pushing COMMIT started, and doesn't follow it
+#                                 (tools/land.py, for master's)
 #
 # A job that fails as the CI's (infrastructure(): a setup step, the network, a killed process
 # such as macOS's Killed: 9) is run again, once, if every failed job did, in a run seen going:
@@ -167,6 +169,7 @@ parser = argparse.ArgumentParser(allow_abbrev=False, epilog="Other arguments go 
 parser.add_argument('--board', metavar='ENV', help="run tools/board.py on ENV's board on debian")
 parser.add_argument('--perf', metavar='ENV', help='the same with --perf: time the perf suite')
 parser.add_argument('--run', metavar='N|URL', type=run_id, help="follow run N (or a run's or a job's URL), already started, pushing nothing")
+parser.add_argument('--started', metavar='COMMIT', help='name the run that pushing COMMIT started, and exit')
 parser.add_argument('--again', action='store_true', help='run even if this tree has passed before')
 parser.add_argument('--steps', action='store_true', help='at the end, each job\'s steps with their times')
 args, board_args = parser.parse_known_args()
@@ -174,6 +177,8 @@ run = None
 if args.board and args.perf:
     parser.error('--board or --perf, not both')
 board = args.board or args.perf
+if args.started and (board or args.run or args.again or args.steps):
+    parser.error('--started goes alone')
 if args.perf:
     board_args = ['--perf'] + board_args
 if args.run:
@@ -198,6 +203,18 @@ repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, captu
 checkout = os.path.basename(repo)
 
 
+def started_run(commit, branch=None):
+    # The run that pushing the commit (to the branch) started, once Gitea has it, or None: not a
+    # scheduled one (backup.yml), which runs on master's commit too.
+    for _ in range(12):
+        runs = [r for r in get(f'actions/runs?head_sha={commit}').get('workflow_runs') or []
+                if r.get('event', 'push') == 'push' and (branch is None or r.get('head_branch') == branch)]
+        if runs:
+            return max(runs, key=lambda r: r['id'])
+        time.sleep(5)
+    return None
+
+
 def working_tree():
     # The working tree as a git tree, untracked files too, staged through an index of its own.
     with tempfile.TemporaryDirectory() as scratch:
@@ -208,7 +225,7 @@ def working_tree():
 
 
 tree = None
-if not board and not args.run:
+if not board and not args.run and not args.started:
     tree = working_tree()
     before, exact = ci_inputs.passed_run(tree)
     base = git('merge-base', 'HEAD', 'master')
