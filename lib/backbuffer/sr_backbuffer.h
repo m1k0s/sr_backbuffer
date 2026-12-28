@@ -2851,6 +2851,7 @@ void sr_attributes_step(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step);
 static inline void sr_attributes_step1(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 1);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a   += *a_step;
@@ -2865,6 +2866,7 @@ static inline void sr_attributes_step1(uint32_t n, sr_fixed_t* a, const sr_fixed
 static inline void sr_attributes_step2(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 2);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a++ += *a_step++;
@@ -2880,6 +2882,7 @@ static inline void sr_attributes_step2(uint32_t n, sr_fixed_t* a, const sr_fixed
 static inline void sr_attributes_step3(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 3);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a++ += *a_step++;
@@ -2896,6 +2899,7 @@ static inline void sr_attributes_step3(uint32_t n, sr_fixed_t* a, const sr_fixed
 static inline void sr_attributes_step4(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 4);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a++ += *a_step++;
@@ -2913,6 +2917,7 @@ static inline void sr_attributes_step4(uint32_t n, sr_fixed_t* a, const sr_fixed
 static inline void sr_attributes_step5(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 5);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a++ += *a_step++;
@@ -2931,6 +2936,7 @@ static inline void sr_attributes_step5(uint32_t n, sr_fixed_t* a, const sr_fixed
 static inline void sr_attributes_step6(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 6);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a++ += *a_step++;
@@ -2950,6 +2956,7 @@ static inline void sr_attributes_step6(uint32_t n, sr_fixed_t* a, const sr_fixed
 static inline void sr_attributes_step7(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 7);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a++ += *a_step++;
@@ -2970,6 +2977,7 @@ static inline void sr_attributes_step7(uint32_t n, sr_fixed_t* a, const sr_fixed
 static inline void sr_attributes_step8(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 8);
+    SR_UNUSED(n);
     assert(a != NULL);
     assert(a_step != NULL);
     *a++ += *a_step++;
@@ -5759,6 +5767,7 @@ void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t 
     sr_draw_line_vertical_clip(backbuffer, flags, x0, y0, y1, color);
 }
 
+#if SR_ANTIALIAS
 static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t* x0, int32_t* y0, int32_t* x1, int32_t* y1)
 {
     assert(backbuffer != NULL);
@@ -5857,6 +5866,7 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, 
 
     return false;
 }
+#endif
 
 // A line is drawn as steps k = 0..d_major along its major axis. By step k it has moved
 // n(k) = floor((k * num + off) / den) pixels along its minor axis, where num, off and

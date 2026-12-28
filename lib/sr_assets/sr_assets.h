@@ -790,6 +790,7 @@ static uint32_t sr_assets_mipmaps_texels(uint32_t width, uint32_t height, uint32
     return texels;
 }
 
+#if !defined(SR_PIXEL_RGB565_SWAPPED)
 // The bytes a texture of a record converts into in builds other than SR_PIXEL_RGB565_SWAPPED's: a
 // multiple of 4, so that every alpha pixmap's texels stay aligned.
 static uint64_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
@@ -802,6 +803,7 @@ static uint64_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
     default: return 0;
     }
 }
+#endif
 
 static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets_file_texture_t* record, sr_backbuffer_t* texture, uint8_t** converted, sr_assets_error_t* error)
 {
