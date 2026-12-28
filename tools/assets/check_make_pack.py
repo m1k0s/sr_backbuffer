@@ -3,8 +3,9 @@
 
     tools/assets/check_make_pack.py
 
-- scene_raid's pack and ids are what its header makes, so neither was left behind by a change.
-- With --names, scene_raid's and Ruin Dash's headers, and a font's, make packs that hold their names, and
+- samples/raid.h, whose raider plays the clips of the mesh whose skin it poses, packs, gives the ids it
+  should and is loaded and listed (--dump).
+- With --names, samples/raid.h, Ruin Dash's headers and a font's make packs that hold their names, and
   a prefab that is also scenes' environment has its clips named once, for the prefab.
 - A header of a listed mesh and sprite, a prefab of two animations and a scene without a camera packs,
   gives the ids it should, its clips' indices named for the prefab and the scene alike, matches itself (--compare), is drawn (--view) and listed (--dump).
@@ -22,7 +23,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RAID = os.path.join(REPO, "apps/scene_raid")
+RAID = [os.path.join(REPO, "tools/assets/samples/raid.h"), os.path.join(REPO, "apps/content/meshes/character_male_g.h")]
 sys.path.insert(0, os.path.join(REPO, "tools/assets"))
 from make_pack import build_objects
 
@@ -141,23 +142,27 @@ def check_refusal(folder, refusal):
 
 def check_raid(folder):
     pack, ids = os.path.join(folder, "raid.srpack"), os.path.join(folder, "raid_assets.h")
-    headers = [os.path.join(RAID, "prefabs/raid.h"), os.path.join(REPO, "apps/content/meshes/character_male_g.h")]
-    status, output = make_pack("RAID", pack, ids, *headers)
-    check(status == 0, f"scene_raid's pack isn't made:\n{output}")
-    if status == 0:
-        again = "differs from what prefabs/raid.h makes: run the command at its top"
-        check(read(pack) == read(os.path.join(RAID, "resources/raid.srpack")), f"resources/raid.srpack {again}")
-        check(read(ids) == read(os.path.join(RAID, "raid_assets.h")).replace(b"\r\n", b"\n"), f"raid_assets.h {again}")
+    status, output = make_pack("RAID", pack, ids, *RAID)
+    check(status == 0, f"samples/raid.h isn't packed:\n{output}")
+    if status != 0:
+        return
+    defines = {line.split()[1]: line.split()[2] for line in read(ids).decode().splitlines() if line.startswith("#define") and len(line.split()) == 3}
+    expected = {"RAID_PREFAB_RAIDER": hash_of("raider"), "RAID_SCENE_YARD": hash_of("yard"), "RAID_NODE_HAND": hash_of("hand"), "RAID_PREFAB_GATE_CLIP_OPENING": "1",
+                "RAID_PREFAB_RAIDER_CLIP_IDLE": "0", "RAID_PREFAB_RAIDER_CLIP_WALK": "2", "RAID_PREFAB_RAIDER_CLIP_EMOTE_YES": "8"}
+    wrong = {name: defines.get(name) for name, value in expected.items() if defines.get(name) != value}
+    check(not wrong, f"samples/raid.h's ids are wrong: {wrong}")
+    status, output = make_pack("--dump", pack, ids)
+    lines = ("skin posed by animation 0", "on bone 5", "animation 0 on [0]: 0 frames, 0 clips, its skins'")
+    check(status == 0 and all(line in output for line in lines), f"samples/raid.h's dump misses one of {lines}:\n{output}")
 
 
 def check_names(folder):
     """Packs made with --names, each with some names it must hold."""
-    raid = [os.path.join(RAID, "prefabs/raid.h"), os.path.join(REPO, "apps/content/meshes/character_male_g.h")]
     ruin_dash_folder = os.path.join(REPO, "apps/ruin_dash/make_pack_reference")
     ruin_dash = sorted(os.path.join(ruin_dash_folder, name) for name in os.listdir(ruin_dash_folder) if name.endswith(".h"))
     # The font make_pack.c draws its labels with, which it must not clash with.
     ruin_dash.append(os.path.join(REPO, "apps/content/fonts/noto_sans_regular_8pt_7b.h"))
-    packs = (("RAID", "raid.srpack", raid, (b"hand", b"gate/opening", b"character_male_g/walk", b"yard")),
+    packs = (("RAID", "raid.srpack", RAID, (b"hand", b"gate/opening", b"character_male_g/walk", b"yard")),
              ("RUIN_DASH", "ruin_dash.srpack", ruin_dash, (b"tent", b"character_archer", b"noto_sans_regular_8pt_7b")))
     for prefix, name, headers, names in packs:
         pack = os.path.join(folder, name)

@@ -16,9 +16,8 @@
 #   arduino     arduino.sh (no Arduino API in the sources) when lib/, apps/ or platforms/
 #               changed
 #   assets      check_m3g.py (m3g_to_header.py's blending and sprites) when tools/assets/ changed
-#   packs       check_make_pack.py (make_pack.py's prefabs and scenes, and scene_raid's pack made
-#               again) when tools/assets/, apps/scene_raid/, lib/sr_assets/ or lib/sr_3d_scene/
-#               changed
+#   packs       check_make_pack.py (make_pack.py's prefabs and scenes) when tools/assets/,
+#               lib/sr_assets/ or lib/sr_3d_scene/ changed
 #   docs        doxygen2md.py (the API wiki's pages, which fail on Doxygen's warnings) when a
 #               header it reads, its settings or a guide in docs/ changed, or a file is gone, as
 #               a guide may link to it (when Doxygen is installed)
@@ -128,7 +127,7 @@ fi
 if touches '^tools/assets/'; then
     step assets python3 -I tools/assets/check_m3g.py
 fi
-if touches '^(tools/assets|apps/scene_raid|lib/sr_assets|lib/sr_3d_scene)/'; then
+if touches '^(tools/assets|lib/sr_assets|lib/sr_3d_scene)/'; then
     step packs python3 -I tools/assets/check_make_pack.py
 fi
 if touches '^(\.github|tools/ci/check_workflows\.py)'; then

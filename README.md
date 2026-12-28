@@ -73,7 +73,7 @@ Start with the hello worlds: each is one short file that shows the least an app 
 | `alien_march_3d` | The same game in 3D: low-poly figures animated by key frames, shields that crumble in stages, on a floor seen from behind the cannon. |
 | `ruin_dash` | A one-button runner: the animated character jumps, slides and kicks through a Kenney forest past archers, picking up relics. |
 | `procedural_worlds` | Two endless worlds made up as they are drawn, a fractal landscape with a sea and a plain of blocks: recursive subdivision with culling and level of detail, painted back to front without a depth buffer, flown through. |
-| `scene_raid` | A game loop over a scene graph, `sr_3d_scene.h`: prefabs instantiated at a yard's placeholders, gates that open, raiders to tap and the swords they drop. |
+| `scene_raid` | A game loop over a scene graph, `sr_3d_scene.h`, exported from Unity: an arena whose gates open, soldiers after its trophy to tap, and the weapons they drop. |
 | `demo` | The test app: every 2D and 3D scene, and Nuklear's demo with `-DTEST_NUKLEAR=1`. |
 
 ![Ruin Dash playing itself at the Waveshare ESP32-S3-Touch-AMOLED-1.8's 368x448: a jump over

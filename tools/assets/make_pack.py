@@ -8,8 +8,6 @@ the header of its ids.
     tools/assets/make_pack.py RUIN_DASH apps/ruin_dash/resources/ruin_dash_fonts.srpack \\
         apps/ruin_dash/ruin_dash_fonts.h apps/content/fonts/minogram_6x10.h \\
         apps/content/fonts/noto_sans_mono_regular_13pt_7b.h apps/content/fonts/font8x8_basic.h
-    tools/assets/make_pack.py RAID apps/scene_raid/resources/raid.srpack apps/scene_raid/raid_assets.h \\
-        apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
 
 Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh defined where
 <NAME>_IMPLEMENTATION is; or several meshes, as tools/assets/m3g_to_header.py writes them, which
@@ -50,7 +48,7 @@ Games don't need them, so packs are made without. IDS can be - to write no ids h
 to look at in pack_viewer:
 
     tools/assets/make_pack.py --names RAID apps/pack_viewer/resources/raid.srpack - \\
-        apps/scene_raid/prefabs/raid.h apps/content/meshes/character_male_g.h
+        tools/assets/samples/raid.h apps/content/meshes/character_male_g.h
 
 It writes a C file that includes the headers and lists their assets, builds it with make_pack.c, which
 does the rest, with the host's compiler (cc, or CC) in the boards' pixel format,
