@@ -1,6 +1,6 @@
-// Ruin Dash: a one-button 3D runner, the same on every platform (TODO_ruin_dash.md). The runner
-// is character-male-g from Mini Characters 2.0 by Kenney, the track's obstacles, archers and
-// scenery Mini Forest 1.0's (www.kenney.nl, CC0: kenney_mini_characters_license.txt in
+// Ruin Dash: a one-button 3D runner, the same on every platform. The runner is character-male-g
+// from Mini Characters 2.0 by Kenney, the track's obstacles, archers and scenery Mini Forest
+// 1.0's (www.kenney.nl, CC0: kenney_mini_characters_license.txt in
 // apps/content/meshes, kenney_mini_forest_license.txt in make_pack_reference/), baked by
 // mesh_3d_unity_exporter. The rules are game.h's; this file shows them. Build it with an app
 // name after the configuration, such as platforms/macos/run.sh release ruin_dash (see AGENTS.md).
@@ -75,6 +75,7 @@
 // and grass again. The floor moves two rows at a time, so the slabs keep their places. Past
 // FLOOR_NEAR_ROWS a floor row is two of the track's, in the fog where the difference doesn't
 // show: the floor costs by its triangles, not its pixels (2.8 ms a frame on the AMOLED boards).
+// That is also why it isn't made of Mini Forest's floor tiles, of 130 to 170 vertices each.
 #define FLOOR_SPAN_ROWS (2 * (DRAW_UNITS + 2))  // the track's rows the floor covers
 #define FLOOR_NEAR_ROWS 20                      // from FLOOR_BEHIND behind the runner to 8 units ahead
 #define FLOOR_ROWS (FLOOR_NEAR_ROWS + (FLOOR_SPAN_ROWS - FLOOR_NEAR_ROWS) / 2)
