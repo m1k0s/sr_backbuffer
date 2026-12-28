@@ -3205,7 +3205,7 @@ struct sr_display_t
     uint32_t serial;                ///< Internal: a number no other display has, never 0, so that a library that remembers a display can tell it from one created later at its address.
     int16_t changed_first_row;      ///< Internal: while a banded display presents, the first row of the bands that it draws, so that a library can get ready to draw in them, and no others, once.
     int16_t changed_last_row;       ///< Internal: the last row of those bands.
-    sr_draw_callback_t tentative_draw; ///< Internal: the function of the callbacks (sr_draw_callback()) that a library has recorded in this frame before it knows which bands they draw in, or NULL.
+    sr_draw_callback_t tentative_draw; ///< Internal: the function that a library's tentative calls are recorded with (sr_draw_callback()), which is how the display recognises them: those recorded before the library knows which bands they draw in. NULL if this frame has none.
     bool (*tentative_draws_in_band)(const sr_backbuffer_t* band, const void* data); ///< Internal: tells whether such a callback, given its data, draws anything within the scissor of a band pixmap. A banded display calls it just before it draws a band, and leaves out the callbacks that don't.
     uint32_t all_changed_frames;    ///< Internal: how many frames in a row every band that such callbacks were recorded in has changed, so that the library needn't work out which bands change while they all do.
 };
