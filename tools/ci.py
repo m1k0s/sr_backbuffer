@@ -18,10 +18,13 @@
 #
 # A full run that passes records the tree it tested (the working tree's, as a git tree hash) and
 # its fingerprint, what CI reads in it (tools/ci_inputs.py: not notes, most tools, nor most
-# comments), for tools/land.py. Nothing is run again for a tree whose fingerprint has passed, nor
-# for a branch that changes nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). A
-# full run on a branch that lacks commits on master which change what CI reads starts with a
-# warning: what lands is tested with them (tools/land.py --sync).
+# comments), for tools/land.py. A run that skipped a build or a test, as master's do when what they
+# read had passed (build.yml's tested job), is not recorded, as it tested nothing.
+#
+# Nothing is run again for a tree whose fingerprint has passed, nor for a branch that changes
+# nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). A full run on a branch that
+# lacks commits on master which change what CI reads starts with a warning: what lands is tested
+# with them (tools/land.py --sync).
 #
 # A dropped connection is retried for up to 10 minutes (through the tunnel when debian.py finds
 # only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
@@ -254,6 +257,13 @@ web = debian.reach('ci.py')
 api = f'{web}/api/v1/repos/{path_in_gitea}'
 secret = token()
 
+if args.started:
+    commit = git('rev-parse', '--verify', f'{args.started}^{{commit}}')
+    found = started_run(commit)
+    if found is None:
+        sys.exit(f'ci.py: no run started for {commit[:7]}')
+    print(f"run {found['id']} on {found.get('head_branch')}: {found.get('html_url', '')}")
+    sys.exit(0)
 if args.run:
     # A run already started: its branch says whether it is a board's.
     run = get(f'actions/runs/{args.run}')
@@ -278,13 +288,7 @@ else:
     git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
     print(f'pushed {commit[:7]} to {branch}' + (f' for board.py {shlex.join(board_args)}' if board_args else ''))
 
-    # The run the push started.
-    for _ in range(12):
-        runs = [r for r in get(f'actions/runs?head_sha={commit}').get('workflow_runs') or [] if r.get('head_branch') == branch]
-        if runs:
-            run = max(runs, key=lambda r: r['id'])
-            break
-        time.sleep(5)
+    run = started_run(commit, branch)
     if run is None:
         sys.exit(f'ci.py: no run started for {commit[:7]} (does a workflow run on pushes to {branch}?)')
 print(f"run {run['id']} on {branch}: {run.get('html_url', '')}")
@@ -421,6 +425,10 @@ elif unfinished:
     print(f"not all passed: {', '.join(unfinished)} didn't run to the end")
 else:
     print('all passed')
-    if tree and not board:
+    # Every branch's run skips these two; one that skipped another job took its result as known.
+    skipped = sorted({job['name'] for job in jobs if job.get('conclusion') == 'skipped'} - {'tested', 'coverage'})
+    if skipped and not board:
+        print(f"not recorded as a pass, as the run skipped {', '.join(skipped)}")
+    elif tree and not board:
         ci_inputs.record(tree, run['id'], branch)
 sys.exit(1 if failed or unfinished else 0)
