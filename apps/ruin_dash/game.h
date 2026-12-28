@@ -1,5 +1,5 @@
 // The game ruin_dash plays: the rules, the state and the input, with nothing drawn. The app
-// (app.c) shows the state and passes it the time and the events. See TODO_ruin_dash.md.
+// (app.c) shows the state and passes it the time and the events.
 //
 // The runner runs by itself along a track that winds. One button is the whole game: a press does
 // what the next obstacle needs, if it is in reach, and jumps otherwise:
