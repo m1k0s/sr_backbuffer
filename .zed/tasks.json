@@ -32,32 +32,32 @@
   },
   {
     "label": "ESP32 Upload and read T-Display-S3-AMOLED-V2 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-V2 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30 -v",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-V2 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --fps --keep --seconds 30 -v",
     "save": "all",
   },
   {
     "label": "ESP32 Upload and read T-Display-S3-AMOLED-touch (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-touch --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30 -v",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-touch --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --fps --keep --seconds 30 -v",
     "save": "all",
   },
   {
     "label": "ESP32 Upload and read T-Display-S3-AMOLED-touch-b (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-touch-b --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30 -v",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-touch-b --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --fps --keep --seconds 30 -v",
     "save": "all",
   },
   {
     "label": "ESP32 Upload and read Waveshare-S3-Touch-AMOLED-V1 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V1 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30 -v",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V1 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --fps --keep --seconds 30 -v",
     "save": "all",
   },
   {
     "label": "ESP32 Upload and read Waveshare-S3-Touch-AMOLED-V2 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V2 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30 -v",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V2 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --fps --keep --seconds 30 -v",
     "save": "all",
   },
   {
     "label": "ESP32 Upload and read Waveshare-S3-Touch-AMOLED-V2-b (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V2-b --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30 -v",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V2-b --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --fps --keep --seconds 30 -v",
     "save": "all",
   },
 ]
