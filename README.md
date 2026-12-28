@@ -254,9 +254,9 @@ The hashes are the same with clang, gcc, clang-cl and cl. When a change alters t
 `regression.sh --compare` shows what changed, and [tools/check/README.md](tools/check/README.md)
 says what to do next. `tools/verify.sh` (`tools\verify.bat` on Windows) runs everything a
 commit has to pass on this machine: every build in debug and release, with warnings as errors,
-and the tests. On every pull request and push to `master`, GitHub builds every app on Linux and
-runs the tests (`.github/workflows/build.yml`); the tests under the sanitizers and the macOS,
-Windows and ESP32 builds run when the workflow is started by hand.
+and the tests. On every pull request, GitHub builds the apps for macOS, Linux, Windows and the
+ESP32, and runs the tests on Linux, under the sanitizers too, and on Windows
+(`.github/workflows/build.yml`). On a push to `master` it builds and tests on Linux alone.
 
 ## Contributing
 
