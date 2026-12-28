@@ -16,11 +16,12 @@
 # only those jobs, as the run's next attempt. A run already run again, by another ci.py or by
 # hand, is followed in its latest attempt. Each job's line names the runner that took it.
 #
-# A full run that passes records the tree it tested (the working tree's, as a git tree hash) in
-# ci_passed.txt in the git common directory, which every worktree shares: tools/land.py lands a
-# branch only if its tip's tree is there. A tree already recorded is not run again: ci.py says
-# which run passed it and exits 0 (--again runs it anyway). A full run on a branch that lacks
-# commits on master starts with a warning: what lands is tested with them (tools/land.py --sync).
+# A full run that passes records the tree it tested (the working tree's, as a git tree hash) and
+# its fingerprint, what CI reads in it (tools/ci_inputs.py: not notes, most tools, nor most
+# comments), for tools/land.py. Nothing is run again for a tree whose fingerprint has passed, nor
+# for a branch that changes nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). A
+# full run on a branch that lacks commits on master which change what CI reads starts with a
+# warning: what lands is tested with them (tools/land.py --sync).
 #
 # A dropped connection is retried for up to 10 minutes (through the tunnel when debian.py finds
 # only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
@@ -48,7 +49,7 @@
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
 # web, http://debian.local:3000 by default, or a tunnel's when only that reaches it (debian.py).
 import argparse, json, os, re, shlex, subprocess, sys, tempfile, time, urllib.error, urllib.request
-import debian
+import ci_inputs, debian
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
@@ -192,16 +193,6 @@ for i, arg in enumerate(board_args):
         break
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
-passed_file = os.path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir'), 'ci_passed.txt')
-
-
-def passed_run(tree):
-    # The run that passed this tree, from ci_passed.txt's lines: tree, run, time, branch.
-    try:
-        with open(passed_file) as f:
-            return next((line.split()[1] for line in f if line.split()[:1] == [tree]), None)
-    except OSError:
-        return None
 
 
 def working_tree():
@@ -216,15 +207,21 @@ def working_tree():
 tree = None
 if not board and not args.run:
     tree = working_tree()
-    before = passed_run(tree)
-    if before and not args.again:
-        print(f'this tree ({tree[:12]}) passed in run {before}: nothing to run (--again runs it anyway)')
+    before, exact = ci_inputs.passed_run(tree)
+    base = git('merge-base', 'HEAD', 'master')
+    why = None
+    if before:
+        why = f"{'this tree' if exact else 'what CI reads in this tree'} ({tree[:12]}) passed in {before}"
+    elif git('branch', '--show-current') != 'master' and not ci_inputs.changed(base, tree):
+        why = 'this branch changes nothing that CI reads (tools/ci_inputs.py)'
+    if why and not args.again:
+        print(f'{why}: nothing to run (--again runs it anyway)')
         print('all passed')
         sys.exit(0)
-    behind = int(git('rev-list', '--count', 'HEAD..master'))
-    if behind:
-        print(f'warning: master has {behind} commit{"s" if behind > 1 else ""} this branch lacks, which this run '
-              "doesn't test: to land it, stop this, run tools/land.py --sync and start again")
+    untested = ci_inputs.changed(base, 'master')
+    if untested:
+        print(f'warning: master has changed what CI reads ({ci_inputs.named(untested)}) since this branch last had it, '
+              "which this run doesn't test: to land it, stop this, run tools/land.py --sync and start again")
 # board.py's own parser checks its arguments here, before the push and the wait for a runner.
 if board and not args.run:
     checked = subprocess.run([sys.executable, os.path.join(repo, 'tools', 'board.py'), board, '--check-args'] + board_args)
@@ -425,7 +422,5 @@ elif unfinished:
 else:
     print('all passed')
     if tree and not board:
-        with open(passed_file, 'a') as f:
-            f.write(f"{tree} {run['id']} {time.strftime('%Y-%m-%dT%H:%M:%S')} {branch}\n")
-        print(f'recorded: tree {tree[:12]} passed (tools/land.py lands a branch whose tip has it)')
+        ci_inputs.record(tree, run['id'], branch)
 sys.exit(1 if failed or unfinished else 0)

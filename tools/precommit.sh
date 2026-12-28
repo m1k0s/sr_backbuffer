@@ -19,8 +19,16 @@
 #   packs       check_make_pack.py (make_pack.py's prefabs and scenes, and scene_raid's pack made
 #               again) when tools/assets/, apps/scene_raid/, lib/sr_assets/ or lib/sr_3d_scene/
 #               changed
+#   docs        doxygen2md.py (the API wiki's pages, which fail on Doxygen's warnings) when a
+#               header it reads, its settings or a guide in docs/ changed, or a file is gone, as
+#               a guide may link to it (when Doxygen is installed)
 #   workflows   check_workflows.py (each expression where GitHub allows it, as Gitea doesn't
 #               check) when .github/ changed
+#   ci_inputs   ci_inputs.py --check (that CI runs nothing it is said never to read) when
+#               .github/, tools/ or a platform's scripts changed
+#
+# A change to comments, notes or tools that CI doesn't read (tools/ci_inputs.py) may land after this
+# alone: desktop, arduino and docs are the checks that read comments.
 #
 # First it refuses a new file over 1 MB, such as a tool's output left in the worktree, which
 # `git add -A` would commit; SR_LARGE_FILES=1 lets one through. It also refuses files in an app's
@@ -125,6 +133,17 @@ if touches '^(tools/assets|apps/scene_raid|lib/sr_assets|lib/sr_3d_scene)/'; the
 fi
 if touches '^(\.github|tools/ci/check_workflows\.py)'; then
     step workflows python3 -I tools/ci/check_workflows.py
+fi
+gone=$(git diff --no-renames --diff-filter=D --name-only "$base")
+if [ -n "$gone" ] || touches '^(lib|platforms/common)/.*\.(h|dox)$|^docs/.*\.md$|^LICENSE$|^tools/docs/doxygen2md\.py$'; then
+    if command -v doxygen > /dev/null; then
+        step docs python3 -I tools/docs/doxygen2md.py build/precommit/wiki
+    else
+        echo "  skipped docs (no Doxygen)"
+    fi
+fi
+if touches '^(\.github|tools|platforms)/|^platformio\.ini$'; then
+    step ci_inputs python3 -I tools/ci_inputs.py --check
 fi
 if touches '^(lib|apps|platforms/(common|desktop|posix)|external|tools/check)/'; then
     step regression tools/check/regression.sh macos esp32 examples

@@ -19,7 +19,8 @@
 # ~/vm/verify/<checkout> (the VM's Z:\verify\<checkout>), and in the VM C:\verify\<checkout>
 # and C:\build\verify-<checkout>-<compiler>. VERIFY_LINUX and VERIFY_WINDOWS name the machines
 # (debian.local, and $USER@192.168.122.60 reached through it). A --remote run that passes records
-# the working tree's git tree in ci_passed.txt, as tools/ci.py does, for tools/land.py.
+# the working tree's git tree in ci_passed.txt, as tools/ci.py does, for tools/land.py
+# (tools/ci_inputs.py).
 set -e
 repo=$(cd "$(dirname "$0")/.." && pwd)
 logs=$repo/build/verify
@@ -168,7 +169,6 @@ for name in $steps; do
 done
 [ $failed = 0 ] && echo "all passed" || echo "failed"
 if [ $failed = 0 ] && $remote; then
-    echo "$tree verify.sh $(date +%Y-%m-%dT%H:%M:%S) $checkout" >> "$(git rev-parse --path-format=absolute --git-common-dir)/ci_passed.txt"
-    echo "recorded: tree ${tree:0:12} passed (tools/land.py lands a branch whose tip has it)"
+    python3 -I tools/ci_inputs.py --record "$tree" verify.sh "$checkout"
 fi
 exit $failed
