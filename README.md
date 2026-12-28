@@ -164,11 +164,12 @@ The pitch is at most 32767 bytes, so the larger buffer is at most 16383 pixels w
 The pixel format is set when compiling (`SR_PIXEL_XRGB8888`, `SR_PIXEL_RGB565` or
 `SR_PIXEL_RGB565_SWAPPED`, the default), so pick the one your buffer uses.
 
-The API is documented in the headers. The top of each describes what it offers and how to set
-it up, and its configuration macros (the pixel format, fixed-point options, debug builds) come
-next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app.c) and
-[`apps/hello_3d_world/app.c`](apps/hello_3d_world/app.c) are complete examples. Doxygen builds
-the docs from `lib/backbuffer/backbuffer.dox`:
+The API is documented in the [wiki](https://github.com/m1k0s/sr_backbuffer/wiki), which is
+generated from the comments in the headers. The top of each header describes what it offers and
+how to set it up, and its configuration macros (the pixel format, fixed-point options, debug
+builds) come next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app.c)
+and [`apps/hello_3d_world/app.c`](apps/hello_3d_world/app.c) are complete examples. Doxygen
+builds the docs as HTML from `lib/backbuffer/backbuffer.dox`:
 `cd lib/backbuffer && doxygen backbuffer.dox`.
 
 ### Profiling
