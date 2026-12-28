@@ -61,6 +61,8 @@ override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257
 
 - The platform's allocator (`default_allocate`) leaves `INTERNAL_RAM_RESERVE` free for ESP-IDF
   and the drivers; apps use it rather than `malloc`.
+- The data cache is 64 KB, not the prebuilt libraries' 32 (`DATA_CACHE_KB` in `main_esp32.cpp`,
+  through a linker wrap that `data_cache.py` checks), so the heap has 32 KB less.
 - `NDEBUG` (`platformio.ini`) makes `assert` and `ESP_ERROR_CHECK` do nothing: handle run-time
   errors, or they go unseen (an SPI transfer that failed to queue hung the board silently).
 - Allocate anything sizeable through an allocator (PSRAM), never as static data: builds with
