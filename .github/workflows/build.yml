@@ -8,10 +8,10 @@
 # the test app with every REPORT_* switch (snapshots and reports, off otherwise) once on each
 # platform; the regression tests (every scene's frames against the golden hashes, asserts on: on
 # Linux, under the sanitizers too, and with both Windows compilers); the ESP32 build's pixel loops
-# (codegen.py); and no Arduino API in the sources (arduino.sh, in the Linux job). Coverage runs on
-# master alone. It runs on the local
-# Gitea (tools/ci), whose runners take the same labels,
-# every job on every push: that is what sessions verify with (tools/ci.py). A push to master there
+# (codegen.py); no Arduino API in the sources (arduino.sh, in the Linux job); and the headers alone,
+# as C99 and C++20 (standalone.sh, there too). Coverage runs on master alone. It runs on the local
+# Gitea (tools/ci), whose runners take the same labels, every job on every push: that is what
+# sessions verify with (tools/ci.py). A push to master there
 # runs no job of these if it changes nothing they read (tools/ci_inputs.py: notes, most tools and
 # most comments), and coverage alone if what they read is what tools/land.py's merge has from its
 # branch's tip, which ci.py passed (the tested job; a merge with --no-ci goes unchecked); otherwise
@@ -152,6 +152,7 @@ jobs:
       - name: ccache's compilers first
         run: if [ -d /usr/lib/ccache ]; then echo /usr/lib/ccache >> "$GITHUB_PATH"; fi
       - run: tools/check/arduino.sh
+      - run: tools/check/standalone.sh clang gcc
       - run: python3 -I tools/assets/check_m3g.py
       - run: python3 -I tools/assets/check_make_pack.py
       - run: platforms/linux/build.sh debug

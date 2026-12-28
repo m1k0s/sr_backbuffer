@@ -8,6 +8,13 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ## [Unreleased]
 
+### Fixed
+
+- The implementations build without warnings with `-Wall`, in the default pixel format and with
+  `SR_ANTIALIAS` 0 too, where a function was unused. The README says which warnings of `-Wextra` to
+  turn off.
+- With `-Wextra` and `NDEBUG`, including `sr_backbuffer.h` no longer warns of unused parameters.
+
 ## [1.0.0] - 2026-12-28
 
 The first stable release. Since 0.9.0, the libraries have gained:

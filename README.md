@@ -102,7 +102,7 @@ Ruin Dash was built with `-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SHOW_FPS=0` as well
 ## Using the libraries
 
 Copy the headers you need from `lib/` into your project. Include them the same way everywhere,
-and in exactly one C or C++ file define the implementation first:
+and in exactly one C or C++20 file define the implementation first:
 
 ```c
 #define SR_BACKBUFFER_IMPLEMENTATION
@@ -112,6 +112,11 @@ and in exactly one C or C++ file define the implementation first:
 #define SR_ASSETS_IMPLEMENTATION    // if you use sr_assets.h
 #include "sr_assets.h"
 ```
+
+The headers build without warnings with `-Wall`. With `-Wextra`, build the file that defines the
+implementations with `-Wno-unused-parameter -Wno-missing-field-initializers
+-Wno-implicit-fallthrough`. In C++, build every file that passes optional arguments by name with
+`-Wno-missing-field-initializers`: the compiler counts the arguments you leave out as missing.
 
 A display is a backbuffer the size of the screen and the functions that send it there. Each
 frame waits for the last one to be sent, draws and presents:

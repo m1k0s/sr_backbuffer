@@ -15,6 +15,7 @@
 #               (when PlatformIO is installed)
 #   arduino     arduino.sh (no Arduino API in the sources) when lib/, apps/ or platforms/
 #               changed
+#   standalone  standalone.sh (the headers alone, as C99 and C++20) when lib/ or tools/check/ changed
 #   assets      check_m3g.py (m3g_to_header.py's blending and sprites) when tools/assets/ changed
 #   packs       check_make_pack.py (make_pack.py's prefabs and scenes) when tools/assets/,
 #               lib/sr_assets/ or lib/sr_3d_scene/ changed
@@ -123,6 +124,9 @@ esp32()
 [ -z "$apps" ] || step desktop desktop
 if touches '^(lib|apps|platforms)/'; then
     step arduino tools/check/arduino.sh
+fi
+if touches '^(lib|tools/check)/'; then
+    step standalone tools/check/standalone.sh
 fi
 if touches '^tools/assets/'; then
     step assets python3 -I tools/assets/check_m3g.py
