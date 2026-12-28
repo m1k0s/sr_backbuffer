@@ -39,6 +39,8 @@ to the pixels drawn is listed under Changed.
   curve on their rate. What sr_3d has none of, such as noise and colours that change, is left out
   with one warning for each system.
 - `apps/particle_fountain`: a fountain of sparks that sways and changes colour, with bursts where asked.
+- Ruin Dash lays obstacles in designed patterns of two to four from 500 units on, and harder ones up to 2,000,
+  so that a run keeps getting harder. It stopped at 1,000. The course to 500 units is the same for a seed as before.
 - Textures can have mipmaps, so that far or slanted surfaces no longer shimmer.
   `sr_pixmap_create(w, h, NULL, allocator, pixel_allocator, .mipmapped = true)` makes a pixmap whose
   smaller levels follow its rows in the same buffer, `sr_pixmap_update_mipmaps()` averages them from
