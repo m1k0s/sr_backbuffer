@@ -1,13 +1,13 @@
 # Two backups (how to read and restore them: tools/ci/1_server.md):
 #
-#   copy    debian's nightly gitea dumps (tools/ci/debian/gitea_dump.sh, ~/gitea_backups) to the
-#           Mac's ~/Backups/gitea, so that they outlive debian's disk; the Mac's copies older than
-#           90 days are dropped
+#   copy    the newest 3 of debian's nightly gitea dumps (tools/ci/debian/gitea_dump.sh,
+#           ~/gitea_backups) to the Mac's ~/Backups/gitea, so that they outlive debian's disk; the
+#           Mac's older copies are dropped, as a dump is 35 GB
 #   issues  GitHub's issues (tools/issues.py export) to the branch backup/github_issues on the local
 #           Gitea, a commit when anything changed, so that one deleted by mistake can be read there
 #
 # On the local Gitea only (tools/ci), from master every 3 hours from 09:00 to 21:00, when the
-# laptop is usually awake (a run copies every dump it hasn't, so one it misses costs nothing), or by
+# laptop is usually awake (a run copies what it hasn't, so one it misses costs nothing), or by
 # hand (Actions, backup, "Run workflow"). Both run on the Mac runner, which runs as you: copy
 # reaches debian with your SSH key, and from the background macOS lets only an app the user allowed
 # reach the LAN (tools/ci/5_mac_runner.md), which the runner is; issues reads GitHub with your gh
@@ -30,12 +30,22 @@ jobs:
     if: github.server_url != 'https://github.com'
     runs-on: macos-latest
     steps:
-      - run: |
+      # The newest 3 by name, which has the date, not by age: the Mac's last copies must stay when
+      # debian makes no more. Only those are copied, as debian keeps more than the Mac does. The
+      # old ones go before the copy too, so that a full disk can't stop it, with what an rsync that
+      # was killed left (.gitea-dump-*).
+      - name: Copy the newest 3 dumps to ~/Backups/gitea
+        run: |
           mkdir -p ~/Backups/gitea
-          rsync -a -e 'ssh -o BatchMode=yes' --include='gitea-dump-*.zip' --exclude='*' \
-              debian.local:gitea_backups/ ~/Backups/gitea/
-          find ~/Backups/gitea -name 'gitea-dump-*.zip' -mtime +90 -delete
-          ls -lh ~/Backups/gitea | tail -3
+          cd ~/Backups/gitea
+          drop_old() { find . -name 'gitea-dump-*.zip' | sort -r | tail -n +4 | xargs rm -fv; }
+          newest=$(ssh -o BatchMode=yes debian.local 'cd gitea_backups && ls gitea-dump-*.zip | tail -3')
+          find . -name '.gitea-dump-*' -delete
+          drop_old
+          rsync -a -e 'ssh -o BatchMode=yes' $(printf -- '--include=%s ' $newest) --exclude='*' \
+              debian.local:gitea_backups/ ./
+          drop_old
+          ls -lh
 
   issues:
     if: github.server_url != 'https://github.com'

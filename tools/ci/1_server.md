@@ -95,9 +95,9 @@ later, use `gitea dump` instead, which writes one archive its restore reads.
 
 Automatic once deployed: a nightly `gitea dump` at 03:00 (`debian/gitea_dump.sh`, the systemd
 user timer `gitea_dump.timer` that `deploy.sh` installs) into `~/gitea_backups` on debian, kept
-14 days. The workflow `backup.yml` copies them to the Mac's `~/Backups/gitea` on the Mac runner
-every 3 hours from 09:00 to 21:00, when the laptop is usually awake, kept 90 days. A dump has
-everything: the database, repositories, CI logs, `app.ini`.
+14 days. The workflow `backup.yml` copies the newest 3 to the Mac's `~/Backups/gitea` on the Mac
+runner every 3 hours from 09:00 to 21:00, when the laptop is usually awake, and drops the Mac's
+older ones: a dump is 35 GB. It has everything: the database, repositories, CI logs, `app.ini`.
 
 Check it: `ssh debian.local 'ls -lh gitea_backups; journalctl --user -u gitea_dump -n 3'`,
 `ls -lh ~/Backups/gitea`.
