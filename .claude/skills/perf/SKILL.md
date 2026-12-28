@@ -96,12 +96,17 @@ at 30 a second: the average time of a frame, and the frame rate every 2 seconds 
 with them, not with two runs and a script. Ruin Dash, playing the same run each time:
 
 ```bash
-tools/board.py ENV --fps --app ruin_dash --seconds 45 --against master --pads 0,688,1376 \
+tools/board.py ENV --fps --step 33 --app ruin_dash --seconds 45 --against master --pads 0,688,1376 \
   --flags "-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SEED=1"
 ```
 
+- **`--step MS`** moves the app's clock on MS a frame, so that every build draws the same frames. Use it
+  whenever the app plays itself. Without it, a build draws a still stretch, whose bands are skipped, at
+  hundreds of frames a second, and the average moves with where those stretches fall in the run: the
+  same code twice, in Scene Raid, was 2.2% apart without it and 0.0% with it.
 - `AUTOPLAY=1` plays and clears every obstacle; `SEED=1` lays the same track (`game.h`). An app that
-  doesn't play itself is played by `--input SCRIPT`, the same in each build.
+  doesn't play itself is played by `--input SCRIPT`, without `--step`: compare the rates of the stretches
+  where it moves, not the average, if it also stands still.
 - `-DREPORT_FPS=1` alone prints the rate that a player sees, vsync and all.
 - To choose between variants of an app's own code, draw them in turn in one build and log each
   one's time: no placement between them, and one flash.

@@ -133,7 +133,9 @@ to the pixels drawn is listed under Changed.
   (`docs/scripting.md` lists the commands).
 - `tools/board.py ENV --fps --app APP` times an app's frames on a board, with vsync off
   (`-DVSYNC_FPS=0`, new). It takes `--against REV`, `--against-lib REV`, `--pads` and `--input`, so
-  that two builds of an app can be compared in one run, as the perf suite's could.
+  that two builds of an app can be compared in one run, as the perf suite's could. `--step MS` moves the
+  app's clock on by MS milliseconds a frame (`-DCLOCK_STEP_MS`, new), so that every build of an app that
+  plays itself draws the same frames, still stretches included.
 - `tools/board.py --input @FILE` reads a board's input from a file, and `--input` takes a step a line
   and comments (`#`) as well as steps separated by semicolons, so that one file of waits, keys,
   touches and drags works both on a board and with a desktop's `--script`.

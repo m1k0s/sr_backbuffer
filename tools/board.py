@@ -12,6 +12,7 @@
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --fps --app animation_viewer [--against master] [--pads 0,688,1376]   an app's frames
+#   tools/board.py ENV --fps --step 33 --app ruin_dash --against master   the same frames in each build
 #   tools/board.py ENV --snap shot.png --flags -DTEST_3D_SCENE=1   a frame of a build, as a PNG
 #   tools/board.py ENV --trace frames.json --app scene_raid   where each frame's time goes, on a timeline
 #   tools/board.py ENV --flags "-DTEST_3D_SCENE=1 -DREPORT_FPS=1" --input "wait 3000; right 5000; left 300"
@@ -57,6 +58,15 @@
 # many as the shortest has. The frame rates of each run follow, to see where in it two builds
 # differ. The app must do the same in each run: play itself, or be played by --input. A revision
 # from before VSYNC_FPS could be 0 has its vsync turned off too (without_vsync).
+#
+# --step MS moves the app's clock on MS milliseconds with each frame (-DCLOCK_STEP_MS), whatever
+# time the frame took, for an app that plays itself. By the board's clock, a build draws as many
+# frames of each part of the app as it has time for: more of a still one, whose bands are skipped
+# at hundreds a second, so the average depends on where those fall, and each report covers other
+# frames in each build. With a step every build draws the same frames, a report comes every 2
+# seconds of the app's clock and says which frame it ends with, and only the reports that every run
+# has are compared. --seconds is still how long the board is read. Not with --input, whose waits
+# are the host's seconds, nor for a revision from before CLOCK_STEP_MS.
 #
 # --pad-function NAME=BYTES adds never-run bytes to the end of a function (tools/pad_function.py),
 # and --pad-function-against to REV's: code after a function that changed size moves against the
@@ -175,6 +185,9 @@ parser.add_argument('--against-lib', metavar='REV', help='as --against, with REV
 parser.add_argument('--perf', action='store_true', help='the perf suite: -DTEST_PERF=1, from "perf: begin" to "perf: end"')
 parser.add_argument('--fps', action='store_true', help='time the app\'s frames, with vsync off: their average, and the '
                     'frame rate every 2 seconds')
+parser.add_argument('--step', metavar='MS', type=int, help='with --fps, move the app\'s clock on this many milliseconds '
+                    'a frame (33 is 30 frames a second), so that every build draws the same frames: for an app that '
+                    'plays itself')
 parser.add_argument('--pads', metavar='N,N,...', help='with --perf or --fps, a run at each PLACEMENT_PAD, e.g. 0,688,1376: '
                     'each entry\'s median, range and every run\'s time')
 parser.add_argument('--pad-function', metavar='NAME=N[,N...]', action='append', default=[], help='add N never-run bytes '
@@ -213,11 +226,18 @@ seconds = args.seconds or (600 if args.perf else 30)
 if args.fps:
     if args.perf or args.snap or args.trace or args.start or args.until or args.grep:
         parser.error('--fps goes without --perf, --snap, --trace, --from, --until and --grep')
+    if args.step is not None and args.input:
+        parser.error('--step goes without --input, whose waits are the host\'s seconds, not the app\'s')
+    if args.step is not None and not 1 <= args.step <= 1000:
+        parser.error('--step goes from 1 to 1000 milliseconds')
     # A flag of --flags' own replaces one of these. An app may have an IDLE_SECONDS of its own.
-    given = {'REPORT_FPS': 1, 'VSYNC_FPS': 0, **({'IDLE_SECONDS': 0} if seconds > 240 else {})}
+    given = {'REPORT_FPS': 1, 'VSYNC_FPS': 0, **({'IDLE_SECONDS': 0} if seconds > 240 else {}),
+             **({'CLOCK_STEP_MS': args.step} if args.step is not None else {})}
     args.flags = ' '.join([f'-D{name}={value}' for name, value in given.items() if f'-D{name}' not in args.flags]
                           + [args.flags]).strip()
     args.grep = '^fps:'
+elif args.step is not None:
+    parser.error('--step goes with --fps')
 timing = args.perf or args.fps
 if args.read and (args.flags or args.app or args.rev):
     parser.error('--read flashes nothing, so takes no --flags, --perf, --fps, --app or --rev')
@@ -439,6 +459,11 @@ def without_vsync(tree):
             file.write(text)
     elif 'vsync' in text:
         progress('that revision\'s vsync can\'t be turned off here: its app may be held to a frame rate')
+
+
+def has_clock_step(tree):
+    with open(os.path.join(tree, 'platforms', 'esp32', 'src', 'main_esp32.cpp'), encoding='utf-8') as file:
+        return 'CLOCK_STEP_MS' in file.read()
 
 
 def flash(flags, app=None, tree=repo, at='', pads=()):
@@ -862,25 +887,33 @@ def against_lines(base_runs, new_runs):
     return out
 
 
-frame_rate = re.compile(r'^fps: ([\d.]+)$')
+frame_rate = re.compile(r'^fps: ([\d.]+)(?: \(to frame (\d+)\))?$')
 
 
 def frame_rates(lines):
-    # What an --fps run printed, but the first, which counts the start-up.
-    return [float(match.group(1)) for match in map(frame_rate.match, lines) if match][1:]
+    # What an --fps run printed, but the first, which counts the start-up: {report: frame rate}, by
+    # the frame it ends with (--step), as the first ones can be lost while the port opens, or by its
+    # place in the run.
+    matches = [match for match in map(frame_rate.match, lines) if match]
+    return {int(match.group(2) or place): float(match.group(1)) for place, match in enumerate(matches) if place}
+
+
+def fps_reports():
+    # The reports that every run has.
+    return sorted(set.intersection(*(set(frame_rates(lines)) for *_, runs in trees for _, lines in runs)))
 
 
 def fps_lines():
     # The app's entry, summed up as the perf suite's are, then each run's frame rates.
-    count = min(len(frame_rates(lines)) for *_, runs in trees for _, lines in runs)
+    reports = fps_reports()
     entry = f'perf: {args.app or "demo"} frame'
     entries, rates_of = [], []
     for _, at, _, runs in trees:
         entries.append([])
         for label, lines in runs:
-            rates = frame_rates(lines)[:count]
+            rates = [frame_rates(lines)[report] for report in reports]
             # The mean of the reports' times, not of their rates: each 2 seconds of the run counts alike.
-            us = sum(1e6 / max(rate, 0.1) for rate in rates) / count
+            us = sum(1e6 / max(rate, 0.1) for rate in rates) / len(rates)
             entries[-1].append((label, [f'{entry:<34} {us:9.2f} us']))
             which = ', '.join(filter(None, [at or 'the working tree', f'padded by {label}' if label is not None else '']))
             rates_of.append(f'fps, {which}: ' + ' '.join(f'{rate:g}' for rate in rates))
@@ -909,6 +942,12 @@ try:
                           at, function_pads_against, []])
         trees.append([revision.checkout(repo, args.rev, progress) if args.rev else repo, f'at {args.rev}' if args.rev else '',
                       function_pads, []])
+        if args.step is not None:
+            for tree, at, *_ in trees:
+                if not has_clock_step(tree):
+                    flashed = False     # nothing to put back
+                    sys.exit(f'board.py: the build {at} has no CLOCK_STEP_MS, for --step: compare its libraries alone '
+                             '(--against-lib), or go without --step')
         for tree, at, steps, runs in trees:
             running = at or 'the working tree'
             if args.fps and tree != repo and '-DVSYNC_FPS=0' in flags:
@@ -934,6 +973,8 @@ finally:
     for tree, _, _, _ in trees:
         if tree != repo:
             shutil.rmtree(tree, ignore_errors=True)
+if args.fps and not panics and ended == 'done' and not fps_reports():
+    ended = 'without a report that every run has (read for longer: --seconds)'
 report_missed(lines)
 whole = not panics and ended == 'done'
 if args.fps and whole:
