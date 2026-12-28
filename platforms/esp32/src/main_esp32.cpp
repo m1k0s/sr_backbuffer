@@ -423,12 +423,13 @@ const char* platform_clipboard_get(uint32_t* length)
     return NULL;
 }
 
-// The data cache's size in KB, 32 or 64, or 0 for the framework's: 32 in Arduino's prebuilt
-// libraries. Any other than 0 needs -Wl,--wrap=rom_config_data_cache_mode in the build flags
-// (platformio.ini sets both), which has ESP-IDF's start-up code call the function below for the
-// ROM's; data_cache.py fails a build in which it doesn't. 64 takes 32 KB of internal RAM, which is
-// kept out of the heap. To time a build with the smaller cache: tools/board.py ENV --flags
-// "-DDATA_CACHE_KB=32".
+// The data cache's size in KB: 32, 64, or 0, the default, for the framework's, which is 32 in
+// Arduino's prebuilt libraries. platformio.ini sets 64 for every board. 64 takes 32 KB of internal
+// RAM, which is kept out of the heap. With 32 or 64, ESP-IDF's start-up code has to call the
+// function below for the ROM's, by -Wl,--wrap=rom_config_data_cache_mode when linking: under
+// PlatformIO data_cache.py adds the flag, and plain ESP-IDF has a setting of its own for the size
+// (CONFIG_ESP32S3_DATA_CACHE_64KB), so leave this 0 there. To time a build with the smaller cache:
+// tools/board.py ENV --flags "-DDATA_CACHE_KB=32".
 #ifndef DATA_CACHE_KB
 #define DATA_CACHE_KB 0
 #endif
