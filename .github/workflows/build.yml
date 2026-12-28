@@ -18,7 +18,9 @@
 # every job. The docs job, which reads comments and guides, runs whenever those change. On GitHub, a
 # pull request runs every job but coverage, as the local CI never sees it. A push there runs the
 # Linux and docs jobs alone, as the local CI has run the others before anything reaches GitHub.
-# Started by hand (Actions, this workflow, "Run workflow"), every job runs, coverage too.
+# Started by hand (Actions, this workflow, "Run workflow"), every job runs, coverage too. GitHub's
+# rules for master require a pull request's jobs by name (Settings, Rules): a job renamed, added or
+# split here is changed there too, or every pull request waits for the old name.
 #
 # Actions are pinned to a commit, with its release in a comment, and PlatformIO to a version
 # (PLATFORMIO_VERSION, which debian's and the Mac's own installs match: tools/ci/AGENTS.md). Bump
@@ -42,8 +44,9 @@ concurrency:
 # in runner.yaml's volume, shared by its jobs: platforms/esp32/ccache.py for PlatformIO, and its
 # compilers first on PATH for the Linux builds; the Windows and macOS jobs set their own, where the
 # runner has it (4_windows_runner.md, 5_mac_runner.md). Each job counts its own hits, in its stats
-# log. On GitHub only the Linux job installs it, and its cache ends with the job: its apps share the
-# library's objects, which take a minute to compile, and most changes would miss an older cache.
+# log. On GitHub the Linux job installs it, and the Windows image has one on its PATH, Strawberry
+# Perl's. Their caches end with the job: its apps share the library's objects, which take a minute
+# to compile on Linux, and most changes would miss an older cache.
 env:
   CCACHE_DIR: ${{ github.server_url == 'https://github.com' && '/tmp/ccache' || '/ccache' }}
   CCACHE_BASEDIR: ${{ github.workspace }}
@@ -337,7 +340,11 @@ jobs:
         shell: cmd
       - name: ccache's hits
         if: ${{ !cancelled() }}
-        run: if exist "C:\Program Files\ccache\ccache.exe" (ccache --show-log-stats) else (echo no ccache on this runner)
+        # The one on PATH, which the build takes. The step ends with where's status without the exit.
+        run: |
+          where /q ccache
+          if errorlevel 1 (echo no ccache on this runner) else (ccache --show-log-stats)
+          exit /b 0
         shell: cmd
 
   esp32:
