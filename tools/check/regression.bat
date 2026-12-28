@@ -71,7 +71,8 @@ for %%c in (!configurations!) do (
             echo %%c: no golden file ^(run regression.sh --update^)
             set "failed=1"
         ) else (
-            powershell -NoProfile -Command "$d = Compare-Object (Get-Content '!expected!') (Get-Content '!out!\hashes.txt') | Where-Object SideIndicator -eq '=>' | ForEach-Object { '  ' + (($_.InputObject -split ' ')[0..1] -join ' ') }; if ($d) { $d; exit 1 }" >"!out!\changes.txt"
+            rem Lines on either side alone: a scene that wasn't drawn is a change too.
+            powershell -NoProfile -Command "$d = Compare-Object (Get-Content '!expected!') (Get-Content '!out!\hashes.txt') | ForEach-Object { '  ' + (($_.InputObject -split ' ')[0..1] -join ' ') } | Select-Object -Unique; if ($d) { $d; exit 1 }" >"!out!\changes.txt"
             if errorlevel 1 (
                 if "%%c"=="examples" (echo examples: changed ^(example, second^):) else (echo %%c: changed ^(setting, scene^):)
                 type "!out!\changes.txt"
