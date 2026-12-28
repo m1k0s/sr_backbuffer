@@ -17,8 +17,9 @@ is on screen minutes before CI ends, never first shown with CI's result. An OK t
 the message was shown (a `/land`, or "land it once CI passes") starts at step 1, skipping what is
 done already: show the message and ask.
 
-**What the OK covers**: landing that message once CI passes, and, if master moves first, syncing,
-CI again and landing, as often as it takes, with nothing more asked. **What ends it**: a CI
+**What the OK covers**: landing that message once CI passes, and, if master first gains something
+that CI must test with it, syncing, CI again and landing, as often as it takes, with nothing more
+asked. **What ends it**: a CI
 failure, a sync with conflicts, or a change to the branch other than a clean sync, or to the
 message. Then stop, land nothing and say what happened; once it is fixed and CI is running
 again, show the message again and ask again.
@@ -29,22 +30,23 @@ again, show the message again and ask again.
    callers can see (API, behaviour, pixels); golden files updated with a change meant to alter
    pixels; the notes' word budgets when an `AGENTS.md` changed (`wc -w AGENTS.md */AGENTS.md
    */*/AGENTS.md`); no issue number in any commit message, in any form.
-3. **Bring master in**, unless the branch changes only `*.md`, `docs/` or `.claude/`: when
-   `git rev-list --count HEAD..master` isn't 0, `/sync`, without asking, so that CI tests what
-   lands.
-4. **Start CI**, unless the branch changes only `*.md`, `docs/` or `.claude/`: `tools/ci.py` in
-   the background, unpiped. Wait first for any board timing or check whose result could still
-   change the code: a run on a tree that then changes is wasted. With the local CI down,
-   `tools/verify.sh --remote`. `--no-ci` only when the user says so.
-5. **Preview and message**, as soon as CI has started. Run `tools/land.py TASK` (it runs
-   anywhere; it says that CI hasn't passed yet) and write the merge message to a file outside the
+3. **Preview**: `tools/land.py TASK` (it runs anywhere). Its `CI:` line judges the tree that the
+   merge will make, by what CI reads (`tools/ci_inputs.py`): not notes, most tools or most
+   comments, whichever side changed them. Do what it says and no more: no sync or run "to be safe".
+   - `not needed`, or what lands `passed`: skip step 4, even if master has moved.
+   - It names `--sync`: `/sync`, without asking, then step 4.
+   - Otherwise: step 4.
+4. **Start CI**: `tools/ci.py` in the background, unpiped. Wait first for any board timing or check
+   whose result could still change the code: a run on a tree that then changes is wasted. With the
+   local CI down, `tools/verify.sh --remote`. `--no-ci` only when the user says so.
+5. **Message**, as soon as CI has started. Write the merge message to a file outside the
    worktree, its path written out (the guard refuses variables): the job's `tmp/` folder, or the
    session's scratch folder. Its subject is `Merge TASK: ` then what changed and why, as in
    `git log --merges`; a body only when the subject can't carry it. An issue's closing comment,
    if it says more than the commit, goes in another file. Load `ExitWorktree` in the same turn.
 6. **Ask**, while CI runs: summarise the preview (commits, files), show the message whole, name
-   the issues landing will close, and say that CI takes about 8 minutes. Then ask, in a paragraph
-   of its own, whether to land it if CI passes, and end the turn. An OK while CI runs: say that
+   the issues landing will close, and say that CI takes about 8 minutes, or why it isn't needed.
+   Then ask, in a paragraph of its own, whether to land it (if CI passes), and end the turn. An OK while CI runs: say that
    you will land it when CI passes, and end the turn again. In a long session (context past about
    200k tokens) also suggest that the user runs `/compact` now: landing takes 10 to 20 more
    turns, each of which reads the whole context again. Name the message's file, the issues it
@@ -56,10 +58,7 @@ again, show the message again and ask again.
    - **Failed**: the OK, if given, has ended. Report what failed; one that looks unrelated to the
      change is in `tools/ci/AGENTS.md`. Fix and commit what is the branch's, then go back to
      step 3.
-7. **Land**, with the OK and CI passed:
-   - **Has master moved** since the sync (step 3's count, for the same branches)? `/sync`, run CI
-     again and come back here when it passes: the OK still holds. Say in a line that it is
-     happening, and don't ask. It lands without the sync only if the user says so.
+7. **Land**, with the OK and CI passed or not needed:
    - `ExitWorktree` with `keep` (`land.py` removes the worktree and the branch itself). If it
      answers that there is no active session to exit, this session was launched in the worktree
      (a forked or background one). If it answers that it stays because the folder it started in
@@ -70,14 +69,14 @@ again, show the message again and ask again.
    - In the main checkout, in the background, unpiped, with each issue the work finishes:
 
      ```bash
-     tools/land.py TASK -F FILE --master SHA --close N [--comment FILE]
+     tools/land.py TASK -F FILE --close N [--comment FILE]
      ```
 
-     SHA is the master that CI tested, `git merge-base master TASK`; the preview's is master when
-     it ran, which may have moved since the sync. Notes and docs land without `--master`. The
-     merge is signed: tell the user it is waiting for Touch ID. `--keep` keeps the worktree, the
-     branch and its CI branches for more work.
-   - Refused because master has moved: go back into the worktree and to the start of this step.
+     The merge is signed: tell the user it is waiting for Touch ID. `--keep` keeps the worktree,
+     the branch and its CI branches for more work.
+   - Refused because master has changed what CI reads: go back into the worktree, `/sync`, run CI
+     again and come back to this step when it passes. The OK still holds: say in a line that it is
+     happening, and don't ask. It lands without them (`--no-ci`) only if the user says so.
    - The signature failed, as when nobody was there for Touch ID: nothing landed. Say so and wait
      for the user, then start this step again; the OK still holds.
 8. **After**: read `land.py`'s output, which names the merge commit, the issues closed and those
