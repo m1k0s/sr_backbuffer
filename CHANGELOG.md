@@ -1216,6 +1216,8 @@ to the pixels drawn is listed under Changed.
   sky and moved with the camera. A material's depth offset no longer shifts its texture. A triangle
   that corrects perspective takes 12 bytes more in a triangle list.
 - A vertex can have `SR_ATTRIBUTES_MAX_SIZE` attributes, as documented, rather than one fewer.
+- Ruin Dash's autoplay (`-DRUIN_DASH_AUTOPLAY=1`) clears every obstacle at any speed. Past about 850 units it
+  could run into a beam or high arrows before it pressed.
 - A Nuklear window that is still active when the mouse moves to another no longer takes the wheel from
   it: turning the wheel in the same frame scrolled the window left behind, or nothing. So a scroll of
   `pack_viewer`'s inspector straight after a click in the hierarchy was lost, and the next click

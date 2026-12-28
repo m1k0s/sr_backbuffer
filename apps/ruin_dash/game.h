@@ -631,11 +631,12 @@ static void run_tick(void)
 //
 //   jump   (JUMP_TICKS / 2) ticks of travel - length / 2   peaks over the middle
 //   kick   KICK_REACH + (KICK_FIRST_TICK + 2) ticks        reaches it a little early
-//   slide  BODY_HALF + STEPS_PER_UNIT / 8                  held until the beam is passed
+//   slide  BODY_HALF + 4 ticks                             held until the beam is passed
 //
-// It presses on the one tick whose distance ahead falls within a tick's travel of the lead. The
-// game moves in whole steps at a fixed TICKS_PER_SECOND, so that press always clears the
-// obstacle, and with RUIN_DASH_SEED set every run is the same.
+// It presses on the first tick at or inside the lead, or as soon as the action before ends when
+// that lasts past it. Every lead leaves at least a tick's travel to spare at any speed, as the
+// runner covers up to a seventh of a unit in one. The game moves at a fixed TICKS_PER_SECOND, so
+// with RUIN_DASH_SEED set every run is the same.
 static void autoplay(void)
 {
     if (game.state != STATE_RUN)
@@ -665,11 +666,11 @@ static void autoplay(void)
     int32_t lead;
     switch (obstacle_action(next->kind))
     {
-    case ACTION_SLIDE: lead = BODY_HALF + STEPS_PER_UNIT / 8; break;
+    case ACTION_SLIDE: lead = BODY_HALF + 4 * game.speed / TICKS_PER_SECOND; break;
     case ACTION_KICK: lead = KICK_REACH + (KICK_FIRST_TICK + 2) * game.speed / TICKS_PER_SECOND; break;
     default: lead = (JUMP_TICKS / 2) * game.speed / TICKS_PER_SECOND - next->length / 2; break;
     }
-    if (ahead <= lead && ahead > lead - game.speed / TICKS_PER_SECOND - 1)
+    if (ahead <= lead)
     {
         input.pressed = true;
         input.press_tick = game.tick;
