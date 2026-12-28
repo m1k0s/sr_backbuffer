@@ -4,7 +4,7 @@
 // (see AGENTS.md).
 //
 // All that it draws is in an asset pack, resources/raid.srpack, which Unity exported with its ids,
-// raid_assets.h: Assets > Export Asset Pack... (mesh_3d_unity_exporter) of the scene arena2,
+// raid_assets.h: Assets > Export Asset Pack... (unity_exporter) of the scene arena2,
 // character-soldier.prefab, weapon-sword and weapon-spear, selected together. The game takes what
 // it needs from the scene, which can be rearranged in Unity:
 //

@@ -33,7 +33,7 @@ extern "C" {
  *    materials, sprite sheets and fonts share textures. Prefabs share the meshes and sprites that
  *    their nodes hold, and scenes their environments.
  *  - **Writing:** sr_assets_write() makes a pack from the library's structs, in builds with
- *    SR_ASSETS_WRITER: tools and tests. mesh_3d_unity_exporter writes packs from Unity. The
+ *    SR_ASSETS_WRITER: tools and tests. unity_exporter writes packs from Unity. The
  *    format is internal: this file's implementation describes it.
  *
  *  Pixmaps are stored as SR_PIXEL_RGB565_SWAPPED, every board's panel format, and read in

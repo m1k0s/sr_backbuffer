@@ -45,7 +45,7 @@
 // It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
 // says so when the synced one's ExportMesh.PackOf is missing or takes other arguments. Install it by copying it into the project:
 //
-//   cp mesh_3d_unity_exporter/ExportTest.cs <project>/Assets/Editor/
+//   cp unity_exporter/ExportTest.cs <project>/Assets/Editor/
 
 using System;
 using System.Collections.Generic;

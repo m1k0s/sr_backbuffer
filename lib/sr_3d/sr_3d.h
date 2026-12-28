@@ -31,7 +31,7 @@ extern "C" {
  *  - **Meshes** (sr_3d_mesh_t): submeshes of triangle strips, each with one material. Their
  *    vertices have positions (16 bits per coordinate), normals (8 bits), texture coordinates
  *    and colours, which can be specified per triangle, per vertex or for the whole mesh. Meshes
- *    can stay in program memory. mesh_3d_unity_exporter exports them from Unity.
+ *    can stay in program memory. unity_exporter exports them from Unity.
  *  - **Animation:** a mesh can have a skin (sr_3d_skin_t), each vertex on one or two bones with
  *    key frames of the bones' transforms, and clips of the key frames (sr_3d_animation_clip_t).
  *    A pose (sr_3d_pose_t, sr_3d_animation_pose()) blends two frames as the mesh is drawn, and

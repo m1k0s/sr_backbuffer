@@ -1,5 +1,5 @@
 // The ids of the assets in raid.srpack, for sr_assets_get(): sr_assets_hash() of each
-// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and
+// asset's name, as unity_exporter/MeshExporter.cs exported them. A mesh's clips and
 // bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them. A
 // sprite's sheet has the sprite's name. RAID_NODE_<NAME> is a tagged node's id, and
 // RAID_PREFAB_<NAME>_CLIP_<CLIP> and RAID_SCENE_<NAME>_CLIP_<CLIP> a clip's index in its

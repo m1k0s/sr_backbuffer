@@ -25,7 +25,7 @@
  * spout cap none, lid cap off; texture coordinates in the injective layout; symmetric
  * triangulation on; match edge normals and flipped triangulation off. Unity imported the OBJ with
  * a scale factor of 1 (not 0.01, which left positions too coarse in fixed point), its normals
- * imported from the file and its vertices welded, and mesh_3d_unity_exporter/MeshExporter.cs
+ * imported from the file and its vertices welded, and unity_exporter/MeshExporter.cs
  * exported it into utah_teapot.c: 821 positions in the model's own units, one submesh of
  * strips, with the exporter's default grey material (replaced below).
  */

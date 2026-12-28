@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+// The mesh, as exported by unity_exporter/MeshExporter.cs.
 extern const sr_3d_mesh_t utah_teapot_mesh;
 
 #ifdef  __cplusplus

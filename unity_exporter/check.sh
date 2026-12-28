@@ -7,7 +7,7 @@
 # tools/assets/make_pack.py --view, which must load the pack and draw it: into PNG if given, to
 # look at. Prints the compiler's errors and warnings, and exits with the first failure's status.
 #
-#   mesh_3d_unity_exporter/check.sh [PNG]
+#   unity_exporter/check.sh [PNG]
 #
 # Needs Mono (csc, mono), a Unity editor on this Mac and the host's C compiler. Neither step runs
 # what needs Unity, such as reading GameObjects: test an export in Unity before telling the user

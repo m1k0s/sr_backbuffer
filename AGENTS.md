@@ -67,7 +67,7 @@ same shared code behind a thin platform layer:
 - `tools/ci/`, `tools/ci.py`, `tools/ci_inputs.py`, `tools/land.py`, `tools/issues.py`: the
   maintainer's (see the end).
 - `tools/icons/make_icons.py`: Linux and Windows icons from the Mac's; rerun when it changes.
-- `mesh_3d_unity_exporter/`: the Unity scripts that export the meshes, and a menu syncing
+- `unity_exporter/`: the Unity scripts that export the meshes, and a menu syncing
   them from a worktree.
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
   `demo/common/canvas.c`, `overview.c`, `style_configurator.c`, `calculator.c`); `demo/demo.c`
@@ -197,7 +197,7 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 - `if (false) { ... }` blocks are deliberately disabled alternatives, kept compiling: don't
   remove them.
 - Mesh and font data are generated: don't reformat or hand-edit them where they can be
-  regenerated. A change to the mesh layout: see `mesh_3d_unity_exporter/AGENTS.md`.
+  regenerated. A change to the mesh layout: see `unity_exporter/AGENTS.md`.
 
 ## API and code style
 

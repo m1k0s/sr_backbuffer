@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-// The clips of character_archer_mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The clips of character_archer_mesh, as exported by unity_exporter/MeshExporter.cs:
 // indices into its sr_3d_mesh_t::clips.
 typedef enum
 {
@@ -26,7 +26,7 @@ typedef enum
     "holding-right-shoot", \
     "emote-yes"
 
-// The bones of character_archer_mesh's skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:
+// The bones of character_archer_mesh's skin, as exported by unity_exporter/MeshExporter.cs:
 // for sr_3d_skin_bone_transform().
 typedef enum
 {
@@ -40,7 +40,7 @@ typedef enum
     CHARACTER_ARCHER_BONE_COUNT
 } character_archer_bone_t;
 
-// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+// The mesh, as exported by unity_exporter/MeshExporter.cs.
 extern const sr_3d_mesh_t character_archer_mesh;
 
 #ifdef  __cplusplus

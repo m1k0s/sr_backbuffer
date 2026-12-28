@@ -127,4 +127,4 @@ SOFTWARE.
 ```
 
 Everything not listed here is this repository's own: the icons, `apps/demo/gear.xbm`, the cube
-and buckyball meshes and the Unity exporter (`mesh_3d_unity_exporter/`) among them.
+and buckyball meshes and the Unity exporter (`unity_exporter/`) among them.

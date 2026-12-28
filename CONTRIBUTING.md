@@ -100,7 +100,7 @@ Maintainer's setup, describes the maintainer's local CI: skip it. What reviews c
 ## Generated and vendored files
 
 - Fonts in `apps/content/fonts/` come from `tools/fonts/make_fonts.py`, and meshes in
-  `apps/*/meshes/` from the Unity exporter in `mesh_3d_unity_exporter/`. Change the
+  `apps/*/meshes/` from the Unity exporter in `unity_exporter/`. Change the
   generator and regenerate them rather than editing them by hand.
 - `external/Nuklear-4.13.4` is Nuklear with a few deliberate local edits. Keep changes there
   small.
