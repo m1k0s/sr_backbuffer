@@ -8,10 +8,9 @@ suggest a change and what a change has to pass before it is merged.
 For now, pull requests come from **collaborators**: people the maintainer has invited to the
 repository. Anyone can open an issue.
 
-The project is working towards 1.0 and its API still moves. Taking changes only from people who
-know where it is heading keeps reviews short and the design in one piece. A pull request from
-outside will be closed, though an idea in it may come back as an issue. Once the API settles,
-this will open up.
+Taking changes only from people who know where the project is heading keeps reviews short and the
+design in one piece. A pull request from outside will be closed, though an idea in it may come back
+as an issue.
 
 If you'd like to work on something, say so in an issue: that is how collaborators are found.
 

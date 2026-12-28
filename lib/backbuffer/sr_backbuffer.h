@@ -100,11 +100,15 @@
  *  sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, y, 32, 32, (sr_backbuffer_t*)&glow, 0);
  *  @endcode
  *
- *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
- *  and nuklear_backbuffer.h are released together with one version. Public structure layouts are
- *  part of the API, since fonts and images initialise them positionally. The API does not
- *  guarantee the exact pixels drawn; a minor release may change them. Internal details are not
- *  part of the API.
+ *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h,
+ *  sr_3d_scene.h, sr_assets.h and nuklear_backbuffer.h are released together with one version.
+ *  Code written for one release compiles with every later release of the same major version. A
+ *  minor release may add a field at the end of a public structure, where 0 means what the
+ *  structure did without the field, so zero the fields that you don't set. The fields before it
+ *  keep their order, since fonts and images initialise them positionally. Every release of a
+ *  major version loads the asset packs that its earlier releases wrote. The API does not
+ *  guarantee the sizes of structures or the exact pixels drawn; a minor release may change them.
+ *  Internal details are not part of the API.
  */
 
 #include <stdbool.h>
@@ -124,12 +128,13 @@
  *  The library's major version. It changes when a release breaks code or data written for the
  *  one before.
  */
-#define SR_BACKBUFFER_VERSION_MAJOR 0
+#define SR_BACKBUFFER_VERSION_MAJOR 1
 
 /**
- *  The library's minor version. It changes when a release adds to the API without breaking it.
+ *  The library's minor version. It changes when a release adds to the API without breaking it,
+ *  which includes a field at the end of a structure.
  */
-#define SR_BACKBUFFER_VERSION_MINOR 9
+#define SR_BACKBUFFER_VERSION_MINOR 0
 
 /**
  *  The library's patch version. It changes when a release only fixes bugs.
