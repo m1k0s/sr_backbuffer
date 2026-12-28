@@ -1,10 +1,17 @@
-# Copies debian's nightly gitea dumps (tools/ci/debian/gitea_dump.sh, ~/gitea_backups) to the
-# Mac's ~/Backups/gitea, so that they outlive debian's disk, and drops the Mac's copies older than
-# 90 days. On the local Gitea only (tools/ci), from master every 3 hours from 09:00 to 21:00, when
-# the laptop is usually awake (a run copies every dump it hasn't, so one it misses costs nothing),
-# or by hand (Actions, backup, "Run workflow"). It runs on the Mac runner because macOS lets only
-# an app the user allowed reach the LAN from the background (tools/ci/5_mac_runner.md), and the
-# runner is one; it reaches debian with your SSH key, as the runner runs as you.
+# Two backups (how to read and restore them: tools/ci/1_server.md):
+#
+#   copy    debian's nightly gitea dumps (tools/ci/debian/gitea_dump.sh, ~/gitea_backups) to the
+#           Mac's ~/Backups/gitea, so that they outlive debian's disk; the Mac's copies older than
+#           90 days are dropped
+#   issues  GitHub's issues (tools/issues.py export) to the branch backup/github_issues on the local
+#           Gitea, a commit when anything changed, so that one deleted by mistake can be read there
+#
+# On the local Gitea only (tools/ci), from master every 3 hours from 09:00 to 21:00, when the
+# laptop is usually awake (a run copies every dump it hasn't, so one it misses costs nothing), or by
+# hand (Actions, backup, "Run workflow"). Both run on the Mac runner, which runs as you: copy
+# reaches debian with your SSH key, and from the background macOS lets only an app the user allowed
+# reach the LAN (tools/ci/5_mac_runner.md), which the runner is; issues reads GitHub with your gh
+# login, as debian holds no GitHub credential.
 # It is disabled on GitHub (gh workflow disable backup.yml), where a schedule makes an empty run
 # whatever the job's `if`: leave it so.
 name: backup
@@ -29,3 +36,35 @@ jobs:
               debian.local:gitea_backups/ ~/Backups/gitea/
           find ~/Backups/gitea -name 'gitea-dump-*.zip' -mtime +90 -delete
           ls -lh ~/Backups/gitea | tail -3
+
+  issues:
+    if: github.server_url != 'https://github.com'
+    runs-on: macos-latest
+    permissions:
+      contents: write     # backup/github_issues, which the job's token pushes to
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # issues.py reads the repository of the origin remote, here Gitea's until it is set to
+      # GitHub's. The push is never forced, so nothing that the branch holds can be lost. Unsigned:
+      # your git configuration's signature would wait for Touch ID.
+      - name: Commit GitHub's issues to backup/github_issues
+        run: |
+          gitea=$(git remote get-url origin)
+          git remote set-url origin https://github.com/m1k0s/sr_backbuffer.git
+          if git ls-remote --exit-code "$gitea" refs/heads/backup/github_issues; then
+            git fetch -q --depth=1 "$gitea" refs/heads/backup/github_issues
+            git worktree add -q --detach ../backup FETCH_HEAD
+          else
+            git worktree add -q --orphan -b backup/github_issues ../backup
+          fi
+          python3 tools/issues.py export ../backup
+          cd ../backup
+          git add -A
+          if git diff --cached --quiet; then
+            echo 'nothing changed'
+          else
+            git diff --cached --stat | tail -20
+            git -c user.name='issues backup' -c user.email='issues-backup@debian.local' \
+                commit -q --no-gpg-sign -m "Issues at $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push -q "$gitea" HEAD:refs/heads/backup/github_issues
+          fi

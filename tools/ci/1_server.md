@@ -91,6 +91,8 @@ later, use `gitea dump` instead, which writes one archive its restore reads.
 
 ## Backups
 
+### Gitea's data
+
 Automatic once deployed: a nightly `gitea dump` at 03:00 (`debian/gitea_dump.sh`, the systemd
 user timer `gitea_dump.timer` that `deploy.sh` installs) into `~/gitea_backups` on debian, kept
 14 days. The workflow `backup.yml` copies them to the Mac's `~/Backups/gitea` on the Mac runner
@@ -99,6 +101,22 @@ everything: the database, repositories, CI logs, `app.ini`.
 
 Check it: `ssh debian.local 'ls -lh gitea_backups; journalctl --user -u gitea_dump -n 3'`,
 `ls -lh ~/Backups/gitea`.
+
+### GitHub's issues
+
+`backup.yml`'s other job, `issues`, runs `tools/issues.py export` on the Mac runner, with your `gh`
+login, and commits what changed to the branch `backup/github_issues` on the local Gitea: every
+issue with its comments, status and relationships, the labels and the milestones, as JSON. Its
+history keeps what was edited or deleted on GitHub since. Don't push it to GitHub. The branch
+`backup/issues` is the old tracker's, frozen on 2026-12-14, when the issues moved to GitHub.
+
+Check it: `git fetch local`, then `git log -3 --stat local/backup/github_issues`. To find something
+deleted, an issue, then a comment by some of its text:
+
+```bash
+git log --diff-filter=D --name-only local/backup/github_issues -- issues
+git log -p -S'some of its text' local/backup/github_issues -- issues
+```
 
 ### Restoring a dump
 

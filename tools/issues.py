@@ -75,8 +75,9 @@ It runs gh, signed in with the repo and project scopes (gh auth refresh -s proje
 # - list goes through GitHub's search, whose index can lag a just-changed issue by seconds;
 #   show and the commands that change an issue read it directly.
 # - close -l wontdo closes the issue as not planned, any other close as completed.
-# - export is the issues' backup in git. It keeps what someone would read or need to recreate
-#   them (no ids or URLs, which would change), sorted, so an unchanged issue writes the same file.
+# - export is the issues' backup in git, which .github/workflows/backup.yml commits to the local
+#   Gitea's backup/github_issues. It keeps what someone would read or need to recreate them (no ids
+#   or URLs, which would change), sorted, so an unchanged issue writes the same file.
 # - Relationships are GitHub's, set through GraphQL by node id. They don't set a status
 #   themselves: block --on sets status/blocked, and block --off and close name the issues they
 #   leave with nothing open blocking them but still status/blocked (some also wait on something
