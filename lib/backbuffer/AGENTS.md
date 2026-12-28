@@ -21,7 +21,8 @@ What it doesn't make obvious:
 - A banded display skips a band whose recorded bytes hash as the last frame's
   (`sr_recorder_band_hash`), so the same call must record the same bytes: write records through
   `sr_record_call`, which zeroes them, and copy structs with `memcpy`. A library's callback that
-  turns out to draw nothing in a band (`sr_display_t::reaches`) is left out of its hash.
+  turns out to draw nothing in a band (`sr_display_t::tentative_draws_in_band`) is left out of its
+  hash.
 - The recording functions and band pixmaps are internal: only displays use them.
 - The fonts initialise `sr_backbuffer_t` positionally, up to `key`: fields after it
   are zero for an ordinary backbuffer, and new ones go there. State only a display's backbuffer
