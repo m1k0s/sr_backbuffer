@@ -44,9 +44,9 @@ concurrency:
 # in runner.yaml's volume, shared by its jobs: platforms/esp32/ccache.py for PlatformIO, and its
 # compilers first on PATH for the Linux builds; the Windows and macOS jobs set their own, where the
 # runner has it (4_windows_runner.md, 5_mac_runner.md). Each job counts its own hits, in its stats
-# log. On GitHub the Linux job installs it, and the Windows image has one on its PATH, Strawberry
-# Perl's. Their caches end with the job: its apps share the library's objects, which take a minute
-# to compile on Linux, and most changes would miss an older cache.
+# log. On GitHub every job that compiles installs it, but for the Windows ones, whose image has one
+# on its PATH, Strawberry Perl's. Their caches end with the job: its builds share the library's
+# objects, which take a minute or more to compile, and most changes would miss an older cache.
 env:
   CCACHE_DIR: ${{ github.server_url == 'https://github.com' && '/tmp/ccache' || '/ccache' }}
   CCACHE_BASEDIR: ${{ github.workspace }}
@@ -111,6 +111,9 @@ jobs:
         run: |
           echo "CCACHE_DIR=$HOME/Library/Caches/ccache" >> "$GITHUB_ENV"
           echo "CCACHE_STATSLOG=$RUNNER_TEMP/ccache_stats.log" >> "$GITHUB_ENV"
+      # The local CI's runner has it already (tools/ci/5_mac_runner.md). The apps share the libraries'
+      # objects.
+      - run: command -v ccache > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
       - run: platforms/macos/build.sh debug
       - run: platforms/macos/build.sh release
       - run: platforms/macos/build.sh release hello_2d_world
@@ -201,8 +204,10 @@ jobs:
         run: if command -v ccache > /dev/null; then ccache --show-log-stats; else echo 'no ccache in this image'; fi
 
   # The same on GitHub, where one job takes 41 minutes: each part takes every third of the
-  # configurations and the examples. The local CI skips it, as tools/ci.py expects: three such jobs
-  # at once would take too much of debian's memory.
+  # configurations and the examples. ccache shares the scenes' objects between some of them, but
+  # seldom sr_3d's, whose compiles take the longest: two that are the same run side by side. The
+  # local CI skips this job, as tools/ci.py expects: three at once would take too much of debian's
+  # memory.
   sanitize_parts:
     name: sanitize ${{ matrix.part }} of 3
     if: ${{ github.event_name != 'push' && github.server_url == 'https://github.com' }}
@@ -215,11 +220,14 @@ jobs:
       PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm ccache
       - name: a third of the regression tests
         run: |
           names=$( (cat tools/check/configurations.txt; echo examples) | awk -v part="$PART" '!/^#/ && NF && ++n % 3 == part - 1 { print $1 }')
           tools/check/regression.sh --sanitize $names
+      - name: ccache's hits
+        if: ${{ !cancelled() }}
+        run: ccache --show-log-stats
 
   # The API wiki's pages, which fail on Doxygen's warnings (tools/docs/AGENTS.md). GitHub keeps
   # them as an artifact; the local CI's runner only checks them. A comment or a guide that lands
@@ -250,8 +258,8 @@ jobs:
       - name: ccache's compilers first
         run: if [ -d /usr/lib/ccache ]; then echo /usr/lib/ccache >> "$GITHUB_PATH"; fi
       - run: |
-          dpkg -s clang llvm libclang-rt-dev >/dev/null 2>&1 ||
-            (sudo apt-get update && sudo apt-get install -y clang llvm libclang-rt-dev)
+          dpkg -s clang llvm libclang-rt-dev ccache >/dev/null 2>&1 ||
+            (sudo apt-get update && sudo apt-get install -y clang llvm libclang-rt-dev ccache)
       - run: tools/check/coverage.sh
       - name: ccache's hits
         if: ${{ !cancelled() }}
@@ -363,6 +371,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install "platformio==$PLATFORMIO_VERSION"
+      # The local CI's job image has it already (tools/ci/job-ubuntu.Dockerfile). The envs, and the
+      # builds with other flags, share most objects.
+      - run: dpkg -s ccache >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ccache)
       - run: pio run
       - run: python3 tools/check/codegen.py
       # After codegen.py, which reads the demo's build.
