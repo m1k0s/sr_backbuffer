@@ -3473,9 +3473,10 @@ static inline void sr_divisor_initialize(sr_divisor_t* divisor, int64_t d)
     divisor->reciprocal = UINT64_MAX / divisor->magnitude;
 }
 
-// numerator / divisor, truncated towards zero as C's / does, exactly. The reciprocal
-// makes the quotient at most 2 short, which the remainder puts right.
-static inline int64_t sr_divide(int64_t numerator, const sr_divisor_t* divisor)
+// numerator / divisor, truncated towards zero as C's / does, exactly. The quotient's magnitude
+// must be under 2^31. The reciprocal makes the quotient at most 2 short, which the remainder
+// puts right.
+static inline int32_t sr_divide(int64_t numerator, const sr_divisor_t* divisor)
 {
     bool negative = (numerator < 0) != divisor->negative;
     uint64_t n = numerator < 0 ? (uint64_t)0 - (uint64_t)numerator : (uint64_t)numerator;
@@ -3486,8 +3487,8 @@ static inline int64_t sr_divide(int64_t numerator, const sr_divisor_t* divisor)
         ++q;
         r -= divisor->magnitude;
     }
-    // Quotients that matter fit in 63 bits; the caller checks the range it needs.
-    return negative ? -(int64_t)q : (int64_t)q;
+    assert(q <= INT32_MAX);
+    return negative ? -(int32_t)q : (int32_t)q;
 }
 
 // A divisor from 1 to 2^32 - 1 as a 32-bit reciprocal, for sr_reciprocal_divide: the
@@ -3613,8 +3614,9 @@ static SR_HOT int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_
                 ++bottom;
                 int32_t a_dx;
                 int32_t a_dy;
-                // A triangle so thin that a gradient doesn't fit can't be interpolated: see
-                // below.
+                // A triangle so thin that a gradient doesn't fit can't be interpolated. It
+                // covers next to no pixel centres, so drop it as degenerate rather than
+                // draw those few pixels with meaningless attributes.
                 if (!sr_reciprocal_divide((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2, &dx, &a_dx) ||
                     !sr_reciprocal_divide((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2, &dy, &a_dy))
                 {
@@ -3627,6 +3629,8 @@ static SR_HOT int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_
         }
 
         // A bigger area (a huge triangle, most of it off screen) by exact 64-bit division.
+        // Its gradients always fit: a numerator is the difference of two products of 32-bit
+        // values, under 2^63, and the area is at least 2^32.
         sr_divisor_t dx;
         sr_divisor_t dy;
         sr_divisor_initialize(&dx, area);
@@ -3639,17 +3643,8 @@ static SR_HOT int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_
             sr_fixed_t a2 = *bottom++;
             sr_fixed_t a0_a2 = a0 - a2;
             sr_fixed_t a1_a2 = a1 - a2;
-            int64_t a_dx = sr_divide((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2, &dx);
-            int64_t a_dy = sr_divide((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2, &dy);
-            // A triangle so thin that a gradient doesn't fit can't be interpolated. It
-            // covers next to no pixel centres, so drop it as degenerate rather than
-            // draw those few pixels with meaningless attributes.
-            if (a_dx != (sr_fixed_t)a_dx || a_dy != (sr_fixed_t)a_dy)
-            {
-                return 0;
-            }
-            *da_dx++ = (sr_fixed_t)a_dx;
-            *da_dy++ = (sr_fixed_t)a_dy;
+            *da_dx++ = sr_divide((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2, &dx);
+            *da_dy++ = sr_divide((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2, &dy);
         }
     }
 
