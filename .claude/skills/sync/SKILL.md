@@ -11,7 +11,8 @@ In the task's worktree, on its branch:
 tools/land.py --sync
 ```
 
-It sets uncommitted work aside under `refs/sync/BRANCH`, fast-forwards the branch to master or
+It fast-forwards the main checkout's master to Gitea's, which gains GitHub's commits by itself,
+sets uncommitted work aside under `refs/sync/BRANCH`, fast-forwards the branch to master or
 merges master in, then puts the work back. No rebase: the branch's commits keep their hashes.
 
 Conflicts are listed and left marked, the merge in progress. Resolve them, run

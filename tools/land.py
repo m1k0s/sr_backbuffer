@@ -36,6 +36,10 @@
 # most tools and most comments). So a branch of notes lands as it is, and a tested one lands without
 # a sync on a master that has only gained notes. Otherwise it says whether to --sync first.
 #
+# Gitea's master gains commits by itself: GitHub's (.github/workflows/follow_github.yml). Landing and
+# --sync first fast-forward the main checkout's master to it, as the push would be refused with the
+# merge already made; the preview, which changes nothing, says when it has commits that master lacks.
+#
 # Nothing in the main checkout may be in the merge's way: an untracked or ignored file where BRANCH
 # adds one, or an uncommitted change to a file BRANCH changes. Nor may anything be staged there: git
 # then refuses any merge.
@@ -137,6 +141,34 @@ def start(task):
          + (', platformio_local.ini copied' if os.path.exists(local) else ''))
 
 
+def catch_up(change=True):
+    # Fast-forwards the main checkout's master to Gitea's, or exits saying why it can't. With change
+    # False, exits if there is anything to bring in.
+    debian.reach('land.py')
+    git('fetch', '-q', 'local', 'master', cwd=main)
+    lacks = git('rev-list', '--count', 'master..local/master', cwd=main)
+    if lacks == '0':
+        return
+    if git('rev-list', '--count', 'local/master..master', cwd=main) != '0':
+        sys.exit("land.py: master and Gitea's have both moved: the user merges local/master into it in the main checkout")
+    if not change:
+        sys.exit(f"land.py: Gitea's master has {lacks} commits that master lacks, from GitHub, which what follows "
+                 "leaves out: tools/land.py --sync in the branch's worktree brings them in")
+    if git('branch', '--show-current', cwd=main) != 'master':
+        sys.exit(f"land.py: Gitea's master has {lacks} commits that master lacks, but the main checkout is not on master")
+    # Refused if an uncommitted, untracked or ignored file is in the way.
+    git('merge', '--ff-only', '--no-overwrite-ignore', '-q', 'local/master', cwd=main)
+    step(f"master fast-forwarded to Gitea's, {lacks} commits: {git('log', '--oneline', '-1', 'master', cwd=main)}")
+
+
+def try_catch_up(change=True):
+    # For what can go on with master as it is.
+    try:
+        catch_up(change)
+    except SystemExit as problem:
+        step(str(problem))
+
+
 def sync():
     here = git('rev-parse', '--show-toplevel')
     branch = git('branch', '--show-current', cwd=here)
@@ -144,6 +176,7 @@ def sync():
         sys.exit(f'land.py: --sync runs in {args.branch}\'s worktree, not on {branch or "a detached HEAD"}')
     if git('rev-parse', '--path-format=absolute', '--git-dir', cwd=here) == common:
         sys.exit('land.py: --sync runs in a worktree, not the main checkout')
+    try_catch_up()
     if git('merge-base', '--is-ancestor', 'master', 'HEAD', cwd=here, check=False).returncode == 0:
         step(f'{branch} already has everything on master')
         return
@@ -258,6 +291,10 @@ if git('branch', '--show-current', cwd=repo) != 'master':
     sys.exit('land.py: the main checkout is not on master')
 if git('rev-parse', '--verify', '-q', f'refs/heads/{args.branch}', cwd=repo, check=False).returncode != 0:
     sys.exit(f'land.py: no branch {args.branch}')
+if previewing:
+    try_catch_up(change=False)
+elif not args.drop:
+    catch_up()
 
 # The branch's worktree, if it has one, with nothing uncommitted (ignored files aside).
 worktree = None
