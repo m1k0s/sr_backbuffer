@@ -44,9 +44,9 @@ concurrency:
 # in runner.yaml's volume, shared by its jobs: platforms/esp32/ccache.py for PlatformIO, and its
 # compilers first on PATH for the Linux builds; the Windows and macOS jobs set their own, where the
 # runner has it (4_windows_runner.md, 5_mac_runner.md). Each job counts its own hits, in its stats
-# log. On GitHub the Linux job installs it, and the Windows image has one on its PATH, Strawberry
-# Perl's. Their caches end with the job: its apps share the library's objects, which take a minute
-# to compile on Linux, and most changes would miss an older cache.
+# log. On GitHub the Linux and ESP32 jobs install it, and the Windows image has one on its PATH,
+# Strawberry Perl's. Their caches end with the job: its builds share the library's objects, which
+# take a minute or more to compile, and most changes would miss an older cache.
 env:
   CCACHE_DIR: ${{ github.server_url == 'https://github.com' && '/tmp/ccache' || '/ccache' }}
   CCACHE_BASEDIR: ${{ github.workspace }}
@@ -363,6 +363,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install "platformio==$PLATFORMIO_VERSION"
+      # The local CI's job image has it already (tools/ci/job-ubuntu.Dockerfile). The envs, and the
+      # builds with other flags, share most objects.
+      - run: dpkg -s ccache >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ccache)
       - run: pio run
       - run: python3 tools/check/codegen.py
       # After codegen.py, which reads the demo's build.
