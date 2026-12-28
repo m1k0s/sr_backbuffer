@@ -442,8 +442,9 @@ elif unfinished:
     print(f"not all passed: {', '.join(unfinished)} didn't run to the end")
 else:
     print('all passed')
-    # Every branch's run skips these two; one that skipped another job took its result as known.
-    skipped = sorted({job['name'] for job in jobs if job.get('conclusion') == 'skipped'} - {'tested', 'coverage'})
+    # Every branch's run skips these two and GitHub's sanitize_parts ('sanitize 1 of 3'); one that
+    # skipped another job took its result as known.
+    skipped = sorted({job['name'] for job in jobs if job.get('conclusion') == 'skipped' and not job['name'].startswith('sanitize ')} - {'tested', 'coverage'})
     if skipped and not board:
         print(f"not recorded as a pass, as the run skipped {', '.join(skipped)}")
     elif tree and not board:

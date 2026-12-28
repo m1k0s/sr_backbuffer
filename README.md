@@ -164,11 +164,12 @@ The pitch is at most 32767 bytes, so the larger buffer is at most 16383 pixels w
 The pixel format is set when compiling (`SR_PIXEL_XRGB8888`, `SR_PIXEL_RGB565` or
 `SR_PIXEL_RGB565_SWAPPED`, the default), so pick the one your buffer uses.
 
-The API is documented in the headers. The top of each describes what it offers and how to set
-it up, and its configuration macros (the pixel format, fixed-point options, debug builds) come
-next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app.c) and
-[`apps/hello_3d_world/app.c`](apps/hello_3d_world/app.c) are complete examples. Doxygen builds
-the docs from `lib/backbuffer/backbuffer.dox`:
+The API is documented in the [wiki](https://github.com/m1k0s/sr_backbuffer/wiki), which is
+generated from the comments in the headers. The top of each header describes what it offers and
+how to set it up, and its configuration macros (the pixel format, fixed-point options, debug
+builds) come next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app.c)
+and [`apps/hello_3d_world/app.c`](apps/hello_3d_world/app.c) are complete examples. Doxygen
+builds the docs as HTML from `lib/backbuffer/backbuffer.dox`:
 `cd lib/backbuffer && doxygen backbuffer.dox`.
 
 ### Profiling
@@ -254,9 +255,9 @@ The hashes are the same with clang, gcc, clang-cl and cl. When a change alters t
 `regression.sh --compare` shows what changed, and [tools/check/README.md](tools/check/README.md)
 says what to do next. `tools/verify.sh` (`tools\verify.bat` on Windows) runs everything a
 commit has to pass on this machine: every build in debug and release, with warnings as errors,
-and the tests. On every pull request and push to `master`, GitHub builds every app on Linux and
-runs the tests (`.github/workflows/build.yml`); the tests under the sanitizers and the macOS,
-Windows and ESP32 builds run when the workflow is started by hand.
+and the tests. On every pull request, GitHub builds the apps for macOS, Linux, Windows and the
+ESP32, and runs the tests on Linux, under the sanitizers too, and on Windows
+(`.github/workflows/build.yml`). On a push to `master` it builds and tests on Linux alone.
 
 ## Contributing
 

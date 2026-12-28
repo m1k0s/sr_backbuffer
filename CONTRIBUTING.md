@@ -69,8 +69,8 @@ builds, flashes and times it (`-h` lists what else it does).
 - **Numbers, for a performance change:** the perf suite's timings on a named board, before and
   after (`.claude/skills/perf/SKILL.md`). The desktops' timings don't count.
 
-GitHub builds and tests only Linux on a pull request. The maintainer runs the other platforms
-and the boards before merging.
+On a pull request, GitHub builds every platform and runs the regression tests on Linux and
+Windows. The maintainer runs the boards before merging.
 
 ## Style
 

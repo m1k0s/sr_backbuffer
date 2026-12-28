@@ -16,9 +16,9 @@
 # most comments), and coverage alone if what they read is what tools/land.py's merge has from its
 # branch's tip, which ci.py passed (the tested job; a merge with --no-ci goes unchecked); otherwise
 # every job. The docs job, which reads comments and guides, runs whenever those change. On GitHub, a
-# push runs the Linux and docs jobs alone; the others run only when started by hand (Actions, this
-# workflow, "Run workflow"), as the local CI has run them before anything reaches GitHub, whose
-# included minutes the sanitizers and coverage would use up.
+# pull request runs every job but coverage, as the local CI never sees it. A push there runs the
+# Linux and docs jobs alone, as the local CI has run the others before anything reaches GitHub.
+# Started by hand (Actions, this workflow, "Run workflow"), every job runs, coverage too.
 #
 # Actions are pinned to a commit, with its release in a comment, and PlatformIO to a version
 # (PLATFORMIO_VERSION, which debian's and the Mac's own installs match: tools/ci/AGENTS.md). Bump
@@ -42,9 +42,10 @@ concurrency:
 # in runner.yaml's volume, shared by its jobs: platforms/esp32/ccache.py for PlatformIO, and its
 # compilers first on PATH for the Linux builds; the Windows and macOS jobs set their own, where the
 # runner has it (4_windows_runner.md, 5_mac_runner.md). Each job counts its own hits, in its stats
-# log.
+# log. On GitHub only the Linux job installs it, and its cache ends with the job: its apps share the
+# library's objects, which take a minute to compile, and most changes would miss an older cache.
 env:
-  CCACHE_DIR: /ccache
+  CCACHE_DIR: ${{ github.server_url == 'https://github.com' && '/tmp/ccache' || '/ccache' }}
   CCACHE_BASEDIR: ${{ github.workspace }}
   CCACHE_MAXSIZE: 4G
   CCACHE_STATSLOG: /tmp/ccache_stats.log
@@ -91,7 +92,7 @@ jobs:
 
   macos:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name == 'workflow_dispatch' || github.server_url != 'https://github.com') }}
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name != 'push' || github.server_url != 'https://github.com') }}
     runs-on: macos-latest
     # ccache's own folder in the runner's home (MacPorts' ccache, on the runner's PATH), shared by
     # every job there. Each job checks out into a folder of its own: the debug information in a
@@ -138,12 +139,12 @@ jobs:
       # First: GitHub refuses a whole workflow over an expression that Gitea runs.
       - run: python3 -I tools/ci/check_workflows.py
       - run: python3 -I tools/ci_inputs.py --check
-      - name: ccache's compilers first
-        run: if [ -d /usr/lib/ccache ]; then echo /usr/lib/ccache >> "$GITHUB_PATH"; fi
       # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
       - run: |
-          dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm xvfb xauth >/dev/null 2>&1 ||
-            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm xvfb xauth)
+          dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm xvfb xauth ccache >/dev/null 2>&1 ||
+            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm xvfb xauth ccache)
+      - name: ccache's compilers first
+        run: if [ -d /usr/lib/ccache ]; then echo /usr/lib/ccache >> "$GITHUB_PATH"; fi
       - run: tools/check/arduino.sh
       - run: python3 -I tools/assets/check_m3g.py
       - run: python3 -I tools/assets/check_make_pack.py
@@ -178,28 +179,44 @@ jobs:
         run: if command -v ccache > /dev/null; then ccache --show-log-stats; else echo 'no ccache in this image'; fi
 
   # The regression tests under the sanitizers: half the Linux job's time when they were in it, so a
-  # job of their own beside it.
+  # job of their own beside it. On the local CI alone: sanitize_parts is GitHub's.
   sanitize:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name == 'workflow_dispatch' || github.server_url != 'https://github.com') }}
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && github.server_url != 'https://github.com' }}
     runs-on: ubuntu-latest
+    # GCC takes 2.9 GB for sr_3d under the sanitizers, in each of ten configurations: at sixteen
+    # compiles at once the job took 24 GB of debian's 31, beside the Linux job's 15.
+    env:
+      SR_JOBS: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: ccache's compilers first
         run: if [ -d /usr/lib/ccache ]; then echo /usr/lib/ccache >> "$GITHUB_PATH"; fi
-      # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
-      - run: |
-          dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm >/dev/null 2>&1 ||
-            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm)
-      # GCC takes 2.9 GB for sr_3d under the sanitizers, in each of ten configurations: at sixteen
-      # compiles at once the job took 24 GB of debian's 31, beside the Linux job's 15.
-      - name: five compiles at once
-        if: ${{ github.server_url != 'https://github.com' }}
-        run: echo SR_JOBS=5 >> "$GITHUB_ENV"
       - run: tools/check/regression.sh --sanitize
       - name: ccache's hits
         if: ${{ !cancelled() }}
         run: if command -v ccache > /dev/null; then ccache --show-log-stats; else echo 'no ccache in this image'; fi
+
+  # The same on GitHub, where one job takes 41 minutes: each part takes every third of the
+  # configurations and the examples. The local CI skips it, as tools/ci.py expects: three such jobs
+  # at once would take too much of debian's memory.
+  sanitize_parts:
+    name: sanitize ${{ matrix.part }} of 3
+    if: ${{ github.event_name != 'push' && github.server_url == 'https://github.com' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm
+      - name: a third of the regression tests
+        run: |
+          names=$( (cat tools/check/configurations.txt; echo examples) | awk -v part="$PART" '!/^#/ && NF && ++n % 3 == part - 1 { print $1 }')
+          tools/check/regression.sh --sanitize $names
 
   # The API wiki's pages, which fail on Doxygen's warnings (tools/docs/AGENTS.md). GitHub keeps
   # them as an artifact; the local CI's runner only checks them. A comment or a guide that lands
@@ -239,7 +256,7 @@ jobs:
 
   windows:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name == 'workflow_dispatch' || github.server_url != 'https://github.com') }}
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name != 'push' || github.server_url != 'https://github.com') }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -325,7 +342,7 @@ jobs:
 
   esp32:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name == 'workflow_dispatch' || github.server_url != 'https://github.com') }}
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name != 'push' || github.server_url != 'https://github.com') }}
     runs-on: ubuntu-latest
     env:
       PLATFORMIO_VERSION: 6.2.0
