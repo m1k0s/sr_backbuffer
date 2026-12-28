@@ -21,7 +21,8 @@
 # A full run that passes records the tree it tested (the working tree's, as a git tree hash) and
 # its fingerprint, what CI reads in it (tools/ci_inputs.py: not notes, most tools, nor most
 # comments), for tools/land.py. A run that skipped a build or a test, as master's do when what they
-# read had passed (build.yml's tested job), is not recorded, as it tested nothing.
+# read had passed (build.yml's tested job), is not recorded, as it tested nothing, nor is a run of
+# another workflow (follow_github.yml, backup.yml).
 #
 # Nothing is run again for a tree whose fingerprint has passed, nor for a branch that changes
 # nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). A full run on a branch that
@@ -445,8 +446,12 @@ else:
     # Every branch's run skips these two and GitHub's sanitize_parts ('sanitize 1 of 3'); one that
     # skipped another job took its result as known.
     skipped = sorted({job['name'] for job in jobs if job.get('conclusion') == 'skipped' and not job['name'].startswith('sanitize ')} - {'tested', 'coverage'})
-    if skipped and not board:
-        print(f"not recorded as a pass, as the run skipped {', '.join(skipped)}")
-    elif tree and not board:
-        ci_inputs.record(tree, run['id'], branch)
+    workflow = (run.get('path') or '').split('@')[0]    # Gitea's build.yml@refs/heads/master
+    if not board:
+        if workflow != 'build.yml':
+            print(f"not recorded as a pass, as {workflow or 'its workflow, which Gitea does not name,'} tests nothing: only build.yml does")
+        elif skipped:
+            print(f"not recorded as a pass, as the run skipped {', '.join(skipped)}")
+        elif tree:
+            ci_inputs.record(tree, run['id'], branch)
 sys.exit(1 if failed or unfinished else 0)
