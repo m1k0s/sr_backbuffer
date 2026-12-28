@@ -39,7 +39,7 @@ UNREAD = re.compile(r'''^(?!apps/[^/]+/resources/)(
     |tools/(precommit\.sh|verify\.sh|verify\.bat)
     |tools/(assets/convert_corpus|docs/perfetto_picture)\.py
     |tools/ci/(?!check_workflows\.py$).*
-    |\.github/workflows/(backup|board|wiki)\.yml
+    |\.github/workflows/(backup|board|follow_github|wiki)\.yml
     )$''', re.VERBOSE)
 
 # The C sources that tools/precommit.sh compiles on the Mac.

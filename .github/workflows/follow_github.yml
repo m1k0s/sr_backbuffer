@@ -1,0 +1,55 @@
+# Fast-forwards the local Gitea's master to GitHub's, which gains commits of its own when a pull
+# request is merged there. On the local Gitea only (tools/ci), from master every hour, or by hand
+# (Actions, follow_github, "Run workflow"). GitHub's repository is public, so fetching it takes no
+# credential, and debian holds none; the push to Gitea is the job's own token's.
+#
+#   GitHub's master has commits Gitea's lacks    Gitea's is fast-forwarded to it
+#   Gitea's has commits GitHub's lacks           nothing to do: they wait for the user's git push
+#   both have                                    it fails, every hour until someone merges the two
+#                                                (tools/ci/2_first_setup.md, part 4)
+#
+# Gitea starts no workflow for a push made with a job's token, so build.yml doesn't run on what
+# this brings in: GitHub ran its jobs on the pull request. tools/land.py brings it into the main
+# checkout.
+# Disable it on GitHub (gh workflow disable follow_github.yml), as backup.yml is: a schedule makes
+# an empty run there whatever the job's `if`.
+name: follow_github
+
+on:
+  schedule:
+    - cron: '20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write     # master, which the job's token pushes to
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  master:
+    if: github.server_url != 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          fetch-depth: 0
+      # Never forced: if master moves while this runs, the push is refused, and the next run sees it.
+      - name: Fast-forward master to GitHub's
+        run: |
+          git fetch -q https://github.com/m1k0s/sr_backbuffer.git master
+          github=$(git rev-parse FETCH_HEAD)
+          lacks=$(git rev-list --count "HEAD..$github")
+          own=$(git rev-list --count "$github..HEAD")
+          if [ "$lacks" = 0 ]; then
+            echo "nothing to bring in: GitHub's master lacks $own of this one's commits"
+          elif [ "$own" = 0 ]; then
+            git log --oneline --first-parent "HEAD..$github"
+            git push origin "$github:refs/heads/master"
+          else
+            echo "both have moved: GitHub's master has $lacks commits this one lacks, and lacks $own of its."
+            echo 'Merge them by hand: tools/ci/2_first_setup.md, part 4.'
+            exit 1
+          fi
