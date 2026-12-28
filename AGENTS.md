@@ -64,7 +64,8 @@ same shared code behind a thin platform layer:
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `.claude/skills/`: procedures loaded when used: `/start`, `/sync`, `/land`, `/perf`, `/retro`.
 - `tools/precommit.sh`: the check before a commit; `tools/verify.sh` (`.bat`): CI's, locally.
-- `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
+- `tools/ci/`, `tools/ci.py`, `tools/ci_inputs.py`, `tools/land.py`, `tools/issues.py`: the
+  maintainer's (see the end).
 - `tools/icons/make_icons.py`: Linux and Windows icons from the Mac's; rerun when it changes.
 - `mesh_3d_unity_exporter/`: the Unity scripts that export the meshes, and a menu syncing
   them from a worktree.
@@ -276,9 +277,11 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
   the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`
   paths and relative `worktree add` paths. Use the Edit tool or a script file; git alone.
 - **`tools/ci.py`** runs `build.yml` on the working tree on the local CI (8 minutes, in the
-  background) and records a tree that passes; the same tree again returns at once. With the
-  local CI down, `tools/verify.sh --remote` does the same. Its push to `local` needs no asking.
-  When its Windows jobs get `no runner`, restart the runners yourself (`tools/ci/AGENTS.md`).
+  background) and records a tree that passes. Changes that CI doesn't read
+  (`tools/ci_inputs.py`: notes, most tools and comments) need no run: `tools/land.py TASK` says.
+  With the local CI down, `tools/verify.sh --remote` does the same. Its push to `local` needs no
+  asking. When its Windows jobs get `no runner`, restart the runners yourself
+  (`tools/ci/AGENTS.md`).
 - **Issues** are on GitHub, through `tools/issues.py` (`-h` has examples). Open work,
   follow-ups and decisions not to do something are issues. Search before filing. An issue takes
   every label that fits (`tools/issues.py labels`): area, platforms, kind (`performance`,

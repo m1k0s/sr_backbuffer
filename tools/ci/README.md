@@ -35,3 +35,4 @@ How it was set up, in order:
 | `../board.py` | flashes a board with a build, reads its output, flashes the normal build back |
 | `deploy.sh` | copies `compose.yaml` and `runner.yaml` to debian, builds the jobs' image and starts them, and installs the nightly dump |
 | `../ci.py` | runs the CI on a checkout's working tree and waits for the result |
+| `../ci_inputs.py` | what the CI reads in a tree, so which changes need a run |
