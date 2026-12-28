@@ -9,6 +9,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Released with one version of sr_backbuffer.h, this one's: a copy from another release may not
+// match it.
+#if SR_BACKBUFFER_VERSION != 0x010000
+#error "sr_3d_scene.h needs the sr_backbuffer.h of its own release, 1.0.0"
+#endif
+
 #ifdef  __cplusplus
 extern "C" {
 #endif
@@ -3261,8 +3267,8 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
             }
             const sr_3d_material_t* materials[SR_3D_MESH_MAX_SUBMESHES];
             sr_3d_draw_mesh(backbuffer, args.z_buffer, &world->drawn_camera, &lighting,
-                mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world, .materials = sr_3d_world_own_materials(world, node, materials),
-                .run = args.run, .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255, .submeshes = order.submeshes);
+                mesh, mesh->skin != NULL ? &node->pose : NULL, &node->world, .run = args.run,
+                .materials = sr_3d_world_own_materials(world, node, materials), .fog = world->fog, .fade = (sr_fixed_t)(255 - alpha) * SR_FIXED_1 / 255, .submeshes = order.submeshes);
         }
         else if (!is_sprite)
         {

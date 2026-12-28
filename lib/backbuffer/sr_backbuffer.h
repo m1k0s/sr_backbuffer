@@ -32,7 +32,7 @@
  *    (sr_probe_hook_begin()).
  *
  *  Include it the same way everywhere, with the same configuration macros (see below). In
- *  exactly one C or C++ file, define SR_BACKBUFFER_IMPLEMENTATION first:
+ *  exactly one C or C++20 file, define SR_BACKBUFFER_IMPLEMENTATION first:
  *  @code
  *  #define SR_PIXEL_RGB565 // optional: the pixel format, SR_PIXEL_RGB565_SWAPPED by default
  *  #define SR_BACKBUFFER_IMPLEMENTATION
@@ -100,11 +100,15 @@
  *  sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, y, 32, 32, (sr_backbuffer_t*)&glow, 0);
  *  @endcode
  *
- *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
- *  and nuklear_backbuffer.h are released together with one version. Public structure layouts are
- *  part of the API, since fonts and images initialise them positionally. The API does not
- *  guarantee the exact pixels drawn; a minor release may change them. Internal details are not
- *  part of the API.
+ *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h,
+ *  sr_3d_scene.h, sr_assets.h and nuklear_backbuffer.h are released together with one version.
+ *  Code written for one release compiles with every later release of the same major version. A
+ *  minor release may add a field at the end of a public structure, where 0 means what the
+ *  structure did without the field, so zero the fields that you don't set. The fields before it
+ *  keep their order, since fonts and images initialise them positionally. Every release of a
+ *  major version loads the asset packs that its earlier releases wrote. The API does not
+ *  guarantee the sizes of structures or the exact pixels drawn; a minor release may change them.
+ *  Internal details are not part of the API.
  */
 
 #include <stdbool.h>
@@ -124,12 +128,13 @@
  *  The library's major version. It changes when a release breaks code or data written for the
  *  one before.
  */
-#define SR_BACKBUFFER_VERSION_MAJOR 0
+#define SR_BACKBUFFER_VERSION_MAJOR 1
 
 /**
- *  The library's minor version. It changes when a release adds to the API without breaking it.
+ *  The library's minor version. It changes when a release adds to the API without breaking it,
+ *  which includes a field at the end of a structure.
  */
-#define SR_BACKBUFFER_VERSION_MINOR 9
+#define SR_BACKBUFFER_VERSION_MINOR 0
 
 /**
  *  The library's patch version. It changes when a release only fixes bugs.
@@ -163,20 +168,15 @@
  *  SR_PIXEL_RGB565_SWAPPED   uint16_t    R5 G6 B5, bytes swapped  high byte, low byte
  *  @endcode
  *  SR_PIXEL_RGB565_SWAPPED is the order SPI panels take. An XRGB8888 pixel's top byte is 0, so
- *  as ARGB it is transparent. The names SR_PIXEL_888, SR_PIXEL_565 and SR_PIXEL_565_SWAP16 are
- *  still accepted for these three.
+ *  as ARGB it is transparent.
  */
-#if defined(SR_PIXEL_888) && !defined(SR_PIXEL_XRGB8888)
-#define SR_PIXEL_XRGB8888
-#endif
-#if defined(SR_PIXEL_565) && !defined(SR_PIXEL_RGB565)
-#define SR_PIXEL_RGB565
-#endif
-#if defined(SR_PIXEL_565_SWAP16) && !defined(SR_PIXEL_RGB565_SWAPPED)
-#define SR_PIXEL_RGB565_SWAPPED
-#endif
 #if !defined(SR_PIXEL_XRGB8888) && !defined(SR_PIXEL_RGB565) && !defined(SR_PIXEL_RGB565_SWAPPED)
 #define SR_PIXEL_RGB565_SWAPPED
+#endif
+
+// 0.9's names. Without this, a build that defines one would draw in the default format.
+#if defined(SR_PIXEL_888) || defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
+#error "SR_PIXEL_888 is SR_PIXEL_XRGB8888, SR_PIXEL_565 is SR_PIXEL_RGB565 and SR_PIXEL_565_SWAP16 is SR_PIXEL_RGB565_SWAPPED"
 #endif
 
 /**
@@ -11722,7 +11722,7 @@ static void sr_text_blitter_init(sr_text_blitter_t* blitter, const sr_font_t* fo
         }
         case sr_font_concat_bitmaps:
         {
-            image->type = sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external;
+            image->type = (sr_backbuffer_type_t)((uint32_t)sr_backbuffer_type_bitmap | (uint32_t)sr_backbuffer_type_bitmap_msb | (uint32_t)sr_backbuffer_type_external);
             break;
         }
     }
@@ -12097,6 +12097,7 @@ void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char*
 {
     int32_t width = 0;
     int32_t height = 0;
+    int32_t line_width = 0;     // Here, as C++ has no jump past an initialisation.
 
     if (length == 0)
     {
@@ -12106,10 +12107,7 @@ void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char*
     assert(font != NULL);
     assert(text != NULL);
 
-    width = 0;
     height = font->y_advance;
-
-    int32_t line_width = 0;
 
     for (uint32_t i = 0; i < length; ++i, ++text)
     {

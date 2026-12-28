@@ -11,8 +11,8 @@
 
 // Released with one version of sr_backbuffer.h, this one's: a copy from another release may not
 // match it.
-#if SR_BACKBUFFER_VERSION != 0x000900
-#error "sr_3d.h needs the sr_backbuffer.h of its own release, 0.9.0"
+#if SR_BACKBUFFER_VERSION != 0x010000
+#error "sr_3d.h needs the sr_backbuffer.h of its own release, 1.0.0"
 #endif
 
 #if SR_ATTRIBUTES_MAX_SIZE < 9
@@ -10934,7 +10934,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             batch_offset = segment->size;
             segment->size += SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t));
         }
-        const sr_3d_emit_t emit = { list, segment, backbuffer, scanline_context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0),
+        const sr_3d_emit_t emit = { list, segment, backbuffer, scanline_context, interpolate_scanline, batch_offset, (uint16_t)checked, (uint16_t)vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0),
             (uint8_t)((perspective ? SR_3D_ADDS_PERSPECTIVE : 0u) | (mipmapped ? SR_3D_ADDS_MIPMAPS : 0u)) };
         clip_context.emit = emit;
         clip_context.material = assembled;

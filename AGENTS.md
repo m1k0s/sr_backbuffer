@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for AI coding agents working in this repository. This file holds what applies
-everywhere; each area's own traps are in an `AGENTS.md` in its folder (listed under Layout).
+everywhere; each area's own traps are in an `AGENTS.md` in its folder.
 How the code works is in its comments and Doxygen. **Maintainer's setup**, at the end, applies
 only with access to the local CI; there it overrides the rest.
 
@@ -46,7 +46,7 @@ same shared code behind a thin platform layer:
   (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
 - `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
 - `docs/`: guides (`profiling.md`, `live_profiling.md`, `scripting.md`), also wiki pages; their
-  images and the README's; `issue_numbers.json` (old issue numbers to GitHub's) and `commit_map.txt`
+  images and the README's; `issue_numbers.json` and `commit_map.txt`
   (commit hashes from before the history rewrite to today's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c` the
   examples' (their input in `scripts/`); `regression.sh` (`.bat` on Windows) compares them with
@@ -208,6 +208,8 @@ in the conversation, with example usage before and after, built once the user ha
 (`/start`, step 6). Start from what the caller writes, and propose the end state with a
 recommendation rather than the smallest step towards it.
 
+- Code for 1.0 compiles with every 1.x: names and parameters stay, structs gain fields only at
+  their end, 0 as before.
 - Keep the public surface minimal: anything callers don't need is `static`. Say what became
   public when presenting a change.
 - Usage is the same in every configuration (a whole-frame display and a banded one alike). If an
@@ -254,10 +256,10 @@ This repo merges the ESP32Backbuffer and SDLBackbuffer histories (cherry-picked 
 twice): `git log --follow` follows the moves into `platforms/`, and `--full-history` shows a
 shared file's SDL side.
 
-Commit subjects say what changed and often why (see `git log`). Commit and merge messages
+Commit subjects say what changed, often why. Commit and merge messages
 name no issue by number, in any form (`#12`, `issue 12`, `(issues 12, 34)`); `tools/land.py`
 refuses them. Older ones do, by the old tracker's numbers: `docs/issue_numbers.json` maps them
-to GitHub's (an issue that didn't move has none). A change
+to GitHub's. A change
 callers can see (the API, its behaviour or the pixels) adds a line under Unreleased in
 `CHANGELOG.md`. A fix found along the way is a commit of its own.
 

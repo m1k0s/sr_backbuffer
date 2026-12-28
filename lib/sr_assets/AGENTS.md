@@ -7,7 +7,9 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
 
 - Packs written are read by older and newer builds: a type is only ever added to
   `sr_assets_type_t`, a field only at a record's end (the section's `record_size` covers it).
-  Anything else raises `SR_ASSETS_FORMAT_VERSION`. The record sizes are checked at compile time.
+  Anything else raises `SR_ASSETS_FORMAT_VERSION`, and then the loader must still read format 4,
+  1.0's, which it refuses as it is: every 1.x loads 1.0's packs. The record sizes are checked at
+  compile time.
   Records in arrays of their own (submeshes, a prefab's animations) have no size in the pack, so
   they can't grow: only their reserved bytes are left.
 - A struct with no pointers is read in place: `sr_glyph_t`, `sr_sprite_frame_t`, and a prefab's

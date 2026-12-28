@@ -14,7 +14,7 @@ compact calculator, as drawn for the T-Display-S3-AMOLED's 536x240 panel](docs/s
 triangle with colours interpolated across them, and lines without and with antialiasing, the
 last two enlarged](docs/screenshots_2d.png)
 
-The project is at 0.9, working towards 1.0. Before 1.0 a minor version may still break the API.
+The current release is 1.0.0. Its API is stable: see [Versions](#versions).
 
 ## What's here
 
@@ -25,7 +25,7 @@ the apps run on.
 |---|---|---|
 | **sr_backbuffer.h** | `lib/backbuffer/` | The rasteriser: backbuffers, 2D drawing, text, images, triangles with interpolated attributes, and displays that send frames whole or a band of rows at a time. |
 | **sr_3d.h** | `lib/sr_3d/` | Meshes, materials and lighting, a camera, a z-buffer, animated meshes and an animator, drawn on several threads. Needs `sr_backbuffer.h` alone. |
-| **sr_3d_scene.h** | `lib/sr_3d_scene/` | A scene graph, being built: worlds that prefabs are instantiated into and that are drawn in one call, sorted by layer and distance, and picked in, with no animation yet. Needs `sr_backbuffer.h` and `sr_3d.h`. |
+| **sr_3d_scene.h** | `lib/sr_3d_scene/` | A scene graph: worlds that prefabs are instantiated into, whose nodes are animated and picked, and that are drawn in one call, sorted by layer and distance. Needs `sr_backbuffer.h` and `sr_3d.h`. |
 | **sr_assets.h** | `lib/sr_assets/` | Asset packs: textures, sprites, materials, meshes, animation clips, fonts, prefabs and scenes in one file, read in place. Needs `sr_backbuffer.h`, `sr_3d.h` and `sr_3d_scene.h`. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
 | **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
@@ -268,9 +268,17 @@ what a change has to pass, and [AI_POLICY.md](AI_POLICY.md) how AI tools may be 
 ## Versions
 
 The libraries share one version, `SR_BACKBUFFER_VERSION` in `sr_backbuffer.h`, and follow
-[semantic versioning](https://semver.org). The API includes the public structures' layout but
-not the exact pixels drawn, which a minor version may change. [CHANGELOG.md](CHANGELOG.md) lists
-what changed.
+[semantic versioning](https://semver.org). Use the headers of one release together. For every 1.x
+release:
+
+- **Code** written for an earlier 1.x release compiles with it. A minor version may add a field at
+  the end of a public structure, where 0 means what the structure did without the field, so zero the
+  fields that you don't set. It doesn't reorder or remove fields.
+- **Asset packs** that an earlier 1.x release wrote load with it. A pack with something newer in it
+  may not load with an older release.
+- **Pixels** may change in a minor version, as may the sizes of structures.
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed, and what code for 0.9.0 has to change.
 
 ## Licence and credits
 
