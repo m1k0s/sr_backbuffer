@@ -54,7 +54,8 @@ same shared code behind a thin platform layer:
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`; `check_trace.py`
   checks a `--trace` recording.
 - `tools/docs/`: `doxygen2md.py`, the API wiki's pages from the headers' Doxygen;
-  `tools/land_wiki.py` publishes them. Notes: `tools/docs/AGENTS.md`.
+  `tools/land_wiki.py` publishes them. `perfetto_picture.py`: a trace's frame as a picture. Notes:
+  `tools/docs/AGENTS.md`.
 - `tools/build/`: `build.c`, the program every desktop's `build.sh` (`build.bat`) runs. Notes:
   `tools/build/AGENTS.md`.
 - `tools/board.py`: builds, flashes and reads a board (`pad_function.py` is its assembler shim,

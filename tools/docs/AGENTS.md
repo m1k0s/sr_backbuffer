@@ -22,3 +22,9 @@ options). What a change can break:
   in the main checkout (into `../sr_backbuffer.wiki`, a clone of Gitea's), and GitHub's
   `wiki.yml` workflow, started by hand. Its links name a commit the host must have. Pages are
   never edited in the wiki: a page without the script's name in it is kept.
+
+`perfetto_picture.py` takes `docs/profiling_perfetto.webp` from a trace (its docstring has the
+commands). A new picture changes the numbers around it in `docs/profiling.md`, from the same
+recording: the frame's time, the table, what is concluded from it and `--trace`'s sample output. The
+sample of `-DSR_PROBES=1` is a run of its own, with the page's `log_probes()` and `animate` probe
+put into Ruin Dash for it.
