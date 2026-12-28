@@ -49,7 +49,7 @@ estimate.
   same addresses, and the functions it couldn't match (5 minutes, no board). A slowdown gone with
   it is placement; one that stays, in code it matched, is real. `--pad-function NAME=0,32,64`
   times one build at each size: an entry that moves by as much as the slowdown is placement too.
-- **Heap addresses**: an entry whose data nearly fills the 32 KB data cache (`advance 112`) moves
+- **Heap addresses**: an entry whose data nearly fills the 64 KB data cache moves
   by several percent with where its blocks land, which any change to an allocation's size moves
   and pads don't. Count its misses (`EXTMEM_DBUS_ACS_SPIRAM_MISS_CNT_REG`; clear with
   `EXTMEM_CACHE_ACS_CNT_CLR_REG`), or time it with its blocks at several offsets.

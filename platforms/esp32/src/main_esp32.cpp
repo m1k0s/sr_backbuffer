@@ -11,6 +11,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <heap_memory_layout.h>
 #include <soc/rtc.h>
 #include "lcd_display.h"
 #include "lcd.h"
@@ -422,6 +423,37 @@ const char* platform_clipboard_get(uint32_t* length)
     *length = 0;
     return NULL;
 }
+
+// The data cache's size in KB: 32, 64, or 0, the default, for the framework's, which is 32 in
+// Arduino's prebuilt libraries. platformio.ini sets 64 for every board. 64 takes 32 KB of internal
+// RAM, which is kept out of the heap. With 32 or 64, ESP-IDF's start-up code has to call the
+// function below for the ROM's, by -Wl,--wrap=rom_config_data_cache_mode when linking: under
+// PlatformIO data_cache.py adds the flag, and plain ESP-IDF has a setting of its own for the size
+// (CONFIG_ESP32S3_DATA_CACHE_64KB), so leave this 0 there. To time a build with the smaller cache:
+// tools/board.py ENV --flags "-DDATA_CACHE_KB=32".
+#ifndef DATA_CACHE_KB
+#define DATA_CACHE_KB 0
+#endif
+#if DATA_CACHE_KB != 0 && DATA_CACHE_KB != 32 && DATA_CACHE_KB != 64
+#error "DATA_CACHE_KB is 0, 32 or 64"
+#endif
+
+#if DATA_CACHE_KB
+extern "C" void __real_rom_config_data_cache_mode(uint32_t size, uint8_t ways, uint8_t line_size);
+
+// Runs while the data cache is suspended, so it is in IRAM and reads nothing from flash or PSRAM.
+extern "C" void IRAM_ATTR __wrap_rom_config_data_cache_mode(uint32_t size, uint8_t ways, uint8_t line_size)
+{
+    SR_UNUSED(size);
+    __real_rom_config_data_cache_mode(DATA_CACHE_KB * 1024, ways, line_size);
+}
+#endif
+
+#if DATA_CACHE_KB == 64
+// The RAM the second 32 KB of the cache is in, a region of the heap's with a 32 KB cache
+// (soc_memory_regions in ESP-IDF's heap/port/esp32s3/memory_layout.c).
+SOC_RESERVE_MEMORY_REGION(0x3FCF0000, 0x3FCF8000, data_cache);
+#endif
 
 // The internal RAM the app's allocations leave free for ESP-IDF and the drivers, which allocate
 // some as they run: the full-screen 3D scene's blocks took all but 500 bytes without it. A

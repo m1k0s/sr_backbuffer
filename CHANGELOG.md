@@ -846,6 +846,9 @@ to the pixels drawn is listed under Changed.
 - Untextured triangles of one colour are faster in triangle lists, and so in all that sr_3d draws, most of
   all large ones and those without depth: they are filled two pixels at a time, and step no colour from
   row to row. The pixels are the same.
+- ESP32 boards run with a 64 KB data cache rather than 32 KB, which takes 32 KB of internal RAM. Frames of
+  3D are up to 5% faster (`ruin_dash`'s 1.5%), and a Nuklear UI's take as long as before.
+  `-DDATA_CACHE_KB=32` in the build flags gives the smaller cache and the RAM back.
 - Sprites of pixmaps drawn with `.fog` are faster: a frame of `ruin_dash`, whose scenery is such sprites,
   takes 5% less time on the ESP32. On 565 a sprite fades into the fog in 32 steps, so its pixels can be
   up to 8 of 255 lighter or darker than they were.
