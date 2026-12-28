@@ -17,9 +17,9 @@ python3 tools/retro.py digest [ARGS]      # ARGS as given; none: the flagged ses
 Work from the digest. It gives each session's turns, cache reads (what a long context costs:
 every turn re-reads it), peak context, each prompt with the turns and tokens it took, `ci.py`
 runs and failures, tool errors and guard refusals, repeated commands, the largest results and
-the agents' own `friction:` lines. Open a transcript only to explain something the digest shows,
-and then only the lines around it: never read one whole (they run to 30 MB). The path is in
-`python3 tools/retro.py log`, or under `$CLAUDE_CONFIG_DIR/projects/`.
+the agents' own `friction:` lines. To explain something the digest shows, list the session's turns:
+`python3 tools/retro.py turns SESSION [REGEX]` (`'^(says|USER)'` gives its course; `--results 2000`
+adds what matching calls printed). Never read a transcript whole (they run to 30 MB).
 
 ## 2. Find causes
 

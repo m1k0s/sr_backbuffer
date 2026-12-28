@@ -4,6 +4,10 @@
   tools/retro.py digest [SESSION ...] [--issue N] [--branch NAME] [--since 7d] [--pending]
                           a compact digest of sessions for a retro (the /retro skill); with no
                           selection, the flagged sessions since the last retro (--pending)
+  tools/retro.py turns SESSION [REGEX] [--width N] [--results N]
+                          a session's turns, to find what the digest's numbers come from: a line
+                          for each prompt, message and tool call (those matching REGEX), with its
+                          turn, time and context; --results adds the start of each call's result
   tools/retro.py record [TRANSCRIPT ...] [--since 7d]
                           one line per session, its numbers and flags, into the log; with no
                           transcript, the SessionEnd hook's JSON on stdin names it
@@ -21,6 +25,8 @@ what it added.
 
   tools/retro.py digest --issue 311           the sessions that worked on #311
   tools/retro.py digest d40bf420              one session
+  tools/retro.py turns d40bf420 'board\\.py|fps'          its board runs, and what it said of them
+  tools/retro.py turns d40bf420 'codegen' --results 2000   what codegen.py printed
   tools/retro.py record --since 7d            fill the log with the last week's sessions
 """
 
@@ -371,6 +377,52 @@ def digest(s):
         print(f"   {s['result']}")
 
 
+def turns(path, pattern, width, results):
+    """Prints a session's prompts, messages and tool calls, those that match pattern."""
+    session = os.path.basename(path)[:-6]
+    turn, seen, wanted = 0, set(), set()
+
+    def show(stamp, context, text):
+        if pattern and not pattern.search(text):
+            return False
+        print(f'{turn:4} {when(stamp):%m-%d %H:%M} {k(context) if context else "":>5} {one_line(text, width)}')
+        return True
+
+    for line in open(path, errors='replace'):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        stamp, message = record.get('timestamp'), record.get('message') or {}
+        # As in parse: a forked session's copy of the other's records isn't its own.
+        if not stamp or record.get('isSidechain') or record.get('sessionId', session) != session:
+            continue
+        content = message.get('content')
+        blocks = content if isinstance(content, list) else [{'type': 'text', 'text': content}] if content else []
+        if record.get('type') == 'assistant':
+            usage = message.get('usage') or {}
+            context = sum(usage.get(key) or 0 for key in
+                          ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+            key = record.get('requestId') or message.get('id')
+            turn += key not in seen
+            seen.add(key)
+            for block in blocks:
+                if block.get('type') == 'text':
+                    show(stamp, context, 'says: ' + block['text'])
+                elif block.get('type') == 'tool_use':
+                    given = block.get('input') or {}
+                    what = given.get('command') or given.get('file_path') or json.dumps(given, ensure_ascii=False)
+                    if show(stamp, context, f"{block['name']}: {what}"):
+                        wanted.add(block['id'])
+        elif record.get('type') == 'user' and not record.get('isMeta'):
+            for block in blocks:
+                if block.get('type') == 'text':
+                    task = re.search(r'^<task-notification>.*<summary>(.*)</summary>', block['text'], re.S)
+                    show(stamp, 0, 'task: ' + task.group(1) if task else 'USER: ' + block['text'])
+                elif results and block.get('type') == 'tool_result' and block.get('tool_use_id') in wanted:
+                    print(text_of(block.get('content'))[:results].rstrip())
+
+
 def since(text):
     found = re.fullmatch(r'(\d+)([dh])', text)
     if not found:
@@ -468,6 +520,11 @@ def main():
             sub.add_argument('--issue', type=int)
             sub.add_argument('--branch')
             sub.add_argument('--pending', action='store_true')
+    sub = commands.add_parser('turns')
+    sub.add_argument('session')
+    sub.add_argument('pattern', nargs='?', type=re.compile, metavar='REGEX')
+    sub.add_argument('--width', type=int, default=200, help='cut each line to this many characters (200)')
+    sub.add_argument('--results', type=int, default=0, metavar='N', help="N characters of each call's result")
     commands.add_parser('pending')
     commands.add_parser('mark')
     commands.add_parser('log').add_argument('--since', type=since, default=since('30d'))
@@ -500,6 +557,12 @@ def main():
             print('== errors in more than one session')
             for kind, n in common:
                 print(f'   {n} sessions: {kind}')
+    elif args.command == 'turns':
+        args.sessions, args.pending, args.issue, args.branch, args.since = [args.session], False, None, None, None
+        paths = select(args)
+        if len(paths) != 1:
+            sys.exit(f'retro.py: {len(paths)} sessions start with {args.session}')
+        turns(paths[0], args.pattern, args.width, args.results)
     elif args.command == 'pending':
         # Catch up first with sessions that ended without SessionEnd (a closed terminal, a
         # killed process) or that have gone on since they were recorded.
@@ -537,4 +600,7 @@ def main():
 if __name__ == '__main__':
     # Each line as it comes, into a pipe or a file too, for whoever follows the output.
     sys.stdout.reconfigure(line_buffering=True)
-    main()
+    try:
+        main()
+    except BrokenPipeError:     # | head
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
