@@ -2065,6 +2065,69 @@ static void check_opaque_images(sr_allocator_t a)
     }
 }
 
+// Images mirrored and magnified over 2048 times. Half a pixel is then under 1/4096 of a texel and
+// rounds to 0, so the first pixel's U and V are those of the texel past the part drawn, and over 4096
+// times, where the step rounds to 0 too, every pixel's are. The scanline functions keep them inside:
+// the middle texel of 3 by 3, white and alone in its colour, fills the target from each format.
+static void check_magnified_mirrored_images(sr_allocator_t a)
+{
+    const int32_t width = 64;
+    const int32_t height = 48;
+    const sr_pixel_t white = sr_pack_pixel(255, 255, 255);
+    sr_backbuffer_t* targets[2] = { sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a), sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a) };
+    sr_clear(targets[0], white);
+
+    static sr_pixel_t pixels[3][3];
+    static sr_alpha_texel_t texels[3][3];
+    for (int32_t i = 0; i < 9; ++i)
+    {
+        const uint8_t gb = i == 4 ? 255 : 0;
+        pixels[i / 3][i % 3] = sr_pack_pixel(255, gb, gb);
+        texels[i / 3][i % 3] = sr_alpha_texel(255, gb, gb, 255);
+    }
+    static uint8_t lsb[3] = { 0, 1 << 1, 0 };           // A byte a row.
+    static uint8_t msb[2] = { 0x80 >> 4, 0 };           // Packed: the middle is the fifth bit.
+    static const struct
+    {
+        const char* name;
+        void* buffer;
+        uint16_t pitch;
+        uint32_t type;
+    } formats[] = {
+        { "an opaque pixmap", pixels, sizeof(pixels[0]), sr_backbuffer_type_pixmap },
+        { "a keyed pixmap", pixels, sizeof(pixels[0]), sr_backbuffer_type_pixmap | sr_backbuffer_type_keyed },
+        { "an alpha pixmap", texels, sizeof(texels[0]), sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha },
+        { "an LSB bitmap", lsb, 1, sr_backbuffer_type_bitmap },
+        { "an MSB bitmap", msb, 3, sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb },
+    };
+    static const int16_t sizes[] = { 2049, 5000 };
+    for (uint32_t f = 0; f < sizeof(formats) / sizeof(*formats); ++f)
+    {
+        const sr_backbuffer_t image = { .buffer = (uint8_t*)formats[f].buffer, .width = 3, .height = 3, .pitch = formats[f].pitch, .scissor_x1 = 2, .scissor_y1 = 2,
+            .type = (sr_backbuffer_type_t)(formats[f].type | sr_backbuffer_type_external), .key = SR_PIXEL_BLACK };
+        const sr_sprite_sheet_t sheet = { .image = &image, .x = 1, .y = 1, .w = 1, .h = 1, .columns = 1, .count = 1 };
+        for (uint32_t s = 0; s < sizeof(sizes) / sizeof(*sizes); ++s)
+        {
+            // From the target's corner, then its last column alone, a span of one pixel.
+            sr_clear(targets[1], SR_PIXEL_BLACK);
+            sr_draw_sprite(targets[1], SR_CLIP_CHECKED_NONE, 0, 0, &sheet, 0, .w = sizes[s], .h = sizes[s], .flags = SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y, .color = white);
+            bool equal = pixmaps_equal(targets[0], targets[1]);
+            sr_fill_rect(targets[1], SR_CLIP_CHECKED_NONE, (int16_t)(width - 1), 0, 1, (int16_t)height, SR_PIXEL_BLACK);
+            sr_draw_sprite(targets[1], SR_CLIP_CHECKED_NONE, (int16_t)(width - 1), 0, &sheet, 0, .w = sizes[s], .h = sizes[s], .flags = SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y, .color = white);
+            equal = equal && pixmaps_equal(targets[0], targets[1]);
+            if (!equal)
+            {
+                fprintf(stderr, "%s, mirrored, a texel drawn %d pixels wide: drawn with texels beside it\n", formats[f].name, (int)sizes[s]);
+                check.failed = true;
+            }
+        }
+    }
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        sr_backbuffer_destroy(targets[k]);
+    }
+}
+
 // Blended 3D sprites against the ways they must draw the same, scaled and mirrored under a
 // perspective camera: an alpha pixmap whose texels are all of alpha 255 as the opaque pixmap of
 // their colours; over black, an additive sprite as the same sprite blended, an alpha pixmap's
@@ -5768,6 +5831,7 @@ int main(int argc, char** argv)
     check_sprite_scale(a);
     check_particles(a);
     check_opaque_images(a);
+    check_magnified_mirrored_images(a);
     check_blended_sprites(a);
     check_hit_texcoords();
     check_material_texcoords(a);
