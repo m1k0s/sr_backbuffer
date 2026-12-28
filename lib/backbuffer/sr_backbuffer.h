@@ -32,7 +32,7 @@
  *    (sr_probe_hook_begin()).
  *
  *  Include it the same way everywhere, with the same configuration macros (see below). In
- *  exactly one C or C++ file, define SR_BACKBUFFER_IMPLEMENTATION first:
+ *  exactly one C or C++20 file, define SR_BACKBUFFER_IMPLEMENTATION first:
  *  @code
  *  #define SR_PIXEL_RGB565 // optional: the pixel format, SR_PIXEL_RGB565_SWAPPED by default
  *  #define SR_BACKBUFFER_IMPLEMENTATION
@@ -11722,7 +11722,7 @@ static void sr_text_blitter_init(sr_text_blitter_t* blitter, const sr_font_t* fo
         }
         case sr_font_concat_bitmaps:
         {
-            image->type = sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external;
+            image->type = (sr_backbuffer_type_t)((uint32_t)sr_backbuffer_type_bitmap | (uint32_t)sr_backbuffer_type_bitmap_msb | (uint32_t)sr_backbuffer_type_external);
             break;
         }
     }
@@ -12097,6 +12097,7 @@ void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char*
 {
     int32_t width = 0;
     int32_t height = 0;
+    int32_t line_width = 0;     // Here, as C++ has no jump past an initialisation.
 
     if (length == 0)
     {
@@ -12106,10 +12107,7 @@ void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char*
     assert(font != NULL);
     assert(text != NULL);
 
-    width = 0;
     height = font->y_advance;
-
-    int32_t line_width = 0;
 
     for (uint32_t i = 0; i < length; ++i, ++text)
     {

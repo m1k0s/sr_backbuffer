@@ -2395,7 +2395,7 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
             {
                 const sr_sprite_sheet_t* sheet = (const sr_sprite_sheet_t*)object;
                 record.sheet = (sr_assets_file_sheet_t){ sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, sheet->image),
-                    sheet->frames != NULL ? SR_ASSETS_SHEET_X_TABLE : sheet->x, sheet->y, sheet->w, sheet->h, sheet->stride_x, sheet->stride_y, sheet->columns, sheet->count,
+                    (int16_t)(sheet->frames != NULL ? SR_ASSETS_SHEET_X_TABLE : sheet->x), sheet->y, sheet->w, sheet->h, sheet->stride_x, sheet->stride_y, sheet->columns, sheet->count,
                     sr_assets_writer_array(writer, sheet->frames, (sheet->count == 0 ? 1u : sheet->count) * sizeof(sr_sprite_frame_t)) };
                 break;
             }
@@ -2442,7 +2442,7 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
                 const sr_3d_animation_clip_t* clip = (const sr_3d_animation_clip_t*)object;
                 const size_t times = (size_t)clip->frames_count + (clip->loops ? 1u : 0u);
                 record.clip = (sr_assets_file_clip_t){ sr_assets_writer_array(writer, clip->frame_times, times * sizeof(sr_fixed_t)),
-                    clip->frames_per_second, clip->first_frame, clip->frames_count, clip->loops ? 1u : 0u, { 0, 0, 0 } };
+                    clip->frames_per_second, clip->first_frame, clip->frames_count, (uint8_t)(clip->loops ? 1u : 0u), { 0, 0, 0 } };
                 break;
             }
             }

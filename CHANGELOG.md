@@ -221,6 +221,8 @@ Other changes to make:
 - On a banded display, clearing a z-buffer between two passes of a frame takes effect between them.
 - A triangle list that runs out of memory keeps what fits, and no longer asks the allocator again
   for every triangle.
+- The headers' implementations compile as C++20, as `sr_backbuffer.h` says they may, and not as C
+  alone.
 - `sr_3d.h` compiles with `SR_3D_DEBUG_STRIPS`, `SR_3D_DEBUG_VERTICES` and `SR_3D_DEBUG_CLIP`.
 - A Nuklear window that is still active when the mouse moves to another no longer takes the wheel
   from it.
