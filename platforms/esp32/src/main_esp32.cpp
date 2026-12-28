@@ -54,6 +54,19 @@
 #define REPORT_FPS 0
 #endif
 
+// Milliseconds the app's clock (platform_millis and the rest) moves on with each app_frame, from 1
+// to 1000, however long the frame takes: every build of an app that plays itself then draws the
+// same frames, so that their times compare (tools/board.py ENV --fps --step MS). REPORT_FPS then
+// reports as often as the app's clock moves on 2 seconds, after the same frames in each build, and
+// numbers the last: "fps: N.N (to frame N)". 0 is the board's clock. An app that waits for the
+// clock to move within a frame, as the perf suite does, never returns.
+#ifndef CLOCK_STEP_MS
+#define CLOCK_STEP_MS 0
+#endif
+#if CLOCK_STEP_MS < 0 || CLOCK_STEP_MS > 1000
+#error "CLOCK_STEP_MS goes from 1 to 1000, or is 0 for the board's clock"
+#endif
+
 // 1 to print internal DMA capable RAM (what the frame buffer or band pixmaps come out of, and
 // IRAM code shrinks) every 2 seconds, before and after the display was created and now, as
 // "memory: internal DMA before display free N largest N, after free N largest N, now free N
@@ -154,19 +167,41 @@
 #define LOOP_STACK_SIZE CONFIG_ESP_MAIN_TASK_STACK_SIZE
 #endif
 
-uint32_t platform_millis(void)
+// The board's own clock, which the idle time, the reports and a trace go by whatever the app's
+// does (CLOCK_STEP_MS).
+static inline uint64_t board_micros64(void)
+{
+    return (uint64_t)esp_timer_get_time();
+}
+
+static inline uint32_t board_millis(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-uint32_t platform_micros(void)
-{
-    return (uint32_t)esp_timer_get_time();
-}
+#if CLOCK_STEP_MS > 0
+// The app's clock, which esp32_frame moves on.
+static uint64_t app_clock_us = 0;
 
 uint64_t platform_micros64(void)
 {
-    return (uint64_t)esp_timer_get_time();
+    return app_clock_us;
+}
+#else
+uint64_t platform_micros64(void)
+{
+    return board_micros64();
+}
+#endif
+
+uint32_t platform_millis(void)
+{
+    return (uint32_t)(platform_micros64() / 1000);
+}
+
+uint32_t platform_micros(void)
+{
+    return (uint32_t)platform_micros64();
 }
 
 // Whether the USB Serial/JTAG driver is installed (serial_start).
@@ -330,7 +365,7 @@ bool platform_memory(platform_memory_t* memory)
 static sr_display_t* panel_display = NULL;
 
 #if IDLE_SECONDS > 0
-// When the last input event came (platform_millis), from which the board counts IDLE_SECONDS.
+// When the last input event came (board_millis), from which the board counts IDLE_SECONDS.
 static uint32_t idle_input_ms = 0;
 // platform_keep_screen_on's: while true, the board doesn't idle.
 static bool idle_kept_on = false;
@@ -354,7 +389,7 @@ static void esp32_event(const app_event_t* event)
 static void input_event(const app_event_t* event)
 {
 #if IDLE_SECONDS > 0
-    idle_input_ms = platform_millis();
+    idle_input_ms = board_millis();
 #endif
     esp32_event(event);
 }
@@ -888,8 +923,8 @@ static size_t memory_after_display_largest = 0;
 static void report_memory(void)
 {
     static uint32_t last = 0;
-    if (last != 0 && platform_millis() - last < 2000) { return; }
-    last = platform_millis();
+    if (last != 0 && board_millis() - last < 2000) { return; }
+    last = board_millis();
     const uint32_t caps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
     char line[160];
     snprintf(line, sizeof(line), "memory: internal DMA before display free %u largest %u, after free %u largest %u, now free %u largest %u\n",
@@ -1237,7 +1272,7 @@ static void trace_start(void)
     trace_clock_measure();
     trace.offset = trace_clock.offset;
     trace.allocated = __atomic_load_n(&default_used, __ATOMIC_RELAXED);
-    trace.start_us = platform_micros64();
+    trace.start_us = board_micros64();
     const uint32_t start = SR_PROBE_TICKS();
     for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i)
     {
@@ -1295,7 +1330,7 @@ static void trace_frame_end(void)
     }
     trace.recording = false;
     const uint32_t ticks = SR_PROBE_TICKS() - trace.cores[xPortGetCoreID()].start;
-    trace_send(ticks, (uint32_t)(platform_micros64() - trace.start_us));
+    trace_send(ticks, (uint32_t)(board_micros64() - trace.start_us));
 }
 #endif
 
@@ -1670,10 +1705,10 @@ static void idle_check(void)
 #endif
     if (idle_kept_on || idle_input_down())
     {
-        idle_input_ms = platform_millis();
+        idle_input_ms = board_millis();
         return;
     }
-    if (platform_millis() - idle_input_ms < (uint32_t)IDLE_SECONDS * 1000u) { return; }
+    if (board_millis() - idle_input_ms < (uint32_t)IDLE_SECONDS * 1000u) { return; }
     app_event_t event;
     event.type = APP_EVENT_SUSPENDED;
     esp32_event(&event);
@@ -1710,7 +1745,7 @@ static bool idle_wake(void)
     {
         platform_log("idle: let go\n");
         idle_state = idle_awake;
-        idle_input_ms = platform_millis();
+        idle_input_ms = board_millis();
     }
     return true;
 }
@@ -1721,8 +1756,8 @@ static bool idle_wake(void)
 static void report_stack(void)
 {
     static uint32_t last = 0;
-    if (last != 0 && platform_millis() - last < 2000) { return; }
-    last = platform_millis();
+    if (last != 0 && board_millis() - last < 2000) { return; }
+    last = board_millis();
     platform_stack_t loop_stack;
     if (!platform_stack(0, &loop_stack)) { return; }
     char line[96];
@@ -1740,19 +1775,24 @@ static void report_stack(void)
 #endif
 
 #if REPORT_FPS
-// The frames a second since the last report, every 2 seconds (REPORT_FPS).
+// The frames a second since the last report, every 2 seconds (REPORT_FPS): the app's seconds when
+// its clock has a fixed step (CLOCK_STEP_MS), and the number of the last frame with them.
 static void report_fps(void)
 {
     static uint64_t last_us = 0;
     static uint32_t frames = 0;
-    const uint64_t now_us = platform_micros64();
+    static uint32_t frame = 0;
+    const uint64_t now_us = board_micros64();
+    ++frame;
     if (last_us == 0) { last_us = now_us; return; }
     ++frames;
     const uint64_t elapsed_us = now_us - last_us;
-    if (elapsed_us < 2000000) { return; }
+    if (CLOCK_STEP_MS > 0 ? frames * CLOCK_STEP_MS < 2000 : elapsed_us < 2000000) { return; }
     const uint32_t tenths = (uint32_t)(((uint64_t)frames * 10000000 + elapsed_us / 2) / elapsed_us);
-    char line[32];
-    snprintf(line, sizeof(line), "fps: %u.%u\n", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+    char last_frame[32] = "";
+    if (CLOCK_STEP_MS > 0) { snprintf(last_frame, sizeof(last_frame), " (to frame %u)", (unsigned)frame); }
+    char line[64];
+    snprintf(line, sizeof(line), "fps: %u.%u%s\n", (unsigned)(tenths / 10), (unsigned)(tenths % 10), last_frame);
     platform_log(line);
     last_us = now_us;
     frames = 0;
@@ -1791,6 +1831,9 @@ static void esp32_frame(void)
         lcd_display_set_brightness(panel_display, brightness_level);
         brightness_changed = false;
     }
+#if CLOCK_STEP_MS > 0
+    app_clock_us += CLOCK_STEP_MS * 1000u;
+#endif
     SR_PROBE_BEGIN(frame);
     app_frame();
     SR_PROBE_END(frame);
