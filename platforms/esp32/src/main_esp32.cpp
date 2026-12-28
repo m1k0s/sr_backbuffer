@@ -49,7 +49,7 @@
 
 // 1 to print the frame rate over the last 2 seconds (app_frame calls a second) on the USB serial
 // port every 2 seconds, as "fps: N.N", for any app. It can also be set from the build flags
-// (tools/board.py ENV --app APP --flags "-DREPORT_FPS=1" --grep '^fps:').
+// (tools/board.py ENV --fps --app APP, which also turns vsync off).
 #ifndef REPORT_FPS
 #define REPORT_FPS 0
 #endif
@@ -124,7 +124,8 @@
 // PANEL_REFRESH_HZ: 30 halves the core's work at the panel's full rate. Where the panel's TE
 // signal is wired (lcd_te_pin), a frame starts on every PANEL_REFRESH_HZ / VSYNC_FPS'th
 // refresh, so at the panel's own rate divided; elsewhere a timer gives VSYNC_FPS. It can also
-// be set from the build flags (-DVSYNC_FPS=60).
+// be set from the build flags (-DVSYNC_FPS=60). 0 turns vsync off whatever the app asks for, to
+// time its frames (tools/board.py ENV --fps, which builds with it).
 #ifndef VSYNC_FPS
 #define VSYNC_FPS 30
 #endif
@@ -132,8 +133,8 @@
 // The panels' refresh rate, near enough: their own clocks run a little slow or fast.
 #define PANEL_REFRESH_HZ 60
 
-#if VSYNC_FPS < 1 || VSYNC_FPS > PANEL_REFRESH_HZ
-#error "VSYNC_FPS goes from 1 to PANEL_REFRESH_HZ"
+#if VSYNC_FPS < 0 || VSYNC_FPS > PANEL_REFRESH_HZ
+#error "VSYNC_FPS goes from 1 to PANEL_REFRESH_HZ, or is 0 for no vsync"
 #endif
 
 // With the app's vsync, how long the loop waits for a frame's refresh before drawing anyway,
@@ -1423,6 +1424,7 @@ static void poll_commands(void)
 }
 #endif
 
+#if VSYNC_FPS > 0
 // With the app's vsync, given when a frame is due (VSYNC_FPS): by the panel's TE signal's
 // interrupt where the board wires it (lcd_te_pin), otherwise by a timer. NULL without vsync. A
 // binary semaphore holds one frame at most, so a frame that took longer than its time starts
@@ -1487,6 +1489,7 @@ static void refresh_wait(void)
         timeout_reported = true;
     }
 }
+#endif
 
 static void esp32_start(void)
 {
@@ -1550,7 +1553,9 @@ static void esp32_start(void)
     power_setup();
 #endif
     files_setup();
+#if VSYNC_FPS > 0
     if (config.vsync) { refresh_start(); }
+#endif
     app_init(display);
 }
 
@@ -1763,8 +1768,10 @@ static void esp32_frame(void)
         return;
     }
 #endif
+#if VSYNC_FPS > 0
     // Before the input, so that the frame takes what came while it waited.
     refresh_wait();
+#endif
 #if REPORT_SNAPSHOT
     poll_commands();
 #endif

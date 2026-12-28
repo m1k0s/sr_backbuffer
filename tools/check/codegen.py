@@ -714,7 +714,8 @@ def likeness(was, now):
     alike = sum((names[0] & names[1]).values()) / max(len(was.code), len(now.code), 1)
     return alike if alike >= 0.6 else 0
 
-# Two functions' loops in pairs, in order, None beside one that is like none of the other's.
+# Two functions' loops in pairs, None beside one that is like none of the other's: in order, then
+# those left over by the text of their source line, as a change can move one past another.
 def paired_loops(was, now):
     best = {(i, j): (0, None) for i in range(len(was) + 1) for j in range(len(now) + 1)}
     for i, j in best:
@@ -732,7 +733,16 @@ def paired_loops(was, now):
         before = best[i, j][1]
         pairs.append((was[before[0]] if before[0] < i else None, now[before[1]] if before[1] < j else None))
         i, j = before
-    return pairs[::-1]
+    pairs.reverse()
+    gone = [at for at, (_, n) in enumerate(pairs) if n is None]
+    new = [at for at, (w, _) in enumerate(pairs) if w is None]
+    moved = [(likeness(pairs[g][0], pairs[n][1]), g, n) for g in gone for n in new if pairs[g][0].text == pairs[n][1].text]
+    taken = set()
+    for alike, g, n in sorted(moved, key=lambda one: -one[0]):
+        if alike and not taken & {g, n}:
+            pairs[n] = (pairs[g][0], pairs[n][1])
+            taken |= {g, n}
+    return [pair for at, pair in enumerate(pairs) if at not in taken or pair[1] is not None]
 
 # The working tree's files in a folder of their own, with a header in place of the library's of
 # its name when one is given. The caller removes it.

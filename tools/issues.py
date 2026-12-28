@@ -56,6 +56,8 @@ Other examples:
   EOF
   tools/issues.py labels --rename perf_suite profiler
 
+An issue that rests on a measurement quotes it, or links the issue or commit that has it.
+
 Text from stdin is required and must start arriving within a second. Label names ignore case.
 An edit keeps the old body in a comment, which show prints as a line with its link; each OLD
 must appear in the body exactly once.

@@ -2693,10 +2693,10 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_geometries(backbuffer);
     perf_fills(backbuffer);
     perf_sprites(backbuffer);
-    perf_3d_breakdown(backbuffer, "3d", &perf_op_3d);
+    perf_3d_breakdown(backbuffer, "test_3d", &perf_op_3d);
     perf_run(backbuffer, "scene test_3d_scene", &perf_op_3d_scene, 1);
     perf_run(backbuffer, "scene test_3d_scene prepare", &perf_op_3d_scene_prepare, 1);
-    perf_3d_breakdown(backbuffer, "3d scene", &perf_op_3d_scene);
+    perf_3d_breakdown(backbuffer, "test_3d_scene", &perf_op_3d_scene);
     perf_picking(backbuffer);
     perf_crates_suite(backbuffer);
     perf_graph_suite(backbuffer);

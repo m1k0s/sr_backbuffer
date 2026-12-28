@@ -47,7 +47,7 @@
 #define GRAVITY F(9.0f)
 #define SWORD_REST F(0.06f)         // A dropped sword's height on the ground.
 #define GOLD_START 10
-#define IDLE_SECONDS SR_INT32_TO_FIXED(5)   // The game plays itself after this long without a tap.
+#define AUTOPLAY_AFTER SR_INT32_TO_FIXED(5) // The game plays itself after this many seconds without a tap.
 
 typedef enum { GATE_WAITING, GATE_OPENING, RAIDER_WALKING, RAIDER_KICKING, RAIDER_FALLING, RAIDER_LEAVING } lane_state_t;
 
@@ -338,7 +338,7 @@ void app_frame(void)
     // The animations write into the nodes first, then the game.
     sr_3d_world_advance(world, seconds);
     for (int32_t i = 0; i < GATES_COUNT; ++i) { lane_update(&lanes[i], seconds); }
-    if (idle_seconds < IDLE_SECONDS) { idle_seconds += seconds; }
+    if (idle_seconds < AUTOPLAY_AFTER) { idle_seconds += seconds; }
     else { knock_out_nearest(F(-3.0f)); }
 
     // The world writes no pixels until the text is drawn, so it goes before the wait for the last

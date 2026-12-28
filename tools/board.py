@@ -11,7 +11,7 @@
 #   tools/board.py ENV --perf --pad-function sr_fill_arc=0,32,64   a run at each size of pad
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
-#   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
+#   tools/board.py ENV --fps --app animation_viewer [--against master] [--pads 0,688,1376]   an app's frames
 #   tools/board.py ENV --snap shot.png --flags -DTEST_3D_SCENE=1   a frame of a build, as a PNG
 #   tools/board.py ENV --trace frames.json --app scene_raid   where each frame's time goes, on a timeline
 #   tools/board.py ENV --flags "-DTEST_3D_SCENE=1 -DREPORT_FPS=1" --input "wait 3000; right 5000; left 300"
@@ -47,7 +47,16 @@
 # medians and each side's spread), an entry only one side times marked so;
 # the other lines are the second build's. --against-lib REV does the same with the working tree
 # whose lib/ (the libraries alone) is REV's, so that today's perf suite, with entries REV's lacks,
-# times the old library. Both need --perf.
+# times the old library. Both need --perf or --fps.
+#
+# --fps times the frames of any app, on its own or with --against, --against-lib, --pads,
+# --pad-function and --input as --perf does. It builds with -DREPORT_FPS=1 and with vsync off
+# (-DVSYNC_FPS=0), which would hold an app at 30 frames a second, and reads the frame rate every 2
+# seconds for --seconds (30). The app is one entry, "perf: APP frame": the time a frame took,
+# averaged over those reports but the first, which counts the start-up, with every run cut to as
+# many as the shortest has. The frame rates of each run follow, to see where in it two builds
+# differ. The app must do the same in each run: play itself, or be played by --input. A revision
+# from before VSYNC_FPS could be 0 has its vsync turned off too (without_vsync).
 #
 # --pad-function NAME=BYTES adds never-run bytes to the end of a function (tools/pad_function.py),
 # and --pad-function-against to REV's: code after a function that changed size moves against the
@@ -159,15 +168,17 @@ parser.add_argument('env')
 parser.add_argument('--flags', default='', help='extra build flags, e.g. "-DREPORT_STACK=1 -DTEST_3D_SCENE=1"')
 parser.add_argument('--app', help='the app in apps/ to build (SR_APP; the test app by default)')
 parser.add_argument('--rev', help='build this git revision instead of the working tree')
-parser.add_argument('--against', metavar='REV', help='with --perf, time REV\'s build too and print each entry\'s '
-                    'change from it')
+parser.add_argument('--against', metavar='REV', help='with --perf or --fps, time REV\'s build too and print each '
+                    'entry\'s change from it')
 parser.add_argument('--against-lib', metavar='REV', help='as --against, with REV\'s lib/ in the working tree: today\'s '
                     'perf suite on the old libraries')
 parser.add_argument('--perf', action='store_true', help='the perf suite: -DTEST_PERF=1, from "perf: begin" to "perf: end"')
-parser.add_argument('--pads', metavar='N,N,...', help='with --perf, a run at each PLACEMENT_PAD, e.g. 0,688,1376: each '
-                    'entry\'s median, range and every run\'s time')
+parser.add_argument('--fps', action='store_true', help='time the app\'s frames, with vsync off: their average, and the '
+                    'frame rate every 2 seconds')
+parser.add_argument('--pads', metavar='N,N,...', help='with --perf or --fps, a run at each PLACEMENT_PAD, e.g. 0,688,1376: '
+                    'each entry\'s median, range and every run\'s time')
 parser.add_argument('--pad-function', metavar='NAME=N[,N...]', action='append', default=[], help='add N never-run bytes '
-                    'to the end of this function (repeatable); with --perf, several are a run at each')
+                    'to the end of this function (repeatable); with --perf or --fps, several are a run at each')
 parser.add_argument('--pad-function-against', metavar='NAME=N[,N...]', action='append', default=[], help='the same in the '
                     'build of --against or --against-lib')
 parser.add_argument('--read', action='store_true', help="don't flash: read the board as it is")
@@ -199,19 +210,28 @@ if args.perf:
     args.start = args.start or 'perf: begin'
     args.until = args.until or 'perf: end'
 seconds = args.seconds or (600 if args.perf else 30)
+if args.fps:
+    if args.perf or args.snap or args.trace or args.start or args.until or args.grep:
+        parser.error('--fps goes without --perf, --snap, --trace, --from, --until and --grep')
+    # A flag of --flags' own replaces one of these. An app may have an IDLE_SECONDS of its own.
+    given = {'REPORT_FPS': 1, 'VSYNC_FPS': 0, **({'IDLE_SECONDS': 0} if seconds > 240 else {})}
+    args.flags = ' '.join([f'-D{name}={value}' for name, value in given.items() if f'-D{name}' not in args.flags]
+                          + [args.flags]).strip()
+    args.grep = '^fps:'
+timing = args.perf or args.fps
 if args.read and (args.flags or args.app or args.rev):
-    parser.error('--read flashes nothing, so takes no --flags, --perf, --app or --rev')
+    parser.error('--read flashes nothing, so takes no --flags, --perf, --fps, --app or --rev')
 against = args.against or args.against_lib
-if against and (not args.perf or args.snap or args.read):
-    parser.error('--against and --against-lib go with --perf, without --snap or --read')
+if against and (not timing or args.snap or args.read):
+    parser.error('--against and --against-lib go with --perf or --fps, without --snap or --read')
 if args.trace and (args.snap or args.perf):
     parser.error('--trace goes without --snap and --perf')
 if args.against and args.against_lib:
     parser.error('--against or --against-lib, not both')
 pads = []
 if args.pads:
-    if not args.perf or args.snap:
-        parser.error('--pads goes with --perf, without --snap')
+    if not timing or args.snap:
+        parser.error('--pads goes with --perf or --fps, without --snap')
     if 'PLACEMENT_PAD' in args.flags:
         parser.error('--pads sets PLACEMENT_PAD: not in --flags too')
     try:
@@ -243,8 +263,8 @@ def function_pad_steps(given):
     stepped = [counts for counts in sizes.values() if len(counts) > 1]
     if len({len(counts) for counts in stepped}) > 1:
         parser.error('functions padded by several sizes step together: give each as many')
-    if stepped and (not args.perf or args.snap or pads):
-        parser.error('several sizes of a function\'s pad go with --perf, without --snap or --pads')
+    if stepped and (not timing or args.snap or pads):
+        parser.error('several sizes of a function\'s pad go with --perf or --fps, without --snap or --pads')
     steps = []
     for step in range(len(stepped[0]) if stepped else 1 if sizes else 0):
         each = {name: counts[step] if len(counts) > 1 else counts[0] for name, counts in sizes.items()}
@@ -297,8 +317,8 @@ def input_schedule(script):
 
 
 inputs = input_schedule(args.input) if args.input else []
-if args.input and (pads or against or stepped):
-    parser.error('--input goes without --pads, --against or several sizes of --pad-function')
+if args.input and args.perf and (pads or against or stepped):
+    parser.error('--input with --perf goes without --pads, --against or several sizes of --pad-function')
 if args.check_args:
     sys.exit(0)
 if args.trace and not args.read:
@@ -402,6 +422,23 @@ def with_lib_of(rev):
         shutil.copy2(source, os.path.join(folder, name))
     shutil.copy(os.path.join(repo, 'platformio_local.ini'), folder)
     return folder
+
+
+def without_vsync(tree):
+    # A revision from before VSYNC_FPS could be 0 doesn't compile with that flag: edits its files,
+    # a temporary copy, so that nothing paces its frames.
+    path = os.path.join(tree, 'platforms', 'esp32', 'src', 'main_esp32.cpp')
+    with open(path, encoding='utf-8') as file:
+        text = file.read()
+    if '#if VSYNC_FPS > 0' in text:
+        return
+    start = 'if (config.vsync) { refresh_start(); }'
+    if start in text:
+        text = '#undef VSYNC_FPS\n' + text.replace(start, 'if (false) { refresh_start(); }')
+        with open(path, 'w', encoding='utf-8') as file:
+            file.write(text)
+    elif 'vsync' in text:
+        progress('that revision\'s vsync can\'t be turned off here: its app may be held to a frame rate')
 
 
 def flash(flags, app=None, tree=repo, at='', pads=()):
@@ -825,6 +862,35 @@ def against_lines(base_runs, new_runs):
     return out
 
 
+frame_rate = re.compile(r'^fps: ([\d.]+)$')
+
+
+def frame_rates(lines):
+    # What an --fps run printed, but the first, which counts the start-up.
+    return [float(match.group(1)) for match in map(frame_rate.match, lines) if match][1:]
+
+
+def fps_lines():
+    # The app's entry, summed up as the perf suite's are, then each run's frame rates.
+    count = min(len(frame_rates(lines)) for *_, runs in trees for _, lines in runs)
+    entry = f'perf: {args.app or "demo"} frame'
+    entries, rates_of = [], []
+    for _, at, _, runs in trees:
+        entries.append([])
+        for label, lines in runs:
+            rates = frame_rates(lines)[:count]
+            # The mean of the reports' times, not of their rates: each 2 seconds of the run counts alike.
+            us = sum(1e6 / max(rate, 0.1) for rate in rates) / count
+            entries[-1].append((label, [f'{entry:<34} {us:9.2f} us']))
+            which = ', '.join(filter(None, [at or 'the working tree', f'padded by {label}' if label is not None else '']))
+            rates_of.append(f'fps, {which}: ' + ' '.join(f'{rate:g}' for rate in rates))
+    if against:
+        return against_lines(*entries) + rates_of
+    if len(entries[0]) > 1:
+        return across_placements(entries[0]) + rates_of
+    return entries[0][0][1]
+
+
 missed = {}
 flags = '' if args.read else args.flags
 # Lines print as they come, but with --from, which can start the output again, or --pads, which
@@ -845,6 +911,8 @@ try:
                       function_pads, []])
         for tree, at, steps, runs in trees:
             running = at or 'the working tree'
+            if args.fps and tree != repo and '-DVSYNC_FPS=0' in flags:
+                without_vsync(tree)
             # Each run: its label, its PLACEMENT_PAD or None, and its functions' pads.
             for label, pad, padded in ([(pad, pad, steps[0][1] if steps else []) for pad in pads]
                                        or [(label, None, padded) for label, padded in steps] or [(None, None, [])]):
@@ -853,6 +921,8 @@ try:
                     flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree, at, padded)
                 lines, ended, panics = read()
                 runs.append((label, lines))
+                if args.fps and not panics and not frame_rates(lines):
+                    ended = 'without a frame rate'
                 if panics or ended != 'done':
                     break
             if panics or ended != 'done':
@@ -866,7 +936,15 @@ finally:
             shutil.rmtree(tree, ignore_errors=True)
 report_missed(lines)
 whole = not panics and ended == 'done'
-if against and whole:
+if args.fps and whole:
+    summary = fps_lines()
+    if live:
+        for line in summary:
+            keep(lines, line)
+    else:
+        lines = summary
+    flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}' if pads else ''
+elif against and whole:
     lines = against_lines(trees[0][3], trees[1][3])
     flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}' if pads else ''
 elif (pads or stepped) and whole:
