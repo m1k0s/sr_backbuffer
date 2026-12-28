@@ -10,6 +10,8 @@
 #                                 nothing is pushed (--output FILE and -v still apply); N is the
 #                                 number in the run's URL, or the URL itself, a job's too
 #   --steps                       then lists each job's steps with their times
+#   tools/ci.py --started COMMIT  names the run that pushing COMMIT started, and doesn't follow it
+#                                 (tools/land.py, for master's)
 #
 # A job that fails as the CI's (infrastructure(): a setup step, the network, a killed process
 # such as macOS's Killed: 9) is run again, once, if every failed job did, in a run seen going:
@@ -18,10 +20,13 @@
 #
 # A full run that passes records the tree it tested (the working tree's, as a git tree hash) and
 # its fingerprint, what CI reads in it (tools/ci_inputs.py: not notes, most tools, nor most
-# comments), for tools/land.py. Nothing is run again for a tree whose fingerprint has passed, nor
-# for a branch that changes nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). A
-# full run on a branch that lacks commits on master which change what CI reads starts with a
-# warning: what lands is tested with them (tools/land.py --sync).
+# comments), for tools/land.py. A run that skipped a build or a test, as master's do when what they
+# read had passed (build.yml's tested job), is not recorded, as it tested nothing.
+#
+# Nothing is run again for a tree whose fingerprint has passed, nor for a branch that changes
+# nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). A full run on a branch that
+# lacks commits on master which change what CI reads starts with a warning: what lands is tested
+# with them (tools/land.py --sync).
 #
 # A dropped connection is retried for up to 10 minutes (through the tunnel when debian.py finds
 # only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
@@ -164,6 +169,7 @@ parser = argparse.ArgumentParser(allow_abbrev=False, epilog="Other arguments go 
 parser.add_argument('--board', metavar='ENV', help="run tools/board.py on ENV's board on debian")
 parser.add_argument('--perf', metavar='ENV', help='the same with --perf: time the perf suite')
 parser.add_argument('--run', metavar='N|URL', type=run_id, help="follow run N (or a run's or a job's URL), already started, pushing nothing")
+parser.add_argument('--started', metavar='COMMIT', help='name the run that pushing COMMIT started, and exit')
 parser.add_argument('--again', action='store_true', help='run even if this tree has passed before')
 parser.add_argument('--steps', action='store_true', help='at the end, each job\'s steps with their times')
 args, board_args = parser.parse_known_args()
@@ -171,6 +177,8 @@ run = None
 if args.board and args.perf:
     parser.error('--board or --perf, not both')
 board = args.board or args.perf
+if args.started and (board or args.run or args.again or args.steps):
+    parser.error('--started goes alone')
 if args.perf:
     board_args = ['--perf'] + board_args
 if args.run:
@@ -195,6 +203,18 @@ repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, captu
 checkout = os.path.basename(repo)
 
 
+def started_run(commit, branch=None):
+    # The run that pushing the commit (to the branch) started, once Gitea has it, or None: not a
+    # scheduled one (backup.yml), which runs on master's commit too.
+    for _ in range(12):
+        runs = [r for r in get(f'actions/runs?head_sha={commit}').get('workflow_runs') or []
+                if r.get('event', 'push') == 'push' and (branch is None or r.get('head_branch') == branch)]
+        if runs:
+            return max(runs, key=lambda r: r['id'])
+        time.sleep(5)
+    return None
+
+
 def working_tree():
     # The working tree as a git tree, untracked files too, staged through an index of its own.
     with tempfile.TemporaryDirectory() as scratch:
@@ -205,7 +225,7 @@ def working_tree():
 
 
 tree = None
-if not board and not args.run:
+if not board and not args.run and not args.started:
     tree = working_tree()
     before, exact = ci_inputs.passed_run(tree)
     base = git('merge-base', 'HEAD', 'master')
@@ -254,6 +274,13 @@ web = debian.reach('ci.py')
 api = f'{web}/api/v1/repos/{path_in_gitea}'
 secret = token()
 
+if args.started:
+    commit = git('rev-parse', '--verify', f'{args.started}^{{commit}}')
+    found = started_run(commit)
+    if found is None:
+        sys.exit(f'ci.py: no run started for {commit[:7]}')
+    print(f"run {found['id']} on {found.get('head_branch')}: {found.get('html_url', '')}")
+    sys.exit(0)
 if args.run:
     # A run already started: its branch says whether it is a board's.
     run = get(f'actions/runs/{args.run}')
@@ -278,13 +305,7 @@ else:
     git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
     print(f'pushed {commit[:7]} to {branch}' + (f' for board.py {shlex.join(board_args)}' if board_args else ''))
 
-    # The run the push started.
-    for _ in range(12):
-        runs = [r for r in get(f'actions/runs?head_sha={commit}').get('workflow_runs') or [] if r.get('head_branch') == branch]
-        if runs:
-            run = max(runs, key=lambda r: r['id'])
-            break
-        time.sleep(5)
+    run = started_run(commit, branch)
     if run is None:
         sys.exit(f'ci.py: no run started for {commit[:7]} (does a workflow run on pushes to {branch}?)')
 print(f"run {run['id']} on {branch}: {run.get('html_url', '')}")
@@ -421,6 +442,10 @@ elif unfinished:
     print(f"not all passed: {', '.join(unfinished)} didn't run to the end")
 else:
     print('all passed')
-    if tree and not board:
+    # Every branch's run skips these two; one that skipped another job took its result as known.
+    skipped = sorted({job['name'] for job in jobs if job.get('conclusion') == 'skipped'} - {'tested', 'coverage'})
+    if skipped and not board:
+        print(f"not recorded as a pass, as the run skipped {', '.join(skipped)}")
+    elif tree and not board:
         ci_inputs.record(tree, run['id'], branch)
 sys.exit(1 if failed or unfinished else 0)

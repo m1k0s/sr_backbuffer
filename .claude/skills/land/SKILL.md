@@ -79,8 +79,8 @@ again, show the message again and ask again.
      happening, and don't ask. It lands without them (`--no-ci`) only if the user says so.
    - The signature failed, as when nobody was there for Touch ID: nothing landed. Say so and wait
      for the user, then start this step again; the OK still holds.
-8. **After**: read `land.py`'s output, which names the merge commit, the issues closed and those
-   they unblock, and report what is left, with any sync and CI run since the OK.
+8. **After**: read `land.py`'s output, which names the merge commit, the issues closed, those
+   they unblock and master's run, and report what is left, with any sync and CI run since the OK.
 
    `land.py` pushes master to `local` only: GitHub is the user's (`git push`, Touch ID).
 

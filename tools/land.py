@@ -43,12 +43,15 @@
 # Then it merges, always as a merge commit, signed, so it waits for Touch ID; pushes master to
 # `local`; deletes the checkout's CI branches there that exist (wip/<checkout> and
 # board/<env>/<checkout>, as tools/ci.py names them); removes the worktree and deletes the branch.
-# Pushing to GitHub stays with the user. --close closes the issue once master is pushed, through tools/issues.py, with
-# the comment "Done in <merge commit>." and FILE's text after it; an issue that can't be read
-# stops the landing before it starts, and one that then fails to close doesn't undo it (exit
-# status 1, at the end). --drop merges and pushes nothing: it cleans up the same way, and prints the
-# commit BRANCH was at, which `git branch BRANCH <commit>` brings back until git collects it.
-# Commit what is worth keeping first: it refuses a worktree with changes, as landing does.
+# Pushing to GitHub stays with the user. Last, it names the run that the push started on master, if
+# Gitea answers within a minute.
+#
+# --close closes the issue once master is pushed, through tools/issues.py, with the comment "Done in
+# <merge commit>." and FILE's text after it; an issue that can't be read stops the landing before it
+# starts, and one that then fails to close doesn't undo it (exit status 1, at the end). --drop merges
+# and pushes nothing: it cleans up the same way, and prints the commit BRANCH was at, which `git
+# branch BRANCH <commit>` brings back until git collects it. Commit what is worth keeping first: it
+# refuses a worktree with changes, as landing does.
 #
 # --sync runs in the worktree, on its branch. It sets what is uncommitted aside (untracked files
 # too) as a stash commit kept under refs/sync/<branch>, not in the stash every worktree shares,
@@ -324,6 +327,21 @@ if not args.drop and ahead != '0':
             sys.exit(f'land.py: nothing landed, as issue {number} can\'t be read:\n{shown.stderr.strip()}')
 elif args.close:
     sys.exit(f'land.py: {args.branch} has nothing master lacks: close the issue with tools/issues.py')
+
+
+def finish():
+    # Last, so that a Gitea that is slow to answer holds nothing up.
+    if ahead != '0':
+        try:
+            asked = subprocess.run([sys.executable, os.path.join(main, 'tools', 'ci.py'), '--started', landed], cwd=main,
+                                   capture_output=True, text=True, timeout=60)
+            found, problem = asked.stdout.strip(), asked.stderr.strip()
+        except subprocess.TimeoutExpired:
+            found, problem = '', 'no answer from Gitea in a minute'
+        step(f"{found} (tools/ci.py --run {found.split()[1]} follows it)" if found else f"master's run is not known: {problem}")
+    sys.exit(1 if unclosed else 0)
+
+
 debian.reach('land.py')  # before anything changes, as it pushes to `local`
 if not args.drop and git('rev-parse', 'master', cwd=repo) != landing_on:
     sys.exit('land.py: nothing landed, as master moved while this checked what lands: run it again')
@@ -343,6 +361,7 @@ else:
 
 if ahead != '0':
     git('push', '-q', 'local', 'master', cwd=repo)
+    landed = git('rev-parse', 'master', cwd=repo)
     step(f'master pushed to local at {git("rev-parse", "--short", "master", cwd=repo)}')
 
 unclosed = []
@@ -355,7 +374,7 @@ for number in args.close:
         unclosed.append(number)
 
 if args.keep:
-    sys.exit(1 if unclosed else 0)
+    finish()
 
 # The checkout's CI branches on local: ci.py names them after the checkout's folder.
 checkout = os.path.basename(worktree) if worktree else None
@@ -369,4 +388,4 @@ if checkout:
     step(f'removed the worktree {worktree}')
 git('branch', '-D' if args.drop else '-d', args.branch, cwd=repo)
 step(f'deleted the branch {args.branch}' + (f' (git branch {args.branch} {tip[:12]} brings it back)' if args.drop else ''))
-sys.exit(1 if unclosed else 0)
+finish()
