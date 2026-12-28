@@ -39,8 +39,8 @@ tested and explained by its author is quick to review, whatever wrote its first 
 This policy isn't against AI. It comes from experience with it.
 
 sr_backbuffer was a pet project for three years, from its first commit in August 2023: a
-rasteriser for an ESP32 and its panels, worked on now and then. Three weeks of focused work with
-Claude Code took it from there to 1.0.
+rasteriser for an ESP32 and its panels, worked on now and then. A couple of months of focused work
+with Claude Code took it from there to 1.0.
 
 That only worked because a person stayed in the loop. Every design was agreed before it was
 built, every change was read, tested on every platform and timed on the boards, and anything
