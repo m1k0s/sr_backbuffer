@@ -380,7 +380,7 @@ The tables below describe the main ones. To list every probe, run `git grep SR_P
 |---|---|---|
 | `frame` | each platform's main file | One call of `app_frame()`, which is everything that the app does in a frame. This doesn't include what the platform does between frames, such as reading input and waiting for vsync. |
 | `present` | `sr_display_present()` | Finishing the frame and sending it to the screen. On a banded display, this includes drawing every band. |
-| `band_draw` | in `present`, banded displays | Drawing the pixels of one band. If a band hasn't changed since the last frame, it isn't drawn again and the probe doesn't run. |
+| `band_draw` | in `present`, banded displays | Drawing the pixels of one band. If a band hasn't changed since the last frame, it isn't drawn again and the probe doesn't run. If it turns out that no mesh is in the band after all, the probe runs only for a moment, and no `band_send` follows it. |
 | `band_send` | in `present`, banded displays | Handing one band to the screen. On a board, this includes waiting until the previous band has been sent. If this probe takes a long time, the connection to the panel is what limits your frame rate. |
 | `send` | in `present`, whole-frame displays | Handing the whole frame to the screen. On a desktop, this includes converting the pixels to the format of the window. |
 | `wait` | `sr_display_wait()`, whole-frame displays with a wait function | Waiting until the previous frame has been sent. |

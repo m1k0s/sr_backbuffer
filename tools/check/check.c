@@ -829,7 +829,8 @@ static void check_replaced_pack(sr_allocator_t a, const band_meshes_t* m)
             memcpy(bytes, packs[0], sizes[0]);
             rewound.used = 0;
             sr_assets_t* first = sr_assets_load(bytes, sizes[0], r);
-            for (int32_t frame = 0; frame < 3; ++frame) { pack_frame(m, first, cases[i].type); }
+            // Enough of them for a display whose meshes' bands had all been changing to skip bands again.
+            for (int32_t frame = 0; frame < 8; ++frame) { pack_frame(m, first, cases[i].type); }
             expect_sends(cases[i].same, pack_frame(m, first, cases[i].type), 0);
             sr_assets_unload(first);
 
@@ -888,7 +889,7 @@ static void check_replaced_mesh(sr_allocator_t a, const band_meshes_t* m)
     memcpy(palette, colors[0], sizeof(palette));
     sr_3d_mesh_t mesh = { .positions = moving, .vertices_count = 4, .colors = palette, .colors_count = 1, .vertex_colors = vertex_colors,
         .submeshes = &quad_submesh, .submeshes_count = 1 };
-    lone_mesh_frame(m, &mesh);
+    for (int32_t frame = 0; frame < 8; ++frame) { lone_mesh_frame(m, &mesh); }
     expect_sends("a mesh of the caller's own, the same frame", lone_mesh_frame(m, &mesh), 0);
     memcpy(palette, colors[1], sizeof(palette));
     sr_3d_mesh_identify(&mesh);
@@ -1028,6 +1029,46 @@ static void check_still_beside_moving(sr_allocator_t a, const band_meshes_t* m)
     sr_backbuffer_destroy(image);
 }
 
+// Draws a frame with a small quad alone, in a row of the column (-1 to 1, a band each) and turned by
+// degrees, and a rect across the top of a band, or none for band -1: how many bands sending it took.
+static uint32_t boxless_frame(const band_meshes_t* m, const sr_3d_mesh_t* mesh, int32_t row, int32_t degrees, int32_t band)
+{
+    sr_backbuffer_t* bb = m->display->backbuffer;
+    sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.92f) * row, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+    sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(degrees), 0, SR_FIXED_1, 0);
+    sr_3d_transform_t model;
+    sr_3d_transform_from_placement(&model, &place);
+    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->lighting, mesh, NULL, &model);
+    sr_display_wait(m->display);
+    if (band >= 0) { sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 0, (int16_t)(band * m->display->band_rows), 4, 2, SR_PIXEL_GREEN); }
+    return present_counting_sends(m->display);
+}
+
+// A mesh is recorded in every band that its bounding box reaches, every one without a box, but only
+// those that its triangles are in, or were in, are drawn: also while the bands each mesh is in are
+// not looked at, as they all change, and in a band that only something else changes.
+static void check_boxless(const band_meshes_t* m)
+{
+    static const int16_t positions[12] = { -16000, 16000, 0, -16000, -16000, 0, 16000, 16000, 0, 16000, -16000, 0 };
+    const sr_3d_mesh_t mesh = { .positions = positions, .vertices_count = 4, .color = { 255, 255, 255, 255 }, .submeshes = &quad_submesh, .submeshes_count = 1 };
+    boxless_frame(m, &mesh, 1, 0, -1);
+    for (int32_t k = 1; k <= 30; ++k) { expect_sends("a mesh without a box that turns", boxless_frame(m, &mesh, 1, k, -1), 1); }
+    for (int32_t k = 0; k < 8; ++k) { boxless_frame(m, &mesh, 1, 30, -1); }
+    expect_sends("a mesh without a box that stops", boxless_frame(m, &mesh, 1, 30, -1), 0);
+    for (int32_t k = 1; k <= 30; ++k)
+    {
+        const int32_t row = k % 3 - 1;
+        expect_sends("a mesh without a box that moves to another band", boxless_frame(m, &mesh, row, 30, -1), 2);
+        expect_sends("a mesh without a box that turns in another band", boxless_frame(m, &mesh, row, 31, -1), 1);
+    }
+    expect_sends("a rect in a band that a turning mesh isn't in", boxless_frame(m, &mesh, -1, 32, 0), 2);
+    expect_sends("the rect still there", boxless_frame(m, &mesh, -1, 33, 0), 1);
+    expect_sends("the rect gone", boxless_frame(m, &mesh, -1, 34, -1), 2);
+    sr_display_invalidate(m->display);
+    expect_sends("every band, once invalidated", boxless_frame(m, &mesh, -1, 34, -1), 3);
+}
+
 // Everything that a draw reaches by pointer and reads as the frame is prepared or drawn, changed
 // in place, has its bands drawn again, once: a still mesh isn't prepared, so what it was
 // recorded with is all that tells. Each field of a material, of fog, of a sprite and of its sheet.
@@ -1152,11 +1193,18 @@ static void banded_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const 
 
 // Frame f of check_banded_meshes: a grid of meshes that overlap under one camera and light, where some
 // turn for a few frames among others that stand still, one leaves the screen and comes back, and a
-// rect passes over them all.
+// rect passes over them all. Without their bounding boxes, they are recorded in every band.
 #define GRID_COLUMNS 5
 #define GRID_ROWS 4
-static void grid_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const band_meshes_t* m, int32_t f, bool late_wait)
+static void grid_frame_with(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const band_meshes_t* m, int32_t f, bool late_wait, bool boxes)
 {
+    // Read until the frame is presented.
+    static sr_3d_mesh_t boxless[2];
+    boxless[0] = cube_mesh;
+    boxless[1] = utah_teapot_mesh;
+    for (int32_t i = 0; i < 3; ++i) { boxless[0].positions_extents[i] = boxless[1].positions_extents[i] = 0; }
+    const sr_3d_mesh_t* cube = boxes ? &cube_mesh : &boxless[0];
+    const sr_3d_mesh_t* teapot = boxes ? &utah_teapot_mesh : &boxless[1];
     sr_display_t* display = bb->display;
     if (late_wait && display != NULL) { sr_display_wait(display); }
     sr_3d_clear(bb, z_buffer, SR_PIXEL_BLUE);
@@ -1172,10 +1220,18 @@ static void grid_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const ba
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(20 * i + 10 * turned), 0, SR_FIXED_1, 0);
         sr_3d_transform_t model;
         sr_3d_transform_from_placement(&model, &place);
-        sr_3d_draw_mesh(bb, z_buffer, &m->camera, &m->lighting, i == 9 ? &utah_teapot_mesh : &cube_mesh, NULL, &model);
+        sr_3d_draw_mesh(bb, z_buffer, &m->camera, &m->lighting, i == 9 ? teapot : cube, NULL, &model);
     }
     if (!late_wait && display != NULL) { sr_display_wait(display); }
     if (f >= 17) { sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 4, (int16_t)((f - 17) * 8), 50, 12, SR_PIXEL_GREEN); }
+}
+static void grid_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const band_meshes_t* m, int32_t f, bool late_wait)
+{
+    grid_frame_with(bb, z_buffer, m, f, late_wait, true);
+}
+static void boxless_grid_frame(sr_backbuffer_t* bb, sr_3d_z_buffer_t* z_buffer, const band_meshes_t* m, int32_t f, bool late_wait)
+{
+    grid_frame_with(bb, z_buffer, m, f, late_wait, false);
 }
 
 // Meshes on a banded display draw the pixels they do on a whole pixmap, waited for first or
@@ -1184,9 +1240,10 @@ static void check_banded_meshes(sr_allocator_t a, const band_meshes_t* m)
 {
     sr_backbuffer_t* reference = sr_pixmap_create(BANDED_WIDTH, BANDED_HEIGHT, NULL, a, a);
     sr_3d_z_buffer_t* reference_depth = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
-    for (int32_t grid = 0; grid < 2; ++grid)
+    static void (*const draws[])(sr_backbuffer_t*, sr_3d_z_buffer_t*, const band_meshes_t*, int32_t, bool) = { &banded_frame, &grid_frame, &boxless_grid_frame };
+    static const char* const names[] = { "", "grid, ", "grid without boxes, " };
+    for (int32_t grid = 0; grid < 3; ++grid)
     {
-        void (*const draw)(sr_backbuffer_t*, sr_3d_z_buffer_t*, const band_meshes_t*, int32_t, bool) = grid != 0 ? &grid_frame : &banded_frame;
         for (int32_t late_wait = 0; late_wait < 2; ++late_wait)
         {
             for (int32_t threads = 0; threads < 2; ++threads)
@@ -1196,15 +1253,15 @@ static void check_banded_meshes(sr_allocator_t a, const band_meshes_t* m)
                 sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(BANDED_WIDTH, BANDED_HEIGHT, a);
                 for (int32_t f = 0; f < 22; ++f)
                 {
-                    draw(reference, reference_depth, m, f, false);
-                    draw(display->backbuffer, z_buffer, m, f, late_wait != 0);
+                    draws[grid](reference, reference_depth, m, f, false);
+                    draws[grid](display->backbuffer, z_buffer, m, f, late_wait != 0);
                     // Every band, whatever changed.
                     if (f == 11) { sr_display_invalidate(display); }
                     sr_display_present(display);
                     for (int32_t y = 0; y < BANDED_HEIGHT; ++y)
                     {
                         if (memcmp(sr_backbuffer_row(reference, (int16_t)y), &screen[y * CAPTURE_MAX_WIDTH], sizeof(sr_pixel_t) * BANDED_WIDTH) == 0) { continue; }
-                        fprintf(stderr, "banded meshes, %sframe %d%s%s: row %d isn't as on a whole pixmap\n", grid != 0 ? "grid, " : "", (int)f, late_wait != 0 ? ", waited first" : "", threads != 0 ? ", on threads" : "", (int)y);
+                        fprintf(stderr, "banded meshes, %sframe %d%s%s: row %d isn't as on a whole pixmap\n", names[grid], (int)f, late_wait != 0 ? ", waited first" : "", threads != 0 ? ", on threads" : "", (int)y);
                         check.failed = true;
                         break;
                     }
@@ -1449,6 +1506,7 @@ static void check_band_skipping(sr_allocator_t a)
     check_replaced_mesh(a, &m);
     check_changed_inputs(a, &m);
     check_still_beside_moving(a, &m);
+    check_boxless(&m);
     check_banded_meshes(a, &m);
     sr_display_destroy(m.display);
 
