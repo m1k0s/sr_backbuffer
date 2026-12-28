@@ -29,7 +29,9 @@ again, show the message again and ask again.
 2. **Check what reviewers check**: a line under Unreleased in `CHANGELOG.md` for anything
    callers can see (API, behaviour, pixels); golden files updated with a change meant to alter
    pixels; the notes' word budgets when an `AGENTS.md` changed (`wc -w AGENTS.md */AGENTS.md
-   */*/AGENTS.md`); no issue number in any commit message, in any form.
+   */*/AGENTS.md`); no issue number in any commit message, in any form. Then the public headers'
+   diff: if it adds declarations or fields that the user hasn't seen as they are now, names and
+   comments included, show them and end the turn. Their review after CI costs another run.
 3. **Preview**: `tools/land.py TASK` (it runs anywhere). Its `CI:` line judges the tree that the
    merge will make, by what CI reads (`tools/ci_inputs.py`): not notes, most tools or most
    comments, whichever side changed them. Do what it says and no more: no sync or run "to be safe".
@@ -66,6 +68,9 @@ again, show the message again and ask again.
      leave the worktree, and removing the folder would break it. Land with `--keep`, which
      runs in the worktree too, and tell the user to run `tools/land.py TASK --drop` in the main
      checkout once this session has ended, which cleans up a landed branch.
+   - Check with `pwd`, in a call of its own, that the session is in the main checkout: after a
+     resume it can be back in the worktree though `ExitWorktree` said it left. Then land with
+     `--keep`, as above.
    - In the main checkout, in the background, unpiped, with each issue the work finishes:
 
      ```bash
