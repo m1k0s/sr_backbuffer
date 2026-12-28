@@ -13,7 +13,8 @@
 //   arrows low  jump     crash
 //
 // Relics along the track are picked up by running or jumping through them. The run gets faster
-// the further it goes, and the first mistake ends it.
+// the further it goes, its obstacles come closer together and then in designed patterns, harder
+// ones the further it goes (patterns), and the first mistake ends it.
 //
 // Lengths are in steps, STEPS_PER_UNIT to a world unit; positions along the track count from
 // the start of the run, which is where the runner is at distance 0. The rules see the track as a
@@ -350,8 +351,101 @@ static void obstacle_add(int32_t kind, int32_t at, int32_t length)
     ++game.obstacle_count;
 }
 
+static const int32_t obstacle_lengths[OBSTACLE_KINDS] = { FENCE_LENGTH, GAP_LENGTH, BEAM_LENGTH, TARGET_LENGTH, ARROWS_LENGTH, ARROWS_LENGTH };
+
+// Obstacles in a designed pattern, in order. Each but the first says how long the runner takes to
+// it from the one before, middle to middle, in ticks, so that the pattern keeps its rhythm at any
+// speed. A gap comes up to a unit later, where the floor lets it start.
+#define PATTERN_MOST 4              // the most obstacles in one
+#define PATTERN_LEAST_TICKS 28      // the least between two
+
+typedef struct
+{
+    int32_t from_units;             // the distance it comes from
+    int32_t count;
+    struct
+    {
+        uint8_t kind;               // obstacle_kind_t
+        uint8_t ticks;
+    } steps[PATTERN_MOST];
+} pattern_t;
+
+// The patterns, by the distance they come from. Only the last PATTERNS_IN_PLAY of those reached
+// come, so the easier ones stop as harder ones start. With 44 ticks or more between them, each
+// obstacle leaves a press about as much room as it does alone, 15 ticks or more, and the pattern
+// only has to be read in time. At PATTERN_LEAST_TICKS every press still has 10 ticks in which it
+// works, whichever kind follows which; closer than that, some have fewer. A pattern has at most two
+// archers, the slowest obstacle to draw.
+#define PATTERNS_IN_PLAY 6
+#define PATTERN_SINGLES 3           // one time in this many a single obstacle comes instead, a rest
+
+static const pattern_t patterns[] = {
+    { 500, 2, { { OBSTACLE_FENCE, 0 }, { OBSTACLE_BEAM, 48 } } },
+    { 500, 2, { { OBSTACLE_GAP, 0 }, { OBSTACLE_GAP, 46 } } },
+    { 500, 2, { { OBSTACLE_ARROWS_LOW, 0 }, { OBSTACLE_TARGET, 48 } } },
+    { 600, 2, { { OBSTACLE_BEAM, 0 }, { OBSTACLE_FENCE, 46 } } },
+    { 700, 2, { { OBSTACLE_TARGET, 0 }, { OBSTACLE_GAP, 46 } } },
+    { 800, 3, { { OBSTACLE_FENCE, 0 }, { OBSTACLE_FENCE, 44 }, { OBSTACLE_BEAM, 44 } } },
+    { 900, 3, { { OBSTACLE_ARROWS_HIGH, 0 }, { OBSTACLE_ARROWS_LOW, 44 }, { OBSTACLE_TARGET, 44 } } },
+    { 1000, 3, { { OBSTACLE_GAP, 0 }, { OBSTACLE_GAP, 38 }, { OBSTACLE_BEAM, 38 } } },
+    { 1100, 3, { { OBSTACLE_BEAM, 0 }, { OBSTACLE_FENCE, 36 }, { OBSTACLE_BEAM, 36 } } },
+    { 1200, 3, { { OBSTACLE_ARROWS_LOW, 0 }, { OBSTACLE_TARGET, 36 }, { OBSTACLE_ARROWS_HIGH, 36 } } },
+    { 1300, 3, { { OBSTACLE_FENCE, 0 }, { OBSTACLE_TARGET, 34 }, { OBSTACLE_GAP, 34 } } },
+    { 1400, 3, { { OBSTACLE_TARGET, 0 }, { OBSTACLE_TARGET, 34 }, { OBSTACLE_FENCE, 34 } } },
+    { 1500, 4, { { OBSTACLE_GAP, 0 }, { OBSTACLE_GAP, 30 }, { OBSTACLE_GAP, 30 }, { OBSTACLE_BEAM, 34 } } },
+    { 1600, 4, { { OBSTACLE_FENCE, 0 }, { OBSTACLE_BEAM, 32 }, { OBSTACLE_FENCE, 32 }, { OBSTACLE_BEAM, 32 } } },
+    { 1800, 4, { { OBSTACLE_ARROWS_LOW, 0 }, { OBSTACLE_ARROWS_HIGH, 30 }, { OBSTACLE_TARGET, 32 }, { OBSTACLE_GAP, 32 } } },
+    { 2000, 4, { { OBSTACLE_FENCE, 0 }, { OBSTACLE_FENCE, 30 }, { OBSTACLE_TARGET, 30 }, { OBSTACLE_BEAM, 28 } } },
+};
+#define PATTERNS_COUNT ((int32_t)(sizeof(patterns) / sizeof(patterns[0])))
+
+// One of the patterns in play at a distance, at which there is at least one.
+static const pattern_t* pattern_pick(int32_t units)
+{
+    int32_t reached = 0;
+    while (reached < PATTERNS_COUNT && patterns[reached].from_units <= units)
+    {
+        ++reached;
+    }
+    assert(reached > 0);
+    const int32_t in_play = reached < PATTERNS_IN_PLAY ? reached : PATTERNS_IN_PLAY;
+    return &patterns[reached - 1 - random_below(in_play)];
+}
+
+// Lays an obstacle with its near edge at start, a gap where the floor next lets one start, and
+// half the time relics with it. Returns where its near edge is.
+static int32_t obstacle_lay(int32_t kind, int32_t start, int32_t speed)
+{
+    if (kind == OBSTACLE_GAP)
+    {
+        start = (start + 2 * ROW_LENGTH - 1) / (2 * ROW_LENGTH) * (2 * ROW_LENGTH);
+    }
+    obstacle_add(kind, start, obstacle_lengths[kind]);
+
+    // The relics: over a jump along its arc, taken off so that it peaks over the middle; under a
+    // beam, low.
+    if (random_below(2) == 0)
+    {
+        const int32_t middle = start + obstacle_lengths[kind] / 2;
+        if (obstacle_action(kind) == ACTION_JUMP)
+        {
+            for (int32_t i = -1; i <= 1; ++i)
+            {
+                const int32_t ticks = JUMP_TICKS / 2 + i * JUMP_TICKS / 4;
+                relic_add(middle + i * (JUMP_TICKS / 4) * speed / TICKS_PER_SECOND, BODY_MIDDLE + jump_height(ticks));
+            }
+        }
+        else if (obstacle_action(kind) == ACTION_SLIDE)
+        {
+            relic_add(middle, BODY_MIDDLE / 2);
+        }
+    }
+    return start;
+}
+
 // Lays the track on from laid_to: what comes next, and the room after it. What the distance
-// allows: one kind at a time and wide spaces at first, every kind closer together later.
+// allows: one kind at a time and wide spaces at first, every kind closer together later, then
+// patterns.
 static void track_lay(void)
 {
     const int32_t at = game.laid_to;
@@ -375,37 +469,30 @@ static void track_lay(void)
         return;
     }
 
-    const int32_t kind = random_below(kinds);
-    if (kind == OBSTACLE_GAP)
+    int32_t kind;
+    if (units >= patterns[0].from_units && random_below(PATTERN_SINGLES) != 0)
     {
-        start = (start + 2 * ROW_LENGTH - 1) / (2 * ROW_LENGTH) * (2 * ROW_LENGTH);
+        const pattern_t* pattern = pattern_pick(units);
+        kind = pattern->steps[0].kind;
+        start = obstacle_lay(kind, start, speed);
+        for (int32_t i = 1; i < pattern->count; ++i)
+        {
+            const int32_t ticks = pattern->steps[i].ticks;
+            assert(ticks >= PATTERN_LEAST_TICKS);
+            const int32_t middle = start + obstacle_lengths[kind] / 2 + ticks * speed / TICKS_PER_SECOND;
+            kind = pattern->steps[i].kind;
+            start = obstacle_lay(kind, middle - obstacle_lengths[kind] / 2, speed);
+        }
     }
-    static const int32_t lengths[OBSTACLE_KINDS] = { FENCE_LENGTH, GAP_LENGTH, BEAM_LENGTH, TARGET_LENGTH, ARROWS_LENGTH, ARROWS_LENGTH };
-    const int32_t length = lengths[kind];
-    obstacle_add(kind, start, length);
-
-    // Relics with it, half the time: over a jump along its arc, taken off so that it peaks over
-    // the middle; under a beam, low.
-    if (random_below(2) == 0)
+    else
     {
-        const int32_t middle = start + length / 2;
-        if (obstacle_action(kind) == ACTION_JUMP)
-        {
-            for (int32_t i = -1; i <= 1; ++i)
-            {
-                const int32_t ticks = JUMP_TICKS / 2 + i * JUMP_TICKS / 4;
-                relic_add(middle + i * (JUMP_TICKS / 4) * speed / TICKS_PER_SECOND, BODY_MIDDLE + jump_height(ticks));
-            }
-        }
-        else if (obstacle_action(kind) == ACTION_SLIDE)
-        {
-            relic_add(middle, BODY_MIDDLE / 2);
-        }
+        kind = random_below(kinds);
+        start = obstacle_lay(kind, start, speed);
     }
 
     // Then the room for the action and to see the next one coming.
     const int32_t recover_ticks = action_ticks_for(kind) + react_ticks(at);
-    game.laid_to = start + length + recover_ticks * speed / TICKS_PER_SECOND;
+    game.laid_to = start + obstacle_lengths[kind] + recover_ticks * speed / TICKS_PER_SECOND;
 }
 
 // Bends: a straight stretch, then an arc of 30 to 90 degrees with a radius of BEND_RADIUS_LEAST
@@ -631,11 +718,12 @@ static void run_tick(void)
 //
 //   jump   (JUMP_TICKS / 2) ticks of travel - length / 2   peaks over the middle
 //   kick   KICK_REACH + (KICK_FIRST_TICK + 2) ticks        reaches it a little early
-//   slide  BODY_HALF + STEPS_PER_UNIT / 8                  held until the beam is passed
+//   slide  BODY_HALF + 4 ticks                             held until the beam is passed
 //
-// It presses on the one tick whose distance ahead falls within a tick's travel of the lead. The
-// game moves in whole steps at a fixed TICKS_PER_SECOND, so that press always clears the
-// obstacle, and with RUIN_DASH_SEED set every run is the same.
+// It presses on the first tick at or inside the lead, or as soon as the action before ends when
+// that lasts past it. Every lead leaves at least a tick's travel to spare at any speed, as the
+// runner covers up to a seventh of a unit in one. The game moves at a fixed TICKS_PER_SECOND, so
+// with RUIN_DASH_SEED set every run is the same.
 static void autoplay(void)
 {
     if (game.state != STATE_RUN)
@@ -665,11 +753,11 @@ static void autoplay(void)
     int32_t lead;
     switch (obstacle_action(next->kind))
     {
-    case ACTION_SLIDE: lead = BODY_HALF + STEPS_PER_UNIT / 8; break;
+    case ACTION_SLIDE: lead = BODY_HALF + 4 * game.speed / TICKS_PER_SECOND; break;
     case ACTION_KICK: lead = KICK_REACH + (KICK_FIRST_TICK + 2) * game.speed / TICKS_PER_SECOND; break;
     default: lead = (JUMP_TICKS / 2) * game.speed / TICKS_PER_SECOND - next->length / 2; break;
     }
-    if (ahead <= lead && ahead > lead - game.speed / TICKS_PER_SECOND - 1)
+    if (ahead <= lead)
     {
         input.pressed = true;
         input.press_tick = game.tick;

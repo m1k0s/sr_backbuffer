@@ -39,6 +39,8 @@ to the pixels drawn is listed under Changed.
   curve on their rate. What sr_3d has none of, such as noise and colours that change, is left out
   with one warning for each system.
 - `apps/particle_fountain`: a fountain of sparks that sways and changes colour, with bursts where asked.
+- Ruin Dash lays obstacles in designed patterns of two to four from 500 units on, and harder ones up to 2,000,
+  so that a run keeps getting harder. It stopped at 1,000. The course to 500 units is the same for a seed as before.
 - Textures can have mipmaps, so that far or slanted surfaces no longer shimmer.
   `sr_pixmap_create(w, h, NULL, allocator, pixel_allocator, .mipmapped = true)` makes a pixmap whose
   smaller levels follow its rows in the same buffer, `sr_pixmap_update_mipmaps()` averages them from
@@ -1216,6 +1218,8 @@ to the pixels drawn is listed under Changed.
   sky and moved with the camera. A material's depth offset no longer shifts its texture. A triangle
   that corrects perspective takes 12 bytes more in a triangle list.
 - A vertex can have `SR_ATTRIBUTES_MAX_SIZE` attributes, as documented, rather than one fewer.
+- Ruin Dash's autoplay (`-DRUIN_DASH_AUTOPLAY=1`) clears every obstacle at any speed. Past about 850 units it
+  could run into a beam or high arrows before it pressed.
 - A Nuklear window that is still active when the mouse moves to another no longer takes the wheel from
   it: turning the wheel in the same frame scrolled the window left behind, or nothing. So a scroll of
   `pack_viewer`'s inspector straight after a click in the hierarchy was lost, and the next click
