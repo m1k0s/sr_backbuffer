@@ -90,17 +90,21 @@ move code (Placement, above): read an entry's time from a build without them.
 
 ## An app's frame rate
 
-`-DREPORT_FPS=1` prints `fps: N.N` every 2 seconds. Ruin Dash, playing the same run each time:
+`tools/board.py ENV --fps --app APP` times an app's frames with vsync off, which otherwise holds them
+at 30 a second: the average time of a frame, and the frame rate every 2 seconds for `--seconds`
+(30). `--against REV`, `--against-lib REV` and `--pads` work as with `--perf`: compare two builds
+with them, not with two runs and a script. Ruin Dash, playing the same run each time:
 
 ```bash
-tools/board.py ENV --app ruin_dash --seconds 45 --grep '^fps:' \
-  --flags "-DREPORT_FPS=1 -DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SEED=1 -DIDLE_SECONDS=0"
+tools/board.py ENV --fps --app ruin_dash --seconds 45 --against master --pads 0,688,1376 \
+  --flags "-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SEED=1"
 ```
 
-- `AUTOPLAY=1` plays and clears every obstacle; `SEED=1` lays the same track (`game.h`).
-- The first line counts boot and the title, and the game speeds up: compare same-length reads
-  line by line, two builds on one board (the old with `--rev`), each at `-DPLACEMENT_PAD=0`,
-  `688` and `1376` (`--pads` is `--perf`'s only).
+- `AUTOPLAY=1` plays and clears every obstacle; `SEED=1` lays the same track (`game.h`). An app that
+  doesn't play itself is played by `--input SCRIPT`, the same in each build.
+- `-DREPORT_FPS=1` alone prints the rate that a player sees, vsync and all.
+- To choose between variants of an app's own code, draw them in turn in one build and log each
+  one's time: no placement between them, and one flash.
 
 ## Report
 
