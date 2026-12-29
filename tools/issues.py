@@ -2,6 +2,8 @@
 """The repository's open work, as issues on GitHub, with their status on its Roadmap Project.
 
   tools/issues.py list [-l LABEL ...] [-x LABEL ...] [-m MILESTONE|none] [-s TEXT] [--closed|--all]
+  tools/issues.py search TEXT [-l LABEL ...] [-x LABEL ...] [-m MILESTONE|none]
+                                                              list --all -s TEXT: before filing
   tools/issues.py show N
   tools/issues.py new TITLE [-l LABEL ...] [-m MILESTONE]     body from stdin
   tools/issues.py comment N                                   comment from stdin
@@ -43,7 +45,7 @@ show as a label. Adding one replaces the other.
 Other examples:
   tools/issues.py list -l esp32 -l optional                   open issues with both labels
   tools/issues.py list -l esp32 -x optional                   with esp32 and without optional
-  tools/issues.py list -s banding --all                       open and closed, matching text
+  tools/issues.py search banding                              open and closed, matching text
   tools/issues.py list -m none                                on no milestone
   tools/issues.py show 263
   tools/issues.py label 263 -a optional -r esp32
@@ -320,9 +322,13 @@ parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
 commands = parser.add_subparsers(dest='command', required=True)
 listing = commands.add_parser('list')
-listing.add_argument('-l', '--label', action='append', default=[])
-listing.add_argument('-x', '--exclude', action='append', default=[])
-listing.add_argument('-m', '--milestone')
+searching = commands.add_parser('search')
+for either in (listing, searching):
+    either.add_argument('-l', '--label', action='append', default=[])
+    either.add_argument('-x', '--exclude', action='append', default=[])
+    either.add_argument('-m', '--milestone')
+searching.add_argument('search', metavar='TEXT')
+searching.set_defaults(command='list', closed=False, all=True)
 listing.add_argument('-s', '--search')
 listing.add_argument('--closed', action='store_true')
 listing.add_argument('--all', action='store_true')
