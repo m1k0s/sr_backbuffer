@@ -19,6 +19,8 @@
 #   assets      check_m3g.py (m3g_to_header.py's blending and sprites) when tools/assets/ changed
 #   packs       check_make_pack.py (make_pack.py's prefabs and scenes) when tools/assets/,
 #               lib/sr_assets/ or lib/sr_3d_scene/ changed
+#   bindings    make_bindings.py --check (that the Unity package's C# is made from the headers as
+#               they are, comments included) when a library's header or that C# changed (on a Mac)
 #   docs        doxygen2md.py (the API wiki's pages, which fail on Doxygen's warnings) when a
 #               header it reads, its settings or a guide in docs/ changed, or a file is gone, as
 #               a guide may link to it (when Doxygen is installed)
@@ -28,7 +30,7 @@
 #               .github/, tools/ or a platform's scripts changed
 #
 # A change to comments, notes or tools that CI doesn't read (tools/ci_inputs.py) may land after this
-# alone: desktop, arduino and docs are the checks that read comments.
+# alone: desktop, arduino, bindings and docs are the checks that read comments.
 #
 # First it refuses a new file over 1 MB, such as a tool's output left in the worktree, which
 # `git add -A` would commit; SR_LARGE_FILES=1 lets one through. It also refuses files in an app's
@@ -133,6 +135,9 @@ if touches '^tools/assets/'; then
 fi
 if touches '^(tools/assets|lib/sr_assets|lib/sr_3d_scene)/'; then
     step packs python3 -I tools/assets/check_make_pack.py
+fi
+if [ "$(uname)" = Darwin ] && touches '^lib/(backbuffer|sr_3d|sr_3d_scene|sr_assets)/.*\.h$|^unity_exporter/(native|package/Runtime)/'; then
+    step bindings unity_exporter/native/make_bindings.py --check
 fi
 if touches '^(\.github|tools/ci/check_workflows\.py)'; then
     step workflows python3 -I tools/ci/check_workflows.py

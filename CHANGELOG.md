@@ -12,6 +12,9 @@ describes. A change to the pixels drawn is listed under Changed.
 
 - In Unity, Window > SR Live View shows the open scene, or the prefab open in Prefab Mode, as the
   library draws it on a board, and follows each edit (on a Mac; `unity_exporter/README.md`).
+- In Unity, C# can use the whole library: the namespace `SR` has its 2D, 3D, scene graph and asset
+  packs, with a component, `SR.Screen`, that shows what a script draws (in the Mac's editor so far;
+  `unity_exporter/README.md`). A pack exported into the project gets its ids as C# constants.
 - In Unity, Assets > Export Asset Pack Again exports the last pack's assets into its file again, with
   no dialog.
 
@@ -19,7 +22,7 @@ describes. A change to the pixels drawn is listed under Changed.
 
 - The Unity exporter is a package that a project reads from this repository's checkout, so its
   scripts are no longer copied into the project. A project that has copies must delete them first,
-  and its scripts that name `SrFade` need `using SrBackbuffer;`.
+  and its scripts that name `SrFade` name `SR.Fade` instead.
 - The Unity exporter strips a mesh once, not at every export: exporting a scene again takes tens of
   milliseconds rather than a second.
 

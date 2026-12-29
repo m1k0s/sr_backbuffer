@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -2950,7 +2951,7 @@ namespace SrBackbuffer.Editor
 		// with, is left out; a disabled camera is kept, for the game to switch to. A GameObject with
 		// none of these is a group. Its node's id is the hash of its name if it is tagged, else 0, and
 		// its scope the bit of its layer, so a pick whose scope leaves out bit 2 misses what is on
-		// Unity's Ignore Raycast layer. An inactive one is hidden, and an SrFade is its node's fade; one
+		// Unity's Ignore Raycast layer. An inactive one is hidden, and an SR.Fade is its node's fade; one
 		// tagged EditorOnly is left out with its subtree, as a build leaves it out.
 		//
 		// An Animator or Animation with clips makes an animation on its node, of every clip, sampled
@@ -2960,7 +2961,7 @@ namespace SrBackbuffer.Editor
 		// GameObject under one is a node on that bone of the first skin with it (AddOnBone).
 		//
 		// A group that a game can't find, being untagged, and that changes nothing, being active and
-		// without an SrFade, is folded away, its placement multiplied into its children's, as each node costs each draw its
+		// without an SR.Fade, is folded away, its placement multiplied into its children's, as each node costs each draw its
 		// placing: unless it scales unevenly above a child that turns, which no placement holds. With
 		// names (NamesAll), every GameObject is kept as a node with an id.
 		private sealed class PrefabBuilder
@@ -3107,7 +3108,7 @@ namespace SrBackbuffer.Editor
 				var objects = new Objects(t, true);
 				var clips = MeshExporter.AnimatorClips(t);
 
-				if (!NamesAll && clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SrFade>() == null && CanFold(t, placement))
+				if (!NamesAll && clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SR.Fade>() == null && CanFold(t, placement))
 				{
 					++prefab.Folded;
 					animated?.Folded.Add(t);
@@ -3117,7 +3118,7 @@ namespace SrBackbuffer.Editor
 
 				if (clips != null) { animated = NewAnimatedRoot(t, clips); }
 				int index = AddObjects(prefab, t, parent, placement, t.gameObject.activeSelf ? (byte)0 : NodeHidden, objects, animated);
-				byte FadeNow() => FadeOf(SrFade.AlphaOf(t));
+				byte FadeNow() => FadeOf(SR.Fade.AlphaOf(t));
 				prefab.Nodes[index].Fade = FadeNow();
 				if (animated != null)
 				{
@@ -3218,7 +3219,7 @@ namespace SrBackbuffer.Editor
 			// skin's mesh's space against the mesh at rest, so that it moves with the bone as the
 			// skin is posed; or under the subtree's root node if no skin has such a bone. Then its
 			// subtree, as Add adds one. It is hidden if it or a GameObject above it, under the root, is
-			// inactive, as Unity hides it, and faded by their SrFades, but for those above the skin
+			// inactive, as Unity hides it, and faded by their SR.Fades, but for those above the skin
 			// too, whose nodes fade the skin's and so d's.
 			private void AddOnBone(PackPrefab prefab, AnimatedRoot animated, Transform d, Objects objects)
 			{
@@ -3245,7 +3246,7 @@ namespace SrBackbuffer.Editor
 				byte Fade()
 				{
 					float alpha = 1.0f;
-					for (var a = d; a != root; a = a.parent) { if (skin == null || !skin.IsChildOf(a)) { alpha *= SrFade.AlphaOf(a); } }
+					for (var a = d; a != root; a = a.parent) { if (skin == null || !skin.IsChildOf(a)) { alpha *= SR.Fade.AlphaOf(a); } }
 					return FadeOf(alpha);
 				}
 				var placement = PlacementOf(fromWorld() * d.localToWorldMatrix, d.name);
@@ -5311,7 +5312,8 @@ namespace SrBackbuffer.Editor
 		}
 
 		// Exports assets into the pack fileName and its ids header, which goes beside the app if the
-		// pack goes into its resources/ folder, else beside the pack.
+		// pack goes into its resources/ folder, else beside the pack. A pack in the project's own
+		// Assets folder gets its ids in C# there too, for the bindings (package/Runtime).
 		private static void WritePack(string title, List<GameObject> assets, List<Object> spriteAssets, List<SceneAsset> sceneAssets, bool flatten, string fileName)
 		{
 			var folder = Path.GetDirectoryName(fileName);
@@ -5337,6 +5339,14 @@ namespace SrBackbuffer.Editor
 				var (pack, ids) = PackOf(title, assets, spriteAssets, sceneAssets, flatten, EditorPrefs.GetBool(PackNamesPref, false), Path.GetFileName(fileName), Progress);
 				File.WriteAllBytes(fileName, pack);
 				File.WriteAllText(headerName, ids);
+				if (Path.GetFullPath(fileName).StartsWith(Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar))
+				{
+					var scriptName = Path.ChangeExtension(headerName, ".cs");
+					var script = ConstantsOf(ids, CIdentifier(Path.GetFileNameWithoutExtension(fileName)));
+					// Written only if it has changed, as Unity reloads the scripts for it.
+					if (!File.Exists(scriptName) || File.ReadAllText(scriptName) != script) { File.WriteAllText(scriptName, script); }
+					AssetDatabase.Refresh();
+				}
 				Debug.Log($"{title}: written into {fileName}, ids in {headerName}.");
 			}
 			catch (System.OperationCanceledException)
@@ -5353,6 +5363,23 @@ namespace SrBackbuffer.Editor
 			{
 				EditorUtility.ClearProgressBar();
 			}
+		}
+
+		// An ids header's constants in C#: RAID_MESH_FENCE is RaidAssets.MESH_FENCE. packName is the
+		// identifier that the header's prefix is in capitals.
+		internal static string ConstantsOf(string ids, string packName)
+		{
+			var name = string.Concat(packName.Split('_').Where(word => word.Length > 0).Select(word => char.ToUpper(word[0]) + word.Substring(1)));
+			var script = new StringBuilder();
+			script.Append($"// The ids of the assets in {packName}.srpack, for SR.Assets.Get(), and of its nodes, for SR.Node.Find(); and the\n");
+			script.Append($"// indices of its clips and bones. unity_exporter/MeshExporter.cs exported them, as {packName}_assets.h has them.\n");
+			script.Append($"public static class {(char.IsDigit(name[0]) ? "_" : "")}{name}Assets\n{{\n");
+			foreach (Match id in Regex.Matches(ids, $@"^#define {packName.ToUpper()}_(\w+) (\w+)$", RegexOptions.Multiline))
+			{
+				var value = id.Groups[2].Value;
+				script.Append($"\tpublic const {(value.EndsWith("u") ? "uint" : "int")} {id.Groups[1].Value} = {value};\n");
+			}
+			return script.Append("}\n").ToString();
 		}
 
 		// The pack of assets, as ExportPack writes it to a file named fileName, and its ids header. It is

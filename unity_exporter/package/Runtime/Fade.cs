@@ -11,10 +11,10 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SrBackbuffer
+namespace SR
 {
-	[ExecuteAlways, DisallowMultipleComponent]
-	public sealed class SrFade : MonoBehaviour
+	[AddComponentMenu("SR/Fade"), ExecuteAlways, DisallowMultipleComponent]
+	public sealed class Fade : MonoBehaviour
 	{
 		private static readonly int ColorId = Shader.PropertyToID("_Color");
 
@@ -24,10 +24,10 @@ namespace SrBackbuffer
 		// The renderers whose colour this has changed.
 		private readonly HashSet<Renderer> _faded = new ();
 
-		// How much t's own SrFade leaves of it, from 0 to 1: all without one, or with one disabled.
-		public static float AlphaOf(Transform t)
+		// How much t's own SR.Fade leaves of it, from 0 to 1: all without one, or with one disabled.
+		public static float AlphaOf(UnityEngine.Transform t)
 		{
-			return t.TryGetComponent<SrFade>(out var own) && own.enabled ? 1.0f - Mathf.Clamp01(own.fade) : 1.0f;
+			return t.TryGetComponent<Fade>(out var own) && own.enabled ? 1.0f - Mathf.Clamp01(own.fade) : 1.0f;
 		}
 
 		private void LateUpdate() => Show(null);
@@ -35,9 +35,9 @@ namespace SrBackbuffer
 		// Unity calls this when a clip has changed a field, in the Animation window as well.
 		private void OnDidApplyAnimationProperties() => Show(null);
 
-		// Shows every renderer under this one as faded as the SrFades above it leave it, but for one
+		// Shows every renderer under this one as faded as the SR.Fades above it leave it, but for one
 		// that is being disabled.
-		private void Show(SrFade disabled)
+		private void Show(Fade disabled)
 		{
 			foreach (var shown in GetComponentsInChildren<Renderer>(true))
 			{

@@ -54,7 +54,7 @@ struct sr_view_t
 static jmp_buf called;
 static char error[512];
 
-void sr_view_assert_failed(const char* expression, const char* file, int32_t line)
+void sr_unity_assert_failed(const char* expression, const char* file, int32_t line)
 {
     const char* name = strrchr(file, '/');
     snprintf(error, sizeof(error), "%s:%d: assertion failed: %s", name != NULL ? name + 1 : file, (int)line, expression);

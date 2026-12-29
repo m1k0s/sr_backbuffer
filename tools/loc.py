@@ -32,7 +32,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIPPED = re.compile(r'^external/|\.(webp|png|ico|icns|jpg|bin|xbm|pbxproj|xcscheme|plist|'
                      r'entitlements|storyboard|xib)$')
 GENERATED = re.compile(r'^(apps/content/|apps/[^/]+/meshes/|tools/check/golden/)|^tools/check/codegen\.txt$|'
-                       r'^platforms/linux/src/app_icon\.h$|\.dox$')
+                       r'^platforms/linux/src/app_icon\.h$|\.dox$|'
+                       r'^unity_exporter/(native/generated|package/Runtime/Generated)/')
 MESH_MARK = 'exported by unity_exporter'
 
 # Areas in the order they print, each with the path prefixes it takes. Anything else is config.

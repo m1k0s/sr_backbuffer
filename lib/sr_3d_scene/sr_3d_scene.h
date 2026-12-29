@@ -768,9 +768,9 @@ sr_3d_world_node_handle_t sr_3d_world_node_next(const sr_3d_world_t* world, sr_3
  *  @endcode
  *  It works through all the node's ancestors at each call. After a draw, sr_3d_world_node_t::world
  *  has the same for nothing until something moves.
- *  @param world        the world.
- *  @param node         the node.
- *  @param transform    its transform from its own space to world space, set.
+ *  @param world            the world.
+ *  @param node             the node.
+ *  @param[out] transform   its transform from its own space to world space, set.
  */
 void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_transform_t* transform);
 
@@ -1100,13 +1100,13 @@ void sr_3d_world_draw_with_args(sr_3d_world_t* world, sr_backbuffer_t* backbuffe
  *  sr_3d_world_lighting(world, rocket.t, rocket_radius, SR_3D_NODE_SCOPE_ALL, &lighting);
  *  sr_3d_draw_mesh(backbuffer, z_buffer, &world->drawn_camera, &lighting, &rocket_mesh, NULL, &rocket);
  *  @endcode
- *  @param world        the world. Before its first draw it gives no lights.
- *  @param center       the centre in the world of a sphere around the mesh.
- *  @param radius       the sphere's radius, at least 0. The omni and spot lights that reach the sphere
- *                      are chosen from.
- *  @param scope        the mesh's scope: lights whose scope shares a bit with it light it.
- *                      SR_3D_NODE_SCOPE_ALL for every light.
- *  @param lighting     receives the lights, all of it written.
+ *  @param world            the world. Before its first draw it gives no lights.
+ *  @param center           the centre in the world of a sphere around the mesh.
+ *  @param radius           the sphere's radius, at least 0. The omni and spot lights that reach the
+ *                          sphere are chosen from.
+ *  @param scope            the mesh's scope: lights whose scope shares a bit with it light it.
+ *                          SR_3D_NODE_SCOPE_ALL for every light.
+ *  @param[out] lighting    receives the lights, all of it written.
  */
 void sr_3d_world_lighting(const sr_3d_world_t* world, const sr_fixed_t center[3], sr_fixed_t radius, uint32_t scope, sr_3d_lighting_t* lighting);
 
@@ -1119,11 +1119,11 @@ void sr_3d_world_lighting(const sr_3d_world_t* world, const sr_fixed_t center[3]
  *  sr_3d_world_node_sprite_instance(world, node, &instance);
  *  sr_3d_draw_sprites(NULL, outline_z_buffer, &world->drawn_camera, &instance, 1);
  *  @endcode
- *  @param world    the world.
- *  @param node     the node, which must hold a sprite and have been placed by the last draw: a
- *                  node added since hasn't been, nor has one in a subtree both hidden and not
- *                  pickable.
- *  @param instance set to the sprite as it was placed.
+ *  @param world            the world.
+ *  @param node             the node, which must hold a sprite and have been placed by the last
+ *                          draw: a node added since hasn't been, nor has one in a subtree both
+ *                          hidden and not pickable.
+ *  @param[out] instance    set to the sprite as it was placed.
  */
 void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_node_handle_t node, sr_3d_sprite_instance_t* instance);
 
@@ -1163,15 +1163,17 @@ void sr_3d_world_node_sprite_instance(const sr_3d_world_t* world, sr_3d_world_no
  *    not affect it. Blended objects are picked as though they were opaque.
  *
  *  It works through every node, and allocates nothing.
- *  @param world    the world. If it has never been drawn nothing is picked.
- *  @param scope    which nodes to pick. SR_3D_NODE_SCOPE_ALL for those of any scope but 0, and 0 for none.
- *  @param x        the column in the last draw's viewport, in pixels. A whole number is a pixel's
- *                  centre.
- *  @param y        the row, in pixels from 0 at the top.
- *  @param hit      optional hit details. On input, hit->t is the maximum distance to search; use
- *                  SR_FIXED_MAX for any distance. If a nearer node is found, all hit fields are
- *                  set. The same hit can be passed through several worlds drawn with one camera
- *                  to find the nearest result. Pass NULL if only the node handle is needed.
+ *  @param world        the world. If it has never been drawn nothing is picked.
+ *  @param scope        which nodes to pick. SR_3D_NODE_SCOPE_ALL for those of any scope but 0, and
+ *                      0 for none.
+ *  @param x            the column in the last draw's viewport, in pixels. A whole number is a
+ *                      pixel's centre.
+ *  @param y            the row, in pixels from 0 at the top.
+ *  @param[in,out] hit  optional hit details. On input, hit->t is the maximum distance to search;
+ *                      use SR_FIXED_MAX for any distance. If a nearer node is found, all hit fields
+ *                      are set. The same hit can be passed through several worlds drawn with one
+ *                      camera to find the nearest result. Pass NULL if only the node handle is
+ *                      needed.
  *  @return the node picked, or SR_3D_WORLD_NODE_NONE with the hit as it was.
  */
 sr_3d_world_node_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);

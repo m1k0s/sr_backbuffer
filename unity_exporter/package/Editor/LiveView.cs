@@ -200,15 +200,16 @@ namespace SrBackbuffer.Editor
 
 		private void BuildLibrary()
 		{
-			EditorUtility.DisplayProgressBar("SR Live View", "Building the live view's library", 0.5f);
+			EditorUtility.DisplayProgressBar("SR Live View", "Building the live view's library and the C# bindings'", 0.5f);
 			try
 			{
 				var start = new ProcessStartInfo("/bin/bash", $"\"{Path.Combine(NativeFolder(), "build.sh")}\"") { UseShellExecute = false, RedirectStandardError = true };
 				using var build = Process.Start(start);
 				var errors = build.StandardError.ReadToEnd();
 				build.WaitForExit();
-				if (build.ExitCode != 0) { Debug.LogError($"The live view's library doesn't build:\n{errors}"); }
+				if (build.ExitCode != 0) { Debug.LogError($"The libraries don't build:\n{errors}"); }
 				_libraryChecked = 0.0;
+				SR.Library.ReloadIfRebuilt();
 			}
 			finally
 			{
