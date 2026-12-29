@@ -189,12 +189,17 @@ run_web() # PROJECT KIND LOG
 
 run_android() # PROJECT KIND LOG
 {
-    local project=$1 kind=$2 log=$3 process processor
+    local project=$1 kind=$2 log=$3 process processor i
     for processor in arm64-v8a armeabi-v7a; do
         unzip -p "$project/$kind.apk" lib/$processor/libil2cpp.so | check_asserts "android $processor" $kind || return 1
     done
     local adb=/Applications/Unity/Hub/Editor/$version/PlaybackEngines/AndroidPlayer/SDK/platform-tools/adb
-    if ! "$adb" get-state > /dev/null 2>&1; then
+    # It lists none for the first seconds after its server starts, and Unity may have stopped that.
+    for ((i = 0; i < 20; ++i)); do
+        if "$adb" get-state > /dev/null 2>&1; then break; fi
+        sleep 0.5
+    done
+    if [ $i = 20 ]; then
         echo "android $kind: built, not run: adb finds no device, or more than one (ANDROID_SERIAL names one)"
         return 1
     fi
