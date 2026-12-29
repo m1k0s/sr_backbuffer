@@ -12,8 +12,8 @@ when handing one over and to change it back before the worktree goes.
   or in a folder named `...~`.
 - `check.sh` type-checks the package without opening Unity, then checks the pack writer, the live
   view's library, the bindings and the packs' inspector (`check.sh PNG` keeps a drawing). Run it
-  after every change here. Nothing outside Unity reads GameObjects: test those changes with
-  `-batchmode` in a copy of the project (`cp -c -R`, `Library/` too), never in the user's.
+  after every change here. Nothing outside Unity reads GameObjects or opens windows: test those
+  changes with `run_in_unity.sh` (`-p` copies the user's project), never in the user's.
 - `Editor/LiveView.cs` (Window > SR > Live View) exports what is open after each edit (`PackOfOpen`)
   and draws it with `native/`'s library, whose functions `NativeView.cs` and `native/check.py`
   repeat. Its packs are the menu's without names, byte for byte. An export mustn't mark the open scene
@@ -63,8 +63,8 @@ when handing one over and to change it back before the worktree goes.
   skins, which loop only as `clip.isLooping` says so both agree; skins' bones aren't nodes
   (`AddOnBone`). Nothing outside Unity samples a clip: `PackCheck.cs` builds an animation by hand,
   and `ExportTest.cs` builds prefabs and a scene in the Unity project, exports them with the menu's
-  `PackOf` and renders Unity's view to compare with `--view` (its header has the command, for a
-  closed project). The menu makes the same bytes of the same assets, with names ticked: keep it so.
+  `PackOf` and renders Unity's view to compare with `--view` (its header has the command).
+  The menu makes the same bytes of the same assets, with names ticked: keep it so.
 - A pack's meshes are sampled in their nodes' space (`SpaceRoot`); null keeps world space, and the
   flattened and header exports bit for bit. Values must be those that a mesh's header gives the C
   compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and records the `sr_assets_file_*_t`

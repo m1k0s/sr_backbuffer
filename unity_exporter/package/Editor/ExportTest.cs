@@ -1,6 +1,6 @@
 // Tests the export of packs in Unity, without opening its window:
 //
-//   Unity -batchmode -projectPath <project> -executeMethod SR.Editor.ExportTest.Batch -logFile <log>
+//   unity_exporter/run_in_unity.sh SR.Editor.ExportTest.Batch
 //
 // builds the cases of Export Pack's animation as prefabs and a scene of their instances
 // (Assets/ExportTest/, remade each run, to open and play in Unity), exports them through Export
