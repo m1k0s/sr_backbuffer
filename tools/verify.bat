@@ -2,7 +2,8 @@
 rem What tools/ci.py runs, on Windows, as tools/verify.sh does elsewhere, one step after
 rem another, with a line for each as it ends:
 rem   tools\verify.bat [clang-cl^|cl ...]
-rem For each compiler (both by default): the apps as build.yml builds them (build.bat), then the
+rem For each compiler (both by default): the apps as build.yml builds them (build.bat), with
+rem clang-cl the Unity package's libraries (unity_exporter\native\build.bat), then the
 rem regression tests in every configuration (regression.bat). Then, when PlatformIO is installed,
 rem every ESP32 env, codegen.py and the other apps on one env. Each compiler builds into its own
 rem folder, as their objects don't link together: %BUILD_DIR%\verify-<compiler> if BUILD_DIR is
@@ -90,6 +91,7 @@ if /i not "%~1"=="cl" call "%repo%\platforms\windows\build.bat" release ruin_das
 for %%a in (%apps%) do if not "%%a"=="demo" (
     call "%repo%\platforms\windows\build.bat" %examples% %%a || exit /b 1
 )
+if /i not "%~1"=="cl" call "%repo%\unity_exporter\native\build.bat" || exit /b 1
 exit /b 0
 
 rem regression COMPILER: the regression tests in every configuration.

@@ -19,8 +19,9 @@ To use another checkout's exporter, change the path.
 
 For a project without a checkout, `unity_exporter/native/package.sh` builds the package's libraries
 and packs it with them into `com.steliaros.sr_backbuffer.unity-0.1.0.tgz`. In Unity, choose + > Add
-package from tarball..., or give the file's path in `manifest.json` in place of the folder's. It is
-made on a Mac, and its libraries are the Mac's.
+package from tarball..., or give the file's path in `manifest.json` in place of the folder's. Its
+libraries are those of the system that it was made on, a Mac or Linux. With `--remote`, which needs the
+maintainer's machines, it has those of macOS, Windows and Linux.
 
 A project that holds copies of the scripts (`MeshExporter.cs`, `TriangleStripper.cs`,
 `ExportTest.cs`, `PackCheck.cs`, `ExporterSync/` and `SrFade.cs`) must lose them and their `.meta`
@@ -62,9 +63,9 @@ follows each edit: something moved, added, deleted or undone, a light, a materia
 scene needn't be saved. In Prefab Mode it shows the prefab, lit as `pack_viewer` lights one. Dock it
 beside the Scene view, whose camera it looks through until you choose the scene's own.
 
-It needs a Mac, and a library that the window's Build It button builds, or
-`unity_exporter/native/build.sh`. A package that came as a `.tgz` has it. After a change to the
-library in `lib/`, build it again: an open window loads the new one at once.
+It needs a library that the window's Build It button builds, or `unity_exporter/native/build.sh`
+(`build.bat` on Windows). A package that came as a `.tgz` has it. After a change to the library in
+`lib/`, build it again: an open window loads the new one at once.
 
 | In the toolbar | What it does |
 |---|---|
@@ -92,10 +93,19 @@ how fast a board draws the scene: measure that on the board.
 
 The namespace `SR` is the whole library in C#: `SR.Backbuffer` for 2D, `SR.ZBuffer`, `SR.Mesh` and
 `SR.Camera` for 3D, `SR.World` for the scene graph and `SR.Assets` for asset packs. It runs in the
-Mac's editor, in Edit Mode and Play Mode, and in Mac players, with Mono or IL2CPP, on Apple's
-processors and Intel's; other platforms are to come. It needs a library, which
-`unity_exporter/native/build.sh` builds, or the live view's Build It button. A package that came as
-a `.tgz` has it.
+editor, in Edit Mode and Play Mode, and in players, with Mono or IL2CPP, on:
+
+| System | Processors | |
+|---|---|---|
+| macOS | Apple's and Intel's | 10.13 or later, or 11 on Apple's |
+| Windows | x64 | |
+| Linux | x64 | glibc 2.34 or later, as in Ubuntu 22.04 and Debian 12 |
+
+It needs a library, which the live view's Build It button builds, or `unity_exporter/native/build.sh`
+(on Windows `build.bat`, which needs Visual Studio's C++ build tools and its C++ Clang tools). A
+package that came as a `.tgz` has it. A player needs the library of its own system: one for Windows,
+built in a Mac's editor from a checkout, needs `sr_unity.dll` from a Windows machine in
+`package/Runtime/Plugins/`.
 
 Write the names with `SR.`, not `using SR;`: Unity has a `Mesh`, a `Camera` and a `Color` too.
 

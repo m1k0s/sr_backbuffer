@@ -1,12 +1,14 @@
-// Checks the C# bindings in players, which check_player.sh makes a Unity project for, with this,
-// BindingsCheck.cs, and PackCheck.cs's pack in Resources/:
+// Checks the C# bindings in Unity's editor and in players, which check_player.sh makes a Unity project
+// for, with this, BindingsCheck.cs, and PackCheck.cs's pack in Resources/:
 //
-//   Unity -batchmode -projectPath PROJECT -executeMethod PlayerCheck.Build -backend mono|il2cpp
+//   Unity -batchmode -projectPath PROJECT -buildTarget TARGET -executeMethod PlayerCheck.Build -backend mono|il2cpp
+//       -check PACK VIEW SECONDS -report FILE
 //
-// builds PROJECT/development.app and PROJECT/release.app. Mono's are for both of a Mac's processors,
-// IL2CPP's for Apple's alone, as C++ takes long to compile.
+// checks them in the editor, as below, and builds PROJECT/development.app and PROJECT/release.app, or
+// for Win64 and Linux64 the folders development and release, with check.exe or check in them. Mono's
+// for the Mac are for both of its processors, IL2CPP's for Apple's alone, as C++ takes long to compile.
 //
-//   development.app/Contents/MacOS/NAME -batchmode -nographics -check PACK VIEW SECONDS -report FILE
+//   PLAYER -batchmode -nographics -check PACK VIEW SECONDS -report FILE
 //
 // runs BindingsCheck.cs in a player, and checks what needs Unity: that an imported SR.Pack loads and that
 // SR.Display shows what was drawn, its scene too. It writes "passed" or what is wrong into FILE.
@@ -25,7 +27,23 @@ internal static class PlayerCheck
 
 #if !UNITY_EDITOR
 	[RuntimeInitializeOnLoadMethod]
-	private static void Run()
+	private static void Run() => new GameObject("quits").AddComponent<Quits>().status = Check() ? 0 : 1;
+
+	// Quits after the first frame: a Linux player that quits before it crashes, whatever is in it (2022.3.62).
+	private sealed class Quits : MonoBehaviour
+	{
+		internal int status;
+
+		private System.Collections.IEnumerator Start()
+		{
+			yield return null;
+			Application.Quit(status);
+		}
+	}
+#endif
+
+	// Checks, and writes the report.
+	private static bool Check()
 	{
 		var output = new StringWriter();
 		Console.SetOut(output);
@@ -44,7 +62,7 @@ internal static class PlayerCheck
 		}
 		var processor = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
 		File.WriteAllText(After("-report", 1)[0], $"{(passed ? "passed" : "FAILED")} on {processor}: {output}");
-		Application.Quit(passed ? 0 : 1);
+		return passed;
 	}
 
 	private static bool ChecksUnity(TextWriter output)
@@ -97,19 +115,24 @@ internal static class PlayerCheck
 		}
 		return unlike;
 	}
-#else
+
+#if UNITY_EDITOR
 	private static void Build()
 	{
+		// The report says what is wrong.
+		Check();
 		bool il2cpp = After("-backend", 1)[0] == "il2cpp";
 		UnityEditor.PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
 			il2cpp ? UnityEditor.ScriptingImplementation.IL2CPP : UnityEditor.ScriptingImplementation.Mono2x);
 		UnityEditor.EditorUserBuildSettings.SetPlatformSettings("Standalone", "OSXUniversal", "Architecture", il2cpp ? "ARM64" : "x64ARM64");
+		var target = UnityEditor.EditorUserBuildSettings.activeBuildTarget;
+		var end = target switch { UnityEditor.BuildTarget.StandaloneOSX => ".app", UnityEditor.BuildTarget.StandaloneWindows64 => "/check.exe", _ => "/check" };
 		var scenes = new[] { "Assets/Empty.unity" };
 		var empty = UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene);
 		UnityEditor.SceneManagement.EditorSceneManager.SaveScene(empty, scenes[0]);
 		foreach (var (name, options) in new[] { ("development", UnityEditor.BuildOptions.Development), ("release", UnityEditor.BuildOptions.None) })
 		{
-			var report = UnityEditor.BuildPipeline.BuildPlayer(scenes, name + ".app", UnityEditor.BuildTarget.StandaloneOSX, options);
+			var report = UnityEditor.BuildPipeline.BuildPlayer(scenes, name + end, target, options);
 			if (report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded) { continue; }
 			UnityEditor.EditorApplication.Exit(1);
 			return;

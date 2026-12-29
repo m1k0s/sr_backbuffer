@@ -5,13 +5,13 @@
 #ifndef SR_UNITY_H_
 #define SR_UNITY_H_
 
-#include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
 #include "sr_3d_scene.h"
 #include "sr_assets.h"
+#include "system.h"
 
 /** Returns what the last assert that failed on this thread was, as one line of text. */
 const char* sr_unity_error(void);
@@ -164,6 +164,6 @@ typedef struct
 } sr_unity_library_t;
 
 /** The one function that C# finds by its name. */
-const sr_unity_library_t* sr_unity_library(void);
+SR_UNITY_EXPORT const sr_unity_library_t* sr_unity_library(void);
 
 #endif // SR_UNITY_H_

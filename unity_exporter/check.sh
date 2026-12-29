@@ -10,7 +10,11 @@
 # (InspectorCheck.cs). Prints the compiler's errors and warnings, and exits with the first
 # failure's status.
 #
-#   unity_exporter/check.sh [PNG]
+#   unity_exporter/check.sh [--remote] [PNG]
+#
+# --remote builds Linux's and Windows' libraries too, on debian and in its Windows VM
+# (native/remote.sh), and checks them there as their editors load them: in the Mono of debian's Unity,
+# which is of the same version, and in that of Unity's Windows players (mono_host.c).
 #
 # KEEP=FOLDER keeps the pack, its ids and its drawing there, for check_player.sh.
 #
@@ -19,6 +23,11 @@
 # it works.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+remote=
+if [ "$1" = --remote ]; then
+    remote=--remote
+    shift
+fi
 png=$1
 editors=/Applications/Unity/Hub/Editor
 project_version=~/Personal-Unity/Crash/ProjectSettings/ProjectVersion.txt
@@ -59,22 +68,25 @@ compile() # OUTPUT ARGUMENTS..., OUTPUT a file name in $out
 }
 "$here/native/make_bindings.py" --check
 runtime=("$here"/package/Runtime/*.cs "$here"/package/Runtime/Generated/*.cs)
-# As in each kind of player, in an editor that has no library yet, and in the Mac's. The editors'
-# assemblies have the names of their .asmdef files, which let the one see the other's internals.
-compile player.dll -t:library -define:UNITY_STANDALONE_OSX "${runtime[@]}" &
+# As in each kind of player, in a player that has no library, such as a phone's, and in each system's
+# editor. The editors' assemblies have the names of their .asmdef files, which let the one see the
+# other's internals.
+compile player.dll -t:library -define:UNITY_STANDALONE "${runtime[@]}" &
 others=$!
-compile player_development.dll -t:library -define:UNITY_STANDALONE_OSX,DEVELOPMENT_BUILD "${runtime[@]}" &
+compile player_development.dll -t:library -define:UNITY_STANDALONE,DEVELOPMENT_BUILD "${runtime[@]}" &
 others="$others $!"
 compile player_elsewhere.dll -t:library "${runtime[@]}" &
 others="$others $!"
-mkdir "$out/elsewhere"
-{
-    compile elsewhere/SrBackbuffer.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_WIN "${runtime[@]}"
-    compile elsewhere/SrBackbuffer.Editor.dll -t:library -r:"$out/elsewhere/SrBackbuffer.dll" "$here"/package/Editor/*.cs
-} &
-others="$others $!"
+for system in WIN LINUX; do
+    mkdir "$out/$system"
+    {
+        compile $system/SrBackbuffer.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_$system "${runtime[@]}"
+        compile $system/SrBackbuffer.Editor.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_$system -r:"$out/$system/SrBackbuffer.dll" "$here"/package/Editor/*.cs
+    } &
+    others="$others $!"
+done
 compile SrBackbuffer.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_OSX "${runtime[@]}"
-compile SrBackbuffer.Editor.dll -t:library -r:"$out/SrBackbuffer.dll" "$here"/package/Editor/*.cs
+compile SrBackbuffer.Editor.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_OSX -r:"$out/SrBackbuffer.dll" "$here"/package/Editor/*.cs
 for other in $others; do wait $other; done
 compile PackCheck.exe -t:exe -r:"$out/SrBackbuffer.Editor.dll" "$here/PackCheck.cs"
 export MONO_PATH="$contents/Managed/UnityEngine:$contents/Managed"
@@ -84,17 +96,37 @@ mono "$out/PackCheck.exe" "$out/SrBackbuffer.Editor.dll" "$out/check.srpack" "$o
 view=$!
 "$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "$out/check.ppm" "$out/check_assets.h" --time 0.5 --xrgb8888 &
 view_xrgb8888=$!
-"$here/native/build.sh"
-compile InspectorCheck.exe -t:exe -r:"$out/SrBackbuffer.dll" "$here/InspectorCheck.cs" "$here"/package/Editor/Pack{Contents,Picture}.cs &
+"$here/native/build.sh" $remote
+bindings_check() # OUTPUT SYSTEM, against the SrBackbuffer.dll beside it
+{
+    compile "$1" -t:exe -define:UNITY_EDITOR,UNITY_EDITOR_$2 -r:"$(dirname "$out/$1")/SrBackbuffer.dll" \
+        "$here/BindingsCheck.cs" "$here/native/generated/Layouts.cs" "$out/check_assets.cs"
+}
+inspector_check() # OUTPUT, against the SrBackbuffer.dll beside it
+{
+    compile "$1" -t:exe -r:"$(dirname "$out/$1")/SrBackbuffer.dll" "$here/InspectorCheck.cs" "$here"/package/Editor/Pack{Contents,Picture}.cs
+}
+inspector_check InspectorCheck.exe &
 inspector=$!
-compile BindingsCheck.exe -t:exe -r:"$out/SrBackbuffer.dll" "$here/BindingsCheck.cs" "$here/native/generated/Layouts.cs" "$out/check_assets.cs"
+bindings_check BindingsCheck.exe OSX
 wait $inspector
 wait $view
 wait $view_xrgb8888
 echo "the pack loads"
+others=
+if [ -n "$remote" ]; then
+    . "$here/check_remote.sh"
+    check_linux &
+    others=$!
+    check_windows &
+    others="$others $!"
+fi
 "$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5
 # On Unity's own Mono, which is of this Mac's processor, as the library is.
 "$contents/MonoBleedingEdge/bin/mono" "$out/InspectorCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" \
     "$here"/../apps/ruin_dash/resources/ruin_dash{,_fonts}.srpack
 "$contents/MonoBleedingEdge/bin/mono" "$out/BindingsCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" "$out/check.ppm" 0.5
+failed=0
+for other in $others; do wait $other || failed=1; done
+[ $failed = 0 ]
 if [ -n "$KEEP" ]; then cp "$out"/check.srpack "$out"/check.ppm "$out"/check_assets.cs "$KEEP/"; fi

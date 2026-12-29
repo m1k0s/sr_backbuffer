@@ -182,6 +182,8 @@ jobs:
               --script - --trace trace.json --trace-after 4 --trace-seconds 1
           python3 -I tools/check/check_trace.py trace.json --frames 60
       - run: platforms/linux/build.sh debug demo -DLINUX_PRESENT=0
+      - run: unity_exporter/native/make_bindings.py --check
+      - run: unity_exporter/native/build.sh
       - run: tools/check/regression.sh
       - name: ccache's hits
         if: ${{ !cancelled() }}
@@ -346,6 +348,10 @@ jobs:
       # cl can't build the probes' hooks.
       - if: matrix.cc == 'clang-cl'
         run: platforms\windows\build.bat release ruin_dash --trace
+        shell: cmd
+      # The Unity package's libraries are clang-cl's alone.
+      - if: matrix.cc == 'clang-cl'
+        run: unity_exporter\native\build.bat
         shell: cmd
       - run: tools\check\regression.bat
         shell: cmd

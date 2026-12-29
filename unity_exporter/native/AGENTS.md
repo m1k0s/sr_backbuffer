@@ -2,10 +2,14 @@
 
 The libraries that the Unity package loads: the live view's (`sr_view.c`, notes in `../AGENTS.md`)
 and the C# bindings' (`sr_unity.c`), with asserts and without, whose C# is in `../package/Runtime/`,
-namespace `SR`. `build.sh` builds them into `../package/`, where git ignores them, and `package.sh`
-packs it with them into a `.tgz`. `../check.sh` checks them, the bindings with
-`../BindingsCheck.cs`, and `../check_player.sh` runs that in Mac players: run it after a change to
-how they load or are built.
+namespace `SR`. `build.sh` (`build.bat` on Windows) builds them into `../package/`, where git ignores
+them, and `package.sh` packs it with them into a `.tgz`. `../check.sh` checks them, the bindings with
+`../BindingsCheck.cs`, and `../check_player.sh` runs that in Unity's editor and in players: run it
+after a change to how they load or are built.
+
+- All four take `--remote`, for Linux and Windows too (`remote.sh`): CI builds those libraries but runs
+  none. `check_player.sh` runs debian's Unity and the VM's, of the same version as the Mac's, in projects
+  of its own under `~/unity/` and `C:\unity\`: `~/Personal-Unity/Crash` there is the user's, as on the Mac.
 
 - `plugins/` has the libraries' `.meta` files, which `build.sh` copies beside them: committed in
   `../package/`, Unity would delete them from a checkout that hasn't built the libraries. Which of
@@ -24,6 +28,10 @@ how they load or are built.
   first (`sr_unity_draw_queued`): a new pointer that a draw call keeps needs one or the other.
 - The threads never call C#, and stop before the library is closed (`sr_unity_free_all`), as
   `dlclose()` would leave them in code that is gone.
+- The editor loads a copy of the library on Windows (`LibraryFile.cs`), which locks a loaded file: a
+  build couldn't replace it.
+- A function that C# finds by name is marked `SR_UNITY_EXPORT` (`system.h`). GCC warns
+  (`-Wclobbered`) of a local or parameter that changes in a function that calls `_setjmp()`.
 - No `__thread` variables: macOS never unloads a library that has any, though `dlclose()` returns 0.
   Unity would go on with the old one after a build.
 - A failed assert jumps back to the function that Unity called (`assert.h`): an exception in C#. The

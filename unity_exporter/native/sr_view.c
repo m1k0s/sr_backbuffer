@@ -1,13 +1,12 @@
 // The live view's side in C (package/Editor/LiveView.cs): loads the pack that the exporter makes of
-// what is open in Unity, and draws it as a board would. build.sh builds it with the library into one
-// file, in the boards' SR_PIXEL_RGB565.
+// what is open in Unity, and draws it as a board would. build.sh (build.bat on Windows) builds it with the
+// library into one file, in the boards' SR_PIXEL_RGB565.
 //
 // None of the library's structs cross into C#: only what is declared here does, which
 // NativeView.cs repeats. A const char* returned is NULL if all went well, or else what went
 // wrong, which stays valid until the next call. That includes a failed assert (assert.h), after
 // which what the call was making is leaked and the view can still be used. One thread calls all of it.
 #include <assert.h>
-#include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,6 +16,7 @@
 #include "sr_3d.h"
 #include "sr_3d_scene.h"
 #include "sr_assets.h"
+#include "system.h"
 
 typedef struct sr_view_t sr_view_t;
 
@@ -31,13 +31,13 @@ typedef struct
     int32_t fog;                // Whether the scene's fog is drawn, or 0.
 } sr_view_camera_t;
 
-sr_view_t* sr_view_create(void);
-void sr_view_destroy(sr_view_t* view);
-const char* sr_view_load(sr_view_t* view, const void* pack, uint32_t size);
-bool sr_view_has_camera(const sr_view_t* view);
-const char* sr_view_restart(sr_view_t* view);
-const char* sr_view_advance(sr_view_t* view, sr_fixed_t seconds);
-const char* sr_view_draw(sr_view_t* view, int32_t width, int32_t height, const sr_view_camera_t* camera, uint32_t* pixels);
+SR_UNITY_EXPORT sr_view_t* sr_view_create(void);
+SR_UNITY_EXPORT void sr_view_destroy(sr_view_t* view);
+SR_UNITY_EXPORT const char* sr_view_load(sr_view_t* view, const void* pack, uint32_t size);
+SR_UNITY_EXPORT bool sr_view_has_camera(const sr_view_t* view);
+SR_UNITY_EXPORT const char* sr_view_restart(sr_view_t* view);
+SR_UNITY_EXPORT const char* sr_view_advance(sr_view_t* view, sr_fixed_t seconds);
+SR_UNITY_EXPORT const char* sr_view_draw(sr_view_t* view, int32_t width, int32_t height, const sr_view_camera_t* camera, uint32_t* pixels);
 
 struct sr_view_t
 {
@@ -56,9 +56,8 @@ static char error[512];
 
 void sr_unity_assert_failed(const char* expression, const char* file, int32_t line)
 {
-    const char* name = strrchr(file, '/');
-    snprintf(error, sizeof(error), "%s:%d: assertion failed: %s", name != NULL ? name + 1 : file, (int)line, expression);
-    _longjmp(called, 1);
+    snprintf(error, sizeof(error), "%s:%d: assertion failed: %s", sr_unity_file_name(file), (int)line, expression);
+    SR_UNITY_JUMP(called);
 }
 
 // Starts a function that Unity calls and that returns what went wrong.
@@ -256,7 +255,7 @@ const char* sr_view_draw(sr_view_t* view, int32_t width, int32_t height, const s
         for (int32_t x = 0; x < width; ++x)
         {
             const uint32_t red = row[x] >> 11, green = (row[x] >> 5) & 63, blue = row[x] & 31;
-            *pixels++ = 0xff000000u | (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 | (blue << 3 | blue >> 2);
+            pixels[y * width + x] = 0xff000000u | (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 | (blue << 3 | blue >> 2);
         }
     }
     return NULL;

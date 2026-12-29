@@ -41,9 +41,7 @@ namespace SrBackbuffer.Editor
 				_size = bytes.Length;
 				if (!SR.Library.exists)
 				{
-					_problem = Application.platform == RuntimePlatform.OSXEditor
-						? "What is in the pack can't be shown without the library, which isn't built: press Build It in Window > SR Live View."
-						: "What is in the pack can be shown only in the Mac's editor so far.";
+					_problem = "What is in the pack can't be shown without the library, which isn't built: press Build It in Window > SR Live View.";
 					return;
 				}
 				var pack = SR.Assets.Load(bytes);
