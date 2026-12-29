@@ -575,6 +575,18 @@ internal static unsafe class BindingsCheck
 			}
 			Threads.count = processors;
 			Marshal.FreeHGlobal((IntPtr)broken);
+
+			// Or in a clear with nothing after it, which another scissor than the one now is queued with.
+			var small = new ZBuffer(Size / 2, Size);
+			shown.backbuffer.Scissor(8, 8, 40, 40);
+			shown.backbuffer.Clear(shownDepths, blue, depth: small);
+			shown.backbuffer.ScissorReset();
+			Throws<AssertException>("an assert in a clear that is queued alone", "source->width", () => shown.Present());
+			Expect("the scissor after that", (shown.backbuffer.scissorX0, shown.backbuffer.scissorY0, shown.backbuffer.scissorX1, shown.backbuffer.scissorY1), (0, 0, Size - 1, Size - 1));
+			DrawPlain(shown.backbuffer, shownDepths, mesh);
+			shown.Present();
+			Expect("pixels of the frame after that unlike those", shown.Unlike(screen), 0);
+			small.Dispose();
 		}
 
 		void DrawPlainAfter()
