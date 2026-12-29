@@ -29,7 +29,8 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 RUNTIME = os.path.join(REPO, "unity_exporter", "package", "Runtime")
 HEADERS = ["lib/backbuffer/sr_backbuffer.h", "lib/sr_3d/sr_3d.h", "lib/sr_3d_scene/sr_3d_scene.h", "lib/sr_assets/sr_assets.h",
            "unity_exporter/native/sr_unity.h"]
-FLAGS = ["-std=gnu99", "-DSR_PIXEL_XRGB8888", "-DSR_ASSETS_WRITER=1"]
+# Without what the headers declare for some processors alone: sr_probe_ticks().
+FLAGS = ["-std=gnu99", "-DSR_PIXEL_XRGB8888", "-DSR_ASSETS_WRITER=1", "-DSR_PROBE_TICKS()=0"]
 
 # ---------------------------------------------------------------------------------------
 # The rules
@@ -98,7 +99,7 @@ UNBOUND = re.compile(r"SR_(\w+_H_|HOT|MAY_ALIAS|NOINLINE|NOIPA|UNROLL|ALWAYS_INL
                      r"3D_DRAW_MESH_BANDS_PER_THREAD|RECORD_TEXT_GLYPHS|3D_WORLD_CHUNK_NODES|CLIP_CHECKED_NONE)$")
 
 # Functions that C# can't call or that aren't public, though declared.
-UNBOUND_FUNCTIONS = {"sr_probe_ticks", "sr_internal_sprite_cut", "sr_unity_library", "sr_unity_thread", "sr_unity_draw_mesh", "sr_unity_draw_sprites",
+UNBOUND_FUNCTIONS = {"sr_internal_sprite_cut", "sr_unity_library", "sr_unity_thread", "sr_unity_draw_mesh", "sr_unity_draw_sprites",
                      "sr_unity_draw_triangle_list", "sr_unity_draw_world", "sr_unity_queued", "sr_unity_queue_failed"}
 # Functions that exports.c calls another in place of, with the same parameters (sr_unity.h).
 EXPORTED_AS = {"sr_3d_draw_mesh_with_args": "sr_unity_draw_mesh", "sr_3d_draw_sprites_with_args": "sr_unity_draw_sprites",
