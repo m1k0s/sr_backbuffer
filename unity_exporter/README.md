@@ -48,9 +48,9 @@ window loads the new one at once.
 
 | In the toolbar | What it does |
 |---|---|
-| The screen's size, Turned | Which board's screen, and whether it is on its side. |
+| The screen | Which board's screen it draws for. Portrait, at the bottom of the menu, stands it upright. |
 | The camera | Which one it looks through: Scene View Camera, or the scene's own by its name, such as Main Camera. |
-| Play | Plays the animations and particles, which are otherwise held at their start. |
+| Animate | Plays the animations and particles, which are otherwise held at their start. |
 | Refresh | Exports the scene again. Use it after a script has moved something without `Undo`, which Unity doesn't report. |
 
 At the right are the size of the scene's pack and how long its export took. Under the picture is

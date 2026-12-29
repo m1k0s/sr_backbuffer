@@ -17,25 +17,25 @@ namespace SrBackbuffer.Editor
 	/// </summary>
 	public sealed class LiveView : EditorWindow
 	{
-		private static readonly (string name, int width, int height)[] Screens =
+		private static readonly (string name, int longer, int shorter)[] Screens =
 		{
-			("536 x 240, T-Display-S3-AMOLED", 536, 240),
-			("368 x 448, Waveshare 1.8", 368, 448),
-			("320 x 170, T-Display-S3", 320, 170),
+			("T-Display-S3-AMOLED", 536, 240),
+			("Waveshare 1.8", 448, 368),
+			("T-Display-S3", 320, 170),
 		};
 
 		// An export slower than this waits until the mouse is let go, so as not to hold up a drag.
 		private const double SlowExportSeconds = 0.15;
 		// One that has taken this long shows how it is getting on, and can be cancelled.
 		private const double LongExportSeconds = 1.0;
-		private const double PlayingFrameSeconds = 1.0 / 60.0;
+		private const double AnimatingFrameSeconds = 1.0 / 60.0;
 		private const double LibraryCheckSeconds = 0.5;
 
 		// What the user chose, which Unity keeps with the window.
 		[SerializeField] private int screen;
-		[SerializeField] private bool turned;
+		[SerializeField] private bool portrait;
 		[SerializeField] private bool sceneCamera;			// Looks through the scene's camera, if it has one, not the Scene view's.
-		[SerializeField] private bool playing;
+		[SerializeField] private bool animating;
 
 		private static LiveView _open;
 
@@ -70,6 +70,7 @@ namespace SrBackbuffer.Editor
 		private void OnEnable()
 		{
 			_open = this;
+			screen = Mathf.Clamp(screen, 0, Screens.Length - 1);
 			ObjectChangeEvents.changesPublished += OnChanges;
 			EditorSceneManager.activeSceneChangedInEditMode += OnSceneChanged;
 			EditorSceneManager.sceneOpened += OnSceneOpened;
@@ -329,12 +330,11 @@ namespace SrBackbuffer.Editor
 		{
 			if (_pack == null) return;
 			double now = EditorApplication.timeSinceStartup;
-			bool next = playing && now - _drawn >= PlayingFrameSeconds;
+			bool next = animating && now - _drawn >= AnimatingFrameSeconds;
 			var camera = sceneCamera && _native.HasCamera ? null : SceneViewCamera();
 			if (!_redraw && !next && Same(camera, _camera)) return;
 
-			var (_, width, height) = Screens[Mathf.Clamp(screen, 0, Screens.Length - 1)];
-			if (turned) { (width, height) = (height, width); }
+			var (width, height) = SizeOf(Screens[screen]);
 			if (_texture == null || _texture.width != width || _texture.height != height)
 			{
 				DestroyImmediate(_texture);
@@ -355,7 +355,7 @@ namespace SrBackbuffer.Editor
 			}
 			else { _refused = wrong; }
 			_camera = camera;
-			if (next || !playing) { _drawn = now; }
+			if (next || !animating) { _drawn = now; }
 			_redraw = false;
 			Repaint();
 		}
@@ -378,14 +378,43 @@ namespace SrBackbuffer.Editor
 			Messages();
 		}
 
+		private (int width, int height) SizeOf((string, int longer, int shorter) of) => portrait ? (of.shorter, of.longer) : (of.longer, of.shorter);
+
+		private string NameOf((string name, int, int) of)
+		{
+			var (width, height) = SizeOf(of);
+			return $"{width} x {height}, {of.name}";
+		}
+
+		private GenericMenu ScreenMenu()
+		{
+			var menu = new GenericMenu();
+			for (int i = 0; i < Screens.Length; ++i)
+			{
+				int chosen = i;
+				menu.AddItem(new GUIContent(NameOf(Screens[i])), i == screen, () =>
+				{
+					screen = chosen;
+					_redraw = true;
+				});
+			}
+			menu.AddSeparator("");
+			menu.AddItem(new GUIContent("Portrait"), portrait, () =>
+			{
+				portrait = !portrait;
+				_redraw = true;
+			});
+			return menu;
+		}
+
 		private void Toolbar()
 		{
 			using var bar = new EditorGUILayout.HorizontalScope(EditorStyles.toolbar);
+			var shown = new GUIContent(NameOf(Screens[screen]), "The board's screen, and which way round it is");
+			var place = GUILayoutUtility.GetRect(shown, EditorStyles.toolbarPopup, GUILayout.Width(230.0f));
+			if (EditorGUI.DropdownButton(place, shown, FocusType.Passive, EditorStyles.toolbarPopup)) { ScreenMenu().DropDown(place); }
 			using (var change = new EditorGUI.ChangeCheckScope())
 			{
-				screen = EditorGUILayout.Popup(screen, Array.ConvertAll(Screens, s => s.name), EditorStyles.toolbarPopup, GUILayout.Width(230.0f));
-				turned = GUILayout.Toggle(turned, new GUIContent("Turned", "The screen on its side"), EditorStyles.toolbarButton);
-				GUILayout.Space(6.0f);
 				// What was chosen is kept while what is open has no camera, as a prefab.
 				bool either = _native != null && _cameraName != null;
 				using (new EditorGUI.DisabledScope(!either))
@@ -397,11 +426,11 @@ namespace SrBackbuffer.Editor
 			}
 			using (var change = new EditorGUI.ChangeCheckScope())
 			{
-				playing = GUILayout.Toggle(playing, new GUIContent("Play", "Play the animations and particles, or hold them at their start"), EditorStyles.toolbarButton);
+				animating = GUILayout.Toggle(animating, new GUIContent("Animate", "Play the animations and particles, or hold them at their start"), EditorStyles.toolbarButton);
 				if (change.changed && _native != null)
 				{
 					_drawn = EditorApplication.timeSinceStartup;
-					if (!playing) { _refused = _native.Restart(); }
+					if (!animating) { _refused = _native.Restart(); }
 					_redraw = true;
 				}
 			}
