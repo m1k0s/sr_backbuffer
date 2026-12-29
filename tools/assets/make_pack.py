@@ -65,9 +65,9 @@ submeshes' materials, their textures' pixels and its clips included, a sprite's 
 image, a font's glyphs and image, a prefab's nodes, animations and what it holds, and a scene's
 environment. It prints what differs.
 
-    tools/assets/make_pack.py --view PACK PNG [IDS] [--time SECONDS]
+    tools/assets/make_pack.py --view PACK PNG [IDS] [--time SECONDS] [--xrgb8888]
 
-draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a cell, its bounding
+draws a pack on a sheet, a PNG or by its name a .ppm, as a board's pixel format shows it, or XRGB8888 if asked: each mesh lit in a cell, its bounding
 box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
 and its right; each sprite's first frame scaled to a cell; each named texture scaled to a cell;
 each font's characters from space to '~'. Above them, each scene across the sheet, through its own
@@ -238,10 +238,10 @@ def view(pack, png, ids, seconds=0.0):
     sys.path.insert(0, os.path.join(REPO, "tools/check"))
     from compare import read_ppm, write_png
     with tempfile.TemporaryDirectory() as folder:
-        ppm, names = os.path.join(folder, "view.ppm"), os.path.join(folder, "names")
+        ppm, names = png if png.endswith(".ppm") else os.path.join(folder, "view.ppm"), os.path.join(folder, "names")
         write_names(names, pack, ids)
         result = build_and_run([], ["view", os.path.abspath(pack), ppm, names, str(int(round(seconds * 4096)))])
-        if result == 0:
+        if result == 0 and ppm != png:
             write_png(png, *read_ppm(ppm))
         return result
 
@@ -288,6 +288,10 @@ def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--view":
         arguments = sys.argv[2:]
         seconds = 0.0
+        if "--xrgb8888" in arguments:
+            arguments.remove("--xrgb8888")
+            global PIXEL_FORMAT
+            PIXEL_FORMAT = "-DSR_PIXEL_XRGB8888"
         if "--time" in arguments:
             at = arguments.index("--time")
             seconds = float(arguments[at + 1])
