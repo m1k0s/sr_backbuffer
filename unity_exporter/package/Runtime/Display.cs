@@ -24,7 +24,7 @@ namespace SR
 		/// <summary>The z-buffer to draw 3D with, or one that doesn't exist.</summary>
 		public readonly ZBuffer zBuffer;
 
-		/// <summary>What Present() copies the backbuffer into. This destroys it.</summary>
+		/// <summary>What Present() copies the backbuffer into: BGRA32 in every pixel format. This destroys it.</summary>
 		public readonly Texture2D texture;
 
 		/// <param name="withZBuffer">Whether to make a z-buffer, which 3D needs.</param>

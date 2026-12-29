@@ -73,21 +73,48 @@ namespace SR
 		}
 	}
 
+#if SR_PIXEL_RGB565_SWAPPED
+#error SR_PIXEL_RGB565_SWAPPED is for a board's panel. In Unity, define SR_PIXEL_RGB565, which has the same colours.
+#endif
+
 	/// <summary>
-	/// A colour as a pixmap holds it (sr_pixel_t): 0x00RRGGBB, which is SR_PIXEL_XRGB8888. Unity's Color and
-	/// Color32 become one by themselves, without their alpha.
+	/// A colour as a pixmap holds it (sr_pixel_t), in the project's pixel format: SR_PIXEL_XRGB8888, or a board's
+	/// SR_PIXEL_RGB565 if that is among its scripting define symbols. Unity's Color and Color32 become one by
+	/// themselves, without their alpha, and in RGB565 without the low bits that it has no room for: compare two
+	/// pixels, not a pixel's Color32 with the one that it was made from.
 	/// </summary>
 	[StructLayout(LayoutKind.Sequential)]
 	public readonly struct Pixel : IEquatable<Pixel>
 	{
+#if SR_PIXEL_RGB565
+		/// <summary>Red in bits 11 to 15, green in 5 to 10 and blue in 0 to 4. In SR_PIXEL_XRGB8888 it is a uint, laid out otherwise.</summary>
+		public readonly ushort bits;
+
+		public Pixel(ushort bits) => this.bits = bits;
+		public Pixel(byte r, byte g, byte b) => bits = (ushort)(r >> 3 << 11 | g >> 2 << 5 | b >> 3);
+
+		// The low bits are each channel's top ones again, so that white stays white, as in SR.Display's texture.
+		public static implicit operator Color32(Pixel pixel)
+		{
+			int r = pixel.bits >> 11, g = pixel.bits >> 5 & 63, b = pixel.bits & 31;
+			return new Color32((byte)(r << 3 | r >> 2), (byte)(g << 2 | g >> 4), (byte)(b << 3 | b >> 2), 255);
+		}
+
+		public override string ToString() => $"0x{bits:x4}";
+#else
+		/// <summary>0x00RRGGBB. In SR_PIXEL_RGB565 it is a ushort, laid out otherwise.</summary>
 		public readonly uint bits;
 
 		public Pixel(uint bits) => this.bits = bits;
 		public Pixel(byte r, byte g, byte b) => bits = (uint)r << 16 | (uint)g << 8 | b;
 
+		public static implicit operator Color32(Pixel pixel) => new ((byte)(pixel.bits >> 16), (byte)(pixel.bits >> 8), (byte)pixel.bits, 255);
+
+		public override string ToString() => $"#{bits:x6}";
+#endif
+
 		public static implicit operator Pixel(Color32 color) => new (color.r, color.g, color.b);
 		public static implicit operator Pixel(UnityEngine.Color color) => (Color32)color;
-		public static implicit operator Color32(Pixel pixel) => new ((byte)(pixel.bits >> 16), (byte)(pixel.bits >> 8), (byte)pixel.bits, 255);
 		public static implicit operator UnityEngine.Color(Pixel pixel) => (Color32)pixel;
 
 		public static bool operator ==(Pixel a, Pixel b) => a.bits == b.bits;
@@ -95,7 +122,6 @@ namespace SR
 		public bool Equals(Pixel other) => bits == other.bits;
 		public override bool Equals(object other) => other is Pixel same && Equals(same);
 		public override int GetHashCode() => (int)bits;
-		public override string ToString() => $"#{bits:x6}";
 	}
 
 	/// <summary>A point of a polygon or a line, in pixels.</summary>

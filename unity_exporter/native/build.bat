@@ -4,6 +4,7 @@ rem build.sh does on the others, which says what each is:
 rem
 rem   package\Native~\sr_view.dll
 rem   package\Runtime\Plugins\sr_unity_development.dll and sr_unity.dll
+rem   package\Runtime\Plugins\sr_unity_rgb565_development.dll and sr_unity_rgb565.dll
 rem   package\Runtime\Source\sr_unity_source.h
 rem
 rem   unity_exporter\native\build.bat
@@ -26,11 +27,15 @@ if not exist "%package%\Runtime\Plugins\" mkdir "%package%\Runtime\Plugins"
 rem sr_3d.h's implementation is in sr_unity_3d.c for the bindings, and on its own for the live view.
 set "arguments=-DSR_PIXEL_RGB565 %native%/sr_view.c apps/shared/sr_3d_implementation.c"
 call :library "%package%\Native~" sr_view || exit /b 1
-set "unity=-DSR_PIXEL_XRGB8888 -DSR_ASSETS_WRITER=1 %native%/sr_unity.c %native%/sr_unity_3d.c %native%/generated/exports.c platforms/desktop/thread_pool.c"
-set "arguments=%unity%"
+set "unity=-DSR_ASSETS_WRITER=1 %native%/sr_unity.c %native%/sr_unity_3d.c %native%/generated/exports.c platforms/desktop/thread_pool.c"
+set "arguments=-DSR_PIXEL_XRGB8888 %unity%"
 call :library "%package%\Runtime\Plugins" sr_unity_development || exit /b 1
-set "arguments=%unity% -DNDEBUG=1"
+set "arguments=-DSR_PIXEL_XRGB8888 %unity% -DNDEBUG=1"
 call :library "%package%\Runtime\Plugins" sr_unity || exit /b 1
+set "arguments=-DSR_PIXEL_RGB565 %unity%"
+call :library "%package%\Runtime\Plugins" sr_unity_rgb565_development || exit /b 1
+set "arguments=-DSR_PIXEL_RGB565 %unity% -DNDEBUG=1"
+call :library "%package%\Runtime\Plugins" sr_unity_rgb565 || exit /b 1
 copy /y "unity_exporter\native\plugins\Plugins.meta" "%package%\Runtime\" >nul || exit /b 1
 copy /y "unity_exporter\native\plugins\*.dll.meta" "%package%\Runtime\Plugins\" >nul || exit /b 1
 tools\build\bin\build.exe join --out "%package%\Runtime\Source\sr_unity_source.h" -I%native% %native%/sr_unity_source.c || exit /b 1

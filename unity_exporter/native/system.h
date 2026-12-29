@@ -1,8 +1,10 @@
-// What sr_view.c and sr_unity.c, the libraries that Unity loads, need of each system's compiler.
+// What sr_view.c and sr_unity.c, the libraries that Unity loads, share: what they need of each system's
+// compiler, and a pixel as Unity has it.
 #ifndef SR_UNITY_SYSTEM_H_
 #define SR_UNITY_SYSTEM_H_
 
 #include <setjmp.h>
+#include <stdint.h>
 
 // Before a function that C# finds by its name. The libraries are built with the others hidden.
 #if defined(SR_UNITY_EXPORT)
@@ -34,6 +36,14 @@ static inline const char* sr_unity_file_name(const char* path)
     const char* name = path;
     for (; *path != '\0'; ++path) { if (*path == '/' || *path == '\\') { name = path + 1; } }
     return name;
+}
+
+// An SR_PIXEL_RGB565 pixel as a BGRA32 texture of Unity's holds it, opaque. The low bits that 565 lacks are
+// each channel's top ones again, so that white stays white.
+static inline uint32_t sr_unity_bgra32_of_565(uint32_t pixel)
+{
+    const uint32_t red = pixel >> 11, green = (pixel >> 5) & 63, blue = pixel & 31;
+    return 0xff000000u | (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 | (blue << 3 | blue >> 2);
 }
 
 #endif // SR_UNITY_SYSTEM_H_

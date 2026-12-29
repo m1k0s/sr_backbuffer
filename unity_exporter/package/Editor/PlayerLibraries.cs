@@ -7,10 +7,10 @@ namespace SR.Editor
 	using UnityEngine;
 
 	/// <summary>
-	/// Gives a player the one of its system's two SR libraries that it loads (Runtime/Library.cs), or on iOS,
-	/// Android and the Web the one of two sources that IL2CPP compiles into it (Runtime/Source): with asserts
-	/// for a Development Build, without for others. Define constraints can't, as Unity ignores a native
-	/// plugin's. Their .meta files keep the other systems' libraries out of it.
+	/// Gives a player the one of its system's SR libraries that it loads (Runtime/Library.cs), or on iOS,
+	/// Android and the Web the one of the sources that IL2CPP compiles into it (Runtime/Source): in the
+	/// project's pixel format, with asserts for a Development Build and without for others. Define constraints
+	/// can't, as Unity ignores a native plugin's. Their .meta files keep the other systems' libraries out of it.
 	/// </summary>
 	internal sealed class PlayerLibraries : IPreprocessBuildWithReport
 	{
@@ -30,11 +30,14 @@ namespace SR.Editor
 			bool development = (report.summary.options & BuildOptions.Development) != 0;
 			// The game may not use SR at all, so what is missing doesn't stop the build.
 			if (start == Source && Importer(Source + "sr_unity_source.h") == null) { Warn("sr_unity_source.h", ""); }
-			Include($"{start}sr_unity_development{end}", development);
-			Include($"{start}sr_unity{end}", !development);
+			var wanted = development ? SR.Library.Development : SR.Library.Release;
+			foreach (var name in Names) { Include($"{start}{name}{end}", name == wanted); }
 		}
 
 		private const string Source = "Source/";
+
+		// In every pixel format, as what an earlier build included stays included.
+		private static readonly string[] Names = { "sr_unity", "sr_unity_development", "sr_unity_rgb565", "sr_unity_rgb565_development" };
 
 		private static PluginImporter Importer(string library)
 		{

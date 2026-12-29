@@ -4,11 +4,13 @@
 #
 #   package/Native~/libsr_view            the live view's, in a board's RGB565: sr_view.c and the
 #                                         headers in lib/
-#   package/Runtime/Plugins/              the C# bindings', in XRGB8888: sr_unity.c, sr_unity_3d.c,
+#   package/Runtime/Plugins/              the C# bindings': sr_unity.c, sr_unity_3d.c,
 #                                         generated/exports.c, the desktops' thread_pool.c and the
 #                                         same headers
-#       libsr_unity_development           with asserts: the editor's and Development Builds'
+#       libsr_unity_development           in XRGB8888, with asserts: the editor's and Development Builds'
 #       libsr_unity                       without: other players'
+#       libsr_unity_rgb565_development    the same two in RGB565, for a project that defines
+#       libsr_unity_rgb565                SR_PIXEL_RGB565
 #   package/Runtime/Source/               sr_unity_source.h, the bindings' again as one source, joined
 #                                         from sr_unity_source.c: IL2CPP compiles it into the players
 #                                         of iOS, Android and the Web
@@ -91,18 +93,20 @@ library() # FOLDER LIBRARY ARGUMENTS..., as compile()
 }
 
 # sr_3d.h's implementation is in sr_unity_3d.c for the bindings, and on its own for the live view.
-unity="-DSR_PIXEL_XRGB8888 -DSR_ASSETS_WRITER=1 $native/sr_unity.c $native/sr_unity_3d.c $native/generated/exports.c platforms/desktop/thread_pool.c"
 library $package/Native~ libsr_view -DSR_PIXEL_RGB565 $native/sr_view.c apps/shared/sr_3d_implementation.c &
-view=$!
-library $package/Runtime/Plugins libsr_unity_development $unity &
-development=$!
-library $package/Runtime/Plugins libsr_unity $unity -DNDEBUG=1
-wait $view
-wait $development
+builds=$!
+unity="-DSR_ASSETS_WRITER=1 $native/sr_unity.c $native/sr_unity_3d.c $native/generated/exports.c platforms/desktop/thread_pool.c"
+for format in "libsr_unity -DSR_PIXEL_XRGB8888" "libsr_unity_rgb565 -DSR_PIXEL_RGB565"; do
+    library $package/Runtime/Plugins ${format% *}_development ${format#* } $unity &
+    builds="$builds $!"
+    library $package/Runtime/Plugins ${format% *} ${format#* } $unity -DNDEBUG=1 &
+    builds="$builds $!"
+done
+for build in $builds; do wait $build; done
 cp $native/plugins/Plugins.meta $package/Runtime/
 cp $native/plugins/*.$end.meta $package/Runtime/Plugins/
 "$program" join --out $package/Runtime/Source/sr_unity_source.h -I$native $native/sr_unity_source.c
 cp $native/plugins/sr_unity_source.h.meta $package/Runtime/Source/
-# Only that it compiles, both ways: in one source, the files' own names can clash.
+# Only that it compiles, each way: in one source, the files' own names can clash.
 for source in $package/Runtime/Source/*.c; do ${CC:-cc} -fsyntax-only -Wall -Wno-unused-function -Werror $source; done
 if [ -n "$others" ]; then wait $others; fi

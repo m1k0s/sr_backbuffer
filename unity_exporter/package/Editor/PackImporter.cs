@@ -58,7 +58,8 @@ namespace SR.Editor
 
 		// The library -----------------------------------------------------------------------------
 
-		// What Unity compares to tell whether packs must be imported again: when the library was built.
+		// What Unity compares to tell whether packs must be imported again: the library's name, which is
+		// its pixel format's, and when it was built.
 		private const string LibraryDependency = "SrBackbuffer/Library";
 
 		// The same, as it was last given to Unity: kept through script reloads, until Unity quits.
@@ -81,11 +82,11 @@ namespace SR.Editor
 		/// </summary>
 		internal static void ImportIfRebuilt()
 		{
-			var built = SR.Library.built.Ticks.ToString();
+			var library = $"{SR.Library.Development} {SR.Library.built.Ticks}";
 			var last = SessionState.GetString(LibraryKey, "");
-			if (built == last) return;
-			SessionState.SetString(LibraryKey, built);
-			AssetDatabase.RegisterCustomDependency(LibraryDependency, Hash128.Compute(built));
+			if (library == last) return;
+			SessionState.SetString(LibraryKey, library);
+			AssetDatabase.RegisterCustomDependency(LibraryDependency, Hash128.Compute(library));
 			// Unity looks for changes by itself as it starts.
 			if (last.Length > 0) { EditorApplication.delayCall += AssetDatabase.Refresh; }
 		}

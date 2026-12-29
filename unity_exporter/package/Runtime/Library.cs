@@ -22,19 +22,26 @@ namespace SR
 
 	/// <summary>
 	/// The library in C (native/sr_unity.c), and what the generated methods need. native/build.sh builds
-	/// two of it into Plugins/: with asserts for the editor and Development Builds, and without for other
-	/// players, each of which ships with its own (Editor/PlayerLibraries.cs), found by DllImport. The
-	/// editor loads it from its file (LibraryFile.cs), and a rebuilt one takes its place at the next
-	/// script reload. On iOS, Android and the Web, IL2CPP compiles it into the player from Source/.
+	/// two of it into Plugins/ for each pixel format: with asserts for the editor and Development Builds,
+	/// and without for other players, each of which ships with its own (Editor/PlayerLibraries.cs), found by
+	/// DllImport. The editor loads it from its file (LibraryFile.cs), and a rebuilt one takes its place at
+	/// the next script reload. On iOS, Android and the Web, IL2CPP compiles it into the player from Source/.
 	/// </summary>
 	internal static unsafe class Library
 	{
+		/// <summary>The library's name in this project's pixel format, without asserts and with them.</summary>
+#if SR_PIXEL_RGB565
+		public const string Release = "sr_unity_rgb565", Development = "sr_unity_rgb565_development";
+#else
+		public const string Release = "sr_unity", Development = "sr_unity_development";
+#endif
+
 #if SR_COMPILED_IN
 		[DllImport("__Internal")] private static extern Exports* sr_unity_library();
 #elif UNITY_STANDALONE && DEVELOPMENT_BUILD && !UNITY_EDITOR
-		[DllImport("sr_unity_development")] private static extern Exports* sr_unity_library();
+		[DllImport(Development)] private static extern Exports* sr_unity_library();
 #elif UNITY_STANDALONE && !UNITY_EDITOR
-		[DllImport("sr_unity")] private static extern Exports* sr_unity_library();
+		[DllImport(Release)] private static extern Exports* sr_unity_library();
 #endif
 
 		// sr_unity.h's sr_unity_library_t.
@@ -70,7 +77,7 @@ namespace SR
 		public static string path
 		{
 			get => _path ??= Path.GetFullPath(Path.Combine(UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Library).Assembly).resolvedPath,
-				"Runtime", "Plugins", LibraryFile.Name("sr_unity_development")));
+				"Runtime", "Plugins", LibraryFile.Name(Development)));
 			set => _path = value;
 		}
 		private static string _path;

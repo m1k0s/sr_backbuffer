@@ -1,5 +1,6 @@
 // The C# bindings' side in C: see sr_unity.h. build.sh (build.bat on Windows) builds it with the library
-// and generated/exports.c into one file, in Unity's own SR_PIXEL_XRGB8888.
+// and generated/exports.c into one file for each pixel format: Unity's own, SR_PIXEL_XRGB8888, and a board's,
+// SR_PIXEL_RGB565, for a project that defines that.
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,8 +20,8 @@
 #include <unistd.h>
 #endif
 
-#if !defined(SR_PIXEL_XRGB8888)
-#error "sr_unity.c copies XRGB8888 pixels"
+#if !defined(SR_PIXEL_XRGB8888) && !defined(SR_PIXEL_RGB565)
+#error "sr_unity.c copies XRGB8888 and RGB565 pixels"
 #endif
 
 // ---------------------------------------------------------------------------------------
@@ -366,6 +367,16 @@ void sr_unity_free_all(void)
 // ---------------------------------------------------------------------------------------
 // SR.Display
 
+// A pixel as the texture holds it, opaque.
+static inline uint32_t texture_pixel(sr_pixel_t pixel)
+{
+#if defined(SR_PIXEL_RGB565)
+    return sr_unity_bgra32_of_565(pixel);
+#else
+    return 0xff000000u | pixel;
+#endif
+}
+
 // Copies the frame into the texture, whose memory is the display's data while it is presented.
 static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
@@ -375,7 +386,7 @@ static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_
     for (int32_t row_index = h - 1; row_index >= 0; --row_index)
     {
         const sr_pixel_t* row = (const sr_pixel_t*)((const uint8_t*)pixels + row_index * pitch);
-        for (int32_t column = 0; column < w; ++column) { *texture++ = 0xff000000u | row[column]; }
+        for (int32_t column = 0; column < w; ++column) { *texture++ = texture_pixel(row[column]); }
     }
 }
 

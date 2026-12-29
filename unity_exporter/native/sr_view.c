@@ -252,11 +252,7 @@ const char* sr_view_draw(sr_view_t* view, int32_t width, int32_t height, const s
     for (int32_t y = 0; y < height; ++y)
     {
         const uint16_t* row = (const uint16_t*)(view->backbuffer->buffer + (height - 1 - y) * view->backbuffer->pitch);
-        for (int32_t x = 0; x < width; ++x)
-        {
-            const uint32_t red = row[x] >> 11, green = (row[x] >> 5) & 63, blue = row[x] & 31;
-            pixels[y * width + x] = 0xff000000u | (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 | (blue << 3 | blue >> 2);
-        }
+        for (int32_t x = 0; x < width; ++x) { pixels[y * width + x] = sr_unity_bgra32_of_565(row[x]); }
     }
     return NULL;
 }
