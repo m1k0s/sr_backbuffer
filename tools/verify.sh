@@ -7,7 +7,7 @@
 #                              check_make_pack.py, the regression tests (every
 #                              configuration), the test app in debug and release and the other
 #                              apps in release (build.sh on macOS and Linux),
-#                              the Unity package's libraries (on macOS),
+#                              the Unity package's libraries,
 #                              every ESP32 env, codegen.py and the hello apps on one env
 #                              (when PlatformIO is installed), and the API wiki's pages
 #                              (tools/docs/doxygen2md.py, when Doxygen is installed)
@@ -78,7 +78,7 @@ app()
         Linux) platforms/linux/build.sh debug && platforms/linux/build.sh release &&
             platforms/linux/build.sh release hello_2d_world &&
             platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform &&
-            platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release particle_fountain && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash --trace && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release pack_viewer && platforms/linux/build.sh release power_test ;;
+            platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release particle_fountain && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash --trace && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release pack_viewer && platforms/linux/build.sh release power_test && unity_exporter/native/build.sh ;;
     esac
 }
 
@@ -104,14 +104,16 @@ esp32()
 
 on_linux()
 {
-    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release particle_fountain && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash --trace && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release pack_viewer && platforms/linux/build.sh release power_test && tools/check/standalone.sh clang gcc && tools/check/regression.sh"
+    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release particle_fountain && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash --trace && platforms/linux/build.sh release ruin_dash && platforms/linux/build.sh release procedural_worlds && platforms/linux/build.sh release scene_raid && platforms/linux/build.sh release pack_viewer && platforms/linux/build.sh release power_test && unity_exporter/native/make_bindings.py --check && unity_exporter/native/build.sh && tools/check/standalone.sh clang gcc && tools/check/regression.sh"
 }
 
 # on_windows COMPILER CONFIGURATION: the test app in debug and release, the other apps in
-# CONFIGURATION, as build.yml builds them with COMPILER.
+# CONFIGURATION, as build.yml builds them with COMPILER, and the Unity package's libraries with clang-cl.
 on_windows()
 {
-    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat $2 hello_2d_world&& platforms\\windows\\build.bat $2 hello_3d_world&& platforms\\windows\\build.bat $2 hello_platform&& platforms\\windows\\build.bat $2 orbit_camera&& platforms\\windows\\build.bat $2 animation_viewer&& platforms\\windows\\build.bat $2 animated_crate&& platforms\\windows\\build.bat $2 alien_march&& platforms\\windows\\build.bat $2 alien_march_3d&& platforms\\windows\\build.bat $2 ruin_dash&& platforms\\windows\\build.bat $2 procedural_worlds&& platforms\\windows\\build.bat $2 scene_raid&& platforms\\windows\\build.bat $2 pack_viewer&& platforms\\windows\\build.bat $2 power_test&& tools\\check\\regression.bat\""
+    local unity=
+    if [ "$1" = clang-cl ]; then unity="unity_exporter\\native\\build.bat&& "; fi
+    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat $2 hello_2d_world&& platforms\\windows\\build.bat $2 hello_3d_world&& platforms\\windows\\build.bat $2 hello_platform&& platforms\\windows\\build.bat $2 orbit_camera&& platforms\\windows\\build.bat $2 animation_viewer&& platforms\\windows\\build.bat $2 animated_crate&& platforms\\windows\\build.bat $2 alien_march&& platforms\\windows\\build.bat $2 alien_march_3d&& platforms\\windows\\build.bat $2 ruin_dash&& platforms\\windows\\build.bat $2 procedural_worlds&& platforms\\windows\\build.bat $2 scene_raid&& platforms\\windows\\build.bat $2 pack_viewer&& platforms\\windows\\build.bat $2 power_test&& ${unity}tools\\check\\regression.bat\""
 }
 
 if $remote; then
