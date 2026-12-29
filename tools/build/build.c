@@ -70,6 +70,15 @@
 //
 // compiles each SOURCE, a path in the checkout, into DIR as the check driver's sources compile.
 //
+// One file of several, for a build that takes a source file and no folders to find headers in
+// (unity_exporter/native/build.sh):
+//
+//   tools/build/bin/build-<system>-<machine> join --out FILE [-I<folder>...] SOURCE
+//
+// writes SOURCE, a path in the checkout, to FILE with each file that it includes in its #include's
+// place, and each that those do. They are found as objects finds them, <name> too where a folder
+// has one, and each goes in once, as if all had guards; the system's headers stay #includes.
+//
 // It depends on nothing in the repository but the lists it reads, so that a change to the code
 // it builds can't break it.
 #if defined(_WIN32)
@@ -2303,6 +2312,158 @@ static void build_objects(const char *out, const list_t *sources, const list_t *
     compile_all(&compile, sources, job_count(jobs), &objects);
 }
 
+// The name that a line includes, as a new string, or NULL if it isn't an #include of one.
+static char *included_name(const char *line, bool *quoted)
+{
+    line += strspn(line, " \t");
+    if (*line != '#')
+    {
+        return NULL;
+    }
+    line++;
+    line += strspn(line, " \t");
+    if (strncmp(line, "include", 7) != 0)
+    {
+        return NULL;
+    }
+    line += 7;
+    line += strspn(line, " \t");
+    *quoted = *line == '"';
+    if (!*quoted && *line != '<')
+    {
+        return NULL;
+    }
+    line++;
+    return format("%.*s", (int)strcspn(line, *quoted ? "\"\r\n" : ">\r\n"), line);
+}
+
+// Where a file that the one at the path includes is, as a new string, or NULL if it is in none of
+// the folders.
+static char *find_included(const char *path, const char *name, bool quoted, const list_t *folders)
+{
+    if (quoted)
+    {
+        char *folder = folder_of(path);
+        char *beside = format("%s/%s", folder, name);
+        free(folder);
+        if (is_file(beside))
+        {
+            return beside;
+        }
+        free(beside);
+    }
+    for (int32_t i = 0; i < folders->count; i++)
+    {
+        char *found = format("%s/%s", folders->items[i], name);
+        if (is_file(found))
+        {
+            return found;
+        }
+        free(found);
+    }
+    return NULL;
+}
+
+// Writes a source to the file with what it includes in place, but for what is joined already, to
+// which it adds itself. #line keeps the names that the compiler gives errors and __FILE__.
+static void join_source(FILE *file, const char *path, const list_t *folders, list_t *joined)
+{
+    list_add(joined, path);
+    FILE *source = fopen(path, "rb");
+    if (source == NULL)
+    {
+        fail("can't read %s: %s", path, strerror(errno));
+    }
+    const char *file_name = path;
+    for (const char *c = path; *c != '\0'; c++)
+    {
+        file_name = is_separator(*c) ? c + 1 : file_name;
+    }
+    fprintf(file, "#line 1 \"%s\"\n", file_name);
+    char line[4096];
+    int32_t line_number = 1;
+    bool at_start = true;
+    while (fgets(line, sizeof(line), source) != NULL)
+    {
+        bool quoted = false;
+        char *name = at_start ? included_name(line, &quoted) : NULL;
+        char *found = name != NULL ? find_included(path, name, quoted, folders) : NULL;
+        if (quoted && found == NULL)
+        {
+            fail("%s:%d: no %s in the folders given", path, (int)line_number, name);
+        }
+        at_start = ends_with(line, "\n");
+        line_number += at_start;
+        if (found == NULL)
+        {
+            fputs(line, file);
+        }
+        else
+        {
+            bool again = false;
+            for (int32_t i = 0; i < joined->count; i++)
+            {
+                again |= strcmp(joined->items[i], found) == 0;
+            }
+            if (!again)
+            {
+                join_source(file, found, folders, joined);
+            }
+            fprintf(file, "#line %d \"%s\"\n", (int)line_number, file_name);
+        }
+        free(name);
+        free(found);
+    }
+    if (!at_start)
+    {
+        fputc('\n', file);
+    }
+    if (ferror(source) != 0)
+    {
+        fail("can't read %s: %s", path, strerror(errno));
+    }
+    fclose(source);
+}
+
+// Joins a source with what it includes into one file, which is only replaced once it is whole.
+static void join(const char *out, const char *source, const list_t *flags)
+{
+    list_t common = {0};
+    add_shared_flags(flags, NULL, NULL, NULL, true, &common);
+    // Those given first, as they are the caller's own.
+    list_t folders = {0};
+    for (int32_t pass = 0; pass < 2; pass++)
+    {
+        const list_t *from = pass == 0 ? flags : &common;
+        for (int32_t i = 0; i < from->count; i++)
+        {
+            if (strncmp(from->items[i], "-I", 2) == 0)
+            {
+                list_add(&folders, from->items[i] + 2);
+            }
+        }
+    }
+    char *folder = folder_of(out);
+    make_folders(folder);
+    free(folder);
+    char *unfinished = format("%s.new", out);
+    FILE *file = fopen(unfinished, "wb");
+    if (file == NULL)
+    {
+        fail("can't write %s: %s", unfinished, strerror(errno));
+    }
+    list_t joined = {0};
+    join_source(file, source, &folders, &joined);
+    bool written = ferror(file) == 0;
+    written = fclose(file) == 0 && written;
+    remove(out);
+    if (!written || rename(unfinished, out) != 0)
+    {
+        fail("can't write %s: %s", out, strerror(errno));
+    }
+    free(unfinished);
+}
+
 // The path as the caller gave it, from the folder it ran the program in, and relative to the
 // checkout when it is inside it: a new string.
 static char *from_caller(const char *caller, const char *repo, const char *path)
@@ -2379,6 +2540,14 @@ static void print_usage(FILE *file, const char *platform)
         fputs("usage: tools/build/bin/build-<system>-<machine> objects --out DIR [-j N]\n"
               "         [compiler flags...] SOURCE...\n"
               "  Compiles each SOURCE, a path in the checkout, into DIR, for a tool to link.\n",
+              file);
+        return;
+    }
+    if (platform != NULL && strcmp(platform, "join") == 0)
+    {
+        fputs("usage: tools/build/bin/build-<system>-<machine> join --out FILE [-I<folder>...]\n"
+              "         SOURCE\n"
+              "  Writes SOURCE, a path in the checkout, to FILE with what it includes in place.\n",
               file);
         return;
     }
@@ -2626,6 +2795,36 @@ int main(int argc, char **argv)
             return 1;
         }
         build_objects(out, &sources, &flags, jobs);
+        return 0;
+    }
+    if (strcmp(platform, "join") == 0)
+    {
+        const char *out = NULL;
+        const char *source = NULL;
+        list_t flags = {0};
+        bool understood = true;
+        for (int32_t i = 2; i < argc; i++)
+        {
+            if (strcmp(argv[i], "--out") == 0 && i + 1 < argc)
+            {
+                out = from_caller(start_folder, repo, argv[++i]);
+            }
+            else if (strncmp(argv[i], "-I", 2) == 0)
+            {
+                list_add(&flags, argv[i]);
+            }
+            else
+            {
+                understood &= source == NULL && argv[i][0] != '-';
+                source = argv[i];
+            }
+        }
+        if (!understood || out == NULL || source == NULL)
+        {
+            print_usage(stderr, platform);
+            return 1;
+        }
+        join(out, source, &flags);
         return 0;
     }
     const char *cflags = getenv("CFLAGS");
