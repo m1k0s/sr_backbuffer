@@ -3,20 +3,31 @@
 # can use without a checkout of this repository: Window > Package Manager > + > Add package from
 # tarball..., or its path in Packages/manifest.json, as a checkout's.
 #
-#   unity_exporter/native/package.sh [FILE.tgz]
+#   unity_exporter/native/package.sh [--remote] [FILE.tgz]
 #
-# By default the file is build/<the package's name>-<its version>.tgz, here.
+# By default the file is build/<the package's name>-<its version>.tgz, here. It has the libraries of the
+# system that this runs on alone, or with --remote (build.sh), as a release's does, those of all three.
 set -e
 cd "$(dirname "$0")/../.."
 native=unity_exporter/native
 field() { sed -n "s/^ *\"$1\": \"\\(.*\\)\",*\$/\\1/p" unity_exporter/package/package.json; }
+remote=
+if [ "$1" = --remote ]; then
+    remote=--remote
+    shift
+fi
 file=${1:-$native/build/$(field name)-$(field version).tgz}
-$native/build.sh
+$native/build.sh $remote
 # As npm packs one: all of it in a folder called package.
 stage=$native/build/stage
 rm -rf $stage
 mkdir -p $stage
 cp -R unity_exporter/package $stage/
+for system in Darwin:dylib Linux:so Windows:dll; do
+    if [ -n "$remote" ] || [ "$(uname)" = "${system%:*}" ]; then continue; fi
+    # Built for a check, maybe of older sources.
+    rm -f $stage/package/Native~/*."${system#*:}" $stage/package/Runtime/Plugins/*."${system#*:}" $stage/package/Runtime/Plugins/*."${system#*:}".meta
+done
 # Unity shows the Markdown files of Documentation~ as the package's.
 mkdir -p $stage/package/Documentation~
 cp unity_exporter/README.md $stage/package/Documentation~/

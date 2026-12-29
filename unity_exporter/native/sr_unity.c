@@ -1,40 +1,106 @@
-// The C# bindings' side in C: see sr_unity.h. build.sh builds it with the library and
-// generated/exports.c into one file, in Unity's own SR_PIXEL_XRGB8888.
+// The C# bindings' side in C: see sr_unity.h. build.sh (build.bat on Windows) builds it with the library
+// and generated/exports.c into one file, in Unity's own SR_PIXEL_XRGB8888.
 #include <assert.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <unistd.h>
 #include "sr_unity.h"
 #include "thread_pool.h"
 #define MINOGRAM_6X10_IMPLEMENTATION
 #include "minogram_6x10.h"
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <pthread.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #if !defined(SR_PIXEL_XRGB8888)
 #error "sr_unity.c copies XRGB8888 pixels"
 #endif
 
 // ---------------------------------------------------------------------------------------
-// Threads and asserts
+// The system: a lock, what each thread has under a key, and memory in pages
+//
+// A key, not __thread variables: macOS never unloads a library that has any, though dlclose() says
+// that it did, and Unity would go on with the old one after a build.
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+#if defined(_WIN32)
 
-// Under a key, not in __thread variables: macOS never unloads a library that has any, though
-// dlclose() says that it did, and Unity would go on with the old one after a build.
-static pthread_key_t thread_key;
-static sr_unity_thread_t* threads;
+static SRWLOCK lock = SRWLOCK_INIT;
+static void lock_take(void) { AcquireSRWLockExclusive(&lock); }
+static void lock_give(void) { ReleaseSRWLockExclusive(&lock); }
 
-__attribute__((constructor)) static void threads_start(void)
+static DWORD thread_key;
+static bool thread_key_create(void) { thread_key = TlsAlloc(); return thread_key != TLS_OUT_OF_INDEXES; }
+static void thread_key_delete(void) { TlsFree(thread_key); }
+static void* thread_key_get(void) { return TlsGetValue(thread_key); }
+static bool thread_key_set(void* value) { return TlsSetValue(thread_key, value) != 0; }
+
+static size_t page_size(void)
 {
-    if (pthread_key_create(&thread_key, NULL) != 0) { abort(); }
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    return system.dwPageSize;
 }
 
-// As the library is closed.
-__attribute__((destructor)) static void threads_end(void)
+static void* pages_allocate(size_t size) { return VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
+
+// All but the first. Their addresses stay taken until pages_free().
+static void pages_free_rest(void* pages, size_t size) { VirtualFree((uint8_t*)pages + page_size(), size - page_size(), MEM_DECOMMIT); }
+
+static void pages_free(void* pages, size_t size)
 {
-    pthread_key_delete(thread_key);
+    SR_UNUSED(size);
+    VirtualFree(pages, 0, MEM_RELEASE);
+}
+
+#else
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static void lock_take(void) { pthread_mutex_lock(&lock); }
+static void lock_give(void) { pthread_mutex_unlock(&lock); }
+
+static pthread_key_t thread_key;
+static bool thread_key_create(void) { return pthread_key_create(&thread_key, NULL) == 0; }
+static void thread_key_delete(void) { pthread_key_delete(thread_key); }
+static void* thread_key_get(void) { return pthread_getspecific(thread_key); }
+static bool thread_key_set(void* value) { return pthread_setspecific(thread_key, value) == 0; }
+
+static size_t page_size(void) { return (size_t)getpagesize(); }
+
+static void* pages_allocate(size_t size)
+{
+    void* pages = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return pages == MAP_FAILED ? NULL : pages;
+}
+
+// All but the first.
+static void pages_free_rest(void* pages, size_t size) { munmap((uint8_t*)pages + page_size(), size - page_size()); }
+
+static void pages_free(void* pages, size_t size) { munmap(pages, size); }
+
+#endif
+
+// ---------------------------------------------------------------------------------------
+// Threads and asserts
+
+static sr_unity_thread_t* threads;
+
+// As the library is opened.
+static void threads_start(void)
+{
+    if (!thread_key_create()) { abort(); }
+}
+
+// As it is closed.
+static void threads_end(void)
+{
+    thread_key_delete();
     while (threads != NULL)
     {
         sr_unity_thread_t* next = threads->next;
@@ -43,16 +109,30 @@ __attribute__((destructor)) static void threads_end(void)
     }
 }
 
+#if defined(_WIN32)
+BOOL WINAPI DllMain(HINSTANCE library, DWORD reason, LPVOID exiting)
+{
+    SR_UNUSED(library);
+    if (reason == DLL_PROCESS_ATTACH) { threads_start(); }
+    // A process that exits has stopped its other threads wherever they were, even in malloc().
+    if (reason == DLL_PROCESS_DETACH && exiting == NULL) { threads_end(); }
+    return TRUE;
+}
+#else
+__attribute__((constructor)) static void library_opened(void) { threads_start(); }
+__attribute__((destructor)) static void library_closed(void) { threads_end(); }
+#endif
+
 sr_unity_thread_t* sr_unity_thread(void)
 {
-    sr_unity_thread_t* thread = (sr_unity_thread_t*)pthread_getspecific(thread_key);
+    sr_unity_thread_t* thread = (sr_unity_thread_t*)thread_key_get();
     if (thread != NULL) { return thread; }
     thread = (sr_unity_thread_t*)calloc(1, sizeof(sr_unity_thread_t));
-    if (thread == NULL || pthread_setspecific(thread_key, thread) != 0) { abort(); }
-    pthread_mutex_lock(&lock);
+    if (thread == NULL || !thread_key_set(thread)) { abort(); }
+    lock_take();
     thread->next = threads;
     threads = thread;
-    pthread_mutex_unlock(&lock);
+    lock_give();
     return thread;
 }
 
@@ -64,14 +144,13 @@ static void __attribute__((noreturn)) thread_failed(const sr_unity_thread_t* thr
         fprintf(stderr, "%s\n", thread->error);
         abort();
     }
-    _longjmp(*thread->called, 1);
+    SR_UNITY_JUMP(*thread->called);
 }
 
 void sr_unity_assert_failed(const char* expression, const char* file, int32_t line)
 {
     sr_unity_thread_t* thread = sr_unity_thread();
-    const char* name = strrchr(file, '/');
-    snprintf(thread->error, sizeof(thread->error), "%s:%d: assertion failed: %s", name != NULL ? name + 1 : file, (int)line, expression);
+    snprintf(thread->error, sizeof(thread->error), "%s:%d: assertion failed: %s", sr_unity_file_name(file), (int)line, expression);
     thread_failed(thread);
 }
 
@@ -196,19 +275,13 @@ static void* block_allocate(sr_handle_t data, size_t size)
 {
     SR_UNUSED(data);
     size += sizeof(block_t);
-    block_t* block;
-    if (size < MAPPED_SIZE) { block = (block_t*)malloc(size); }
-    else
-    {
-        block = (block_t*)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (block == (block_t*)MAP_FAILED) { block = NULL; }
-    }
+    block_t* block = (block_t*)(size < MAPPED_SIZE ? malloc(size) : pages_allocate(size));
     if (block == NULL) { return NULL; }
     block->size = size;
     block->state = BLOCK_LIVE;
-    pthread_mutex_lock(&lock);
+    lock_take();
     block_add(&live, block);
-    pthread_mutex_unlock(&lock);
+    lock_give();
     return block + 1;
 }
 
@@ -216,12 +289,12 @@ static void* block_allocate(sr_handle_t data, size_t size)
 static void block_release(block_t* block)
 {
     if (block->size < MAPPED_SIZE) { free(block); }
-    else { munmap(block, block->state == BLOCK_DEAD ? (size_t)getpagesize() : block->size); }
+    else { pages_free(block, block->state == BLOCK_DEAD ? page_size() : block->size); }
 }
 
 static size_t block_kept_size(const block_t* block)
 {
-    return block->size < MAPPED_SIZE ? block->size : (size_t)getpagesize();
+    return block->size < MAPPED_SIZE ? block->size : page_size();
 }
 
 static void block_free(sr_handle_t data, void* memory)
@@ -229,11 +302,10 @@ static void block_free(sr_handle_t data, void* memory)
     SR_UNUSED(data);
     if (memory == NULL) { return; }
     block_t* block = (block_t*)memory - 1;
-    pthread_mutex_lock(&lock);
+    lock_take();
     block_remove(block);
     block->state = BLOCK_DEAD;
-    const size_t page = (size_t)getpagesize();
-    if (block->size >= MAPPED_SIZE) { munmap((uint8_t*)block + page, block->size - page); }
+    if (block->size >= MAPPED_SIZE) { pages_free_rest(block, block->size); }
     block_add(&kept, block);
     kept_size += block_kept_size(block);
     while (kept_size > KEPT_SIZE)
@@ -243,7 +315,7 @@ static void block_free(sr_handle_t data, void* memory)
         block_remove(oldest);
         block_release(oldest);
     }
-    pthread_mutex_unlock(&lock);
+    lock_give();
 }
 
 const sr_allocator_t sr_unity_allocator = { .allocate = block_allocate, .free = block_free };
@@ -268,11 +340,11 @@ void sr_unity_free_all(void)
     // Before the library is closed, as thread_pool_stop asks.
     thread_pool_stop();
     jobs.threads = 0;
-    pthread_mutex_lock(&lock);
+    lock_take();
     blocks_free(&live);
     blocks_free(&kept);
     kept_size = 0;
-    pthread_mutex_unlock(&lock);
+    lock_give();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -338,21 +410,21 @@ sr_assets_t* sr_unity_assets_load(const void* pack, uint32_t size, char* why, ui
         sr_unity_free(bytes);
         return NULL;
     }
-    pthread_mutex_lock(&lock);
+    lock_take();
     bytes->next = loaded;
     loaded = bytes;
-    pthread_mutex_unlock(&lock);
+    lock_give();
     return bytes->assets;
 }
 
 void sr_unity_assets_unload(sr_assets_t* assets)
 {
-    pthread_mutex_lock(&lock);
+    lock_take();
     loaded_t** link = &loaded;
     while (*link != NULL && (*link)->assets != assets) { link = &(*link)->next; }
     loaded_t* bytes = *link;
     if (bytes != NULL) { *link = bytes->next; }
-    pthread_mutex_unlock(&lock);
+    lock_give();
     assert(bytes != NULL && "a pack that sr_unity_assets_load() loaded");
     sr_assets_unload(assets);
     sr_unity_free(bytes);

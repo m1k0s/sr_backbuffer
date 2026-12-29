@@ -20,21 +20,14 @@ namespace SR
 	/// The library in C (native/sr_unity.c), and what the generated methods need. native/build.sh builds
 	/// two of it into Plugins/: with asserts for the editor and Development Builds, and without for other
 	/// players, each of which ships with its own (Editor/PlayerLibraries.cs), found by DllImport. The
-	/// editor loads it by hand, as Unity keeps a DllImport's library until it quits: a rebuilt one takes
-	/// the place of this at the next script reload.
+	/// editor loads it from its file (LibraryFile.cs), and a rebuilt one takes its place at the next
+	/// script reload.
 	/// </summary>
 	internal static unsafe class Library
 	{
-#if UNITY_EDITOR_OSX
-		private const string LibSystem = "/usr/lib/libSystem.B.dylib";
-		private const int Now = 2, Local = 4;
-		[DllImport(LibSystem)] private static extern IntPtr dlopen(string path, int mode);
-		[DllImport(LibSystem)] private static extern IntPtr dlsym(IntPtr library, string name);
-		[DllImport(LibSystem)] private static extern int dlclose(IntPtr library);
-		[DllImport(LibSystem)] private static extern IntPtr dlerror();
-#elif UNITY_STANDALONE_OSX && DEVELOPMENT_BUILD
+#if UNITY_STANDALONE && DEVELOPMENT_BUILD && !UNITY_EDITOR
 		[DllImport("sr_unity_development")] private static extern Exports* sr_unity_library();
-#elif UNITY_STANDALONE_OSX
+#elif UNITY_STANDALONE && !UNITY_EDITOR
 		[DllImport("sr_unity")] private static extern Exports* sr_unity_library();
 #endif
 
@@ -63,18 +56,21 @@ namespace SR
 		// Whether a library is there and was built from the headers that the C# was made from.
 		private static bool Fits(Exports* exports) => exports != null && exports->hash == Native.Hash && exports->functionsCount == Native.FunctionsCount;
 
-#if UNITY_EDITOR_OSX
-		private static IntPtr _library;
+#if UNITY_EDITOR
+		private static LibraryFile _library;
 		private static DateTime _built;
 
 		/// <summary>Where the library is.</summary>
 		public static string path
 		{
 			get => _path ??= Path.GetFullPath(Path.Combine(UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Library).Assembly).resolvedPath,
-				"Runtime", "Plugins", "libsr_unity_development.dylib"));
+				"Runtime", "Plugins", LibraryFile.Name("sr_unity_development")));
 			set => _path = value;
 		}
 		private static string _path;
+
+		/// <summary>The file that is loaded, a copy of path's on Windows, or null before the first call.</summary>
+		public static string loaded => _library?.loaded;
 
 		/// <summary>Whether there is a library to load.</summary>
 		public static bool exists => File.Exists(path);
@@ -82,28 +78,27 @@ namespace SR
 		private static void Load()
 		{
 			if (!exists) { throw new FileNotFoundException($"SR's library isn't built: {BuildIt}.", path); }
-			_library = dlopen(path, Now | Local);
-			if (_library == IntPtr.Zero) { throw new IOException(Marshal.PtrToStringAnsi(dlerror())); }
-			var get = dlsym(_library, "sr_unity_library");
+			_built = File.GetLastWriteTimeUtc(path);
+			_library = new LibraryFile(path);
+			var get = _library.Find("sr_unity_library");
 			var exports = get != IntPtr.Zero ? ((delegate* unmanaged[Cdecl]<Exports*>)get)() : null;
 			if (!Fits(exports))
 			{
-				dlclose(_library);
-				_library = IntPtr.Zero;
+				_library.Dispose();
+				_library = null;
 				throw new IOException($"SR's library is of other headers than its C#: {BuildIt}.");
 			}
-			_built = File.GetLastWriteTimeUtc(path);
 			_exports = exports;
 			_functions = exports->functions;
 		}
 
 		// How, in a checkout. A package that came in one file has its libraries in it.
-		private static string BuildIt => "run unity_exporter/native/build.sh in sr_backbuffer's checkout, or press Build It in Window > SR Live View";
-#elif UNITY_STANDALONE_OSX
+		private static string BuildIt => "run unity_exporter/native/build.sh (build.bat on Windows) in sr_backbuffer's checkout, or press Build It in Window > SR Live View";
+#elif UNITY_STANDALONE
 		private static void Load()
 		{
 			var exports = sr_unity_library();
-			if (!Fits(exports)) { throw new InvalidOperationException("SR's library is of other headers than its C#: run unity_exporter/native/build.sh in sr_backbuffer's checkout, and build the player again."); }
+			if (!Fits(exports)) { throw new InvalidOperationException("SR's library is of other headers than its C#: run unity_exporter/native/build.sh (build.bat on Windows) in sr_backbuffer's checkout, and build the player again."); }
 			_exports = exports;
 			_functions = exports->functions;
 		}
@@ -114,7 +109,7 @@ namespace SR
 		/// <summary>Does nothing where there is none.</summary>
 		public static void ReloadIfRebuilt() { }
 
-		private static void Load() => throw new PlatformNotSupportedException("SR's library is built for the Mac alone so far, for its editor and its players.");
+		private static void Load() => throw new PlatformNotSupportedException("SR's library is built for macOS, Windows and Linux alone.");
 #endif
 
 		/// <summary>Each struct's size and then its fields' offsets, as C lays them out, for BindingsCheck.cs.</summary>
@@ -124,16 +119,16 @@ namespace SR
 			return new Span<uint>(_exports->layouts, (int)_exports->layoutsCount).ToArray();
 		}
 
-#if UNITY_EDITOR_OSX
+#if UNITY_EDITOR
 		/// <summary>Frees all that the library has allocated and closes it. The next call loads it again.</summary>
 		public static void Close()
 		{
-			if (_library == IntPtr.Zero) { return; }
+			if (_library == null) { return; }
 			Native.sr_unity_free_all();
 			_functions = null;
 			_exports = null;
-			dlclose(_library);
-			_library = IntPtr.Zero;
+			_library.Dispose();
+			_library = null;
 			lock (_made) { _made.Clear(); }
 		}
 #endif
@@ -207,7 +202,7 @@ namespace SR
 			throw new ObjectDisposedException($"SR.{kind}", "It was disposed of through another copy of this handle.");
 		}
 
-#if UNITY_EDITOR_OSX
+#if UNITY_EDITOR
 		[UnityEditor.InitializeOnLoadMethod]
 		private static void Watch()
 		{
@@ -228,7 +223,7 @@ namespace SR
 		/// <summary>Reloads the scripts, and so the library, if its file has changed since it was loaded.</summary>
 		public static void ReloadIfRebuilt()
 		{
-			if (_library != IntPtr.Zero && File.Exists(path) && File.GetLastWriteTimeUtc(path) != _built) { UnityEditor.EditorUtility.RequestScriptReload(); }
+			if (_library != null && File.Exists(path) && File.GetLastWriteTimeUtc(path) != _built) { UnityEditor.EditorUtility.RequestScriptReload(); }
 		}
 #endif
 

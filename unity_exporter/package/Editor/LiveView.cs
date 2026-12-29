@@ -158,13 +158,8 @@ namespace SrBackbuffer.Editor
 			double now = EditorApplication.timeSinceStartup;
 			if (_libraryChecked != 0.0 && now - _libraryChecked < LibraryCheckSeconds) return;
 			_libraryChecked = now;
-			if (Application.platform != RuntimePlatform.OSXEditor)
-			{
-				_libraryError = "The live view needs the Mac's editor.";
-				return;
-			}
 			var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(LiveView).Assembly);
-			var path = Path.Combine(package.resolvedPath, "Native~", "libsr_view.dylib");
+			var path = Path.Combine(package.resolvedPath, "Native~", SR.LibraryFile.Name("sr_view"));
 			if (!File.Exists(path))
 			{
 				if (_native == null)
@@ -207,7 +202,13 @@ namespace SrBackbuffer.Editor
 			EditorUtility.DisplayProgressBar("SR Live View", "Building the live view's library and the C# bindings'", 0.5f);
 			try
 			{
-				var start = new ProcessStartInfo("/bin/bash", $"\"{Path.Combine(NativeFolder(), "build.sh")}\"") { UseShellExecute = false, RedirectStandardError = true };
+#if UNITY_EDITOR_WIN
+				// cmd takes off the outer quotes.
+				var (shell, arguments) = ("cmd.exe", $"/c \"\"{Path.Combine(NativeFolder(), "build.bat")}\"\"");
+#else
+				var (shell, arguments) = ("/bin/bash", $"\"{Path.Combine(NativeFolder(), "build.sh")}\"");
+#endif
+				var start = new ProcessStartInfo(shell, arguments) { UseShellExecute = false, RedirectStandardError = true };
 				using var build = Process.Start(start);
 				var errors = build.StandardError.ReadToEnd();
 				build.WaitForExit();
