@@ -9,7 +9,7 @@
 //   development.app/Contents/MacOS/NAME -batchmode -nographics -check PACK VIEW SECONDS -report FILE
 //
 // runs BindingsCheck.cs in a player, and checks what needs Unity: that an imported SR.Pack loads and that
-// SR.Texture shows what was drawn. It writes "passed" or what is wrong into FILE.
+// SR.Texture shows what was drawn, its scene too. It writes "passed" or what is wrong into FILE.
 
 using System;
 using System.IO;
@@ -49,16 +49,53 @@ internal static class PlayerCheck
 
 	private static bool ChecksUnity(TextWriter output)
 	{
-		int scenes = Resources.Load<SR.Pack>("check").assets.Count<SR.Scene>();
+		var assets = Resources.Load<SR.Pack>("check").assets;
+		int scenes = assets.Count<SR.Scene>();
 		Color32 red = new (255, 0, 0, 255), blue = new (0, 0, 255, 255);
 		using var shown = new SR.Texture(8, 4, withZBuffer: false);
 		shown.backbuffer.Clear(red);
 		shown.backbuffer.DrawPixel(7, 0, blue);
 		shown.Present();
 		Color32 corner = shown.texture.GetPixel(7, 3), other = shown.texture.GetPixel(0, 0);
-		if (scenes == 1 && corner.Equals(blue) && other.Equals(red)) { return true; }
+		int unlike = ChecksScene(assets.At<SR.Scene>(0, out _));
+		if (unlike != 0) { output.WriteLine($"PlayerCheck: {unlike} pixels of SR.Texture's aren't those that one thread draws"); }
+		if (scenes == 1 && corner.Equals(blue) && other.Equals(red)) { return unlike == 0; }
 		output.WriteLine($"PlayerCheck: {scenes} scenes, not 1; or a corner of {corner}, not {blue}; or {other}, not {red}");
 		return false;
+	}
+
+	// How many pixels of a scene in an SR.Texture aren't a pixmap's, over a few frames.
+	private static int ChecksScene(SR.Ref<SR.Scene> scene)
+	{
+		const int Width = 320, Height = 200;
+		using var world = new SR.World(scene);
+		using var shown = new SR.Texture(Width, Height);
+		using var pixmap = new SR.Backbuffer(Width, Height);
+		using var depths = new SR.ZBuffer(Width, Height);
+		int unlike = 0;
+		foreach (int count in new[] { SR.Threads.count, 3, 1 })
+		{
+			SR.Threads.count = count;
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				world.Advance(0.1f);
+				world.Draw(shown.backbuffer, shown.zBuffer);
+				shown.Present();
+				world.Draw(pixmap, depths);
+				var pixels = shown.texture.GetRawTextureData<Color32>();
+				for (int y = 0; y < Height; ++y)
+				{
+					var row = pixmap.Row(y);
+					for (int x = 0; x < Width; ++x)
+					{
+						// A BGRA32 texture's bytes, as an RGBA32's.
+						var pixel = pixels[(Height - 1 - y) * Width + x];
+						if (new SR.Pixel(pixel.b, pixel.g, pixel.r) != row[x] || pixel.a != 255) { ++unlike; }
+					}
+				}
+			}
+		}
+		return unlike;
 	}
 #else
 	private static void Build()

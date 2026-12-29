@@ -4,10 +4,12 @@
 //
 // - Every struct is laid out in C# as in C.
 // - PACK's first scene, SECONDS into its animations, is VIEW's: the .ppm that make_pack.py --view PACK
-//   VIEW --time SECONDS --xrgb8888 drew.
+//   VIEW --time SECONDS --xrgb8888 drew, in a pixmap and in what SR.Texture draws into, on 1 thread and more.
+// - 3D that is queued there looks as it does drawn at once, whatever is changed or disposed of meanwhile.
 // - The 2D calls' arguments reach the library in their order, by what they draw.
 // - What a caller does wrong is an exception, and the library works on after it: a failed assert, one
-//   under a callback, an object disposed of twice or used after it, a number that doesn't fit.
+//   under a callback or on another thread, an object disposed of twice or used after it, a number that
+//   doesn't fit.
 // - Drawing allocates nothing for the garbage collector.
 //
 // PACK is PackCheck.cs's, and HarnessAssets the ids that it wrote in C#. Prints what is wrong, and exits with 1 for anything.
@@ -76,6 +78,7 @@ internal static unsafe class BindingsCheck
 		ChecksScene(pack, args[2], (int)Math.Round(float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) * 4096));
 		ChecksNodes(pack);
 		ChecksMistakes(pack);
+		ChecksQueue(pack);
 #if !ENABLE_IL2CPP
 		ChecksGarbage(pack);    // IL2CPP can't count what is allocated: it stops the program.
 #endif
@@ -216,6 +219,19 @@ internal static unsafe class BindingsCheck
 		}
 
 		public void Dispose() => Native.sr_display_destroy(_display);
+
+		// How many of the pixels presented aren't a pixmap's.
+		public int Unlike(Backbuffer wanted)
+		{
+			int unlike = 0;
+			for (int y = 0; y < wanted.height; ++y)
+			{
+				var row = wanted.Row(y);
+				int first = (wanted.height - 1 - y) * wanted.width;
+				for (int x = 0; x < wanted.width; ++x) { if (pixels[first + x] != (0xff000000 | row[x].bits)) { ++unlike; } }
+			}
+			return unlike;
+		}
 	}
 
 	private static int Count(Backbuffer screen, Pixel color)
@@ -248,6 +264,17 @@ internal static unsafe class BindingsCheck
 			}
 		}
 		Expect("pixels unlike make_pack.py --view's", wrong, 0);
+		int processors = Threads.count;
+		foreach (int count in new[] { 1, 2, 12, 64 })
+		{
+			Threads.count = count;
+			var shown = new Shown(Width, Height);
+			world.Draw(shown.backbuffer, depths);
+			shown.Present();
+			Expect($"pixels drawn on {count} threads unlike those", shown.Unlike(screen), 0);
+			shown.Dispose();
+		}
+		Threads.count = processors;
 
 		// The three discs before the camera, whose hits are where they are: half a disc of 1 by 1 away at most.
 		var picked = new HashSet<Node>();
@@ -410,17 +437,172 @@ internal static unsafe class BindingsCheck
 		Expect("what isn't disposed of now", Library.Undisposed(), null);
 	}
 
+	// Writes over what earlier calls left on the stack.
+	private static int Overwrites()
+	{
+		var bytes = stackalloc byte[8192];
+		for (int i = 0; i < 8192; ++i) { bytes[i] = 0xa5; }
+		return bytes[4096];
+	}
+
+	private static void ChecksQueue(byte[] bytes)
+	{
+		const int Size = 64;
+		Expect("how many threads there are at first", Threads.count, Math.Min(Environment.ProcessorCount, 64));
+		Throws<ArgumentOutOfRangeException>("no threads", "from 1 to 64", () => Threads.count = 0);
+		Throws<ArgumentOutOfRangeException>("too many threads", "from 1 to 64", () => Threads.count = 65);
+
+		var pack = Assets.Load(bytes);
+		var mesh = pack.Get<Mesh>("tiled");
+		var screen = new Backbuffer(Size, Size);
+		var depths = new ZBuffer(Size, Size);
+		var shown = new Shown(Size, Size);
+		var shownDepths = new ZBuffer(Size, Size);
+		var camera = new Camera { transform = Transform.Identity(), projection = Projection.Perspective(60, 1, 1, 10), halfWidth = Size / 2, halfHeight = Size / 2 };
+		var lighting = new Lighting { ambient = new Color(1, 1, 1) };
+		var sprite = pack.At<Sprite>(0, out _);
+		Pixel blue = new (0, 0, 255);
+
+		// The mesh's front is towards -z: half a turn, to see it.
+		Transform At(float x, float y)
+		{
+			var model = Transform.Identity();
+			model.Translate(x, y, -4);
+			model.RotateY(0, -1);
+			return model;
+		}
+
+		// Each mesh and sprite in a material and a fog of its own, which are on the stack.
+		void DrawAll(Backbuffer into, ZBuffer with)
+		{
+			into.Clear(with, blue);
+			for (int i = 0; i < 40; ++i)
+			{
+				var color = new Color((40 - i) / 40.0f, i / 40.0f, 0.5f);
+				var fog = new Fog { color = new ColorRGB { r = (byte)(i * 6), g = 90, b = 200 }, nearDistance = 2, farDistance = 5 + i / 8 };
+				into.DrawMesh(with, camera, lighting, mesh, null, At(i % 8 * 0.5f - 2, i / 8 * 0.6f - 1.5f), new Material { diffuse = color }, fog: fog);
+				if (i % 4 != 0) { continue; }
+				var instances = stackalloc SpriteInstance[1];
+				instances[0] = new SpriteInstance { sprite = sprite, position = new Vector3(i * 0.05f - 1, 1, -3) };
+				into.DrawSprites(with, camera, new ReadOnlySpan<SpriteInstance>(instances, 1), fog);
+			}
+		}
+
+		void DrawPlain(Backbuffer into, ZBuffer with, Ref<Mesh> plain)
+		{
+			into.Clear(with, blue);
+			for (int i = 0; i < 40; ++i) { into.DrawMesh(with, camera, lighting, plain, null, At(i % 8 * 0.5f - 2, i / 8 * 0.6f - 1.5f)); }
+		}
+
+		DrawAll(screen, depths);
+		Expect("whether the meshes show", Count(screen, blue) < Size * Size * 3 / 4, true);
+		DrawAll(shown.backbuffer, shownDepths);
+		Overwrites();
+		shown.Present();
+		Expect("pixels in a queued material and fog unlike those drawn at once", shown.Unlike(screen), 0);
+
+		// Reading a row or depths draws what is queued, over what was there.
+		shown.backbuffer.Clear(default(Pixel));
+		DrawAll(shown.backbuffer, shownDepths);
+		Expect("a row of what is queued", shown.backbuffer.Row(Size / 2).SequenceEqual(screen.Row(Size / 2)), true);
+		DrawAll(shown.backbuffer, shownDepths);
+		ushort[] read = new ushort[Size * Size], wanted = new ushort[Size * Size];
+		shownDepths.Read(0, 0, Size, Size, read);
+		depths.Read(0, 0, Size, Size, wanted);
+		Expect("the depths of what is queued", read.AsSpan().SequenceEqual(wanted), true);
+
+		// What it is drawn with can go once it is queued.
+		DrawPlain(screen, depths, mesh);
+		var brief = new ZBuffer(Size, Size);
+		DrawPlain(shown.backbuffer, brief, mesh);
+		brief.Dispose();
+		shown.Present();
+		Expect("pixels unlike them once the z-buffer is disposed of", shown.Unlike(screen), 0);
+		var briefPack = Assets.Load(bytes);
+		var briefMesh = briefPack.Get<Mesh>("tiled");
+		DrawPlain(shown.backbuffer, shownDepths, briefMesh);
+		briefPack.Dispose();
+		*briefMesh.pointer = default;   // As its memory would be used again. It is still there: sr_unity.c keeps what is freed for a while.
+		shown.Present();
+		Expect("pixels unlike them once the pack is disposed of", shown.Unlike(screen), 0);
+
+		// Queued in one that is the texture of what is drawn elsewhere.
+		var portal = new Backbuffer(Size, Size);
+		void DrawPortal(Backbuffer image)
+		{
+			portal.Clear(depths, default);
+			var model = At(0, 0);
+			model.t.z = -2;
+			portal.DrawMesh(depths, camera, lighting, mesh, null, model, new Material { diffuse = new Color(1, 1, 1), diffuseMap = image });
+		}
+		DrawPortal(screen);
+		var wantedPortal = new Pixel[Size * Size];
+		for (int y = 0; y < Size; ++y) { portal.Row(y).CopyTo(wantedPortal.AsSpan(y * Size)); }
+		shown.backbuffer.Clear(default(Pixel));
+		DrawPlain(shown.backbuffer, shownDepths, mesh);
+		DrawPortal(shown.backbuffer);
+		bool same = true;
+		for (int y = 0; y < Size; ++y) { same &= portal.Row(y).SequenceEqual(wantedPortal.AsSpan(y * Size, Size)); }
+		Expect("whether a mesh shows what was queued in its texture", same, true);
+		portal.Dispose();
+
+		if (HasAsserts)
+		{
+			// Wrong only once it is drawn, by a job, among others that aren't.
+			var broken = (Mesh*)Marshal.AllocHGlobal(sizeof(Mesh));
+			*broken = mesh.value;
+			broken->positionsRangeLog2 = 100;
+			DrawPlain(screen, depths, mesh);
+			int processors = Threads.count;
+			foreach (int count in new[] { 1, 12 })
+			{
+				Threads.count = count;
+				shown.Present();    // Its frames are on as many from here on.
+				for (int frame = 0; frame < 20; ++frame)
+				{
+					shown.backbuffer.Scissor(8, 8, 40, 40);
+					DrawPlain(shown.backbuffer, shownDepths, mesh);
+					shown.backbuffer.DrawMesh(shownDepths, camera, lighting, new Ref<Mesh>(broken), null, At(0, 0));
+					DrawPlainAfter();
+					shown.backbuffer.ScissorReset();
+					if (frame % 2 == 0) { Throws<AssertException>($"an assert in the queue on {count} threads", "positions_range_log2", () => shown.Present()); }
+					else { Throws<AssertException>($"an assert in the queue at a 2D call on {count} threads", "positions_range_log2", () => shown.backbuffer.DrawPixel(0, 0, blue)); }
+					Expect("the scissor after it", (shown.backbuffer.scissorX0, shown.backbuffer.scissorY0, shown.backbuffer.scissorX1, shown.backbuffer.scissorY1), (0, 0, Size - 1, Size - 1));
+					DrawPlain(shown.backbuffer, shownDepths, mesh);
+					shown.Present();
+					Expect("pixels of the frame after it unlike those", shown.Unlike(screen), 0);
+				}
+			}
+			Threads.count = processors;
+			Marshal.FreeHGlobal((IntPtr)broken);
+		}
+
+		void DrawPlainAfter()
+		{
+			for (int i = 0; i < 40; ++i) { shown.backbuffer.DrawMesh(shownDepths, camera, lighting, mesh, null, At(i % 8 * 0.5f - 2, 0)); }
+		}
+
+		shown.Dispose();
+		shownDepths.Dispose();
+		screen.Dispose();
+		depths.Dispose();
+		pack.Dispose();
+	}
+
 	private static void ChecksGarbage(byte[] bytes)
 	{
 		var pack = Assets.Load(bytes);
 		var world = new World(pack.Get<Scene>("yard"));
 		var screen = new Backbuffer(16, 16);
 		var depths = new ZBuffer(16, 16);
+		var shown = new Shown(16, 16);
 		void Frame()
 		{
 			world.Advance(0.01f);
 			world.Draw(screen, depths);
 			screen.DrawText("a frame", 0, 0, Font.BuiltIn, new Pixel(255, 255, 255));
+			world.Draw(shown.backbuffer, depths);
+			shown.Present();
 			world.root.Find("Main Camera").placement.position.x += 0.01f;
 		}
 		Frame();
@@ -428,6 +610,7 @@ internal static unsafe class BindingsCheck
 		for (int i = 0; i < 100; ++i) { Frame(); }
 		Expect("the garbage of 100 frames, in bytes", GC.GetAllocatedBytesForCurrentThread() - before, 0);
 		world.Dispose();
+		shown.Dispose();
 		screen.Dispose();
 		depths.Dispose();
 		pack.Dispose();
@@ -435,23 +618,41 @@ internal static unsafe class BindingsCheck
 
 #if !UNITY_STANDALONE_OSX
 	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern IntPtr dlopen(string path, int mode);
+	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern int proc_pidinfo(int pid, int flavor, ulong argument, void* info, int size);
+	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern int getpid();
 	private const int NoLoad = 0x10;    // Only if it is loaded already.
 
-	// As before a script reload, with things left undisposed of.
+	// How many threads this process has: proc_taskinfo's pti_threadnum.
+	private static int ProcessThreads()
+	{
+		const int TaskInfo = 4, Size = 96, At = 84;
+		var info = stackalloc byte[Size];
+		return proc_pidinfo(getpid(), TaskInfo, 0, info, Size) == Size ? *(int*)(info + At) : throw new InvalidOperationException("proc_pidinfo() fails.");
+	}
+
+	// As before script reloads, with things left undisposed of, 3D queued and threads started.
 	private static void ChecksClosing(byte[] bytes)
 	{
-		var pack = Assets.Load(bytes);
-		var world = new World(pack.Get<Scene>("yard"));
-		var screen = new Backbuffer(1000, 1000);
 		Library.Close();
-		Expect("what is left after closing", Library.Undisposed(), null);
-		// Otherwise a rebuilt one would never be loaded.
-		Expect("whether the library is gone", dlopen(Library.path, NoLoad), IntPtr.Zero);
-		pack = Assets.Load(bytes);
-		Expect("a pack after it", pack.Count<Scene>(), 1);
-		pack.Dispose();
-		Library.Close();
-		GC.KeepAlive((world, screen));
+		int threads = ProcessThreads();
+		for (int i = 0; i < 3; ++i)
+		{
+			Threads.count = 8;
+			var pack = Assets.Load(bytes);
+			Expect("a pack after closing", pack.Count<Scene>(), 1);
+			var world = new World(pack.Get<Scene>("yard"));
+			var depths = new ZBuffer(1000, 1000);
+			var shown = new Shown(1000, 1000);
+			world.Draw(shown.backbuffer, depths);
+			shown.Present();
+			world.Draw(shown.backbuffer, depths);
+			Expect("the threads that drawing on 8 started", ProcessThreads() - threads, 7);
+			Library.Close();
+			Expect("those left after closing", ProcessThreads() - threads, 0);
+			Expect("what is left after closing", Library.Undisposed(), null);
+			// Otherwise a rebuilt one would never be loaded.
+			Expect("whether the library is gone", dlopen(Library.path, NoLoad), IntPtr.Zero);
+		}
 	}
 #endif
 }
