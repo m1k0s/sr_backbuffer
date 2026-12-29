@@ -102,7 +102,11 @@ namespace SrBackbuffer.Editor
 				if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
 				{
 					stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var change);
+#if UNITY_6000_4_OR_NEWER
+					_changed = EditorUtility.EntityIdToObject(change.entityId) != null;
+#else
 					_changed = EditorUtility.InstanceIDToObject(change.instanceId) != null;
+#endif
 				}
 				else { _changed = true; }
 			}
