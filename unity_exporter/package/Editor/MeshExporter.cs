@@ -5322,14 +5322,34 @@ namespace SrBackbuffer.Editor
 			WritePack(title, assets, spriteAssets, sceneAssets, last.Flatten, last.File);
 		}
 
-		// Exports assets into the pack fileName and its ids header, which goes beside the app if the
-		// pack goes into its resources/ folder, else beside the pack. A pack in the project's own
+		// The ids header of a pack: beside the app if the pack is in its resources/ folder, else beside the pack.
+		private static string IdsFileOf(string packFile)
+		{
+			var folder = Path.GetDirectoryName(packFile);
+			var headerFolder = Path.GetFileName(folder) == "resources" ? Path.GetDirectoryName(folder) : folder;
+			return Path.Combine(headerFolder, CIdentifier(Path.GetFileNameWithoutExtension(packFile)) + "_assets.h");
+		}
+
+		// The names of a pack's assets by their ids, as its ids header has them, in lower case: none if it has no
+		// header. A pack that was exported without names has them nowhere else.
+		internal static Dictionary<uint, string> NamesOf(string packFile)
+		{
+			var names = new Dictionary<uint, string>();
+			var header = IdsFileOf(packFile);
+			if (!File.Exists(header)) return names;
+			var prefix = CIdentifier(Path.GetFileNameWithoutExtension(packFile)).ToUpper();
+			foreach (Match id in Regex.Matches(File.ReadAllText(header), $@"^#define {prefix}_(?:TEXTURE|SHEET|SPRITE|MATERIAL|MESH|CLIP|FONT|PREFAB|SCENE)_(\w+) 0x([0-9a-f]+)u\r?$", RegexOptions.Multiline))
+			{
+				names[System.Convert.ToUInt32(id.Groups[2].Value, 16)] = id.Groups[1].Value.ToLowerInvariant();
+			}
+			return names;
+		}
+
+		// Exports assets into the pack fileName and its ids header (IdsFileOf). A pack in the project's own
 		// Assets folder gets its ids in C# there too, for the bindings (package/Runtime).
 		private static void WritePack(string title, List<GameObject> assets, List<Object> spriteAssets, List<SceneAsset> sceneAssets, bool flatten, string fileName)
 		{
-			var folder = Path.GetDirectoryName(fileName);
-			var headerFolder = Path.GetFileName(folder) == "resources" ? Path.GetDirectoryName(folder) : folder;
-			var headerName = Path.Combine(headerFolder, CIdentifier(Path.GetFileNameWithoutExtension(fileName)) + "_assets.h");
+			var headerName = IdsFileOf(fileName);
 
 			var textures = new HashSet<Texture2D>();
 			foreach (var asset in assets) { AddTexturesUnder(asset, textures); }

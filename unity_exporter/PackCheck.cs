@@ -648,6 +648,17 @@ static class PackCheck
 		File.WriteAllText(args[2], ids);
 		// As a pack called harness, for BindingsCheck.cs to be compiled with.
 		File.WriteAllText(Path.ChangeExtension(args[2], ".cs"), (string)E.GetMethod("ConstantsOf", Any).Invoke(null, new object[] { ids, "harness" }));
+		// The header's names, which the inspector shows for a pack that holds none: as they are but for case
+		// and what an identifier can't have, and none of nodes, clips' indices or bones.
+		var folder = Path.GetDirectoryName(Path.GetFullPath(args[1]));
+		File.WriteAllText(Path.Combine(folder, "harness_assets.h"), ids);
+		var read = (Dictionary<uint, string>)E.GetMethod("NamesOf", Any).Invoke(null, new object[] { Path.Combine(folder, "harness.srpack") });
+		var assets = new List<string> { "disc", "quarters", "tiled", "spread", "lamp_post", "flame", "yard", "blended", "added", "fading", "fading_2" };
+		foreach (var name in assets)
+		{
+			if (!read.TryGetValue(Hash(name), out var got) || got != name) { Console.Error.WriteLine($"PackCheck: the ids header's name for '{name}' is {got ?? "missing"}"); return 1; }
+		}
+		if (read.Count != assets.Count) { Console.Error.WriteLine($"PackCheck: the ids header has {read.Count} names, not {assets.Count}: {string.Join(", ", read.Values)}"); return 1; }
 		Console.WriteLine($"{pack.Length} bytes");
 		return 0;
 	}

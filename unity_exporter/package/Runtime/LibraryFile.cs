@@ -44,6 +44,8 @@ namespace SR
 			throw new IOException($"{path}: {why}");
 #else
 			loaded = path;
+			// Mono finds a function at its first call, which clears the error that dlerror() has: so find it first.
+			dlerror();
 			_library = dlopen(path, Now | Local);
 			if (_library == IntPtr.Zero) { throw new IOException(Marshal.PtrToStringAnsi(dlerror())); }
 #endif
