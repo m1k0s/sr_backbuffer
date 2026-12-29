@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 
-namespace Editor
+namespace SrBackbuffer.Editor
 {
 	/// <summary>
 	/// The live view's library (native/sr_view.c, which says what its functions do), as

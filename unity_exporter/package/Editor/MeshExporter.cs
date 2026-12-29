@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.U2D;
 using UnityEditor.U2D;
 
-namespace Editor
+namespace SrBackbuffer.Editor
 {
 	public static class MeshExporter
 	{

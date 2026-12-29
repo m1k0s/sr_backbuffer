@@ -418,8 +418,8 @@ static class PackCheck
 	static int Main(string[] args)
 	{
 		var assembly = Assembly.LoadFrom(args[0]);
-		E = assembly.GetType("Editor.ExportMesh");
-		var exporter = assembly.GetType("Editor.MeshExporter");
+		E = assembly.GetType("SrBackbuffer.Editor.ExportMesh");
+		var exporter = assembly.GetType("SrBackbuffer.Editor.MeshExporter");
 		Debug.unityLogger.logHandler = new ConsoleLog();
 		var quarters = Quarters(exporter);
 		if (!ChecksMoves(exporter) || !ChecksSheets(exporter) || !ChecksRanges(exporter, quarters) || !ChecksJumps() || !ChecksAlpha(exporter)) { return 1; }

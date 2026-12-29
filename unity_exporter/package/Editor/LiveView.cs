@@ -7,7 +7,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
-namespace Editor
+namespace SrBackbuffer.Editor
 {
 	/// <summary>
 	/// Window > SR Live View: the open scene, or the prefab open in Prefab Mode, as sr_backbuffer draws it on

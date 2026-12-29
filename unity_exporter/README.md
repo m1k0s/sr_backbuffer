@@ -11,14 +11,15 @@ In Unity, open Window > Package Manager, choose + > Add package from disk..., an
 in its `Packages/manifest.json`, with an absolute path or one from the `Packages` folder:
 
 ```json
-"com.sr_backbuffer.unity": "file:/path/to/sr_backbuffer/unity_exporter/package",
+"com.steliaros.sr_backbuffer.unity": "file:/path/to/sr_backbuffer/unity_exporter/package",
 ```
 
 To use another checkout's exporter, change the path.
 
 A project that holds copies of the scripts (`MeshExporter.cs`, `TriangleStripper.cs`,
 `ExportTest.cs`, `PackCheck.cs`, `ExporterSync/` and `SrFade.cs`) must lose them and their `.meta`
-files first. Scenes and prefabs that use `SrFade` keep it, as the package's has the same GUID.
+files first. Scenes and prefabs that use `SrFade` keep it, as the package's has the same GUID. A
+script that names it needs `using SrBackbuffer;`.
 
 ## The menus
 

@@ -1,6 +1,6 @@
 // File > Export > Export Animation Test, or without opening Unity's window:
 //
-//   Unity -batchmode -projectPath <project> -executeMethod Editor.ExportTest.Batch -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.Batch -logFile <log>
 //
 // builds the cases of Export Asset Pack's animation as prefabs and a scene of their instances
 // (Assets/ExportTest/, remade each run, to open and play in Unity), exports them through Export Asset
@@ -33,7 +33,7 @@
 //   Unity's own material and its texture, which isn't readable. Their particles are where Unity's are
 //   on the whole, not one by one.
 //
-//   Unity -batchmode -projectPath <project> -executeMethod Editor.ExportTest.BatchAtlas -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.BatchAtlas -logFile <log>
 //
 // exports sprites with empty edges and a pivot at a corner into <project>/atlas_test/ three ways: from their
 // textures, from an atlas that packs them, and from a prefab that shows them while the atlas does.
@@ -57,7 +57,7 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace Editor
+namespace SrBackbuffer.Editor
 {
 	public static class ExportTest
 	{
