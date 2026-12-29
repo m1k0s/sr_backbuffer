@@ -7,12 +7,24 @@ boards with fast DMA-capable panels, such as the LILYGO T-Display-S3-AMOLED, whi
 whole frame to the screen at a high frame rate. The same code runs on macOS, Linux and Windows,
 where most of it is developed and tested.
 
-![The 3D scene, matte, glossy and flat teapots, a textured and an animated mesh, and Nuklear's
-compact calculator, as drawn for the T-Display-S3-AMOLED's 536x240 panel](docs/screenshots.png)
+![Procedural Worlds flying over the sea to a rocky, green coast, at the T-Display-S3-AMOLED's
+536x240](docs/landscape.webp)
 
-![2D: hello_2d_world, filled and outlined circles, sectors and rounded rects, a polygon and a
-triangle with colours interpolated across them, and lines without and with antialiasing, the
-last two enlarged](docs/screenshots_2d.png)
+`procedural_worlds` makes this landscape up as it draws it, with `sr_backbuffer.h`'s 2D polygons
+alone and no depth buffer.
+
+![The pack viewer: an arena of trees, columns and a gate, with its trophy selected, under windows
+that list the pack and the scene's hierarchy and edit the trophy's placement](docs/pack_viewer.png)
+
+`pack_viewer` shows the scenes, meshes and animations in an asset pack. The scene is drawn by
+`sr_3d.h`, and the windows are Nuklear's.
+
+![3D: a character among crates and plants in a dungeon, Alien March 3D, teapots and a character
+under coloured lights, and a fire with smoke, a fountain, a burst and a comet made of
+particles](docs/screenshots.png)
+
+![2D: the landscape and the plain of blocks of Procedural Worlds, Alien March, and antialiased
+circles, ellipses, sectors, arcs and rounded rects](docs/screenshots_2d.png)
 
 The current release is 1.0.0. Its API is stable: see [Versions](#versions).
 
@@ -74,6 +86,7 @@ Start with the hello worlds: each is one short file that shows the least an app 
 | `ruin_dash` | A one-button runner: the animated character jumps, slides and kicks through a Kenney forest past archers, picking up relics. |
 | `procedural_worlds` | Two endless worlds made up as they are drawn, a fractal landscape with a sea and a plain of blocks: recursive subdivision with culling and level of detail, painted back to front without a depth buffer, flown through. |
 | `scene_raid` | A game loop over a scene graph, `sr_3d_scene.h`, exported from Unity: an arena whose gates open, soldiers after its trophy to tap, and the weapons they drop. |
+| `pack_viewer` | A viewer of asset packs, for the desktops: a pack's scenes, prefabs, meshes and animations, with Nuklear windows to inspect and edit what is shown. |
 | `demo` | The test app: every 2D and 3D scene, and Nuklear's demo with `-DTEST_NUKLEAR=1`. |
 
 ![Ruin Dash playing itself at the Waveshare ESP32-S3-Touch-AMOLED-1.8's 368x448: a jump over
@@ -83,6 +96,12 @@ You can record a clip like this one on a desktop. Build an app with `-DREPORT_SN
 it with `--record FILE`, as described in
 [docs/scripting.md](docs/scripting.md#screenshots-and-videos-without-a-script). For the clip above,
 Ruin Dash was built with `-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SHOW_FPS=0` as well.
+
+![Nuklear's demo: its overview with charts, a canvas of shapes, a node editor, a calculator and a
+window of widgets](docs/nuklear_demo.png)
+
+This is Nuklear's own demo, drawn by `nuklear_backbuffer.h`. Build `demo` with
+`-DTEST_NUKLEAR_ALONE=1` to run it without the test scenes behind it.
 
 ### ESP32 boards
 
