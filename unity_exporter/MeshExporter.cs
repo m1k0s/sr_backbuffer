@@ -1362,13 +1362,7 @@ namespace Editor
 					if (perTriangle) colorOf[Canonical(triangle)] = t.Item1.color;
 				}
 
-				var strips = TriangleStripper.Strip(triangles, null, perTriangle ? 1 : 0);
-				var error = TriangleStripper.Verify(triangles, strips);
-				if (error != null)
-				{
-					Debug.LogError($"Stripping submesh '{s.Material.Name}' went wrong ({error}); exporting its triangles unstripped.");
-					strips = triangles.ConvertAll(t => new List<int> { t.a, t.b, t.c });
-				}
+				var strips = StripsOf(triangles, perTriangle ? 1 : 0, s.Material.Name);
 
 				s.Strips.Clear();
 				s.StripLengths.Clear();
@@ -1397,6 +1391,35 @@ namespace Editor
 				Debug.Log($"Submesh '{s.Material.Name}': {s.Triangles.Count} triangles in {strips.Count} strips of {s.Strips.Count} vertices (was {s.Triangles.Count * 3}), colour per {(perTriangle ? "triangle" : perVertex ? "vertex" : "mesh")}.");
 			}
 			Debug.Log($"'{mesh.Name}': {mesh.LockstepVertices.Count} vertices from {mesh.VertexPool.Count} positions.");
+		}
+
+		// The strips of the submeshes exported since Unity last loaded its scripts, by a hash of what
+		// they were made of. Making them is nearly all of an export's time, and few meshes change
+		// from one export to the next.
+		private static readonly Dictionary<string, List<List<int>>> KnownStrips = new ();
+
+		// A submesh's strips (TriangleStripper.Strip), or each triangle as one if that goes wrong.
+		// The caller must not change them.
+		private static List<List<int>> StripsOf(List<(int a, int b, int c)> triangles, int triangleBytes, string submesh)
+		{
+			var made = new int[1 + triangles.Count * 3];
+			made[0] = triangleBytes;
+			for (int i = 0; i < triangles.Count; ++i) { (made[i * 3 + 1], made[i * 3 + 2], made[i * 3 + 3]) = triangles[i]; }
+			var bytes = new byte[made.Length * sizeof(int)];
+			System.Buffer.BlockCopy(made, 0, bytes, 0, bytes.Length);
+			using var sha = System.Security.Cryptography.SHA256.Create();
+			var key = System.Convert.ToBase64String(sha.ComputeHash(bytes));
+			if (KnownStrips.TryGetValue(key, out var strips)) return strips;
+
+			strips = TriangleStripper.Strip(triangles, null, triangleBytes);
+			var error = TriangleStripper.Verify(triangles, strips);
+			if (error != null)
+			{
+				Debug.LogError($"Stripping submesh '{submesh}' went wrong ({error}); exporting its triangles unstripped.");
+				return triangles.ConvertAll(t => new List<int> { t.a, t.b, t.c });
+			}
+			KnownStrips.Add(key, strips);
+			return strips;
 		}
 
 		// Every mesh under t, t's own first: each MeshFilter and SkinnedMeshRenderer.
