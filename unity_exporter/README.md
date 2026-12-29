@@ -126,10 +126,10 @@ public class Game : MonoBehaviour
 - **Packs.** A `.srpack` file in the project is an `SR.Pack`. Exported into the project's `Assets`
   folder, `raid.srpack` comes with `raid_assets.cs`, whose `RaidAssets` holds the ids of its
   assets.
-- **Screens.** `SR.Screen` shows what `draw` drew, each frame of Play Mode. `SR.Texture` is the
+- **Screens.** `SR.Screen` shows what `draw` drew, each frame of Play Mode. `SR.Display` is the
   same without the component, to draw when you like. `screen.PixelAt(hit.textureCoord)` gives the
   pixel for `World.Pick()`.
-- **Threads.** 3D in an `SR.Screen` or an `SR.Texture` is drawn on every processor, or on
+- **Threads.** 3D in an `SR.Screen` or an `SR.Display` is drawn on every processor, or on
   `SR.Threads.count` threads: 1 is the calling one alone. It is queued, then drawn together at the
   next 2D call or in `Present()`, which `SR.Screen` calls after `draw`. Until then, leave the meshes,
   textures and materials that it uses as they are, and the fog that a world's `fog` refers to. Nodes

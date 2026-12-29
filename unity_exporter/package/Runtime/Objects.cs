@@ -9,7 +9,7 @@ namespace SR
 	{
 		/// <summary>
 		/// A row of a pixmap's pixels, to read or to write. It isn't cut to the scissor, and it lasts as long as
-		/// the pixmap. What is queued in an SR.Texture's backbuffer is drawn first: ask for the row again after
+		/// the pixmap. What is queued in an SR.Display's backbuffer is drawn first: ask for the row again after
 		/// drawing more 3D, which is only queued.
 		/// </summary>
 		/// <param name="y">The row, from 0 at the top.</param>

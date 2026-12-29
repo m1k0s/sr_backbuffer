@@ -2,14 +2,14 @@ using System;
 
 namespace SR
 {
-	/// <summary>The threads that 3D is drawn on in an SR.Texture, and so in an SR.Screen.</summary>
+	/// <summary>The threads that 3D is drawn on in an SR.Display, and so in an SR.Screen.</summary>
 	public static class Threads
 	{
 		/// <summary>
 		/// How many threads, the calling one included: as many as there are processors, until it is set. 1 is the
-		/// calling thread alone. It counts from each texture's next frame on, and until the scripts are reloaded.
+		/// calling thread alone. It counts from each display's next frame on, and until the scripts are reloaded.
 		/// </summary>
-		/// <remarks>An SR.Backbuffer made with new, not an SR.Texture's, is drawn on the calling thread.</remarks>
+		/// <remarks>An SR.Backbuffer made with new, not an SR.Display's, is drawn on the calling thread.</remarks>
 		/// <exception cref="ArgumentOutOfRangeException">It is set to less than 1 or more than 64.</exception>
 		public static int count
 		{

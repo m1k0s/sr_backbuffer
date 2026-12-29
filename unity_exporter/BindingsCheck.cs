@@ -4,7 +4,7 @@
 //
 // - Every struct is laid out in C# as in C.
 // - PACK's first scene, SECONDS into its animations, is VIEW's: the .ppm that make_pack.py --view PACK
-//   VIEW --time SECONDS --xrgb8888 drew, in a pixmap and in what SR.Texture draws into, on 1 thread and more.
+//   VIEW --time SECONDS --xrgb8888 drew, in a pixmap and in what SR.Display draws into, on 1 thread and more.
 // - 3D that is queued there looks as it does drawn at once, whatever is changed or disposed of meanwhile.
 // - The 2D calls' arguments reach the library in their order, by what they draw.
 // - What a caller does wrong is an exception, and the library works on after it: a failed assert, one
@@ -195,11 +195,11 @@ internal static unsafe class BindingsCheck
 		shown.backbuffer.DrawPixel(1, 0, green);
 		shown.Present();
 		Expect("a texture's pixels", (shown.pixels[29 * 40 + 1], shown.pixels[0]), (0xff00ff00u, 0xff000000u));
-		Throws<InvalidOperationException>("disposing of a texture's backbuffer", "isn't yours", () => shown.backbuffer.Dispose());
+		Throws<InvalidOperationException>("disposing of a display's backbuffer", "isn't yours", () => shown.backbuffer.Dispose());
 		shown.Dispose();
 	}
 
-	// What SR.Texture is but for its Texture2D, which is Unity's own C++.
+	// What SR.Display is but for its Texture2D, which is Unity's own C++.
 	private sealed class Shown
 	{
 		public readonly Backbuffer backbuffer;

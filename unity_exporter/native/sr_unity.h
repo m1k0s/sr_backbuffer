@@ -17,8 +17,8 @@
 const char* sr_unity_error(void);
 
 /**
- *  Creates SR.Texture's display, whose backbuffer holds the whole frame: 3D drawn into it is queued,
- *  then drawn on sr_unity_threads() threads. sr_display_destroy() destroys it.
+ *  Creates the display that an SR.Display is in C, whose backbuffer holds the whole frame. 3D drawn
+ *  into it is queued, then drawn on sr_unity_threads() threads. sr_display_destroy() destroys it.
  *  @param width    the width in pixels.
  *  @param height   the height in pixels.
  *  @return the display, or NULL if there was no memory for it.

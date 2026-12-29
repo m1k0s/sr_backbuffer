@@ -338,7 +338,7 @@ void sr_unity_free_all(void)
 }
 
 // ---------------------------------------------------------------------------------------
-// SR.Texture's display
+// SR.Display
 
 // Copies the frame into the texture, whose memory is the display's data while it is presented.
 static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)

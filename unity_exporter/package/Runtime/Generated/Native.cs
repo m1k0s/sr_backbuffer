@@ -2423,8 +2423,9 @@ namespace SR
 			return result;
 		}
 
-		/// <summary>Creates SR.Texture's display, whose backbuffer holds the whole frame: 3D drawn into it is queued,
-		/// then drawn on Native.sr_unity_threads() threads. Native.sr_display_destroy() destroys it.</summary>
+		/// <summary>Creates the display that an SR.Display is in C, whose backbuffer holds the whole frame. 3D drawn into
+		/// it is queued, then drawn on Native.sr_unity_threads() threads. Native.sr_display_destroy() destroys
+		/// it.</summary>
 		/// <param name="width">The width in pixels.</param>
 		/// <param name="height">The height in pixels.</param>
 		/// <returns>The display, or null if there was no memory for it.</returns>
