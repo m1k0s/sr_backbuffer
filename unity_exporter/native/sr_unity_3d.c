@@ -18,8 +18,9 @@ void sr_unity_draw_queued(void)
 void sr_unity_queue_failed(sr_backbuffer_t* queued)
 {
     sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
-    // sr_3d_draw_mesh_run_queue() lets go of the backbuffer before it draws, and of the groups after it.
-    if (queue->backbuffer != NULL || queue->first_group == queue->group_count) { return; }
+    // sr_3d_draw_mesh_run_queue() lets go of the backbuffer before it draws, and of the clears and groups after it.
+    const bool drawn = !queue->clear && !queue->clears_depth && queue->first_group == queue->group_count;
+    if (queue->backbuffer != NULL || drawn) { return; }
     if (queued != NULL) { sr_3d_draw_mesh_swap_scissor(queued, queue); }
     queue->clear = false;
     queue->clears_depth = false;

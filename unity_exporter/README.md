@@ -132,9 +132,9 @@ public class Game : MonoBehaviour
 - **Threads.** 3D in an `SR.Screen` or an `SR.Texture` is drawn on every processor, or on
   `SR.Threads.count` threads: 1 is the calling one alone. It is queued, then drawn together at the
   next 2D call or in `Present()`, which `SR.Screen` calls after `draw`. Until then, leave the meshes,
-  textures and materials that it uses as they are. Nodes can change at once, and `Dispose()` draws
-  what is queued first. An `SR.Backbuffer` made with `new` is drawn at once, on the calling thread.
-  Call the library from one thread at a time.
+  textures and materials that it uses as they are, and the fog that a world's `fog` refers to. Nodes
+  can change at once, and `Dispose()` draws what is queued first. An `SR.Backbuffer` made with `new`
+  is drawn at once, on the calling thread. Call the library from one thread at a time.
 - **Numbers.** `SR.Fixed` is the library's fixed point. Floats and ints turn into one by
   themselves. `(float)x` turns it back. Colours do so too, between Unity's `Color` and
   `SR.Pixel`.

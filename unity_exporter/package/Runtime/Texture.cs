@@ -9,8 +9,9 @@ namespace SR
 	/// </summary>
 	/// <remarks>
 	/// It is a display in C, so 3D drawn into it is queued, then drawn together on Threads.count threads: at the
-	/// next 2D call, or in Present(). Until then, leave the meshes, materials and textures that it uses as they are.
-	/// A material or fog passed by value is copied, and Dispose() draws what is queued before it destroys anything.
+	/// next 2D call, or in Present(). Until then, leave the meshes, materials and textures that it uses as they are,
+	/// and the fog that a world's fog refers to. A material or fog passed by value is copied, and Dispose() draws
+	/// what is queued before it destroys anything.
 	/// An assert that fails in that drawing is thrown by the call that draws, and the rest of the queue is dropped.
 	/// </remarks>
 	public sealed unsafe class Texture : IDisposable
