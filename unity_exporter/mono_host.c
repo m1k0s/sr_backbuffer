@@ -1,9 +1,9 @@
-// Runs a C# program on Windows in the Mono that Unity's Windows players have, which comes as a DLL alone:
+// Runs a C# program on Windows in Unity's 64-bit Mono, which comes as a DLL alone: its mono.exe is 32-bit.
 //
 //   mono_host.exe MONO_DLL ASSEMBLIES PROGRAM.exe [ARGUMENTS...]
 //
 // ASSEMBLIES is the folder that holds Mono's own and the program's. check.sh --remote runs BindingsCheck.cs
-// with it, as the Windows VM has no Unity.
+// with it.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>

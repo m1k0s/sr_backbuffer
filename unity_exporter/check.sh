@@ -14,7 +14,7 @@
 #
 # --remote builds Linux's and Windows' libraries too, on debian and in its Windows VM
 # (native/remote.sh), and checks them there as their editors load them: in the Mono of debian's Unity,
-# which is of the same version, and in that of Unity's Windows players (mono_host.c), as the VM has none.
+# which is of the same version, and in that of Unity's Windows players (mono_host.c).
 #
 # KEEP=FOLDER keeps the pack, its ids and its drawing there, for check_player.sh.
 #

@@ -7,14 +7,12 @@
 #
 #   unity_exporter/check_player.sh [--remote] [UNITY_VERSION]
 #
-# --remote checks the other systems too, from a package with the three systems' libraries
-# (native/remote.sh): Linux's editor and players, with Mono and IL2CPP, by debian's Unity of the same
-# version, and Windows players with Mono, which this Mac's Unity builds and debian's Windows VM runs.
+# --remote checks Linux's editor and players too, and Windows', by the Unity of the same version on
+# debian and in its Windows VM, from a package with the three systems' libraries (native/remote.sh).
 #
-# Needs what check.sh does, which it runs first for its pack, and Unity's Mac Build Support (IL2CPP).
-# --remote needs its Windows Build Support (Mono), and Linux Build Support (IL2CPP) on debian.
-# The projects stay in native/build/players/, with Unity's logs and the reports, and debian's in
-# ~/unity/<checkout>/players/.
+# Needs what check.sh does, which it runs first for its pack, and Unity's Mac Build Support (IL2CPP):
+# --remote needs Linux's and Windows' on their machines. The projects stay in native/build/players/, with
+# Unity's logs and the reports: debian's in ~/unity/<checkout>/players/, the VM's in C:\unity\<checkout>\players\.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 remote=
@@ -51,75 +49,38 @@ make_project() # FOLDER
     rm -rf "${project:?}"/{development,release}{,.app} "${project:?}/editor.txt"
 }
 
-build_players() # NAME BACKEND TARGET, in the project NAME
+check_mac() # mono|il2cpp
 {
-    local project=$players/$1
+    local backend=$1 project=$players/$1 failed=0 kind app run wanted found
     make_project "$project"
     # From a folder that lasts, as whatever Unity starts and leaves running keeps it.
-    if ! (cd ~ && "$unity/MacOS/Unity" -batchmode -projectPath "$project" -buildTarget "$3" -executeMethod PlayerCheck.Build -backend "$2" \
+    if ! (cd ~ && "$unity/MacOS/Unity" -batchmode -projectPath "$project" -buildTarget OSXUniversal -executeMethod PlayerCheck.Build -backend $backend \
         -check "$players/check.srpack" "$players/check.ppm" 0.5 -report "$project/editor.txt" -logFile "$project/build.log"); then
         grep -E -A 3 'error|Exception' "$project/build.log" | head -20
-        echo "$1: doesn't build: $project/build.log"
+        echo "mac $backend: doesn't build: $project/build.log"
         return 1
     fi
-    echo "the Mac's editor, for $1: $(cat "$project/editor.txt")"
-    grep -q '^passed' "$project/editor.txt"
-}
-
-check_library() # NAME KIND FOLDER RELEASED DEVELOPMENT: that the player has the one library that is meant for it
-{
-    local wanted=$4 found
-    if [ "$2" = development ]; then wanted=$5; fi
-    found=$(cd "$3" && find . -name '*sr_*' -type f -exec basename {} \;)
-    if [ "$found" = "$wanted" ]; then return 0; fi
-    echo "$1 $2: has $found, not $wanted"
-    return 1
-}
-
-check_backend() # mono|il2cpp, on the Mac
-{
-    local backend=$1 project=$players/$1 failed=0 kind app run
-    build_players $backend $backend OSXUniversal || return 1
+    echo "mac $backend editor: $(cat "$project/editor.txt")"
+    grep -q '^passed' "$project/editor.txt" || failed=1
     for kind in development release; do
         app=$project/$kind.app/Contents
-        check_library $backend $kind "$app/PlugIns" libsr_unity.dylib libsr_unity_development.dylib || failed=1
+        wanted=libsr_unity.dylib
+        if [ $kind = development ]; then wanted=libsr_unity_development.dylib; fi
+        found=$(cd "$app/PlugIns" && find . -name '*sr_*' -type f -exec basename {} \;)
+        if [ "$found" != $wanted ]; then echo "mac $backend $kind: has $found, not $wanted"; failed=1; fi
         for run in "" "arch -x86_64"; do
             if [ -n "$run" ] && { [ $backend = il2cpp ] || [ "$(uname -m)" != arm64 ] || ! $run /usr/bin/true 2> /dev/null; }; then continue; fi
             rm -f "$project/report.txt"
             (cd ~ && $run "$app/MacOS/"* -batchmode -nographics -logFile "$project/$kind.log" \
                 -check "$players/check.srpack" "$players/check.ppm" 0.5 -report "$project/report.txt" > /dev/null) || failed=1
-            echo "$backend $kind: $(cat "$project/report.txt" 2> /dev/null || echo "no report: $project/$kind.log")"
+            echo "mac $backend $kind: $(cat "$project/report.txt" 2> /dev/null || echo "no report: $project/$kind.log")"
         done
     done
     return $failed
 }
 
-check_windows_players()
-{
-    local project=$players/windows failed=0 kind
-    build_players windows mono Win64 || return 1
-    for kind in development release; do
-        check_library windows $kind "$project/$kind/check_Data/Plugins" sr_unity.dll sr_unity_development.dll || failed=1
-    done
-    on_linux "mkdir -p 'vm/unity/$checkout/players'" &&
-        rsync -a --delete "$project/development" "$project/release" "$players/check.srpack" "$players/check.ppm" "$linux:vm/unity/$checkout/players/" &&
-        on_windows "robocopy Z:\\unity\\$checkout\\players C:\\unity\\$checkout\\players /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-            Set-Location C:\\unity\\$checkout\\players
-            \$failed = 0
-            foreach (\$kind in 'development', 'release') {
-                \$player = Start-Process -FilePath \"\$kind\\check.exe\" -ArgumentList '-batchmode -nographics -check check.srpack check.ppm 0.5 -logFile', \"\$kind.log\", '-report', \"\$kind.txt\" -PassThru
-                \$null = \$player.Handle    # Or there is no ExitCode.
-                if (!\$player.WaitForExit(120000)) { \$player.Kill(); \$player.WaitForExit() }
-                if (\$player.ExitCode -ne 0) { \"windows \${kind}: exits with \" + \$player.ExitCode; \$failed = 1 }
-                if (Test-Path \"\$kind.txt\") { \"windows \${kind}: \" + (Get-Content -Raw \"\$kind.txt\").Trim() } else { \"windows \${kind}: no report\"; Get-Content -Tail 30 \"\$kind.log\" }
-                if (!(Test-Path \"\$kind.txt\") -or !(Get-Content -Raw \"\$kind.txt\").StartsWith('passed')) { \$failed = 1 }
-            }
-            exit \$failed" || failed=1
-    return $failed
-}
-
-# All on debian. One backend after the other, as its memory is the user's session's too.
-check_linux_unity()
+# On debian. One backend after the other, as its memory is the user's session's too.
+check_linux()
 {
     local backend failed=0
     for backend in mono il2cpp; do
@@ -154,18 +115,65 @@ check_linux_unity()
     return $failed
 }
 
+# In the VM. One backend after the other, as CI's runner is there too.
+check_windows()
+{
+    local backend
+    on_linux "mkdir -p 'vm/unity/$checkout/players'" || return 1
+    for backend in mono il2cpp; do
+        make_project "$players/windows-$backend"
+        rsync -a --delete --exclude=/Library "$players/windows-$backend" "$linux:vm/unity/$checkout/players/" || return 1
+    done
+    rsync -a "$players/package.tgz" "$players/check.srpack" "$players/check.ppm" "$linux:vm/unity/$checkout/players/" || return 1
+    on_windows "robocopy Z:\\unity\\$checkout\\players C:\\unity\\$checkout\\players /MIR /XD Library /NFL /NDL /NJH /NJS /NP | Out-Null
+        if (\$LASTEXITCODE -ge 8) { exit 1 }
+        function Run(\$program, \$arguments, \$seconds) {
+            \$run = Start-Process -FilePath \$program -ArgumentList \$arguments -PassThru
+            \$null = \$run.Handle    # Or there is no ExitCode.
+            if (!\$run.WaitForExit(\$seconds * 1000)) { \$run.Kill(); \$run.WaitForExit() }
+            \$run.ExitCode
+        }
+        \$players = 'C:\\unity\\$checkout\\players'
+        \$check = \"-batchmode -nographics -check \$players\\check.srpack \$players\\check.ppm 0.5\"
+        \$failed = 0
+        foreach (\$backend in 'mono', 'il2cpp') {
+            \$project = \"\$players\\windows-\$backend\"
+            Remove-Item -Recurse -Force \"\$project\\Library\\PackageCache\\com.steliaros.*\" -ErrorAction SilentlyContinue
+            \$status = Run 'C:\\Program Files\\Unity\\Hub\\Editor\\$version\\Editor\\Unity.exe' \"\$check -report \$project\\editor.txt -projectPath \$project -buildTarget Win64 -executeMethod PlayerCheck.Build -backend \$backend -logFile \$project\\build.log\" 900
+            if (\$status -ne 0) {
+                Select-String -Path \"\$project\\build.log\" -Pattern 'error|Exception' | Select-Object -First 20 -ExpandProperty Line
+                \"windows \${backend}: does not build: \$project\\build.log\"
+                \$failed = 1
+                continue
+            }
+            foreach (\$kind in 'editor', 'development', 'release') {
+                if (\$kind -ne 'editor') {
+                    \$status = Run \"\$project\\\$kind\\check.exe\" \"\$check -logFile \$project\\\$kind.log -report \$project\\\$kind.txt\" 120
+                    if (\$status -ne 0) { \"windows \$backend \${kind}: exits with \${status}: \$project\\\$kind.log\"; \$failed = 1 }
+                    \$wanted = if (\$kind -eq 'development') { 'sr_unity_development.dll' } else { 'sr_unity.dll' }
+                    \$found = (Get-ChildItem -Recurse -File \"\$project\\\$kind\\check_Data\\Plugins\" -Filter '*sr_*').Name -join ' '
+                    if (\$found -ne \$wanted) { \"windows \$backend \${kind}: has \$found, not \$wanted\"; \$failed = 1 }
+                }
+                \$report = if (Test-Path \"\$project\\\$kind.txt\") { (Get-Content -Raw \"\$project\\\$kind.txt\").Trim() } else { 'no report' }
+                \"windows \$backend \${kind}: \$report\"
+                if (!\$report.StartsWith('passed')) { \$failed = 1 }
+            }
+        }
+        exit \$failed"
+}
+
 pids=
 result=0
-check_backend mono &
+check_mac mono &
 pids="$pids $!"
 if [ -n "$remote" ]; then
     cd "$here/.."
     . unity_exporter/native/remote.sh
-    check_linux_unity &
+    check_linux &
     pids="$pids $!"
-    check_windows_players &
+    check_windows &
     pids="$pids $!"
 fi
-check_backend il2cpp || result=1
+check_mac il2cpp || result=1
 for pid in $pids; do wait $pid || result=1; done
 exit $result

@@ -101,9 +101,6 @@ editor, in Edit Mode and Play Mode, and in players, with Mono or IL2CPP, on:
 | Windows | x64 | |
 | Linux | x64 | glibc 2.34 or later, as in Ubuntu 22.04 and Debian 12 |
 
-Two of these haven't been tried yet: Unity's editor on Windows (how it loads the library was checked
-outside Unity) and Windows players with IL2CPP.
-
 It needs a library, which the live view's Build It button builds, or `unity_exporter/native/build.sh`
 (on Windows `build.bat`, which needs Visual Studio's C++ build tools and its C++ Clang tools). A
 package that came as a `.tgz` has it. A player needs the library of its own system: one for Windows,

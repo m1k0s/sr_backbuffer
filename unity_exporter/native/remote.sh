@@ -45,7 +45,7 @@ remote_build_linux()
 remote_build_windows()
 {
     remote_copy vm/unity $remote_sources &&
-        on_windows "robocopy Z:\\unity\\$checkout C:\\unity\\$checkout /MIR /XD build bin package /NFL /NDL /NJH /NJS /NP | Out-Null; if (\$LASTEXITCODE -ge 8) { exit 1 }
+        on_windows "robocopy Z:\\unity\\$checkout C:\\unity\\$checkout /MIR /XD build bin package players /NFL /NDL /NJH /NJS /NP | Out-Null; if (\$LASTEXITCODE -ge 8) { exit 1 }
             robocopy Z:\\unity\\$checkout\\tools\\build C:\\unity\\$checkout\\tools\\build /NFL /NDL /NJH /NJS /NP | Out-Null; if (\$LASTEXITCODE -ge 8) { exit 1 }
             cmd /c C:\\unity\\$checkout\\unity_exporter\\native\\build.bat; if (\$LASTEXITCODE -ne 0) { exit 1 }
             robocopy C:\\unity\\$checkout\\unity_exporter\\package Z:\\unity\\$checkout\\unity_exporter\\package /E /NFL /NDL /NJH /NJS /NP | Out-Null; if (\$LASTEXITCODE -ge 8) { exit 1 }; exit 0" &&

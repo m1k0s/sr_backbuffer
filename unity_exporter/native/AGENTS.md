@@ -8,8 +8,8 @@ them, and `package.sh` packs it with them into a `.tgz`. `../check.sh` checks th
 after a change to how they load or are built.
 
 - All four take `--remote`, for Linux and Windows too (`remote.sh`): CI builds those libraries but runs
-  none. `check_player.sh` runs debian's Unity, of the same version as the Mac's, in projects of its own
-  under `~/unity/`: `~/Personal-Unity/Crash` there is the user's, as on the Mac.
+  none. `check_player.sh` runs debian's Unity and the VM's, of the same version as the Mac's, in projects
+  of its own under `~/unity/` and `C:\unity\`: `~/Personal-Unity/Crash` there is the user's, as on the Mac.
 
 - `plugins/` has the libraries' `.meta` files, which `build.sh` copies beside them: committed in
   `../package/`, Unity would delete them from a checkout that hasn't built the libraries. Which of
