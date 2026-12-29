@@ -1,6 +1,6 @@
 // File > Export > Export Animation Test, or without opening Unity's window:
 //
-//   Unity -batchmode -projectPath <project> -executeMethod Editor.ExportTest.Batch -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.Batch -logFile <log>
 //
 // builds the cases of Export Asset Pack's animation as prefabs and a scene of their instances
 // (Assets/ExportTest/, remade each run, to open and play in Unity), exports them through Export Asset
@@ -33,7 +33,7 @@
 //   Unity's own material and its texture, which isn't readable. Their particles are where Unity's are
 //   on the whole, not one by one.
 //
-//   Unity -batchmode -projectPath <project> -executeMethod Editor.ExportTest.BatchAtlas -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.BatchAtlas -logFile <log>
 //
 // exports sprites with empty edges and a pivot at a corner into <project>/atlas_test/ three ways: from their
 // textures, from an atlas that packs them, and from a prefab that shows them while the atlas does.
@@ -42,16 +42,12 @@
 // atlas's page: red at 0 seconds, green at 0.125, nothing at 0.25 and blue at 0.375, its pole at one place.
 // It checks that a clip's sprites which one sheet can't hold are refused.
 //
-// It reaches the exporter through reflection, so that it compiles beside any synced exporter, and
-// says so when the synced one's ExportMesh.PackOf is missing or takes other arguments. Install it by copying it into the project:
-//
-//   cp unity_exporter/ExportTest.cs <project>/Assets/Editor/
+// The project needs the tag hand_right.
 
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
@@ -61,7 +57,7 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace Editor
+namespace SrBackbuffer.Editor
 {
 	public static class ExportTest
 	{
@@ -164,9 +160,9 @@ namespace Editor
 		private static void Refuses(GameObject prefab, string why)
 		{
 			try { Export(new List<GameObject> { prefab }, new List<Object>(), new List<SceneAsset>(), "refused"); }
-			catch (TargetInvocationException e) when (e.InnerException.Message.Contains(why))
+			catch (Exception e) when (e.Message.Contains(why))
 			{
-				Debug.Log($"ExportTest: refused, as it should be: {e.InnerException.Message}");
+				Debug.Log($"ExportTest: refused, as it should be: {e.Message}");
 				return;
 			}
 			throw new InvalidOperationException($"ExportTest: '{prefab.name}' was exported, not refused for {why}.");
@@ -175,10 +171,7 @@ namespace Editor
 		// The pack that Export Asset Pack makes, with names, and its ids header.
 		private static (byte[] pack, string ids) Export(List<GameObject> prefabs, List<Object> sprites, List<SceneAsset> scenes, string name)
 		{
-			var packOf = typeof(ExportMesh).GetMethod("PackOf", BindingFlags.Static | BindingFlags.NonPublic);
-			if (packOf == null || packOf.GetParameters().Length != 8) { throw new InvalidOperationException("ExportTest: the synced exporter's ExportMesh.PackOf isn't this ExportTest.cs's: sync the exporter of the same checkout."); }
-			Action<string, float> progress = (_, _) => { };
-			return ((byte[], string))packOf.Invoke(null, new object[] { "ExportTest", prefabs, sprites, scenes, false, true, name + ".srpack", progress });
+			return ExportMesh.PackOf("ExportTest", prefabs, sprites, scenes, false, true, name + ".srpack", (_, _) => { });
 		}
 
 		// Builds, exports and renders the cases, and returns the folder written.

@@ -1,11 +1,12 @@
 #!/bin/bash
-# Type-checks SrFade.cs, MeshExporter.cs and TriangleStripper.cs, ExportTest.cs against them, and
-# apart from them sync/ExporterSync.cs (an assembly of its own in Unity), without opening Unity: compiles
-# them with Mono's csc against the assemblies of the Unity editor the exporting project uses (its
-# ProjectSettings/ProjectVersion.txt), else of the newest editor Unity Hub installed. Then runs
-# PackCheck.cs, the exporter's pack writer on a prefab and a scene made by hand, and
-# tools/assets/make_pack.py --view, which must load the pack and draw it: into PNG if given, to
-# look at. Prints the compiler's errors and warnings, and exits with the first failure's status.
+# Type-checks the package's scripts, without opening Unity: compiles package/Runtime, then
+# package/Editor against it, with Mono's csc against the assemblies of the Unity editor the
+# exporting project uses (its ProjectSettings/ProjectVersion.txt), else of the newest editor Unity
+# Hub installed. Then runs PackCheck.cs, the exporter's pack writer on a prefab and a scene made by
+# hand, and tools/assets/make_pack.py --view, which must load the pack and draw it: into PNG if
+# given, to look at. Last it builds the live view's library (native/) and checks that it draws the
+# pack's scene the same. Prints the compiler's errors and warnings, and exits with the first
+# failure's status.
 #
 #   unity_exporter/check.sh [PNG]
 #
@@ -52,15 +53,14 @@ compile() # OUTPUT ARGUMENTS..., OUTPUT a file name in $out
     grep -v '^$' "$out/log.txt" || true
     if [ $result -eq 0 ]; then echo "${name%.*} compiles"; else status=$result; fi
 }
-compile SrFade.dll -t:library "$here/SrFade.cs"
+compile SrBackbuffer.dll -t:library "$here"/package/Runtime/*.cs
 [ $status -eq 0 ] || exit $status
-compile exporter.dll -t:library -r:"$out/SrFade.dll" "$here/MeshExporter.cs" "$here/TriangleStripper.cs"
-compile ExporterSync.dll -t:library "$here/sync/ExporterSync.cs"
-compile ExportTest.dll -t:library -r:"$out/exporter.dll" -r:"$out/SrFade.dll" "$here/ExportTest.cs"
+compile exporter.dll -t:library -r:"$out/SrBackbuffer.dll" "$here"/package/Editor/*.cs
 [ $status -eq 0 ] || exit $status
 compile PackCheck.exe -t:exe -r:"$out/exporter.dll" "$here/PackCheck.cs"
 [ $status -eq 0 ] || exit $status
 MONO_PATH="$contents/Managed/UnityEngine:$contents/Managed" mono "$out/PackCheck.exe" "$out/exporter.dll" "$out/check.srpack" "$out/check_assets.h"
 "$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "${png:-$out/check.png}" "$out/check_assets.h" --time 0.5
 echo "the pack loads"
-exit $status
+"$here/native/build.sh"
+"$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace Editor
+namespace SrBackbuffer.Editor
 {
 	/// <summary>
 	/// Turns a triangle list into triangle strips in sr_3d's format, keeping every triangle's
