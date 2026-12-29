@@ -10,9 +10,11 @@ It writes package/Runtime/Generated/:
                the objects use; and the constants that no enum has
   Types.cs     the structs and enums that callers use, laid out as C's
   Methods.cs   the methods of those structs and of the objects (SR.Backbuffer), which need no unsafe
-  Layouts.cs   every struct's size and offsets, for BindingsCheck.cs to compare with C's
 
-and native/generated/exports.c, the C functions that Native.cs calls (sr_unity.h says what they add).
+and native/generated/, which Unity doesn't compile:
+
+  exports.c    the C functions that Native.cs calls (sr_unity.h says what they add)
+  Layouts.cs   every struct's size and offsets in C#, for BindingsCheck.cs to compare with C's
 
 The rules are below, as tables where a rule has exceptions, and each names what it is about in C. A
 declaration that no rule covers is an error, not left out: say in a table what becomes of it. What
@@ -1144,10 +1146,10 @@ def main():
         sys.exit(__doc__)
     try:
         bindings = Bindings(Headers())
-        generated = os.path.join(RUNTIME, "Generated")
-        files = {os.path.join(generated, "Native.cs"): bindings.native_file(), os.path.join(generated, "Types.cs"): bindings.types_file(),
-                 os.path.join(generated, "Methods.cs"): bindings.methods_file(), os.path.join(generated, "Layouts.cs"): bindings.layouts_file(),
-                 os.path.join(HERE, "generated", "exports.c"): bindings.exports_file()}
+        package, native = os.path.join(RUNTIME, "Generated"), os.path.join(HERE, "generated")
+        files = {os.path.join(package, "Native.cs"): bindings.native_file(), os.path.join(package, "Types.cs"): bindings.types_file(),
+                 os.path.join(package, "Methods.cs"): bindings.methods_file(), os.path.join(native, "exports.c"): bindings.exports_file(),
+                 os.path.join(native, "Layouts.cs"): bindings.layouts_file()}
     except BindingError as e:
         sys.exit("make_bindings.py: %s" % e)
     stale = []

@@ -4,7 +4,7 @@ The two libraries that the Unity package loads (`build.sh`): the live view's (`s
 `../AGENTS.md`) and the C# bindings' (`sr_unity.c`), whose C# is in `../package/Runtime/`, namespace
 `SR`. `../check.sh` checks both, the bindings with `../BindingsCheck.cs`.
 
-- `make_bindings.py` makes `../package/Runtime/Generated/` and `generated/exports.c` from the
+- `make_bindings.py` makes `../package/Runtime/Generated/` and `generated/` from the
   library's headers: run it after changing one, comments included, as they are the C#'s docs. A new
   public declaration that its tables don't cover stops it and so `tools/precommit.sh`: say in a
   table what becomes of it in C#.
