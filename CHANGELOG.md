@@ -21,7 +21,7 @@ describes. A change to the pixels drawn is listed under Changed.
 - In Unity, Assets > Export Asset Pack Again exports the last pack's assets into its file again, with
   no dialog.
 - In Unity, the Inspector lists what is in a `.srpack` file, whose icon is a picture of its scene, or of
-  its prefabs, meshes or images (in the Mac's editor so far; `unity_exporter/README.md`).
+  its prefabs, meshes or images (`unity_exporter/README.md`).
 
 ### Changed
 
