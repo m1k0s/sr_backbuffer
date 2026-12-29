@@ -5,10 +5,10 @@
 # Hub installed. Then runs PackCheck.cs, the exporter's pack writer on a prefab and a scene made by
 # hand, and tools/assets/make_pack.py --view, which must load the pack and draw it: into PNG if
 # given, to look at. Last it builds the package's libraries (native/), and checks that the live
-# view's draws the pack's scene the same, and the C# bindings', through C#, as --view does in
-# their XRGB8888 (BindingsCheck.cs); and what a pack's inspector and thumbnail show
-# (InspectorCheck.cs). Prints the compiler's errors and warnings, and exits with the first
-# failure's status.
+# view's draws the pack's scene the same, and the C# bindings', through C#, as --view does in each
+# of their pixel formats, XRGB8888 and SR_PIXEL_RGB565 (BindingsCheck.cs); and what a pack's
+# inspector and thumbnail show in each (InspectorCheck.cs). Prints the compiler's errors and
+# warnings, and exits with the first failure's status.
 #
 #   unity_exporter/check.sh [--remote] [PNG]
 #
@@ -16,7 +16,7 @@
 # (native/remote.sh), and checks them there as their editors load them: in the Mono of debian's Unity,
 # which is of the same version, and in that of Unity's Windows players (mono_host.c).
 #
-# KEEP=FOLDER keeps the pack, its ids and its drawing there, for check_player.sh.
+# KEEP=FOLDER keeps the pack, its ids and its drawings there, for check_player.sh.
 #
 # Needs Mono (csc, mono), a Unity editor on this Mac and the host's C compiler. Neither step runs
 # what needs Unity, such as reading GameObjects: test an export in Unity before telling the user
@@ -79,11 +79,16 @@ compile player_compiled_in.dll -t:library -define:UNITY_IOS,ENABLE_IL2CPP "${run
 others="$others $!"
 compile player_without.dll -t:library -define:UNITY_ANDROID,ENABLE_MONO "${runtime[@]}" &
 others="$others $!"
-for system in WIN LINUX; do
-    mkdir "$out/$system"
+compile player_rgb565.dll -t:library -define:UNITY_STANDALONE,SR_PIXEL_RGB565 "${runtime[@]}" &
+others="$others $!"
+# In RGB565 in a folder of its own, as the assemblies' names are the same.
+for system in WIN LINUX OSX/rgb565 WIN/rgb565 LINUX/rgb565; do
+    mkdir -p "$out/$system"
     {
-        compile $system/SrBackbuffer.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_$system "${runtime[@]}"
-        compile $system/SrBackbuffer.Editor.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_$system -r:"$out/$system/SrBackbuffer.dll" "$here"/package/Editor/*.cs
+        defines=UNITY_EDITOR,UNITY_EDITOR_${system%/*}
+        if [ "${system#*/}" = rgb565 ]; then defines=$defines,SR_PIXEL_RGB565; fi
+        compile $system/SrBackbuffer.dll -t:library -define:$defines "${runtime[@]}"
+        compile $system/SrBackbuffer.Editor.dll -t:library -define:$defines -r:"$out/$system/SrBackbuffer.dll" "$here"/package/Editor/*.cs
     } &
     others="$others $!"
 done
@@ -98,10 +103,12 @@ mono "$out/PackCheck.exe" "$out/SrBackbuffer.Editor.dll" "$out/check.srpack" "$o
 view=$!
 "$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "$out/check.ppm" "$out/check_assets.h" --time 0.5 --xrgb8888 &
 view_xrgb8888=$!
+"$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "$out/check_rgb565.ppm" "$out/check_assets.h" --time 0.5 &
+view_rgb565=$!
 "$here/native/build.sh" $remote
-bindings_check() # OUTPUT SYSTEM, against the SrBackbuffer.dll beside it
+bindings_check() # OUTPUT SYSTEM [DEFINES], against the SrBackbuffer.dll beside it
 {
-    compile "$1" -t:exe -define:UNITY_EDITOR,UNITY_EDITOR_$2 -r:"$(dirname "$out/$1")/SrBackbuffer.dll" \
+    compile "$1" -t:exe -define:UNITY_EDITOR,UNITY_EDITOR_$2${3:+,$3} -r:"$(dirname "$out/$1")/SrBackbuffer.dll" \
         "$here/BindingsCheck.cs" "$here/native/generated/Layouts.cs" "$out/check_assets.cs"
 }
 inspector_check() # OUTPUT, against the SrBackbuffer.dll beside it
@@ -109,11 +116,16 @@ inspector_check() # OUTPUT, against the SrBackbuffer.dll beside it
     compile "$1" -t:exe -r:"$(dirname "$out/$1")/SrBackbuffer.dll" "$here/InspectorCheck.cs" "$here"/package/Editor/Pack{Contents,Picture}.cs
 }
 inspector_check InspectorCheck.exe &
-inspector=$!
+checks=$!
+inspector_check OSX/rgb565/InspectorCheck.exe &
+checks="$checks $!"
+bindings_check OSX/rgb565/BindingsCheck.exe OSX SR_PIXEL_RGB565 &
+checks="$checks $!"
 bindings_check BindingsCheck.exe OSX
-wait $inspector
+for check in $checks; do wait $check; done
 wait $view
 wait $view_xrgb8888
+wait $view_rgb565
 echo "the pack loads"
 others=
 if [ -n "$remote" ]; then
@@ -125,10 +137,17 @@ if [ -n "$remote" ]; then
 fi
 "$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5
 # On Unity's own Mono, which is of this Mac's processor, as the library is.
-"$contents/MonoBleedingEdge/bin/mono" "$out/InspectorCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" \
-    "$here"/../apps/ruin_dash/resources/ruin_dash{,_fonts}.srpack
-"$contents/MonoBleedingEdge/bin/mono" "$out/BindingsCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" "$out/check.ppm" 0.5
+check_mac() # FOLDER LIBRARY VIEW
+{
+    "$contents/MonoBleedingEdge/bin/mono" "$1/InspectorCheck.exe" "$here/package/Runtime/Plugins/$2" "$out/check.srpack" \
+        "$here"/../apps/ruin_dash/resources/ruin_dash{,_fonts}.srpack &&
+        "$contents/MonoBleedingEdge/bin/mono" "$1/BindingsCheck.exe" "$here/package/Runtime/Plugins/$2" "$out/check.srpack" "$3" 0.5
+}
+check_mac "$out" libsr_unity_development.dylib "$out/check.ppm" &
+others="$others $!"
+check_mac "$out/OSX/rgb565" libsr_unity_rgb565_development.dylib "$out/check_rgb565.ppm" &
+others="$others $!"
 failed=0
 for other in $others; do wait $other || failed=1; done
 [ $failed = 0 ]
-if [ -n "$KEEP" ]; then cp "$out"/check.srpack "$out"/check.ppm "$out"/check_assets.cs "$KEEP/"; fi
+if [ -n "$KEEP" ]; then cp "$out"/check.srpack "$out"/check{,_rgb565}.ppm "$out"/check_assets.cs "$KEEP/"; fi

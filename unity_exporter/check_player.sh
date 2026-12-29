@@ -5,8 +5,11 @@
 # have the one library that is meant for it. Mono's run on both of a Mac's processors, if this one has
 # Rosetta. No window opens.
 #
-#   unity_exporter/check_player.sh [--remote] [UNITY_VERSION]
-#   unity_exporter/check_player.sh [--ios] [--android] [--web] [UNITY_VERSION]
+#   unity_exporter/check_player.sh [--rgb565] [--remote] [UNITY_VERSION]
+#   unity_exporter/check_player.sh [--rgb565] [--ios] [--android] [--web] [UNITY_VERSION]
+#
+# --rgb565 checks projects that have SR_PIXEL_RGB565 among their scripting define symbols in place of those
+# that don't.
 #
 # --remote checks Linux's editor and players too, and Windows', by the Unity of the same version on
 # debian and in its Windows VM, from a package with the three systems' libraries (native/remote.sh).
@@ -23,9 +26,11 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 remote=
 systems=
+format=
 while [ $# -gt 0 ]; do
     case $1 in
         --remote) remote=--remote ;;
+        --rgb565) format=_rgb565 ;;
         --ios | --android | --web) systems="$systems ${1#--}" ;;
         *) break ;;
     esac
@@ -41,6 +46,7 @@ players=$here/native/build/players/$version
 mkdir -p "$players"
 KEEP=$players "$here/check.sh" $remote > "$players/check.log" 2>&1 || { cat "$players/check.log"; exit 1; }
 "$here/native/package.sh" $remote "$players/package.tgz" > /dev/null
+view=check$format.ppm
 
 make_project() # FOLDER
 {
@@ -69,8 +75,12 @@ build_players() # WHAT PROJECT TARGET mono|il2cpp
 {
     local what=$1 project=$2
     # From a folder that lasts, as whatever Unity starts and leaves running keeps it.
+    if [ -n "$format" ] && ! grep -q SR_PIXEL_RGB565 "$project/ProjectSettings/ProjectSettings.asset" 2> /dev/null; then
+        (cd ~ && "$unity/MacOS/Unity" -batchmode -projectPath "$project" -buildTarget "$3" -executeMethod PlayerCheck.Define -logFile "$project/define.log") ||
+            { echo "$what: no define: $project/define.log"; return 1; }
+    fi
     if ! (cd ~ && "$unity/MacOS/Unity" -batchmode -projectPath "$project" -buildTarget "$3" -executeMethod PlayerCheck.Build -backend "$4" \
-        -check "$players/check.srpack" "$players/check.ppm" 0.5 -report "$project/editor.txt" -logFile "$project/build.log"); then
+        -check "$players/check.srpack" "$players/$view" 0.5 -report "$project/editor.txt" -logFile "$project/build.log"); then
         grep -E -A 3 'error|Exception' "$project/build.log" | head -20
         echo "$what: doesn't build: $project/build.log"
         return 1
@@ -80,21 +90,21 @@ build_players() # WHAT PROJECT TARGET mono|il2cpp
 
 check_mac() # mono|il2cpp
 {
-    local backend=$1 project=$players/$1 failed=0 kind app run wanted found
+    local backend=$1 project=$players/$1$format failed=0 kind app run wanted found
     make_project "$project"
     build_players "mac $backend" "$project" OSXUniversal $backend || return 1
     grep -q '^passed' "$project/editor.txt" || failed=1
     for kind in development release; do
         app=$project/$kind.app/Contents
-        wanted=libsr_unity.dylib
-        if [ $kind = development ]; then wanted=libsr_unity_development.dylib; fi
+        wanted=libsr_unity$format.dylib
+        if [ $kind = development ]; then wanted=libsr_unity${format}_development.dylib; fi
         found=$(cd "$app/PlugIns" && find . -name '*sr_*' -type f -exec basename {} \;)
         if [ "$found" != $wanted ]; then echo "mac $backend $kind: has $found, not $wanted"; failed=1; fi
         for run in "" "arch -x86_64"; do
             if [ -n "$run" ] && { [ $backend = il2cpp ] || [ "$(uname -m)" != arm64 ] || ! $run /usr/bin/true 2> /dev/null; }; then continue; fi
             rm -f "$project/report.txt"
             (cd ~ && $run "$app/MacOS/"* -batchmode -nographics -logFile "$project/$kind.log" \
-                -check "$players/check.srpack" "$players/check.ppm" 0.5 -report "$project/report.txt" > /dev/null) || failed=1
+                -check "$players/check.srpack" "$players/$view" 0.5 -report "$project/report.txt" > /dev/null) || failed=1
             echo "mac $backend $kind: $(cat "$project/report.txt" 2> /dev/null || echo "no report: $project/$kind.log")"
         done
     done
@@ -104,10 +114,10 @@ check_mac() # mono|il2cpp
 # iOS's, Android's or the Web's, whose player takes no arguments: what they would name is in it.
 check_compiled_in() # ios|android|web
 {
-    local system=$1 project=$players/$1 failed=0 kind target log report
+    local system=$1 project=$players/$1$format failed=0 kind target log report
     make_project "$project"
     cp "$players/check.srpack" "$project/Assets/Resources/check_pack.bytes"
-    cp "$players/check.ppm" "$project/Assets/Resources/check_view.bytes"
+    cp "$players/$view" "$project/Assets/Resources/check_view.bytes"
     rm -rf "${project:?}"/{development,release}.{apk,log}
     case $system in ios) target=iOS ;; android) target=Android ;; web) target=WebGL ;; esac
     build_players $system "$project" $target il2cpp || return 1
@@ -218,17 +228,21 @@ run_android() # PROJECT KIND LOG
 check_linux()
 {
     local backend failed=0
-    for backend in mono il2cpp; do
+    for backend in mono$format il2cpp$format; do
         make_project "$players/linux-$backend"
         on_linux "mkdir -p 'unity/$checkout/players/linux-$backend'" &&
-            rsync -a "$players/package.tgz" "$players/check.srpack" "$players/check.ppm" "$linux:unity/$checkout/players/" &&
-            rsync -a --delete --exclude=/Library "$players/linux-$backend/" "$linux:unity/$checkout/players/linux-$backend/" || return 1
+            rsync -a "$players/package.tgz" "$players/check.srpack" "$players/$view" "$linux:unity/$checkout/players/" &&
+            rsync -a --delete --exclude=/Library --exclude=/ProjectSettings/ProjectSettings.asset "$players/linux-$backend/" "$linux:unity/$checkout/players/linux-$backend/" || return 1
         # From the home folder, as above.
         on_linux "players=\$HOME/'unity/$checkout/players'; project=\$players/linux-$backend; failed=0
             rm -rf \"\$project\"/Library/PackageCache/com.steliaros.*
-            check=\"-batchmode -nographics -check \$players/check.srpack \$players/check.ppm 0.5\"
+            check=\"-batchmode -nographics -check \$players/check.srpack \$players/$view 0.5\"
+            if [ -n '$format' ] && ! grep -q SR_PIXEL_RGB565 \$project/ProjectSettings/ProjectSettings.asset 2> /dev/null; then
+                Unity/Hub/Editor/$version/Editor/Unity -batchmode -nographics -projectPath \$project -buildTarget Linux64 -executeMethod PlayerCheck.Define \\
+                    -logFile \$project/define.log > /dev/null || { echo 'linux $backend: no define: debian:unity/$checkout/players/linux-$backend/define.log'; exit 1; }
+            fi
             if ! Unity/Hub/Editor/$version/Editor/Unity \$check -report \$project/editor.txt -projectPath \$project -buildTarget Linux64 \\
-                -executeMethod PlayerCheck.Build -backend $backend -logFile \$project/build.log > /dev/null; then
+                -executeMethod PlayerCheck.Build -backend ${backend%_rgb565} -logFile \$project/build.log > /dev/null; then
                 grep -E -A 3 'error|Exception' \$project/build.log | head -20
                 echo 'linux $backend: does not build: debian:unity/$checkout/players/linux-$backend/build.log'
                 exit 1
@@ -237,8 +251,8 @@ check_linux()
                 if [ \$kind != editor ]; then
                     timeout 120 \$project/\$kind/check \$check -logFile \$project/\$kind.log -report \$project/\$kind.txt > /dev/null ||
                         { echo \"linux $backend \$kind: exits with \$?: \$project/\$kind.log\"; failed=1; }
-                    wanted=libsr_unity.so
-                    if [ \$kind = development ]; then wanted=libsr_unity_development.so; fi
+                    wanted=libsr_unity$format.so
+                    if [ \$kind = development ]; then wanted=libsr_unity${format}_development.so; fi
                     found=\$(find \$project/\$kind/check_Data/Plugins -name '*sr_*' -type f -exec basename {} \\;)
                     if [ \"\$found\" != \$wanted ]; then echo \"linux $backend \$kind: has \$found, not \$wanted\"; failed=1; fi
                 fi
@@ -255,12 +269,12 @@ check_windows()
 {
     local backend
     on_linux "mkdir -p 'vm/unity/$checkout/players'" || return 1
-    for backend in mono il2cpp; do
+    for backend in mono$format il2cpp$format; do
         make_project "$players/windows-$backend"
         rsync -a --delete --exclude=/Library "$players/windows-$backend" "$linux:vm/unity/$checkout/players/" || return 1
     done
-    rsync -a "$players/package.tgz" "$players/check.srpack" "$players/check.ppm" "$linux:vm/unity/$checkout/players/" || return 1
-    on_windows "robocopy Z:\\unity\\$checkout\\players C:\\unity\\$checkout\\players /MIR /XD Library /NFL /NDL /NJH /NJS /NP | Out-Null
+    rsync -a "$players/package.tgz" "$players/check.srpack" "$players/$view" "$linux:vm/unity/$checkout/players/" || return 1
+    on_windows "robocopy Z:\\unity\\$checkout\\players C:\\unity\\$checkout\\players /MIR /XD Library /XF ProjectSettings.asset /NFL /NDL /NJH /NJS /NP | Out-Null
         if (\$LASTEXITCODE -ge 8) { exit 1 }
         function Run(\$program, \$arguments, \$seconds) {
             \$run = Start-Process -FilePath \$program -ArgumentList \$arguments -PassThru
@@ -269,11 +283,16 @@ check_windows()
             \$run.ExitCode
         }
         \$players = 'C:\\unity\\$checkout\\players'
-        \$check = \"-batchmode -nographics -check \$players\\check.srpack \$players\\check.ppm 0.5\"
+        \$check = \"-batchmode -nographics -check \$players\\check.srpack \$players\\$view 0.5\"
         \$failed = 0
         foreach (\$backend in 'mono', 'il2cpp') {
-            \$project = \"\$players\\windows-\$backend\"
+            \$project = \"\$players\\windows-\${backend}$format\"
             Remove-Item -Recurse -Force \"\$project\\Library\\PackageCache\\com.steliaros.*\" -ErrorAction SilentlyContinue
+            \$settings = \"\$project\\ProjectSettings\\ProjectSettings.asset\"
+            if ('$format' -and !((Test-Path \$settings) -and (Select-String -Quiet -Path \$settings -Pattern SR_PIXEL_RGB565))) {
+                \$status = Run 'C:\\Program Files\\Unity\\Hub\\Editor\\$version\\Editor\\Unity.exe' \"-batchmode -nographics -projectPath \$project -buildTarget Win64 -executeMethod PlayerCheck.Define -logFile \$project\\define.log\" 900
+                if (\$status -ne 0) { \"windows \${backend}: no define: \$project\\define.log\"; \$failed = 1; continue }
+            }
             \$status = Run 'C:\\Program Files\\Unity\\Hub\\Editor\\$version\\Editor\\Unity.exe' \"\$check -report \$project\\editor.txt -projectPath \$project -buildTarget Win64 -executeMethod PlayerCheck.Build -backend \$backend -logFile \$project\\build.log\" 900
             if (\$status -ne 0) {
                 Select-String -Path \"\$project\\build.log\" -Pattern 'error|Exception' | Select-Object -First 20 -ExpandProperty Line
@@ -285,7 +304,7 @@ check_windows()
                 if (\$kind -ne 'editor') {
                     \$status = Run \"\$project\\\$kind\\check.exe\" \"\$check -logFile \$project\\\$kind.log -report \$project\\\$kind.txt\" 120
                     if (\$status -ne 0) { \"windows \$backend \${kind}: exits with \${status}: \$project\\\$kind.log\"; \$failed = 1 }
-                    \$wanted = if (\$kind -eq 'development') { 'sr_unity_development.dll' } else { 'sr_unity.dll' }
+                    \$wanted = if (\$kind -eq 'development') { 'sr_unity${format}_development.dll' } else { 'sr_unity$format.dll' }
                     \$found = (Get-ChildItem -Recurse -File \"\$project\\\$kind\\check_Data\\Plugins\" -Filter '*sr_*').Name -join ' '
                     if (\$found -ne \$wanted) { \"windows \$backend \${kind}: has \$found, not \$wanted\"; \$failed = 1 }
                 }
