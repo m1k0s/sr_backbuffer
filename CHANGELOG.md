@@ -12,6 +12,8 @@ describes. A change to the pixels drawn is listed under Changed.
 
 - In Unity, Window > SR Live View shows the open scene, or the prefab open in Prefab Mode, as the
   library draws it on a board, and follows each edit (on a Mac; `unity_exporter/README.md`).
+- In Unity, Assets > Export Asset Pack Again exports the last pack's assets into its file again, with
+  no dialog.
 
 ### Changed
 

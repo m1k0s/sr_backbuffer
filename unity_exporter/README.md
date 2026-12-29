@@ -28,6 +28,7 @@ files first. Scenes and prefabs that use `SrFade` keep it, as the package's has 
 | Assets > Export Meshes... | Each selected prefab and model as a header. |
 | Assets > Export Asset Pack... | The selected prefabs, models, scenes and sprites as one pack (`.srpack`) and a header of its ids. |
 | Assets > Export Asset Pack (Flattened)... | The same, with each prefab one mesh, for a game without a scene graph. |
+| Assets > Export Asset Pack Again | The last pack again, of the same assets into the same file, with no dialog. |
 | Assets > Export Asset Packs With Names | Ticked, packs hold their names too, which `pack_viewer` shows. |
 
 The first export after Unity loads its scripts can take seconds, as it strips each mesh; later ones

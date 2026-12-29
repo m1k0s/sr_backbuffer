@@ -5255,7 +5255,63 @@ namespace Editor
 				last.Length > 0 ? Path.GetFileNameWithoutExtension(last) : "assets", "srpack");
 			if (string.IsNullOrEmpty(fileName)) return;
 			EditorPrefs.SetString(PackFilePref, fileName);
+			var all = new List<Object>(assets);
+			all.AddRange(spriteAssets);
+			all.AddRange(sceneAssets);
+			EditorUserSettings.SetConfigValue(LastPackSetting, JsonUtility.ToJson(new LastPack
+			{
+				File = fileName,
+				Flatten = flatten,
+				Assets = all.ConvertAll(asset => GlobalObjectId.GetGlobalObjectIdSlow(asset).ToString())
+			}));
+			WritePack(title, assets, spriteAssets, sceneAssets, flatten, fileName);
+		}
 
+		// What the last Export Asset Pack was of, for Export Asset Pack Again: kept with the project's
+		// user settings, as its assets are the project's.
+		[System.Serializable]
+		private class LastPack
+		{
+			public string File;
+			public bool Flatten;
+			public List<string> Assets;		// GlobalObjectIds, as a sprite is a part of its texture's asset.
+		}
+		private const string LastPackSetting = "MeshExporter.LastPack";
+
+		[MenuItem ("Assets/Export Asset Pack Again", true)]
+		static bool ExportAssetPackAgainValidate() => !string.IsNullOrEmpty(EditorUserSettings.GetConfigValue(LastPackSetting));
+
+		// Exports the same assets as the last Export Asset Pack into the same file, whatever is selected.
+		[MenuItem ("Assets/Export Asset Pack Again", false, 34)]
+		static void ExportAssetPackAgain()
+		{
+			const string title = "Export Asset Pack Again";
+			var last = JsonUtility.FromJson<LastPack>(EditorUserSettings.GetConfigValue(LastPackSetting));
+			var assets = new List<GameObject>();
+			var spriteAssets = new List<Object>();
+			var sceneAssets = new List<SceneAsset>();
+			int gone = 0;
+			foreach (var text in last.Assets)
+			{
+				var asset = GlobalObjectId.TryParse(text, out var id) ? GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) : null;
+				if (asset is GameObject prefab) { assets.Add(prefab); }
+				else if (asset is SceneAsset scene) { sceneAssets.Add(scene); }
+				else if (asset != null) { spriteAssets.Add(asset); }
+				else { ++gone; }
+			}
+			if (gone > 0 || !Directory.Exists(Path.GetDirectoryName(last.File)))
+			{
+				var why = gone > 0 ? $"{gone} of the {last.Assets.Count} assets that {last.File} was made of are gone" : $"The folder of {last.File} is gone";
+				EditorUtility.DisplayDialog(title, $"{why}: use Export Asset Pack...", "OK");
+				return;
+			}
+			WritePack(title, assets, spriteAssets, sceneAssets, last.Flatten, last.File);
+		}
+
+		// Exports assets into the pack fileName and its ids header, which goes beside the app if the
+		// pack goes into its resources/ folder, else beside the pack.
+		private static void WritePack(string title, List<GameObject> assets, List<Object> spriteAssets, List<SceneAsset> sceneAssets, bool flatten, string fileName)
+		{
 			var folder = Path.GetDirectoryName(fileName);
 			var headerFolder = Path.GetFileName(folder) == "resources" ? Path.GetDirectoryName(folder) : folder;
 			var headerName = Path.Combine(headerFolder, CIdentifier(Path.GetFileNameWithoutExtension(fileName)) + "_assets.h");
