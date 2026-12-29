@@ -59,7 +59,7 @@ does for its many runs. Run it again when a header changes; commit both outputs.
 
     tools/assets/make_pack.py --compare PACK HEADER...
 
-checks a pack, such as one MeshExporter.cs's Export Asset Pack (Flattened) wrote, against the headers of
+checks a pack, such as one MeshExporter.cs wrote with each prefab as one mesh, against the headers of
 the same meshes and fonts: each, found by its name, must hold what its header does, a mesh's
 submeshes' materials, their textures' pixels and its clips included, a sprite's sheet and its
 image, a font's glyphs and image, a prefab's nodes, animations and what it holds, and a scene's

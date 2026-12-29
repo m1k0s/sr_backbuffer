@@ -1,13 +1,13 @@
-using System;
-using System.IO;
-using UnityEditor;
-using UnityEditor.AssetImporters;
-using UnityEngine;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.IO;
+	using UnityEditor;
+	using UnityEditor.AssetImporters;
+	using UnityEngine;
+
 	/// <summary>
-	/// Imports a .srpack file, which Assets > Export Asset Pack... writes, as an SR.Pack, with a picture of what is
+	/// Imports a .srpack file, which Assets > SR > Export Pack... writes, as an SR.Pack, with a picture of what is
 	/// in it as its icon. Unity keeps the picture with the rest of the import, in the project's Library folder, and
 	/// makes it again only when the pack or the library changes.
 	/// </summary>

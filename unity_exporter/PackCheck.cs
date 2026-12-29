@@ -1,5 +1,5 @@
 // Runs MeshExporter.cs's pack writer outside Unity, for check.sh: writes a pack of a prefab and a
-// scene made by hand, as Export Asset Pack writes them, and its ids header, for make_pack.py --view
+// scene made by hand, as Export Pack writes them, and its ids header, for make_pack.py --view
 // to load and draw. The pack holds names, which are checked here, and a pack without them must hold
 // none. The exporter's types are private, so it reaches them by reflection, and makes
 // nothing that needs Unity's native code: no GameObjects, and rotations made by hand.
@@ -418,8 +418,8 @@ static class PackCheck
 	static int Main(string[] args)
 	{
 		var assembly = Assembly.LoadFrom(args[0]);
-		E = assembly.GetType("SrBackbuffer.Editor.ExportMesh");
-		var exporter = assembly.GetType("SrBackbuffer.Editor.MeshExporter");
+		E = assembly.GetType("SR.Editor.ExportMesh");
+		var exporter = assembly.GetType("SR.Editor.MeshExporter");
 		Debug.unityLogger.logHandler = new ConsoleLog();
 		var quarters = Quarters(exporter);
 		if (!ChecksMoves(exporter) || !ChecksSheets(exporter) || !ChecksRanges(exporter, quarters) || !ChecksJumps() || !ChecksAlpha(exporter)) { return 1; }

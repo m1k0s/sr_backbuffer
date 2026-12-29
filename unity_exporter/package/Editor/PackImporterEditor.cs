@@ -1,11 +1,11 @@
-using System;
-using System.IO;
-using UnityEditor;
-using UnityEditor.AssetImporters;
-using UnityEngine;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.IO;
+	using UnityEditor;
+	using UnityEditor.AssetImporters;
+	using UnityEngine;
+
 	/// <summary>The inspector of a .srpack file: what is in it (PackContents), and its thumbnail as the preview.</summary>
 	[CustomEditor(typeof(PackImporter))]
 	internal sealed class PackImporterEditor : ScriptedImporterEditor
@@ -41,7 +41,7 @@ namespace SrBackbuffer.Editor
 				_size = bytes.Length;
 				if (!SR.Library.exists)
 				{
-					_problem = "What is in the pack can't be shown without the library, which isn't built: press Build It in Window > SR Live View.";
+					_problem = "What is in the pack can't be shown without the library, which isn't built: press Build It in Window > SR > Live View.";
 					return;
 				}
 				var pack = SR.Assets.Load(bytes);

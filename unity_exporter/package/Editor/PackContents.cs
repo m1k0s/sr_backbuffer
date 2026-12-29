@@ -1,9 +1,9 @@
-using System;
-using System.Collections.Generic;
-using System.Globalization;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.Collections.Generic;
+	using System.Globalization;
+
 	/// <summary>
 	/// What is in a pack, as text for its inspector (PackImporterEditor): the assets that it finds by an id, and
 	/// those that only others refer to. It uses the bindings and nothing of the editor's, so that InspectorCheck.cs

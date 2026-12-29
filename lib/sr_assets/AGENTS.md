@@ -32,8 +32,8 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   structs (`PackCheck.cs` loads its prefabs and scenes).
 - `tools/assets/make_pack.py` makes a pack and its ids header from generated mesh, font, prefab and
   scene headers, hand edits kept (Ruin Dash's fonts: the command is in the script's docstring).
-  Ruin Dash's meshes' pack is MeshExporter.cs's Export Asset Pack (Flattened)..., which `--compare`
-  checks, and scene_raid's its Export Asset Pack... (`app.c` says of what). An app doesn't compile
+  Ruin Dash's meshes' pack is MeshExporter.cs's, with each prefab as one mesh, which `--compare`
+  checks, and scene_raid's is its too, of nodes (`app.c` says of what). An app doesn't compile
   the headers' data, so a header changed without rerunning it changes nothing, and no check says
   so: rerun it and commit both outputs. pack_viewer's `anim_test.srpack` is `ExportTest.cs`'s, and its
   `fonts.srpack` is `make_pack.py --names FONTS`'s, of minogram_6x10, font8x8_basic and

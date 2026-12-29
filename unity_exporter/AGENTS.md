@@ -14,10 +14,10 @@ when handing one over and to change it back before the worktree goes.
   view's library, the bindings and the packs' inspector (`check.sh PNG` keeps a drawing). Run it
   after every change here. Nothing outside Unity reads GameObjects: test those changes with
   `-batchmode` in a copy of the project (`cp -c -R`, `Library/` too), never in the user's.
-- `Editor/LiveView.cs` (Window > SR Live View) exports what is open after each edit (`PackOfOpen`)
+- `Editor/LiveView.cs` (Window > SR > Live View) exports what is open after each edit (`PackOfOpen`)
   and draws it with `native/`'s library, whose functions `NativeView.cs` and `native/check.py`
-  repeat. Its packs are the menu's, byte for byte. An export mustn't mark the open scene as edited,
-  as sampling a clip does, or it would start the next: what is animated is exported from copies.
+  repeat. Its packs are the menu's without names, byte for byte. An export mustn't mark the open scene
+  as edited, as sampling a clip does, or it would start the next: it samples copies.
   Unity keeps a window's private fields through a script reload, with null strings empty, unless
   they are `[NonSerialized]`.
 - A `.srpack`'s inspector lists `PackContents.cs`'s text and shows `PackPicture.cs`'s thumbnail, drawn
@@ -52,10 +52,10 @@ when handing one over and to change it back before the worktree goes.
   turns v over). A mesh's own texcoords outside 0 to 1 are moved by whole turns and set
   `texcoords0_scale` (`FitTexCoords`). Either sets `texture_wrap` where it passes the texture's
   edges; each mesh has its own copy of a material, so `BuildPack` merges the copies' flags.
-- Assets > Export Asset Pack... writes the selection into one pack (`lib/sr_assets`) and its ids
-  header: prefabs and models as prefabs of nodes, scenes as scenes (`PrefabBuilder`), and sprites.
-  Flattened, each prefab is one mesh, as in Ruin Dash's pack. Export Asset Packs With Names, ticked,
-  adds the ids' names, for pack_viewer (`make_pack.py --names`).
+- `WritePack` writes a pack (`Packs.cs`, `PacksWindow.cs`) and its ids header: prefabs and models as
+  prefabs of nodes, scenes as scenes (`PrefabBuilder`), and sprites. Flattened, each prefab is one
+  mesh, as in Ruin Dash's pack. Names are for pack_viewer (`make_pack.py --names`), and draw a few
+  pixels differently, as groups that aren't folded away round.
 - A node's id is its name's hash only if it is tagged: untagged plain groups are folded away. With
   names, every GameObject is a node with an id (`NamesAll`). Its scope is its layer's bit, so a pick
   misses what Unity's raycasts ignore (layer 2).

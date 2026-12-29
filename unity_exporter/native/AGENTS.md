@@ -37,7 +37,8 @@ after a change to how they load or are built.
 - A failed assert jumps back to the function that Unity called (`assert.h`): an exception in C#. The
   script reload that loads a rebuilt library frees all that C# made with the last.
 - In `SR`, names such as `Mesh`, `Vector3` and `Transform` are the library's, so write
-  `UnityEngine.Mesh` there. That is why the exporter is in `SrBackbuffer.Editor`, not `SR.Editor`.
+  `UnityEngine.Mesh` there. In `SR.Editor` they are Unity's, as each script's `using`s are inside the
+  namespace, where C# looks before `SR`: above it, hundreds of errors.
 - `new SR.World()` is C#'s empty struct, not a constructor whose parameters are all optional: leave
   one required.
 - Outside Unity, `BindingsCheck.cs` can call only what is C# in Unity's assemblies:

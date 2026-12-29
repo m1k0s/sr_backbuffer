@@ -1,9 +1,9 @@
-// File > Export > Export Animation Test, or without opening Unity's window:
+// Tests the export of packs in Unity, without opening its window:
 //
-//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.Batch -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SR.Editor.ExportTest.Batch -logFile <log>
 //
-// builds the cases of Export Asset Pack's animation as prefabs and a scene of their instances
-// (Assets/ExportTest/, remade each run, to open and play in Unity), exports them through Export Asset
+// builds the cases of Export Pack's animation as prefabs and a scene of their instances
+// (Assets/ExportTest/, remade each run, to open and play in Unity), exports them through Export
 // Pack's own code into <project>/anim_test/, and renders there Unity's own view of the scene at a few times, each
 // animation playing its first clip, to compare with the library's view of the pack:
 //
@@ -12,8 +12,8 @@
 // and make_pack.py --dump shows each hand_slot on bone 3 of its skin, and of the channels only
 // the flipping texture's offset and the spot light's colour stepped.
 //
-// Export Asset Pack makes the same pack, byte for byte, of the folder's prefabs, its scene and
-// sprites/coins.png selected together, with Export Asset Packs With Names ticked.
+// Export Pack makes the same pack, byte for byte, of the folder's prefabs, its scene and
+// sprites/coins.png selected together, with Keep names ticked.
 //
 // The cases, each a prefab, and a scene of them all, whose clips' names differ:
 // - walker: a skin with two clips, one looping, whose bones are no nodes;
@@ -33,7 +33,7 @@
 //   Unity's own material and its texture, which isn't readable. Their particles are where Unity's are
 //   on the whole, not one by one.
 //
-//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.BatchAtlas -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SR.Editor.ExportTest.BatchAtlas -logFile <log>
 //
 // exports sprites with empty edges and a pivot at a corner into <project>/atlas_test/ three ways: from their
 // textures, from an atlas that packs them, and from a prefab that shows them while the atlas does.
@@ -44,21 +44,21 @@
 //
 // The project needs the tag hand_right.
 
-using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using UnityEditor;
-using UnityEditor.Animations;
-using UnityEditor.SceneManagement;
-using UnityEditor.U2D;
-using UnityEngine;
-using UnityEngine.Rendering;
-using UnityEngine.SceneManagement;
-using Object = UnityEngine.Object;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.Collections.Generic;
+	using System.Globalization;
+	using System.IO;
+	using UnityEditor;
+	using UnityEditor.Animations;
+	using UnityEditor.SceneManagement;
+	using UnityEditor.U2D;
+	using UnityEngine;
+	using UnityEngine.Rendering;
+	using UnityEngine.SceneManagement;
+	using Object = UnityEngine.Object;
+
 	public static class ExportTest
 	{
 		private const string Folder = "Assets/ExportTest";
@@ -67,15 +67,8 @@ namespace SrBackbuffer.Editor
 		private const int ViewWidth = 992, ViewHeight = 661;
 		private static readonly float[] Times = { 0.0f, 0.25f, 0.5f };
 
-		[MenuItem("File/Export/Export Animation Test")]
-		private static void Menu()
-		{
-			if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-			EditorUtility.RevealInFinder(Run());
-		}
-
 		// For -executeMethod: exits Unity, with 1 if the export failed.
-		public static void Batch() { Exit(() => Run()); }
+		public static void Batch() { Exit(Run); }
 
 		public static void BatchAtlas() { Exit(RunAtlas); }
 
@@ -168,14 +161,14 @@ namespace SrBackbuffer.Editor
 			throw new InvalidOperationException($"ExportTest: '{prefab.name}' was exported, not refused for {why}.");
 		}
 
-		// The pack that Export Asset Pack makes, with names, and its ids header.
+		// The pack that Export Pack makes, with names, and its ids header.
 		private static (byte[] pack, string ids) Export(List<GameObject> prefabs, List<Object> sprites, List<SceneAsset> scenes, string name)
 		{
 			return ExportMesh.PackOf("ExportTest", prefabs, sprites, scenes, false, true, name + ".srpack", (_, _) => { });
 		}
 
-		// Builds, exports and renders the cases, and returns the folder written.
-		private static string Run()
+		// Builds, exports and renders the cases.
+		private static void Run()
 		{
 			var output = Path.Combine(Path.GetDirectoryName(Application.dataPath), Name);
 			Directory.CreateDirectory(output);
@@ -285,7 +278,6 @@ namespace SrBackbuffer.Editor
 
 			Render(camera, new List<Transform>(roots) { rig }, output);
 			Debug.Log($"ExportTest: {pack.Length} bytes, and Unity's view at {string.Join(", ", Array.ConvertAll(Times, Seconds))} seconds, in {output}.");
-			return output;
 		}
 
 		// The prefab of the sword that the figures hold.

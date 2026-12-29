@@ -10,7 +10,7 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ### Added
 
-- In Unity, Window > SR Live View shows the open scene, or the prefab open in Prefab Mode, as the
+- In Unity, Window > SR > Live View shows the open scene, or the prefab open in Prefab Mode, as the
   library draws it on a board, and follows each edit (`unity_exporter/README.md`).
 - In Unity, C# can use the whole library: the namespace `SR` has its 2D, 3D, scene graph and asset
   packs, with a component, `SR.Screen`, that shows what a script draws, in the editor and in players
@@ -18,8 +18,9 @@ describes. A change to the pixels drawn is listed under Changed.
   constants. 3D is drawn on every processor, or on `SR.Threads.count` threads.
 - The Unity package can be packed with its libraries into one `.tgz`, for a project that has no
   checkout of this repository (`unity_exporter/native/package.sh`).
-- In Unity, Assets > Export Asset Pack Again exports the last pack's assets into its file again, with
-  no dialog.
+- In Unity, Window > SR > Packs lists the packs exported from the project. Each keeps its assets, its
+  file and its settings, and is exported again with one click, or the last one with Assets > SR >
+  Export Pack Again.
 - In Unity, the Inspector lists what is in a `.srpack` file, whose icon is a picture of its scene, or of
   its prefabs, meshes or images (`unity_exporter/README.md`).
 
@@ -28,6 +29,9 @@ describes. A change to the pixels drawn is listed under Changed.
 - The Unity exporter is a package that a project reads from this repository's checkout, so its
   scripts are no longer copied into the project. A project that has copies must delete them first,
   and its scripts that name `SrFade` name `SR.Fade` instead.
+- The Unity exporter's menus are all under SR: Assets > SR for packs and meshes, GameObject > SR for a
+  mesh in the scene, in place of File > Export, and Window > SR. One mesh a prefab (Flattened) and
+  names are settings of each pack in Window > SR > Packs, not menu items.
 - On macOS, an app's parallel work runs on threads as urgent as its main thread, which macOS doesn't
   keep on the slower processors: a frame of `pack_viewer` takes 15 to 30% less time on an M3 Pro.
 - The Unity exporter strips a mesh once, not at every export: exporting a scene again takes tens of
