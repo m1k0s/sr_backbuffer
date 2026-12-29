@@ -4,7 +4,7 @@
 // mouse input, a trackpad's pinch (XInput 2.4's gestures, LINUX_XINPUT), the clipboard, the
 // power (sysfs's power supplies) and the window's lifecycle (resized, unmapped, focus, closed);
 // keeping the screen on (X's screen saver, and the desktop's through D-Bus where libdbus is).
-// Wayland desktops run it through XWayland. The clock and the thread pool are
+// Wayland desktops run it through XWayland. The clock and the threads are
 // platforms/posix/platform_posix.c's.
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the

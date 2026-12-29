@@ -1,7 +1,7 @@
 # platforms/windows
 
 `src/main_windows.c` (Win32 and GDI alone) describes itself at its top; `src/platform_windows.c`
-has the clock and thread pool. `build.bat [debug|release] [app] [-j N] [flags]` and
+has the clock, memory and file calls. `build.bat [debug|release] [app] [-j N] [flags]` and
 `tools\check\regression.bat` set up the compiler with `compiler.bat`, which finds Visual Studio
 itself (`vswhere`, `vcvars64.bat`); `build.bat` then runs `tools/build/build.c`, which holds
 the flags. `CC=cl` builds with MSVC's cl instead of clang-cl, and `BUILD_DIR` moves the output:

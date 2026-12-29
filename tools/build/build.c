@@ -2137,7 +2137,8 @@ static void add_check_driver(const check_t *check, const check_tools_t *tools,
     }
     add_shared_sources(check, "demo", &sources);
     const char *const driver[] = {"tools/check/platform_host.c", CHECK_PLATFORM_SOURCE,
-                                  "platforms/desktop/platform_files.c", "tools/check/check.c",
+                                  "platforms/desktop/platform_files.c",
+                                  "platforms/desktop/thread_pool.c", "tools/check/check.c",
                                   "tools/check/check_assets.c", "tools/check/check_scene.c",
                                   "tools/check/check_sprites.c", "tools/check/check_probes.c", NULL};
     list_add_many(&sources, driver);
@@ -2181,7 +2182,8 @@ static void add_examples(const check_t *check, const check_tools_t *tools, const
 
     const char *const platform[] = {"tools/check/examples.c", CHECK_PLATFORM_SOURCE,
                                     "platforms/desktop/platform_desktop.c",
-                                    "platforms/desktop/platform_files.c", NULL};
+                                    "platforms/desktop/platform_files.c",
+                                    "platforms/desktop/thread_pool.c", NULL};
     list_t platform_objects = {0};
     for (int32_t i = 0; platform[i] != NULL; i++)
     {

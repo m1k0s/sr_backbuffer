@@ -4,7 +4,8 @@
 #   package/Native~/libsr_view.dylib      the live view's, in a board's RGB565: sr_view.c and the
 #                                         headers in lib/
 #   package/Runtime/Plugins/              the C# bindings', in XRGB8888: sr_unity.c, sr_unity_3d.c,
-#                                         generated/exports.c and the same headers
+#                                         generated/exports.c, the desktops' thread_pool.c and the
+#                                         same headers
 #       libsr_unity_development.dylib     with asserts: the editor's and Development Builds'
 #       libsr_unity.dylib                 without: other players'
 #
@@ -56,7 +57,7 @@ library() # FOLDER LIBRARY PREFIX ARGUMENTS..., as compile()
 }
 
 # sr_3d.h's implementation is in sr_unity_3d.c for the bindings, and on its own for the live view.
-unity="sr_unity -DSR_PIXEL_XRGB8888 -DSR_ASSETS_WRITER=1 $native/sr_unity.c $native/sr_unity_3d.c $native/generated/exports.c"
+unity="sr_unity -DSR_PIXEL_XRGB8888 -DSR_ASSETS_WRITER=1 $native/sr_unity.c $native/sr_unity_3d.c $native/generated/exports.c platforms/desktop/thread_pool.c"
 library $package/Native~ libsr_view sr_view -DSR_PIXEL_RGB565 $native/sr_view.c apps/shared/sr_3d_implementation.c &
 view=$!
 library $package/Runtime/Plugins libsr_unity_development $unity &

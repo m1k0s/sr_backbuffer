@@ -3,8 +3,9 @@
 // shown in the window as it is resized, the frame's pixels as 32-bit ones, click counts, and
 // the REPORT_* switches' snapshots and reports. platform_desktop.c also gives them platform_log,
 // and platform_files.c platform_file_open, platform_file_close, platform_file_write and
-// platform_filesystem. The clock, thread pool and file system calls aren't here: they are an
-// operating system's (platforms/posix, platforms/windows/src/platform_windows.c).
+// platform_filesystem. The clock, threads and file system calls aren't here: they are an
+// operating system's (platforms/posix, platforms/windows/src/platform_windows.c), the threads on
+// thread_pool.h's pool.
 #ifndef PLATFORM_DESKTOP_H
 #define PLATFORM_DESKTOP_H
 

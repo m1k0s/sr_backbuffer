@@ -41,9 +41,9 @@ same shared code behind a thin platform layer:
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
-  (`platforms/<name>/AGENTS.md`). `platforms/posix/` has the clock and thread pool macOS, Linux
-  and the check driver share; `platforms/desktop/` what the three desktops share
-  (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
+  (`platforms/<name>/AGENTS.md`). `platforms/posix/` has what macOS, Linux and the
+  check driver share; `platforms/desktop/` what the three desktops share (`platform_desktop.h`;
+  `thread_pool.h`, also the C# bindings'): a new desktop starts from it; logic two share goes in it.
 - `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
 - `docs/`: guides (`profiling.md`, `live_profiling.md`, `scripting.md`), also wiki pages; their
   images and the README's; `issue_numbers.json` and `commit_map.txt`
