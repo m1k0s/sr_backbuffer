@@ -1,9 +1,9 @@
-using System;
-using System.IO;
-using System.Runtime.InteropServices;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.IO;
+	using System.Runtime.InteropServices;
+
 	/// <summary>
 	/// The live view's library (native/sr_view.c, which says what its functions do), as
 	/// native/build.sh made it (build.bat on Windows). A rebuilt one takes the place of this once this

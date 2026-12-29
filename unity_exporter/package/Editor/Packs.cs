@@ -1,12 +1,12 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-using UnityEditor;
-using UnityEngine;
-using Object = UnityEngine.Object;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.Collections.Generic;
+	using System.IO;
+	using UnityEditor;
+	using UnityEngine;
+	using Object = UnityEngine.Object;
+
 	/// <summary>
 	/// The packs exported from this project, each with its assets, its file and its settings, as PacksWindow shows
 	/// them. They are kept with the user's settings, not the project's, as their files are in the user's own checkouts.

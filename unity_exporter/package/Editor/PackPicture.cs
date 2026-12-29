@@ -1,8 +1,8 @@
-using System;
-using UnityEngine;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using UnityEngine;
+
 	/// <summary>
 	/// Draws a pack's thumbnail with the library: its first scene, or else several of its prefabs, of its meshes, or
 	/// of its images. It uses the bindings and nothing of the editor's, so that InspectorCheck.cs can check it outside

@@ -1,11 +1,11 @@
-using System.IO;
-using UnityEditor;
-using UnityEditor.Build;
-using UnityEditor.Build.Reporting;
-using UnityEngine;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System.IO;
+	using UnityEditor;
+	using UnityEditor.Build;
+	using UnityEditor.Build.Reporting;
+	using UnityEngine;
+
 	/// <summary>
 	/// Gives a player the one of its system's two SR libraries that it loads (Runtime/Library.cs): with asserts
 	/// for a Development Build, without for others. Define constraints can't, as Unity ignores a native

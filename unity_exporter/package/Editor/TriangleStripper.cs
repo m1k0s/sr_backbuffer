@@ -1,8 +1,8 @@
-using System;
-using System.Collections.Generic;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.Collections.Generic;
+
 	/// <summary>
 	/// Turns a triangle list into triangle strips in sr_3d's format, keeping every triangle's
 	/// winding. A strip is an ordinary triangle strip: triangle k is s[k] s[k+1] s[k+2], with

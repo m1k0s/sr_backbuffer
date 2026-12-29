@@ -1,6 +1,6 @@
 // Tests the export of packs in Unity, without opening its window:
 //
-//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.Batch -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SR.Editor.ExportTest.Batch -logFile <log>
 //
 // builds the cases of Export Pack's animation as prefabs and a scene of their instances
 // (Assets/ExportTest/, remade each run, to open and play in Unity), exports them through Export
@@ -33,7 +33,7 @@
 //   Unity's own material and its texture, which isn't readable. Their particles are where Unity's are
 //   on the whole, not one by one.
 //
-//   Unity -batchmode -projectPath <project> -executeMethod SrBackbuffer.Editor.ExportTest.BatchAtlas -logFile <log>
+//   Unity -batchmode -projectPath <project> -executeMethod SR.Editor.ExportTest.BatchAtlas -logFile <log>
 //
 // exports sprites with empty edges and a pivot at a corner into <project>/atlas_test/ three ways: from their
 // textures, from an atlas that packs them, and from a prefab that shows them while the atlas does.
@@ -44,21 +44,21 @@
 //
 // The project needs the tag hand_right.
 
-using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using UnityEditor;
-using UnityEditor.Animations;
-using UnityEditor.SceneManagement;
-using UnityEditor.U2D;
-using UnityEngine;
-using UnityEngine.Rendering;
-using UnityEngine.SceneManagement;
-using Object = UnityEngine.Object;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.Collections.Generic;
+	using System.Globalization;
+	using System.IO;
+	using UnityEditor;
+	using UnityEditor.Animations;
+	using UnityEditor.SceneManagement;
+	using UnityEditor.U2D;
+	using UnityEngine;
+	using UnityEngine.Rendering;
+	using UnityEngine.SceneManagement;
+	using Object = UnityEngine.Object;
+
 	public static class ExportTest
 	{
 		private const string Folder = "Assets/ExportTest";

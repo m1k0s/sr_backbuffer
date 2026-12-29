@@ -1,11 +1,11 @@
-using System;
-using System.IO;
-using UnityEditor;
-using UnityEditor.AssetImporters;
-using UnityEngine;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.IO;
+	using UnityEditor;
+	using UnityEditor.AssetImporters;
+	using UnityEngine;
+
 	/// <summary>The inspector of a .srpack file: what is in it (PackContents), and its thumbnail as the preview.</summary>
 	[CustomEditor(typeof(PackImporter))]
 	internal sealed class PackImporterEditor : ScriptedImporterEditor

@@ -1,6 +1,6 @@
 {
   "name": "SrBackbuffer.Editor",
-  "rootNamespace": "SrBackbuffer.Editor",
+  "rootNamespace": "SR.Editor",
   "references": [
     "SrBackbuffer"
   ],

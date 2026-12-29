@@ -1,16 +1,16 @@
-using System.Collections.Generic;
-using System.Linq;
-using System.IO;
-using System.Text;
-using System.Text.RegularExpressions;
-using UnityEditor;
-using UnityEditor.SceneManagement;
-using UnityEngine;
-using UnityEngine.U2D;
-using UnityEditor.U2D;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System.Collections.Generic;
+	using System.Linq;
+	using System.IO;
+	using System.Text;
+	using System.Text.RegularExpressions;
+	using UnityEditor;
+	using UnityEditor.SceneManagement;
+	using UnityEngine;
+	using UnityEngine.U2D;
+	using UnityEditor.U2D;
+
 	public static class MeshExporter
 	{
 		// Animated meshes export a skin (sr_3d_skin_t): each vertex on its two heaviest bones,

@@ -15,7 +15,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using SrBackbuffer.Editor;
+using SR.Editor;
 using Color32 = UnityEngine.Color32;
 
 internal static class InspectorCheck

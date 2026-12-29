@@ -1,11 +1,11 @@
-using System;
-using System.IO;
-using System.Linq;
-using UnityEditor;
-using UnityEngine;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.IO;
+	using System.Linq;
+	using UnityEditor;
+	using UnityEngine;
+
 	/// <summary>
 	/// Window > SR > Packs: the packs exported from this project (Packs), one at a time, to change and to export again.
 	/// Assets > SR > Export Pack... opens it with what is selected as a new one.

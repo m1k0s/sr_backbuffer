@@ -1,14 +1,14 @@
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
-using UnityEditor;
-using UnityEditor.SceneManagement;
-using UnityEngine;
-using Debug = UnityEngine.Debug;
-
-namespace SrBackbuffer.Editor
+namespace SR.Editor
 {
+	using System;
+	using System.Collections.Generic;
+	using System.Diagnostics;
+	using System.IO;
+	using UnityEditor;
+	using UnityEditor.SceneManagement;
+	using UnityEngine;
+	using Debug = UnityEngine.Debug;
+
 	/// <summary>
 	/// Window > SR > Live View: the open scene, or the prefab open in Prefab Mode, as sr_backbuffer draws it on
 	/// a board, following each edit and the Scene view's camera. An edit exports the whole scene again, in
