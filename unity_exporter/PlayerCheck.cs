@@ -1,12 +1,13 @@
 // Checks the C# bindings in players, which check_player.sh makes a Unity project for, with this,
 // BindingsCheck.cs, and PackCheck.cs's pack in Resources/:
 //
-//   Unity -batchmode -projectPath PROJECT -executeMethod PlayerCheck.Build -backend mono|il2cpp
+//   Unity -batchmode -projectPath PROJECT -buildTarget TARGET -executeMethod PlayerCheck.Build -backend mono|il2cpp
 //
-// builds PROJECT/development.app and PROJECT/release.app. Mono's are for both of a Mac's processors,
+// builds PROJECT/development.app and PROJECT/release.app, or for Win64 and Linux64 the folders development
+// and release, with check.exe or check in them. Mono's for the Mac are for both of its processors,
 // IL2CPP's for Apple's alone, as C++ takes long to compile.
 //
-//   development.app/Contents/MacOS/NAME -batchmode -nographics -check PACK VIEW SECONDS -report FILE
+//   PLAYER -batchmode -nographics -check PACK VIEW SECONDS -report FILE
 //
 // runs BindingsCheck.cs in a player, and checks what needs Unity: that an imported SR.Pack loads and that
 // SR.Display shows what was drawn, its scene too. It writes "passed" or what is wrong into FILE.
@@ -104,12 +105,14 @@ internal static class PlayerCheck
 		UnityEditor.PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
 			il2cpp ? UnityEditor.ScriptingImplementation.IL2CPP : UnityEditor.ScriptingImplementation.Mono2x);
 		UnityEditor.EditorUserBuildSettings.SetPlatformSettings("Standalone", "OSXUniversal", "Architecture", il2cpp ? "ARM64" : "x64ARM64");
+		var target = UnityEditor.EditorUserBuildSettings.activeBuildTarget;
+		var end = target switch { UnityEditor.BuildTarget.StandaloneOSX => ".app", UnityEditor.BuildTarget.StandaloneWindows64 => "/check.exe", _ => "/check" };
 		var scenes = new[] { "Assets/Empty.unity" };
 		var empty = UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene);
 		UnityEditor.SceneManagement.EditorSceneManager.SaveScene(empty, scenes[0]);
 		foreach (var (name, options) in new[] { ("development", UnityEditor.BuildOptions.Development), ("release", UnityEditor.BuildOptions.None) })
 		{
-			var report = UnityEditor.BuildPipeline.BuildPlayer(scenes, name + ".app", UnityEditor.BuildTarget.StandaloneOSX, options);
+			var report = UnityEditor.BuildPipeline.BuildPlayer(scenes, name + end, target, options);
 			if (report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded) { continue; }
 			UnityEditor.EditorApplication.Exit(1);
 			return;

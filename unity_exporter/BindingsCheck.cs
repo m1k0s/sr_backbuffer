@@ -14,7 +14,9 @@
 //
 // PACK is PackCheck.cs's, and HarnessAssets the ids that it wrote in C#. Prints what is wrong, and exits with 1 for anything.
 //
-// PlayerCheck.cs runs it in players too, whose library is their own. A released one's has no asserts.
+// It is compiled for the system that it runs on (UNITY_EDITOR_OSX, _WIN or _LINUX), as the editor's
+// loading of the library is. PlayerCheck.cs runs it in players too, whose library is their own. A
+// released one's has no asserts.
 
 using System;
 using System.Collections.Generic;
@@ -54,7 +56,7 @@ internal static unsafe class BindingsCheck
 		Expect(what, "no exception", typeof(T).Name);
 	}
 
-#if UNITY_STANDALONE_OSX && !DEVELOPMENT_BUILD
+#if UNITY_STANDALONE && !DEVELOPMENT_BUILD
 	private const bool HasAsserts = false;
 #else
 	private const bool HasAsserts = true;
@@ -68,7 +70,7 @@ internal static unsafe class BindingsCheck
 
 	internal static int Main(string[] args)
 	{
-#if !UNITY_STANDALONE_OSX
+#if !UNITY_STANDALONE
 		Library.path = Path.GetFullPath(args[0]);
 #endif
 		var pack = File.ReadAllBytes(args[1]);
@@ -82,7 +84,7 @@ internal static unsafe class BindingsCheck
 #if !ENABLE_IL2CPP
 		ChecksGarbage(pack);    // IL2CPP can't count what is allocated: it stops the program.
 #endif
-#if !UNITY_STANDALONE_OSX
+#if !UNITY_STANDALONE
 		ChecksClosing(pack);
 #endif
 		if (_wrong == 0) { Console.WriteLine($"the C# bindings draw the same {Width} x {Height} pixels, and refuse what they should"); }
@@ -628,19 +630,60 @@ internal static unsafe class BindingsCheck
 		pack.Dispose();
 	}
 
-#if !UNITY_STANDALONE_OSX
-	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern IntPtr dlopen(string path, int mode);
-	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern int proc_pidinfo(int pid, int flavor, ulong argument, void* info, int size);
-	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern int getpid();
-	private const int NoLoad = 0x10;    // Only if it is loaded already.
+#if !UNITY_STANDALONE
+	// Whether a library is still loaded, and how many threads this process has.
+#if UNITY_EDITOR_WIN
+	[DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandleW(string path);
+	[DllImport("kernel32")] private static extern uint GetCurrentProcessId();
+	[DllImport("kernel32")] private static extern IntPtr CreateToolhelp32Snapshot(uint what, uint process);
+	[DllImport("kernel32")] private static extern int Thread32First(IntPtr snapshot, uint* entry);
+	[DllImport("kernel32")] private static extern int Thread32Next(IntPtr snapshot, uint* entry);
+	[DllImport("kernel32")] private static extern int CloseHandle(IntPtr handle);
 
-	// How many threads this process has: proc_taskinfo's pti_threadnum.
+	private static bool IsLoaded(string path) => GetModuleHandleW(path) != IntPtr.Zero;
+
 	private static int ProcessThreads()
 	{
+		// A THREADENTRY32: its size is its first number and the thread's process its fourth.
+		const uint Threads = 4, Numbers = 7;
+		var entry = stackalloc uint[(int)Numbers];
+		entry[0] = Numbers * sizeof(uint);
+		var snapshot = CreateToolhelp32Snapshot(Threads, 0);
+		int count = 0;
+		for (int more = Thread32First(snapshot, entry); more != 0; more = Thread32Next(snapshot, entry)) { if (entry[3] == GetCurrentProcessId()) { ++count; } }
+		CloseHandle(snapshot);
+		return count;
+	}
+#elif UNITY_EDITOR_LINUX
+	[DllImport("libdl.so.2")] private static extern IntPtr dlopen(string path, int mode);
+	[DllImport("libdl.so.2")] private static extern int dlclose(IntPtr library);
+	private const int Now = 2, NoLoad = 4;  // Only if it is loaded already.
+
+	private static bool IsLoaded(string path) => Closed(dlopen(path, Now | NoLoad));
+
+	private static int ProcessThreads() => Directory.GetDirectories("/proc/self/task").Length;
+#else
+	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern IntPtr dlopen(string path, int mode);
+	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern int dlclose(IntPtr library);
+	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern int proc_pidinfo(int pid, int flavor, ulong argument, void* info, int size);
+	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern int getpid();
+	private const int NoLoad = 0x10;        // Only if it is loaded already.
+
+	private static bool IsLoaded(string path) => Closed(dlopen(path, NoLoad));
+
+	private static int ProcessThreads()
+	{
+		// proc_taskinfo's pti_threadnum.
 		const int TaskInfo = 4, Size = 96, At = 84;
 		var info = stackalloc byte[Size];
 		return proc_pidinfo(getpid(), TaskInfo, 0, info, Size) == Size ? *(int*)(info + At) : throw new InvalidOperationException("proc_pidinfo() fails.");
 	}
+#endif
+
+#if !UNITY_EDITOR_WIN
+	// Whether there was a library. dlopen() counts as one more use of it, which would keep it loaded.
+	private static bool Closed(IntPtr library) => library != IntPtr.Zero && dlclose(library) == 0;
+#endif
 
 	// As before script reloads, with things left undisposed of, 3D queued and threads started.
 	private static void ChecksClosing(byte[] bytes)
@@ -659,11 +702,14 @@ internal static unsafe class BindingsCheck
 			shown.Present();
 			world.Draw(shown.backbuffer, depths);
 			Expect("the threads that drawing on 8 started", ProcessThreads() - threads, 7);
+			var loaded = Library.loaded;
+			Expect("whether the library is loaded", IsLoaded(loaded), true);
 			Library.Close();
 			Expect("those left after closing", ProcessThreads() - threads, 0);
 			Expect("what is left after closing", Library.Undisposed(), null);
 			// Otherwise a rebuilt one would never be loaded.
-			Expect("whether the library is gone", dlopen(Library.path, NoLoad), IntPtr.Zero);
+			Expect("whether the library is loaded after closing", IsLoaded(loaded), false);
+			Expect("whether its file is there, but for Windows' copy", File.Exists(loaded), loaded == Library.path);
 		}
 	}
 #endif
