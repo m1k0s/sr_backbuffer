@@ -14,7 +14,7 @@ namespace SrBackbuffer.Editor
 			context.AddObjectToAsset("pack", pack);
 			context.SetMainObject(pack);
 			// Without the library, whatever uses the pack says so.
-			if (SR.Library.path == null || !File.Exists(SR.Library.path)) { return; }
+			if (!SR.Library.exists) { return; }
 			try { SR.Assets.Load(bytes).Dispose(); }
 			catch (InvalidDataException e) { context.LogImportError(e.Message, pack); }
 		}

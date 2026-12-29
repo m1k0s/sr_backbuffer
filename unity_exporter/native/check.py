@@ -39,7 +39,7 @@ def read_png(path):
 
 def library():
     """The library, with its functions' types."""
-    lib = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build", "libsr_view.dylib"))
+    lib = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "package", "Native~", "libsr_view.dylib"))
     view, text = ctypes.c_void_p, ctypes.c_char_p
     for name, result, arguments in (("create", view, []), ("destroy", None, [view]), ("load", text, [view, ctypes.c_char_p, ctypes.c_uint32]),
                                     ("has_camera", ctypes.c_bool, [view]), ("restart", text, [view]), ("advance", text, [view, ctypes.c_int32]),

@@ -145,6 +145,7 @@ namespace SrBackbuffer.Editor
 
 		// The library -----------------------------------------------------------------------------
 
+		// The folder that builds the library, or null if the package isn't in a checkout.
 		private static string NativeFolder()
 		{
 			var checkout = ExportMesh.Checkout();
@@ -162,16 +163,15 @@ namespace SrBackbuffer.Editor
 				_libraryError = "The live view needs the Mac's editor.";
 				return;
 			}
-			var folder = NativeFolder();
-			if (folder == null)
-			{
-				_libraryError = "This package isn't in a checkout of sr_backbuffer, which holds the live view's library.";
-				return;
-			}
-			var path = Path.Combine(folder, "build", "libsr_view.dylib");
+			var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(LiveView).Assembly);
+			var path = Path.Combine(package.resolvedPath, "Native~", "libsr_view.dylib");
 			if (!File.Exists(path))
 			{
-				if (_native == null) { _libraryError = "The live view's library isn't built yet."; }
+				if (_native == null)
+				{
+					_libraryError = NativeFolder() != null ? "The live view's library isn't built yet."
+						: "This package came without the live view's library: use one that unity_exporter/native/package.sh made, or a checkout of sr_backbuffer.";
+				}
 				return;
 			}
 			var built = File.GetLastWriteTimeUtc(path);

@@ -72,9 +72,19 @@ typedef struct sr_unity_thread_t
 sr_unity_thread_t* sr_unity_thread(void);
 
 /**
+ *  @def SR_UNITY_ENTER
  *  Starts a function that C# calls, which returns 1 if an assert fails in it, and otherwise 0, by
- *  SR_UNITY_LEAVE(). One that calls back into C# may be entered again before it returns.
+ *  SR_UNITY_LEAVE(). One that calls back into C# may be entered again before it returns. Without
+ *  asserts (NDEBUG) there is nothing to catch.
  */
+/**
+ *  @def SR_UNITY_LEAVE
+ *  Ends a function that SR_UNITY_ENTER() started.
+ */
+#if defined(NDEBUG)
+#define SR_UNITY_ENTER()
+#define SR_UNITY_LEAVE() return 0
+#else
 #define SR_UNITY_ENTER() \
     jmp_buf sr_unity_here; \
     sr_unity_thread_t* const sr_unity_this = sr_unity_thread(); \
@@ -86,10 +96,10 @@ sr_unity_thread_t* sr_unity_thread(void);
         return 1; \
     }
 
-/** Ends a function that SR_UNITY_ENTER() started. */
 #define SR_UNITY_LEAVE() \
     sr_unity_this->called = sr_unity_outer; \
     return 0
+#endif
 
 typedef void (*sr_unity_function_t)(void);
 

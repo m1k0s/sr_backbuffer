@@ -7,7 +7,7 @@
 #                              check_make_pack.py, the regression tests (every
 #                              configuration), the test app in debug and release and the other
 #                              apps in release (build.sh on macOS and Linux),
-#                              the Unity live view's library (on macOS),
+#                              the Unity package's libraries (on macOS),
 #                              every ESP32 env, codegen.py and the hello apps on one env
 #                              (when PlatformIO is installed), and the API wiki's pages
 #                              (tools/docs/doxygen2md.py, when Doxygen is installed)
@@ -74,7 +74,7 @@ app()
             platforms/macos/build.sh release hello_2d_world &&
             platforms/macos/build.sh release hello_3d_world && platforms/macos/build.sh release hello_platform &&
             platforms/macos/build.sh release orbit_camera && platforms/macos/build.sh release animation_viewer && platforms/macos/build.sh release animated_crate && platforms/macos/build.sh release particle_fountain && platforms/macos/build.sh release alien_march && platforms/macos/build.sh release alien_march_3d && platforms/macos/build.sh release ruin_dash --trace && platforms/macos/build.sh release ruin_dash && platforms/macos/build.sh release procedural_worlds && platforms/macos/build.sh release scene_raid && platforms/macos/build.sh release pack_viewer && platforms/macos/build.sh release power_test &&
-            unity_exporter/native/make_bindings.py --check && unity_exporter/native/build.sh ;;
+            unity_exporter/native/make_bindings.py --check && unity_exporter/native/package.sh ;;
         Linux) platforms/linux/build.sh debug && platforms/linux/build.sh release &&
             platforms/linux/build.sh release hello_2d_world &&
             platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform &&

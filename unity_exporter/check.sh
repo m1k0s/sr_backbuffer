@@ -56,12 +56,23 @@ compile() # OUTPUT ARGUMENTS..., OUTPUT a file name in $out
 }
 "$here/native/make_bindings.py" --check
 runtime=("$here"/package/Runtime/*.cs "$here"/package/Runtime/Generated/*.cs)
-# As in a player, and as in the editor. The assemblies' names are those of their .asmdef files.
-compile player.dll -t:library "${runtime[@]}" &
-player=$!
+# As in each kind of player, in an editor that has no library yet, and in the Mac's. The editors'
+# assemblies have the names of their .asmdef files, which let the one see the other's internals.
+compile player.dll -t:library -define:UNITY_STANDALONE_OSX "${runtime[@]}" &
+others=$!
+compile player_development.dll -t:library -define:UNITY_STANDALONE_OSX,DEVELOPMENT_BUILD "${runtime[@]}" &
+others="$others $!"
+compile player_elsewhere.dll -t:library "${runtime[@]}" &
+others="$others $!"
+mkdir "$out/elsewhere"
+{
+    compile elsewhere/SrBackbuffer.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_WIN "${runtime[@]}"
+    compile elsewhere/SrBackbuffer.Editor.dll -t:library -r:"$out/elsewhere/SrBackbuffer.dll" "$here"/package/Editor/*.cs
+} &
+others="$others $!"
 compile SrBackbuffer.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_OSX "${runtime[@]}"
-wait $player
 compile SrBackbuffer.Editor.dll -t:library -r:"$out/SrBackbuffer.dll" "$here"/package/Editor/*.cs
+for other in $others; do wait $other; done
 compile PackCheck.exe -t:exe -r:"$out/SrBackbuffer.Editor.dll" "$here/PackCheck.cs"
 export MONO_PATH="$contents/Managed/UnityEngine:$contents/Managed"
 mono "$out/PackCheck.exe" "$out/SrBackbuffer.Editor.dll" "$out/check.srpack" "$out/check_assets.h"
@@ -77,4 +88,4 @@ wait $view_xrgb8888
 echo "the pack loads"
 "$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5
 # On Unity's own Mono, which is of this Mac's processor, as the library is.
-"$contents/MonoBleedingEdge/bin/mono" "$out/BindingsCheck.exe" "$here/native/build/libsr_unity.dylib" "$out/check.srpack" "$out/check.ppm" 0.5
+"$contents/MonoBleedingEdge/bin/mono" "$out/BindingsCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" "$out/check.ppm" 0.5

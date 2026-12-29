@@ -133,7 +133,7 @@ jobs:
       - run: platforms/macos/build.sh debug demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
       - run: platforms/macos/build.sh release ruin_dash --trace
       - run: unity_exporter/native/make_bindings.py --check
-      - run: unity_exporter/native/build.sh
+      - run: unity_exporter/native/package.sh
       - name: ccache's hits
         if: ${{ !cancelled() }}
         run: if command -v ccache > /dev/null; then ccache --show-log-stats; else echo 'no ccache on this runner'; fi

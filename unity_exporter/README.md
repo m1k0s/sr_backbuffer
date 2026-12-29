@@ -3,7 +3,7 @@
 `package/` is a Unity package (Unity 2022.3 or later) that exports models, prefabs, sprites and
 scenes for `sr_3d.h`, `sr_3d_scene.h` and `sr_assets.h`, shows the open scene as a board would
 draw it and lets C# scripts draw with the library. A project reads it from this repository's
-checkout, so nothing is copied.
+checkout, so nothing is copied, or from one file that holds all of it.
 
 ## Installing it
 
@@ -16,6 +16,11 @@ in its `Packages/manifest.json`, with an absolute path or one from the `Packages
 ```
 
 To use another checkout's exporter, change the path.
+
+For a project without a checkout, `unity_exporter/native/package.sh` builds the package's libraries
+and packs it with them into `com.steliaros.sr_backbuffer.unity-0.1.0.tgz`. In Unity, choose + > Add
+package from tarball..., or give the file's path in `manifest.json` in place of the folder's. It is
+made on a Mac, and its libraries are the Mac's.
 
 A project that holds copies of the scripts (`MeshExporter.cs`, `TriangleStripper.cs`,
 `ExportTest.cs`, `PackCheck.cs`, `ExporterSync/` and `SrFade.cs`) must lose them and their `.meta`
@@ -44,8 +49,8 @@ scene needn't be saved. In Prefab Mode it shows the prefab, lit as `pack_viewer`
 beside the Scene view, whose camera it looks through until you choose the scene's own.
 
 It needs a Mac, and a library that the window's Build It button builds, or
-`unity_exporter/native/build.sh`. After a change to the library in `lib/`, build it again: an open
-window loads the new one at once.
+`unity_exporter/native/build.sh`. A package that came as a `.tgz` has it. After a change to the
+library in `lib/`, build it again: an open window loads the new one at once.
 
 | In the toolbar | What it does |
 |---|---|
@@ -73,8 +78,10 @@ how fast a board draws the scene: measure that on the board.
 
 The namespace `SR` is the whole library in C#: `SR.Backbuffer` for 2D, `SR.ZBuffer`, `SR.Mesh` and
 `SR.Camera` for 3D, `SR.World` for the scene graph and `SR.Assets` for asset packs. It runs in the
-Mac's editor, in Edit Mode and Play Mode; players and other editors are to come. It needs a library,
-which `unity_exporter/native/build.sh` builds, or the live view's Build It button.
+Mac's editor, in Edit Mode and Play Mode, and in Mac players, with Mono or IL2CPP, on Apple's
+processors and Intel's; other platforms are to come. It needs a library, which
+`unity_exporter/native/build.sh` builds, or the live view's Build It button. A package that came as
+a `.tgz` has it.
 
 Write the names with `SR.`, not `using SR;`: Unity has a `Mesh`, a `Camera` and a `Color` too.
 
@@ -132,7 +139,9 @@ public class Game : MonoBehaviour
   scripts, what wasn't disposed of is freed and the Console names it.
 - **Mistakes.** A failed assert of the library's is an `SR.AssertException` that says which. Using
   another copy of a handle after its `Dispose()` is an exception too, until 8 MB more has been
-  freed.
+  freed. The library's asserts are in the editor and in Development Builds. A released player has
+  none, so a call that breaks its contract there can do anything, as in C: try a game in one of the
+  others first.
 - **`SR.Native`** has every C function under its own name, with C's pointers, for what the methods
   leave out, such as displays, probes and scanline functions. It takes `unsafe` code.
 
@@ -141,4 +150,5 @@ one thread. A `Ref`, such as `Get()`'s, is an address: it isn't checked and last
 pack.
 
 After a change to the library in `lib/`, build it again. When Unity next has the focus, it reloads
-the scripts and the new library with them.
+the scripts and the new library with them. The players' libraries are built with it: a player has
+the library as it was when the player was built.

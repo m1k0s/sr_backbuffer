@@ -5,12 +5,12 @@ it, and what its menus do): `Editor/MeshExporter.cs`, `Editor/TriangleStripper.c
 dependencies, so it can be compiled and tested outside Unity), `Runtime/Fade.cs` (a component
 that fades a GameObject's subtree) and the C# bindings (`native/AGENTS.md`). They run in the Unity
 project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Packages/manifest.json` names a
-checkout's `package/`: a change in another worktree reaches it only when the user changes that path,
-so say so when handing one over and to change it back before the worktree goes.
+checkout's `package/`: another worktree's reaches it only when the user changes that path, so say so
+when handing one over and to change it back before the worktree goes.
 
 - Unity writes a `.meta` file beside each new file in `package/`: commit them. `Fade.cs.meta`'s
-  GUID is how scenes and prefabs find the component. What Unity shouldn't import stays out of
-  `package/`.
+  GUID is how scenes and prefabs find the component. What Unity shouldn't import goes elsewhere,
+  or in a folder named `...~`.
 - `check.sh` type-checks the package against the Unity project's editor, without opening Unity, then
   runs `PackCheck.cs`: the pack writer on a prefab and a scene made by hand, loaded and drawn by
   `make_pack.py --view` (`check.sh PNG` keeps the drawing), the live view's library and the bindings.

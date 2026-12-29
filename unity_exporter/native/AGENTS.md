@@ -1,9 +1,16 @@
 # unity_exporter/native
 
-The two libraries that the Unity package loads (`build.sh`): the live view's (`sr_view.c`, notes in
-`../AGENTS.md`) and the C# bindings' (`sr_unity.c`), whose C# is in `../package/Runtime/`, namespace
-`SR`. `../check.sh` checks both, the bindings with `../BindingsCheck.cs`.
+The libraries that the Unity package loads: the live view's (`sr_view.c`, notes in `../AGENTS.md`)
+and the C# bindings' (`sr_unity.c`), with asserts and without, whose C# is in `../package/Runtime/`,
+namespace `SR`. `build.sh` builds them into `../package/`, where git ignores them, and `package.sh`
+packs it with them into a `.tgz`. `../check.sh` checks them, the bindings with
+`../BindingsCheck.cs`, and `../check_player.sh` runs that in Mac players: run it after a change to
+how they load or are built.
 
+- `plugins/` has the libraries' `.meta` files, which `build.sh` copies beside them: committed in
+  `../package/`, Unity would delete them from a checkout that hasn't built the libraries. Which of
+  the bindings' two a player gets is up to `PlayerLibraries.cs`: Unity ignores a native plugin's
+  define constraints.
 - `make_bindings.py` makes `../package/Runtime/Generated/` and `generated/exports.c` from the
   library's headers: run it after changing one, comments included, as they are the C#'s docs. A new
   public declaration that its tables don't cover stops it and so `tools/precommit.sh`: say in a
