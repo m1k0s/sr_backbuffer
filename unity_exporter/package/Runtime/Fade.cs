@@ -1,4 +1,4 @@
-// Fades a GameObject and everything under it, for Assets > Export Asset Pack..., which exports it as
+// Fades a GameObject and everything under it, for Assets > SR > Export Pack..., which exports it as
 // its node's fade (sr_3d_node_t::fade), and a clip that animates it as a fade channel. The
 // Flattened export and mesh headers leave it out.
 //

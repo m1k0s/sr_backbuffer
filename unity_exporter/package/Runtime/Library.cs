@@ -97,7 +97,7 @@ namespace SR
 		}
 
 		// How, in a checkout. A package that came in one file has its libraries in it.
-		private static string BuildIt => "run unity_exporter/native/build.sh (build.bat on Windows) in sr_backbuffer's checkout, or press Build It in Window > SR Live View";
+		private static string BuildIt => "run unity_exporter/native/build.sh (build.bat on Windows) in sr_backbuffer's checkout, or press Build It in Window > SR > Live View";
 #elif UNITY_STANDALONE
 		private static void Load()
 		{

@@ -2161,15 +2161,15 @@ namespace SrBackbuffer.Editor
 			return folders.Count > 0 ? folders[0] : "";
 		}
 
-		[MenuItem ("File/Export/Export Mesh")]
+		// One alone, as the Hierarchy's menu calls an item once for each GameObject selected.
+		[MenuItem ("GameObject/SR/Export Mesh...", true)]
+		static bool ExportValidate() => Selection.gameObjects.Length == 1 && !EditorUtility.IsPersistent(Selection.gameObjects[0]);
+
+		// Exports the GameObject selected in the Hierarchy, where it stands. The Hierarchy's menu has only the
+		// items of a priority below 50.
+		[MenuItem ("GameObject/SR/Export Mesh...", false, 49)]
 		static void Export()
 		{
-			if (Selection.gameObjects.Length == 0)
-			{
-				Debug.LogWarning("Nothing selected.");
-				return;
-			}
-
 			var meshName = MeshFileName(Selection.gameObjects[0].name);
 			var fileName = EditorUtility.SaveFilePanel("Export .h file", MeshFolder(meshName), meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
@@ -2206,25 +2206,20 @@ namespace SrBackbuffer.Editor
 			return assets;
 		}
 
-		// The prefabs and models selected in the Project window.
-		private static List<GameObject> SelectedMeshAssets()
-		{
-			var assets = new List<GameObject>();
-			foreach (var go in Selection.GetFiltered<GameObject>(SelectionMode.Assets))
-			{
-				if (EditorUtility.IsPersistent(go)) { assets.Add(go); }
-			}
-			return assets;
-		}
+		// Whether an asset is a prefab or a model.
+		private static bool IsMeshAsset(Object asset) => asset is GameObject && EditorUtility.IsPersistent(asset);
 
-		[MenuItem ("Assets/Export Meshes...", true)]
+		// The prefabs and models selected in the Project window.
+		private static List<GameObject> SelectedMeshAssets() => Selection.GetFiltered<GameObject>(SelectionMode.Assets).Where(IsMeshAsset).ToList();
+
+		[MenuItem ("Assets/SR/Export Meshes...", true)]
 		static bool ExportSelectedAssetsValidate() => SelectedMeshAssets().Count > 0;
 
 		// Exports every prefab and model selected in the Project window into one folder, each to
 		// <its name>.h (MeshFileName), but one the checkout has to its own folder. Each is exported as Export Mesh exports it placed in a
 		// scene: an instance at the origin, keeping the root's rotation and scale, made in a
 		// preview scene so that the open scenes don't change.
-		[MenuItem ("Assets/Export Meshes...", false, 30)]
+		[MenuItem ("Assets/SR/Export Meshes...", false, 42)]
 		static void ExportSelectedAssets()
 		{
 			var assets = SelectedMeshAssets();
@@ -2477,17 +2472,9 @@ namespace SrBackbuffer.Editor
 			public bool Smooth;
 		}
 
-		// The sprites, sprite textures and sprite atlases selected in the Project window.
-		private static List<Object> SelectedSpriteAssets()
-		{
-			var assets = new List<Object>();
-			foreach (var o in Selection.GetFiltered<Object>(SelectionMode.Assets))
-			{
-				if (o is SpriteAtlas || o is Sprite) { assets.Add(o); }
-				else if (o is Texture2D && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(o)) is TextureImporter { textureType: TextureImporterType.Sprite }) { assets.Add(o); }
-			}
-			return assets;
-		}
+		// Whether an asset is a sprite, a sprite texture or a sprite atlas.
+		private static bool IsSpriteAsset(Object asset) => asset is SpriteAtlas || asset is Sprite ||
+			(asset is Texture2D && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(asset)) is TextureImporter { textureType: TextureImporterType.Sprite });
 
 		// A rect in a texture's pixels, which an exported sprite's must be.
 		private static int WholePixels(float value, string user)
@@ -2988,7 +2975,7 @@ namespace SrBackbuffer.Editor
 			}
 
 			// A prefab of root's instance. The game places the instance, so the root's position is
-			// left out, as Export Asset Pack (Flattened) leaves it: its rotation and scale stay.
+			// left out, as a flattened pack (WritePack) leaves it: its rotation and scale stay.
 			public PackPrefab Prefab(string name, Transform root)
 			{
 				var prefab = new PackPrefab { Name = name };
@@ -5215,112 +5202,11 @@ namespace SrBackbuffer.Editor
 			});
 		}
 
-		// Where Export Asset Pack last wrote a pack.
-		private const string PackFilePref = "MeshExporter.PackFile";
+		// Whether a pack can hold an asset: a prefab, a model, a scene or what IsSpriteAsset takes.
+		internal static bool IsPackAsset(Object asset) => IsMeshAsset(asset) || IsSpriteAsset(asset) || asset is SceneAsset;
 
-		// Whether both Export Asset Packs write the names of the pack's ids (BuildPack), which
-		// pack_viewer shows in place of ids and games don't need: off until ticked in the menu. Export
-		// Asset Pack then keeps every GameObject as a node with an id too (PrefabBuilder.NamesAll).
-		private const string PackNamesPref = "MeshExporter.PackNames";
-		private const string PackNamesMenu = "Assets/Export Asset Packs With Names";
-
-		[MenuItem (PackNamesMenu, true)]
-		static bool TogglePackNamesValidate()
-		{
-			Menu.SetChecked(PackNamesMenu, EditorPrefs.GetBool(PackNamesPref, false));
-			return true;
-		}
-
-		[MenuItem (PackNamesMenu, false, 33)]
-		static void TogglePackNames() => EditorPrefs.SetBool(PackNamesPref, !EditorPrefs.GetBool(PackNamesPref, false));
-
-		// The scenes selected in the Project window.
-		private static List<SceneAsset> SelectedScenes() => new (Selection.GetFiltered<SceneAsset>(SelectionMode.Assets));
-
-		[MenuItem ("Assets/Export Asset Pack...", true)]
-		static bool ExportAssetPackValidate() => SelectedMeshAssets().Count > 0 || SelectedSpriteAssets().Count > 0 || SelectedScenes().Count > 0;
-
-		// Exports the prefabs and models selected in the Project window into one asset pack, each
-		// as a prefab of nodes (PrefabBuilder) named as Export Meshes names its file; the scenes
-		// selected, each as a scene; and the sprites, sprite textures and sprite atlases selected
-		// (CollectSprites). The ids header goes beside the app when the pack goes into an app's
-		// resources/ folder, else beside the pack: <pack>_assets.h.
-		[MenuItem ("Assets/Export Asset Pack...", false, 31)]
-		static void ExportAssetPack() => ExportPack(false);
-
-		[MenuItem ("Assets/Export Asset Pack (Flattened)...", true)]
-		static bool ExportFlattenedAssetPackValidate() => SelectedMeshAssets().Count > 0 || SelectedSpriteAssets().Count > 0;
-
-		// As Export Asset Pack, but each prefab and model a mesh, as Export Meshes exports it (an
-		// instance at the origin), for a game without scenes. Scenes aren't exported.
-		[MenuItem ("Assets/Export Asset Pack (Flattened)...", false, 32)]
-		static void ExportFlattenedAssetPack() => ExportPack(true);
-
-		private static void ExportPack(bool flatten)
-		{
-			var title = flatten ? "Export Asset Pack (Flattened)" : "Export Asset Pack";
-			var assets = SelectedMeshAssets();
-			var spriteAssets = SelectedSpriteAssets();
-			var sceneAssets = flatten ? new List<SceneAsset>() : SelectedScenes();
-			var selected = assets.Count + spriteAssets.Count + sceneAssets.Count;
-			if (selected == 0) return;
-			var last = EditorPrefs.GetString(PackFilePref, "");
-			var fileName = EditorUtility.SaveFilePanel($"Export {selected} assets as an asset pack", last.Length > 0 ? Path.GetDirectoryName(last) : "",
-				last.Length > 0 ? Path.GetFileNameWithoutExtension(last) : "assets", "srpack");
-			if (string.IsNullOrEmpty(fileName)) return;
-			EditorPrefs.SetString(PackFilePref, fileName);
-			var all = new List<Object>(assets);
-			all.AddRange(spriteAssets);
-			all.AddRange(sceneAssets);
-			EditorUserSettings.SetConfigValue(LastPackSetting, JsonUtility.ToJson(new LastPack
-			{
-				File = fileName,
-				Flatten = flatten,
-				Assets = all.ConvertAll(asset => GlobalObjectId.GetGlobalObjectIdSlow(asset).ToString())
-			}));
-			WritePack(title, assets, spriteAssets, sceneAssets, flatten, fileName);
-		}
-
-		// What the last Export Asset Pack was of, for Export Asset Pack Again: kept with the project's
-		// user settings, as its assets are the project's.
-		[System.Serializable]
-		private class LastPack
-		{
-			public string File;
-			public bool Flatten;
-			public List<string> Assets;		// GlobalObjectIds, as a sprite is a part of its texture's asset.
-		}
-		private const string LastPackSetting = "MeshExporter.LastPack";
-
-		[MenuItem ("Assets/Export Asset Pack Again", true)]
-		static bool ExportAssetPackAgainValidate() => !string.IsNullOrEmpty(EditorUserSettings.GetConfigValue(LastPackSetting));
-
-		// Exports the same assets as the last Export Asset Pack into the same file, whatever is selected.
-		[MenuItem ("Assets/Export Asset Pack Again", false, 34)]
-		static void ExportAssetPackAgain()
-		{
-			const string title = "Export Asset Pack Again";
-			var last = JsonUtility.FromJson<LastPack>(EditorUserSettings.GetConfigValue(LastPackSetting));
-			var assets = new List<GameObject>();
-			var spriteAssets = new List<Object>();
-			var sceneAssets = new List<SceneAsset>();
-			int gone = 0;
-			foreach (var text in last.Assets)
-			{
-				var asset = GlobalObjectId.TryParse(text, out var id) ? GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) : null;
-				if (asset is GameObject prefab) { assets.Add(prefab); }
-				else if (asset is SceneAsset scene) { sceneAssets.Add(scene); }
-				else if (asset != null) { spriteAssets.Add(asset); }
-				else { ++gone; }
-			}
-			if (gone > 0 || !Directory.Exists(Path.GetDirectoryName(last.File)))
-			{
-				var why = gone > 0 ? $"{gone} of the {last.Assets.Count} assets that {last.File} was made of are gone" : $"The folder of {last.File} is gone";
-				EditorUtility.DisplayDialog(title, $"{why}: use Export Asset Pack...", "OK");
-				return;
-			}
-			WritePack(title, assets, spriteAssets, sceneAssets, last.Flatten, last.File);
-		}
+		// Those selected in the Project window.
+		internal static List<Object> SelectedPackAssets() => InOrder(Selection.GetFiltered<Object>(SelectionMode.Assets).Where(IsPackAsset).ToList());
 
 		// The ids header of a pack: beside the app if the pack is in its resources/ folder, else beside the pack.
 		private static string IdsFileOf(string packFile)
@@ -5345,10 +5231,18 @@ namespace SrBackbuffer.Editor
 			return names;
 		}
 
-		// Exports assets into the pack fileName and its ids header (IdsFileOf). A pack in the project's own
-		// Assets folder gets its ids in C# there too, for the bindings (package/Runtime).
-		private static void WritePack(string title, List<GameObject> assets, List<Object> spriteAssets, List<SceneAsset> sceneAssets, bool flatten, string fileName)
+		// Exports assets (IsPackAsset) into the pack fileName and its ids header (IdsFileOf): each prefab and
+		// model as a prefab of nodes (PrefabBuilder) named as Export Meshes names its file, each scene as a scene,
+		// and the sprites (CollectSprites). With flatten, each prefab and model is a mesh, as Export Meshes exports
+		// it (an instance at the origin), for a game without scenes, which are left out. With names, the pack holds
+		// its ids' names (BuildPack), which pack_viewer shows in place of ids and games don't need, and every
+		// GameObject is a node with an id (PrefabBuilder.NamesAll). A pack in the project's own Assets folder gets
+		// its ids in C# there too, for the bindings (package/Runtime).
+		internal static void WritePack(string title, List<Object> packAssets, bool flatten, bool names, string fileName)
 		{
+			var assets = packAssets.OfType<GameObject>().ToList();
+			var sceneAssets = flatten ? new List<SceneAsset>() : packAssets.OfType<SceneAsset>().ToList();
+			var spriteAssets = packAssets.FindAll(IsSpriteAsset);
 			var headerName = IdsFileOf(fileName);
 
 			var textures = new HashSet<Texture2D>();
@@ -5367,7 +5261,7 @@ namespace SrBackbuffer.Editor
 			}
 			try
 			{
-				var (pack, ids) = PackOf(title, assets, spriteAssets, sceneAssets, flatten, EditorPrefs.GetBool(PackNamesPref, false), Path.GetFileName(fileName), Progress);
+				var (pack, ids) = PackOf(title, assets, spriteAssets, sceneAssets, flatten, names, Path.GetFileName(fileName), Progress);
 				File.WriteAllBytes(fileName, pack);
 				File.WriteAllText(headerName, ids);
 				if (Path.GetFullPath(fileName).StartsWith(Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar))
@@ -5413,7 +5307,7 @@ namespace SrBackbuffer.Editor
 			return script.Append("}\n").ToString();
 		}
 
-		// The pack of assets, as ExportPack writes it to a file named fileName, and its ids header. It is
+		// The pack of assets, as WritePack writes it to a file named fileName, and its ids header. It is
 		// the same for the same assets in any order. ExportTest.cs calls it too, so that what it
 		// makes is what the menu does. progress is given what is being exported and how far through
 		// the assets it is, and may throw to stop.
@@ -5496,14 +5390,14 @@ namespace SrBackbuffer.Editor
 			}
 		}
 
-		// The pack of what is open in the editor, for the live view, as Export Asset Pack makes it of the
-		// asset once it is saved: the active scene, or the root of the prefab open in Prefab Mode if that
+		// The pack of what is open in the editor, for the live view, as Export Pack makes it of the asset
+		// once it is saved, without names: the active scene, or the root of the prefab open in Prefab Mode if that
 		// isn't null. What is open isn't touched: sampling a clip marks what it moves as edited, so
 		// animated GameObjects are exported from copies. meshStarted is given each mesh's name before it is
 		// made, and may throw to stop. camera is the name of the one that the scene is drawn through, or null.
 		internal static (byte[] pack, string camera) PackOfOpen(GameObject prefab, System.Action<string> meshStarted)
 		{
-			var builder = new PrefabBuilder(new List<PackMesh>(), new List<PackSprite>()) { NamesAll = EditorPrefs.GetBool(PackNamesPref, false), MeshStarted = meshStarted };
+			var builder = new PrefabBuilder(new List<PackMesh>(), new List<PackSprite>()) { MeshStarted = meshStarted };
 			var prefabs = new List<PackPrefab>();
 			var scenes = new List<PackScene>();
 			var copies = EditorSceneManager.NewPreviewScene();
@@ -5525,7 +5419,7 @@ namespace SrBackbuffer.Editor
 					scenes.Add(builder.Scene(scene.name.Length > 0 ? MeshFileName(scene.name) : "untitled", System.Array.ConvertAll(scene.GetRootGameObjects(), Untouched)));
 					prefabs.Add(scenes[0].Environment);
 				}
-				var pack = BuildPack(builder.Meshes, builder.Sprites, prefabs, scenes, builder.NodeNames, builder.UntaggedNames, "OPEN", "open.srpack", builder.NamesAll).Item1;
+				var pack = BuildPack(builder.Meshes, builder.Sprites, prefabs, scenes, builder.NodeNames, builder.UntaggedNames, "OPEN", "open.srpack", false).Item1;
 				return (pack, scenes.Count > 0 ? scenes[0].CameraName : null);
 			}
 			finally

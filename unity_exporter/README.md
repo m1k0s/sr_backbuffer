@@ -30,14 +30,34 @@ the same GUID. A script that names it needs the new name.
 
 ## The menus
 
-| Menu | What it writes |
+All of them are under SR. Assets > SR is in the Project window's right-click menu too, and
+GameObject > SR in the Hierarchy's.
+
+| Menu | What it does |
 |---|---|
-| File > Export > Export Mesh | The selected GameObject as a C header, for `sr_3d_draw_mesh()`. |
-| Assets > Export Meshes... | Each selected prefab and model as a header. |
-| Assets > Export Asset Pack... | The selected prefabs, models, scenes and sprites as one pack (`.srpack`) and a header of its ids. |
-| Assets > Export Asset Pack (Flattened)... | The same, with each prefab one mesh, for a game without a scene graph. |
-| Assets > Export Asset Pack Again | The last pack again, of the same assets into the same file, with no dialog. |
-| Assets > Export Asset Packs With Names | Ticked, packs hold their names too, which `pack_viewer` shows. |
+| Assets > SR > Export Pack... | Opens the Packs window with the selected prefabs, models, scenes and sprites as a new pack. |
+| Assets > SR > Export Pack Again | Exports the last pack again, with its own settings into the same file, with no dialog. |
+| Assets > SR > Export Meshes... | Writes each selected prefab and model as a C header, for `sr_3d_draw_mesh()`. |
+| GameObject > SR > Export Mesh... | Writes the selected GameObject as a header. |
+| Window > SR > Live View | Shows the open scene as a board would draw it (below). |
+| Window > SR > Packs | Shows the packs exported from the project, to change and to export again. |
+
+Any of them can have a key of your own: Edit > Shortcuts (on a Mac, Unity > Shortcuts), under Main Menu.
+
+## The Packs window
+
+Export writes the pack that is shown (`.srpack`) and a header of its ids. The menu at the top chooses
+among the packs exported from the project, each of which keeps its own settings:
+
+| Setting | What it is |
+|---|---|
+| File | Where the pack goes. A new pack asks when it is first exported. |
+| Assets | What it is made of. Drag more onto the list from the Project window. |
+| Each prefab as one mesh | For a game without a scene graph. Scenes are left out. |
+| Keep names | The pack holds its names too, which `pack_viewer` shows and a game doesn't need, and every GameObject as a node. |
+
+Remove takes a pack off the list and leaves its files. The list is yours, not the project's: it is in
+the project's `UserSettings` folder, as the files may be in your own checkout of a game.
 
 The first export after Unity loads its scripts can take seconds, as it strips each mesh; later ones
 strip only what has changed.
@@ -58,10 +78,11 @@ rebuilt, Unity imports the packs again by itself.
 
 ## The live view
 
-Window > SR Live View shows the open scene as the library draws it, in RGB565 at a board's size, and
+Window > SR > Live View shows the open scene as the library draws it, in RGB565 at a board's size, and
 follows each edit: something moved, added, deleted or undone, a light, a material, a texture. The
-scene needn't be saved. In Prefab Mode it shows the prefab, lit as `pack_viewer` lights one. Dock it
-beside the Scene view, whose camera it looks through until you choose the scene's own.
+scene needn't be saved. It draws what a pack without names does. In Prefab Mode it shows the prefab,
+lit as `pack_viewer` lights one. Dock it beside the Scene view, whose camera it looks through until
+you choose the scene's own.
 
 It needs a library that the window's Build It button builds, or `unity_exporter/native/build.sh`
 (`build.bat` on Windows). A package that came as a `.tgz` has it. After a change to the library in

@@ -10,9 +10,9 @@ using Debug = UnityEngine.Debug;
 namespace SrBackbuffer.Editor
 {
 	/// <summary>
-	/// Window > SR Live View: the open scene, or the prefab open in Prefab Mode, as sr_backbuffer draws it on
+	/// Window > SR > Live View: the open scene, or the prefab open in Prefab Mode, as sr_backbuffer draws it on
 	/// a board, following each edit and the Scene view's camera. An edit exports the whole scene again, in
-	/// memory, as Export Asset Pack does (ExportMesh.PackOfOpen), and the library loads and draws that
+	/// memory, as Export Pack does (ExportMesh.PackOfOpen), and the library loads and draws that
 	/// pack (NativeView). A camera that moves only draws it again.
 	/// </summary>
 	public sealed class LiveView : EditorWindow
@@ -64,7 +64,7 @@ namespace SrBackbuffer.Editor
 		[NonSerialized] private double _drawn;
 		[NonSerialized] private Vector2 _scroll;
 
-		[MenuItem("Window/SR Live View")]
+		[MenuItem("Window/SR/Live View")]
 		private static void Open() => GetWindow<LiveView>("SR Live View");
 
 		private void OnEnable()
