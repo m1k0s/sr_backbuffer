@@ -9,6 +9,9 @@
 #                                         same headers
 #       libsr_unity_development           with asserts: the editor's and Development Builds'
 #       libsr_unity                       without: other players'
+#   package/Runtime/Source/               sr_unity_source.h, the bindings' again as one source, joined
+#                                         from sr_unity_source.c: IL2CPP compiles it into the players
+#                                         of iOS, Android and the Web
 #
 # They end in .dylib on a Mac and in .so on Linux; Windows' are sr_view.dll and so on. The asserts are
 # assert.h's, which turns them into messages. The bindings are made again first (make_bindings.py), as
@@ -98,4 +101,8 @@ wait $view
 wait $development
 cp $native/plugins/Plugins.meta $package/Runtime/
 cp $native/plugins/*.$end.meta $package/Runtime/Plugins/
+"$program" join --out $package/Runtime/Source/sr_unity_source.h -I$native $native/sr_unity_source.c
+cp $native/plugins/sr_unity_source.h.meta $package/Runtime/Source/
+# Only that it compiles, both ways: in one source, the files' own names can clash.
+for source in $package/Runtime/Source/*.c; do ${CC:-cc} -fsyntax-only -Wall -Wno-unused-function -Werror $source; done
 if [ -n "$others" ]; then wait $others; fi

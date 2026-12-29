@@ -166,6 +166,14 @@ const char* sr_unity_error(void)
 #error "SR_UNITY_THREADS_MAX is more than thread_pool.h's pool can have"
 #endif
 
+// The Web's threads start once the page's own has returned to the browser, so one that waits here for
+// them to start could wait for ever: 3D is drawn on that one alone.
+#if defined(__EMSCRIPTEN__)
+#define THREADS_AT_FIRST 1
+#else
+#define THREADS_AT_FIRST thread_pool_processors()
+#endif
+
 // What display_run adds to platforms/desktop/thread_pool.c's pool, which it shares with the desktops.
 // The pool's threads never call C#.
 static struct
@@ -182,7 +190,7 @@ uint32_t sr_unity_threads(void)
 {
     if (jobs.threads == 0)
     {
-        const uint32_t processors = thread_pool_processors();
+        const uint32_t processors = THREADS_AT_FIRST;
         jobs.threads = processors > SR_UNITY_THREADS_MAX ? SR_UNITY_THREADS_MAX : processors;
     }
     return jobs.threads;
@@ -191,7 +199,11 @@ uint32_t sr_unity_threads(void)
 void sr_unity_set_threads(uint32_t count)
 {
     assert(count >= 1 && count <= SR_UNITY_THREADS_MAX);
+#if defined(__EMSCRIPTEN__)
+    SR_UNUSED(count);
+#else
     jobs.threads = count;
+#endif
 }
 
 // Runs a job. An assert that fails in it ends that job alone: the others are run, and display_run
@@ -206,7 +218,7 @@ static void job_caught(void* data, uint32_t index)
     sr_unity_thread_t* const thread = sr_unity_thread();
     jmp_buf* const outer = thread->called;
     thread->called = &here;
-    if (_setjmp(here) == 0) { jobs.job(jobs.data, index); }
+    if (SR_UNITY_SET_JUMP(here) == 0) { jobs.job(jobs.data, index); }
     else if (__atomic_exchange_n(&jobs.failed, 1u, __ATOMIC_RELAXED) == 0) { memcpy(jobs.error, thread->error, sizeof(jobs.error)); }
     thread->called = outer;
 #endif
@@ -249,7 +261,11 @@ typedef struct block_t
 
 #define BLOCK_LIVE 0x65766966c6b636f6ull
 #define BLOCK_DEAD 0xdeadb10cdeadb10cull    // Library.Dead.
+#if defined(__EMSCRIPTEN__)
+#define MAPPED_SIZE SIZE_MAX                // No block is pages of its own: the Web can't give some of them back.
+#else
 #define MAPPED_SIZE (64u * 1024u)           // From here on a block is pages of its own, and only its first is kept.
+#endif
 #define KEPT_SIZE (8u * 1024u * 1024u)      // How much is kept.
 
 // Lists whose ends are themselves.

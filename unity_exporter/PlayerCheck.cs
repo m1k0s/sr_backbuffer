@@ -7,11 +7,17 @@
 // checks them in the editor, as below, and builds PROJECT/development.app and PROJECT/release.app, or
 // for Win64 and Linux64 the folders development and release, with check.exe or check in them. Mono's
 // for the Mac are for both of its processors, IL2CPP's for Apple's alone, as C++ takes long to compile.
+// For iOS they are the folders of Xcode's projects, for the simulator, for WebGL those of the pages, and
+// for Android development.apk and release.apk, for both of its processors.
 //
 //   PLAYER -batchmode -nographics -check PACK VIEW SECONDS -report FILE
 //
 // runs BindingsCheck.cs in a player, and checks what needs Unity: that an imported SR.Pack loads and that
 // SR.Display shows what was drawn, its scene too. It writes "passed" or what is wrong into FILE.
+//
+// A player on iOS, Android or the Web takes no arguments: PACK and VIEW are its resources check_pack and
+// check_view, SECONDS is 0.5, and it logs the report, each line after "PlayerCheck: " and the last
+// "PlayerCheck: end".
 
 using System;
 using System.IO;
@@ -19,6 +25,30 @@ using UnityEngine;
 
 internal static class PlayerCheck
 {
+#if !UNITY_EDITOR && (UNITY_IOS || UNITY_ANDROID || UNITY_WEBGL)
+	// What the arguments would be.
+	private static string[] CheckArguments() => new[] { Copied("check_pack"), Copied("check_view"), "0.5" };
+
+	// A resource's bytes in a file of their own.
+	private static string Copied(string resource)
+	{
+		var path = Path.Combine(Application.persistentDataPath, resource);
+		File.WriteAllBytes(path, Resources.Load<TextAsset>(resource).bytes);
+		return path;
+	}
+
+	private static void Report(string text)
+	{
+		Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+		foreach (var line in text.TrimEnd().Split('\n')) { Debug.Log($"PlayerCheck: {line}"); }
+		Debug.Log("PlayerCheck: end");
+	}
+#else
+	private static string[] CheckArguments() => After("-check", 3);
+
+	private static void Report(string text) => File.WriteAllText(After("-report", 1)[0], text);
+#endif
+
 	private static string[] After(string option, int count)
 	{
 		var arguments = Environment.GetCommandLineArgs();
@@ -51,7 +81,7 @@ internal static class PlayerCheck
 		bool passed = false;
 		try
 		{
-			var check = After("-check", 3);
+			var check = CheckArguments();
 			passed = BindingsCheck.Main(new[] { "", check[0], check[1], check[2] }) == 0;
 			passed &= ChecksUnity(output);
 		}
@@ -61,7 +91,7 @@ internal static class PlayerCheck
 			passed = false;
 		}
 		var processor = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
-		File.WriteAllText(After("-report", 1)[0], $"{(passed ? "passed" : "FAILED")} on {processor}: {output}");
+		Report($"{(passed ? "passed" : "FAILED")} on {processor}: {output}");
 		return passed;
 	}
 
@@ -122,11 +152,24 @@ internal static class PlayerCheck
 		// The report says what is wrong.
 		Check();
 		bool il2cpp = After("-backend", 1)[0] == "il2cpp";
-		UnityEditor.PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,
-			il2cpp ? UnityEditor.ScriptingImplementation.IL2CPP : UnityEditor.ScriptingImplementation.Mono2x);
-		UnityEditor.EditorUserBuildSettings.SetPlatformSettings("Standalone", "OSXUniversal", "Architecture", il2cpp ? "ARM64" : "x64ARM64");
 		var target = UnityEditor.EditorUserBuildSettings.activeBuildTarget;
-		var end = target switch { UnityEditor.BuildTarget.StandaloneOSX => ".app", UnityEditor.BuildTarget.StandaloneWindows64 => "/check.exe", _ => "/check" };
+		var named = UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(UnityEditor.BuildPipeline.GetBuildTargetGroup(target));
+		UnityEditor.PlayerSettings.SetScriptingBackend(named, il2cpp ? UnityEditor.ScriptingImplementation.IL2CPP : UnityEditor.ScriptingImplementation.Mono2x);
+		UnityEditor.PlayerSettings.SetApplicationIdentifier(named, "com.steliaros.srcheck");
+		UnityEditor.EditorUserBuildSettings.SetPlatformSettings("Standalone", "OSXUniversal", "Architecture", il2cpp ? "ARM64" : "x64ARM64");
+		UnityEditor.PlayerSettings.iOS.sdkVersion = UnityEditor.iOSSdkVersion.SimulatorSDK;
+		UnityEditor.PlayerSettings.iOS.simulatorSdkArchitecture = UnityEditor.AppleMobileArchitectureSimulator.ARM64;
+		UnityEditor.PlayerSettings.Android.targetArchitectures = UnityEditor.AndroidArchitecture.ARMv7 | UnityEditor.AndroidArchitecture.ARM64;
+		// As a plain file server's, which doesn't say that a file is compressed.
+		UnityEditor.PlayerSettings.WebGL.compressionFormat = UnityEditor.WebGLCompressionFormat.Disabled;
+		var end = target switch
+		{
+			UnityEditor.BuildTarget.StandaloneOSX => ".app",
+			UnityEditor.BuildTarget.StandaloneWindows64 => "/check.exe",
+			UnityEditor.BuildTarget.StandaloneLinux64 => "/check",
+			UnityEditor.BuildTarget.Android => ".apk",
+			_ => ""
+		};
 		var scenes = new[] { "Assets/Empty.unity" };
 		var empty = UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene);
 		UnityEditor.SceneManagement.EditorSceneManager.SaveScene(empty, scenes[0]);

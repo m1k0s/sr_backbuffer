@@ -20,8 +20,9 @@ To use another checkout's exporter, change the path.
 For a project without a checkout, `unity_exporter/native/package.sh` builds the package's libraries
 and packs it with them into `com.steliaros.sr_backbuffer.unity-0.1.0.tgz`. In Unity, choose + > Add
 package from tarball..., or give the file's path in `manifest.json` in place of the folder's. Its
-libraries are those of the system that it was made on, a Mac or Linux. With `--remote`, which needs the
-maintainer's machines, it has those of macOS, Windows and Linux.
+libraries are those of the system that it was made on, a Mac or Linux, and the source that iOS, Android
+and Web players are built with. With `--remote`, which needs the maintainer's machines, it has the
+libraries of macOS, Windows and Linux.
 
 A project that holds copies of the scripts (`MeshExporter.cs`, `TriangleStripper.cs`,
 `ExportTest.cs`, `PackCheck.cs`, `ExporterSync/` and `SrFade.cs`) must lose them and their `.meta`
@@ -121,12 +122,16 @@ editor, in Edit Mode and Play Mode, and in players, with Mono or IL2CPP, on:
 | macOS | Apple's and Intel's | 10.13 or later, or 11 on Apple's |
 | Windows | x64 | |
 | Linux | x64 | glibc 2.34 or later, as in Ubuntu 22.04 and Debian 12 |
+| iOS | ARM64, and the simulator's | IL2CPP |
+| Android | ARM64 and ARMv7 | IL2CPP alone: a new project's Scripting Backend may be Mono |
+| Web | WebAssembly | IL2CPP, and 3D is drawn on one thread |
 
 It needs a library, which the live view's Build It button builds, or `unity_exporter/native/build.sh`
 (on Windows `build.bat`, which needs Visual Studio's C++ build tools and its C++ Clang tools). A
 package that came as a `.tgz` has it. A player needs the library of its own system: one for Windows,
 built in a Mac's editor from a checkout, needs `sr_unity.dll` from a Windows machine in
-`package/Runtime/Plugins/`.
+`package/Runtime/Plugins/`. An iOS, Android or Web player needs none: IL2CPP compiles the library into it
+from `package/Runtime/Source/`, where any system's build puts it.
 
 Write the names with `SR.`, not `using SR;`: Unity has a `Mesh`, a `Camera` and a `Color` too.
 
@@ -175,7 +180,7 @@ public class Game : MonoBehaviour
   same without the component, to draw when you like. `screen.PixelAt(hit.textureCoord)` gives the
   pixel for `World.Pick()`.
 - **Threads.** 3D in an `SR.Screen` or an `SR.Display` is drawn on every processor, or on
-  `SR.Threads.count` threads: 1 is the calling one alone. It is queued, then drawn together at the
+  `SR.Threads.count` threads: 1 is the calling one alone, as it always is on the Web. It is queued, then drawn together at the
   next 2D call or in `Present()`, which `SR.Screen` calls after `draw`. Until then, leave the meshes,
   textures and materials that it uses as they are, and the fog that a world's `fog` refers to. Nodes
   can change at once, and `Dispose()` draws what is queued first. An `SR.Backbuffer` made with `new`

@@ -40,11 +40,12 @@ void sr_unity_display_present(sr_display_t* display, uint32_t* pixels);
  */
 void sr_unity_draw_queued(void);
 
-/** Returns how many threads 3D is drawn on, the calling one included: as many as there are processors, until sr_unity_set_threads(). */
+/** Returns how many threads 3D is drawn on, the calling one included: as many as there are processors, until sr_unity_set_threads(). On the Web it is always 1. */
 uint32_t sr_unity_threads(void);
 
 /**
- *  Sets how many threads 3D is drawn on. A display's work is split to suit them from its next frame on.
+ *  Sets how many threads 3D is drawn on, except on the Web, where it does nothing. A display's work is
+ *  split to suit them from its next frame on.
  *  @param count    how many, the calling one included: 1 to SR_UNITY_THREADS_MAX.
  */
 void sr_unity_set_threads(uint32_t count);
@@ -139,7 +140,7 @@ void sr_unity_queue_failed(sr_backbuffer_t* queued);
     sr_unity_thread_t* const sr_unity_this = sr_unity_thread(); \
     jmp_buf* const sr_unity_outer = sr_unity_this->called; \
     sr_unity_this->called = &sr_unity_here; \
-    if (_setjmp(sr_unity_here) != 0) \
+    if (SR_UNITY_SET_JUMP(sr_unity_here) != 0) \
     { \
         sr_unity_this->called = sr_unity_outer; \
         sr_unity_queue_failed(sr_unity_queued_before); \

@@ -37,3 +37,5 @@ __pycache__/
 unity_exporter/package/Native~/
 unity_exporter/package/Runtime/Plugins/
 unity_exporter/package/Runtime/Plugins.meta
+unity_exporter/package/Runtime/Source/sr_unity_source.h
+unity_exporter/package/Runtime/Source/sr_unity_source.h.meta

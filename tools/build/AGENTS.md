@@ -22,6 +22,8 @@ are side by side under `#if defined(_WIN32)`; each platform compiles only its ow
   working for later revisions' scripts.
 - `objects` compiles a tool's sources as `check` does (`tools/assets/make_pack.py`): test it with
   `check_make_pack.py`, with gcc and clang.
+- `join` makes one source of several for the Unity package: test it with `unity_exporter/native/build.sh`,
+  which compiles what it wrote.
 - Test a change to `check` with `tools/check/regression.sh`, `--sanitize`, `--compare`,
   `coverage.sh` and `regression.bat` with clang-cl and cl.
 - CI builds `--trace` but not `--tracy DIR`, as it has no checkout of Tracy: after a change to it,
