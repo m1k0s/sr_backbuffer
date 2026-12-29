@@ -2454,7 +2454,7 @@ namespace SR
 		}
 
 		/// <summary>Returns how many threads 3D is drawn on, the calling one included: as many as there are processors,
-		/// until Native.sr_unity_set_threads().</summary>
+		/// until Native.sr_unity_set_threads(). On the Web it is always 1.</summary>
 		internal static uint sr_unity_threads()
 		{
 			uint result;
@@ -2462,8 +2462,8 @@ namespace SR
 			return result;
 		}
 
-		/// <summary>Sets how many threads 3D is drawn on. A display's work is split to suit them from its next frame
-		/// on.</summary>
+		/// <summary>Sets how many threads 3D is drawn on, except on the Web, where it does nothing. A display's work is
+		/// split to suit them from its next frame on.</summary>
 		/// <param name="count">How many, the calling one included: 1 to Native.SR_UNITY_THREADS_MAX.</param>
 		internal static void sr_unity_set_threads(uint count)
 		{

@@ -1,3 +1,6 @@
+#if !UNITY_EDITOR && ENABLE_IL2CPP && (UNITY_IOS || UNITY_ANDROID || UNITY_WEBGL)
+#define SR_COMPILED_IN
+#endif
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -22,11 +25,13 @@ namespace SR
 	/// two of it into Plugins/: with asserts for the editor and Development Builds, and without for other
 	/// players, each of which ships with its own (Editor/PlayerLibraries.cs), found by DllImport. The
 	/// editor loads it from its file (LibraryFile.cs), and a rebuilt one takes its place at the next
-	/// script reload.
+	/// script reload. On iOS, Android and the Web, IL2CPP compiles it into the player from Source/.
 	/// </summary>
 	internal static unsafe class Library
 	{
-#if UNITY_STANDALONE && DEVELOPMENT_BUILD && !UNITY_EDITOR
+#if SR_COMPILED_IN
+		[DllImport("__Internal")] private static extern Exports* sr_unity_library();
+#elif UNITY_STANDALONE && DEVELOPMENT_BUILD && !UNITY_EDITOR
 		[DllImport("sr_unity_development")] private static extern Exports* sr_unity_library();
 #elif UNITY_STANDALONE && !UNITY_EDITOR
 		[DllImport("sr_unity")] private static extern Exports* sr_unity_library();
@@ -98,11 +103,15 @@ namespace SR
 
 		// How, in a checkout. A package that came in one file has its libraries in it.
 		private static string BuildIt => "run unity_exporter/native/build.sh (build.bat on Windows) in sr_backbuffer's checkout, or press Build It in Window > SR > Live View";
-#elif UNITY_STANDALONE
+#elif UNITY_STANDALONE || SR_COMPILED_IN
 		private static void Load()
 		{
 			var exports = sr_unity_library();
-			if (!Fits(exports)) { throw new InvalidOperationException("SR's library is of other headers than its C#: run unity_exporter/native/build.sh (build.bat on Windows) in sr_backbuffer's checkout, and build the player again."); }
+			if (!Fits(exports))
+			{
+				var what = exports == null ? "isn't in this player" : "is of other headers than its C#";
+				throw new InvalidOperationException($"SR's library {what}: run unity_exporter/native/build.sh (build.bat on Windows) in sr_backbuffer's checkout, and build the player again.");
+			}
 			_exports = exports;
 			_functions = exports->functions;
 		}
@@ -116,7 +125,12 @@ namespace SR
 		/// <summary>Does nothing where there is none.</summary>
 		public static void ReloadIfRebuilt() { }
 
-		private static void Load() => throw new PlatformNotSupportedException("SR's library is built for macOS, Windows and Linux alone.");
+		private static void Load() => throw new PlatformNotSupportedException(
+#if UNITY_ANDROID
+			"SR's library is compiled into an Android player by IL2CPP, not Mono: choose it in Project Settings > Player > Scripting Backend.");
+#else
+			"SR's library is for players on macOS, Windows, Linux, iOS, Android and the Web alone.");
+#endif
 #endif
 
 		/// <summary>Each struct's size and then its fields' offsets, as C lays them out, for BindingsCheck.cs.</summary>

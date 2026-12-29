@@ -11,6 +11,11 @@ after a change to how they load or are built.
   none. `check_player.sh` runs debian's Unity and the VM's, of the same version as the Mac's, in projects
   of its own under `~/unity/` and `C:\unity\`: `~/Personal-Unity/Crash` there is the user's, as on the Mac.
 
+- On iOS, Android and the Web, IL2CPP compiles the bindings' library into the player:
+  `sr_unity_source.c` and all that it includes, which `build.sh` joins into one file in
+  `../package/Runtime/Source/`. It is one source, so names in our files that are `static` mustn't clash, and
+  a new file of the library's goes in `sr_unity_source.c` too. Never put `assert.h` in the package: IL2CPP's
+  own C++ would find it. `check_player.sh --ios --android --web` checks those players.
 - `plugins/` has the libraries' `.meta` files, which `build.sh` copies beside them: committed in
   `../package/`, Unity would delete them from a checkout that hasn't built the libraries. Which of
   the bindings' two a player gets is up to `PlayerLibraries.cs`: Unity ignores a native plugin's
@@ -31,7 +36,7 @@ after a change to how they load or are built.
 - The editor loads a copy of the library on Windows (`LibraryFile.cs`), which locks a loaded file: a
   build couldn't replace it.
 - A function that C# finds by name is marked `SR_UNITY_EXPORT` (`system.h`). GCC warns
-  (`-Wclobbered`) of a local or parameter that changes in a function that calls `_setjmp()`.
+  (`-Wclobbered`) of a local or parameter that changes in a function that calls `SR_UNITY_SET_JUMP()`.
 - No `__thread` variables: macOS never unloads a library that has any, though `dlclose()` returns 0.
   Unity would go on with the old one after a build.
 - A failed assert jumps back to the function that Unity called (`assert.h`): an exception in C#. The

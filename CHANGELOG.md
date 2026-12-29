@@ -14,7 +14,7 @@ describes. A change to the pixels drawn is listed under Changed.
   library draws it on a board, and follows each edit (`unity_exporter/README.md`).
 - In Unity, C# can use the whole library: the namespace `SR` has its 2D, 3D, scene graph and asset
   packs, with a component, `SR.Screen`, that shows what a script draws, in the editor and in players
-  on macOS, Windows and Linux (`unity_exporter/README.md`). A pack exported into the project gets its ids as C#
+  on macOS, Windows, Linux, iOS, Android and the Web (`unity_exporter/README.md`). A pack exported into the project gets its ids as C#
   constants. 3D is drawn on every processor, or on `SR.Threads.count` threads.
 - The Unity package can be packed with its libraries into one `.tgz`, for a project that has no
   checkout of this repository (`unity_exporter/native/package.sh`).

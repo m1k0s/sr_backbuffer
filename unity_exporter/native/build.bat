@@ -4,6 +4,7 @@ rem build.sh does on the others, which says what each is:
 rem
 rem   package\Native~\sr_view.dll
 rem   package\Runtime\Plugins\sr_unity_development.dll and sr_unity.dll
+rem   package\Runtime\Source\sr_unity_source.h
 rem
 rem   unity_exporter\native\build.bat
 rem
@@ -32,6 +33,8 @@ set "arguments=%unity% -DNDEBUG=1"
 call :library "%package%\Runtime\Plugins" sr_unity || exit /b 1
 copy /y "unity_exporter\native\plugins\Plugins.meta" "%package%\Runtime\" >nul || exit /b 1
 copy /y "unity_exporter\native\plugins\*.dll.meta" "%package%\Runtime\Plugins\" >nul || exit /b 1
+tools\build\bin\build.exe join --out "%package%\Runtime\Source\sr_unity_source.h" -I%native% %native%/sr_unity_source.c || exit /b 1
+copy /y "unity_exporter\native\plugins\sr_unity_source.h.meta" "%package%\Runtime\Source\" >nul || exit /b 1
 exit /b 0
 
 rem library FOLDER NAME: compiles %arguments% and links them into FOLDER\NAME.dll, which exports what

@@ -6,7 +6,8 @@
 #   unity_exporter/native/package.sh [--remote] [FILE.tgz]
 #
 # By default the file is build/<the package's name>-<its version>.tgz, here. It has the libraries of the
-# system that this runs on alone, or with --remote (build.sh), as a release's does, those of all three.
+# system that this runs on alone, or with --remote (build.sh), as a release's does, those of all three. The
+# source for iOS, Android and the Web is in both.
 set -e
 cd "$(dirname "$0")/../.."
 native=unity_exporter/native
