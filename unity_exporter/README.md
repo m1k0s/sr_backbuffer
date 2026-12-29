@@ -1,8 +1,8 @@
 # The Unity package
 
 `package/` is a Unity package (Unity 2022.3 or later) that exports models, prefabs, sprites and
-scenes for `sr_3d.h`, `sr_3d_scene.h` and `sr_assets.h`. A project reads it from this repository's
-checkout, so nothing is copied.
+scenes for `sr_3d.h`, `sr_3d_scene.h` and `sr_assets.h`, and shows the open scene as a board would
+draw it. A project reads it from this repository's checkout, so nothing is copied.
 
 ## Installing it
 
@@ -32,3 +32,32 @@ files first. Scenes and prefabs that use `SrFade` keep it, as the package's has 
 
 The first export after Unity loads its scripts can take seconds, as it strips each mesh; later ones
 strip only what has changed.
+
+## The live view
+
+Window > SR Live View shows the open scene as the library draws it, in RGB565 at a board's size, and
+follows each edit: something moved, added, deleted or undone, a light, a material, a texture. The
+scene needn't be saved. In Prefab Mode it shows the prefab, lit as `pack_viewer` lights one. Dock it
+beside the Scene view.
+
+It needs a Mac, and a library that the window's Build It button builds, or
+`unity_exporter/native/build.sh`. After a change to the library in `lib/`, build it again: an open
+window loads the new one at once.
+
+| In the toolbar | What it does |
+|---|---|
+| The screen's size, Turned | Which board's screen, and whether it is on its side. |
+| Scene's Camera | Looks through the scene's own camera, not the Scene view's. |
+| Play | Plays the animations and particles, which are otherwise held at their start. |
+| Refresh | Exports the scene again. Use it after a script has moved something without `Undo`, which Unity doesn't report. |
+
+At the right are the size of the scene's pack and how long its export took. Under the picture is
+what the exporter warned of. If it refuses the scene, the window says why, and dims the last picture
+until the scene can be exported.
+
+Through the Scene view's camera, the Scene view's fog switch turns the picture's fog on and off too,
+and surfaces close to one another can show through each other more than they would in the game:
+check those with Scene's Camera.
+
+The view waits while Unity is in Play Mode or the Animation window previews a clip. It doesn't show
+how fast a board draws the scene: measure that on the board.

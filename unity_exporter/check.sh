@@ -4,8 +4,9 @@
 # exporting project uses (its ProjectSettings/ProjectVersion.txt), else of the newest editor Unity
 # Hub installed. Then runs PackCheck.cs, the exporter's pack writer on a prefab and a scene made by
 # hand, and tools/assets/make_pack.py --view, which must load the pack and draw it: into PNG if
-# given, to look at. Prints the compiler's errors and warnings, and exits with the first failure's
-# status.
+# given, to look at. Last it builds the live view's library (native/) and checks that it draws the
+# pack's scene the same. Prints the compiler's errors and warnings, and exits with the first
+# failure's status.
 #
 #   unity_exporter/check.sh [PNG]
 #
@@ -61,4 +62,5 @@ compile PackCheck.exe -t:exe -r:"$out/exporter.dll" "$here/PackCheck.cs"
 MONO_PATH="$contents/Managed/UnityEngine:$contents/Managed" mono "$out/PackCheck.exe" "$out/exporter.dll" "$out/check.srpack" "$out/check_assets.h"
 "$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "${png:-$out/check.png}" "$out/check_assets.h" --time 0.5
 echo "the pack loads"
-exit $status
+"$here/native/build.sh"
+"$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5

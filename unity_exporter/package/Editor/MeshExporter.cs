@@ -435,25 +435,46 @@ namespace Editor
 			if (material != null && DiffuseTexture(material) is Texture2D map) { into.Add(map); }
 		}
 
+		// Which of textures an export can't read: the importers of those whose import settings can turn
+		// on Read/Write, and a description of each of the others.
+		internal static (List<TextureImporter> importers, List<string> others) UnreadableTextures(HashSet<Texture2D> textures)
+		{
+			var importers = new List<TextureImporter>();
+			var others = new List<string>();
+			foreach (var texture in textures)
+			{
+				if (texture == null || texture.isReadable) continue;
+				var path = AssetDatabase.GetAssetPath(texture);
+				if (AssetImporter.GetAtPath(path) is TextureImporter importer) { importers.Add(importer); }
+				else { others.Add($"'{texture.name}' ({(path.Length > 0 ? path : "not an asset")})"); }
+			}
+			return (importers, others);
+		}
+
+		internal static void TurnOnReadWrite(List<TextureImporter> importers)
+		{
+			AssetDatabase.StartAssetEditing();
+			try
+			{
+				foreach (var importer in importers)
+				{
+					importer.isReadable = true;
+					importer.SaveAndReimport();
+				}
+			}
+			finally
+			{
+				AssetDatabase.StopAssetEditing();
+			}
+		}
+
 		// Checks before an export starts that it can read textures, which it would otherwise
 		// refuse one at a time as it reached them, and offers to turn on Read/Write in the import
 		// settings of those it can't. Returns whether to export.
 		internal static bool ReadableTextures(string title, HashSet<Texture2D> textures)
 		{
-			var importers = new List<TextureImporter>();
-			var byHand = new List<string>();
-			var paths = new List<string>();
-			foreach (var texture in textures)
-			{
-				if (texture == null || texture.isReadable) continue;
-				var path = AssetDatabase.GetAssetPath(texture);
-				if (AssetImporter.GetAtPath(path) is TextureImporter importer)
-				{
-					importers.Add(importer);
-					paths.Add(path);
-				}
-				else { byHand.Add($"'{texture.name}' ({(path.Length > 0 ? path : "not an asset")})"); }
-			}
+			var (importers, byHand) = UnreadableTextures(textures);
+			var paths = importers.ConvertAll(importer => importer.assetPath);
 			string List(List<string> lines)
 			{
 				lines.Sort(System.StringComparer.Ordinal);
@@ -475,19 +496,7 @@ namespace Editor
 				"Turn On Read/Write", "Cancel", "Export As They Are");
 			if (choice == 1) return false;
 			if (choice == 2) return true;
-			AssetDatabase.StartAssetEditing();
-			try
-			{
-				foreach (var importer in importers)
-				{
-					importer.isReadable = true;
-					importer.SaveAndReimport();
-				}
-			}
-			finally
-			{
-				AssetDatabase.StopAssetEditing();
-			}
+			TurnOnReadWrite(importers);
 			Debug.Log($"{title}: turned on Read/Write for {string.Join(", ", paths)}.");
 			return true;
 		}
@@ -1398,6 +1407,9 @@ namespace Editor
 		// from one export to the next.
 		private static readonly Dictionary<string, List<List<int>>> KnownStrips = new ();
 
+		// How long making them has taken. The next export of the same meshes is that much shorter.
+		internal static double StrippingSeconds { get; private set; }
+
 		// A submesh's strips (TriangleStripper.Strip), or each triangle as one if that goes wrong.
 		// The caller must not change them.
 		private static List<List<int>> StripsOf(List<(int a, int b, int c)> triangles, int triangleBytes, string submesh)
@@ -1411,8 +1423,10 @@ namespace Editor
 			var key = System.Convert.ToBase64String(sha.ComputeHash(bytes));
 			if (KnownStrips.TryGetValue(key, out var strips)) return strips;
 
+			var clock = System.Diagnostics.Stopwatch.StartNew();
 			strips = TriangleStripper.Strip(triangles, null, triangleBytes);
 			var error = TriangleStripper.Verify(triangles, strips);
+			StrippingSeconds += clock.Elapsed.TotalSeconds;
 			if (error != null)
 			{
 				Debug.LogError($"Stripping submesh '{submesh}' went wrong ({error}); exporting its triangles unstripped.");
@@ -2103,7 +2117,7 @@ namespace Editor
 		}
 
 		// The checkout of sr_backbuffer that holds this package, or null if none does.
-		private static string Checkout()
+		internal static string Checkout()
 		{
 			var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(ExportMesh).Assembly);
 			if (package == null) return null;
@@ -2253,10 +2267,7 @@ namespace Editor
 				if (!EditorUtility.DisplayDialog("Export Meshes", $"Replace {existing.Count} files in {folder}, or the folder named? Hand edits in them are lost.\n\n{list}", "Replace", "Cancel")) return;
 			}
 			var textures = new HashSet<Texture2D>();
-			foreach (var asset in assets)
-			{
-				foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, textures); }
-			}
+			foreach (var asset in assets) { AddTexturesUnder(asset, textures); }
 			if (!MeshExporter.ReadableTextures("Export Meshes", textures)) return;
 
 			MeshExporter.ForgetTextures();
@@ -2983,14 +2994,14 @@ namespace Editor
 				return prefab;
 			}
 
-			// A scene of an open scene: its root GameObjects, with the camera tagged MainCamera as
+			// A scene of an open scene's root GameObjects, with the camera tagged MainCamera as
 			// Camera.main finds it, else the first, and the scene's linear fog and ambient light,
 			// which is a node of its own, the last. A prefab has none. Its RenderSettings
 			// are the active scene's, so the scene must be active.
-			public PackScene Scene(string name, UnityEngine.SceneManagement.Scene scene)
+			public PackScene Scene(string name, GameObject[] roots)
 			{
 				var environment = new PackPrefab();
-				foreach (var root in scene.GetRootGameObjects()) { Add(environment, root.transform, 0, Placement.Identity, () => Placement.Identity, false, null); }
+				foreach (var root in roots) { Add(environment, root.transform, 0, Placement.Identity, () => Placement.Identity, false, null); }
 				var sky = RenderSettings.ambientSkyColor;
 				if (sky.r > 0.0f || sky.g > 0.0f || sky.b > 0.0f)
 				{
@@ -5250,10 +5261,7 @@ namespace Editor
 			var headerName = Path.Combine(headerFolder, CIdentifier(Path.GetFileNameWithoutExtension(fileName)) + "_assets.h");
 
 			var textures = new HashSet<Texture2D>();
-			foreach (var asset in assets)
-			{
-				foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, textures); }
-			}
+			foreach (var asset in assets) { AddTexturesUnder(asset, textures); }
 			foreach (var asset in spriteAssets)
 			{
 				if (asset is Sprite sprite) { textures.Add(MeshExporter.SpriteSource(sprite)); }
@@ -5372,6 +5380,50 @@ namespace Editor
 			}
 		}
 
+		// The pack of what is open in the editor, for the live view, as Export Asset Pack makes it of the
+		// asset once it is saved: the active scene, or the root of the prefab open in Prefab Mode if that
+		// isn't null. What is open isn't touched: sampling a clip marks what it moves as edited, so
+		// animated GameObjects are exported from copies. meshStarted is given each mesh's name before it is
+		// made, and may throw to stop.
+		internal static byte[] PackOfOpen(GameObject prefab, System.Action<string> meshStarted)
+		{
+			var builder = new PrefabBuilder(new List<PackMesh>(), new List<PackSprite>()) { NamesAll = EditorPrefs.GetBool(PackNamesPref, false), MeshStarted = meshStarted };
+			var prefabs = new List<PackPrefab>();
+			var scenes = new List<PackScene>();
+			var copies = EditorSceneManager.NewPreviewScene();
+			GameObject Untouched(GameObject root)
+			{
+				if (root.GetComponentInChildren<Animator>(true) == null && root.GetComponentInChildren<Animation>(true) == null) return root;
+				var copy = Object.Instantiate(root);
+				copy.name = root.name;
+				UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(copy, copies);
+				return copy;
+			}
+			MeshExporter.ForgetTextures();
+			try
+			{
+				if (prefab != null) { prefabs.Add(builder.Prefab(MeshFileName(prefab.name), Untouched(prefab).transform)); }
+				else
+				{
+					var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+					scenes.Add(builder.Scene(scene.name.Length > 0 ? MeshFileName(scene.name) : "untitled", System.Array.ConvertAll(scene.GetRootGameObjects(), Untouched)));
+					prefabs.Add(scenes[0].Environment);
+				}
+				return BuildPack(builder.Meshes, builder.Sprites, prefabs, scenes, builder.NodeNames, builder.UntaggedNames, "OPEN", "open.srpack", builder.NamesAll).Item1;
+			}
+			finally
+			{
+				EditorSceneManager.ClosePreviewScene(copies);
+				MeshExporter.ForgetTextures();
+			}
+		}
+
+		// Adds the textures that an export of root and what is under it reads.
+		internal static void AddTexturesUnder(GameObject root, HashSet<Texture2D> into)
+		{
+			foreach (var renderer in root.GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, into); }
+		}
+
 		// Adds the textures an export of the scene at path may read (MeshExporter.AddTextures):
 		// its renderers' if it is open, else those of the models, prefabs, materials and sprites
 		// it references, which can be more than it draws, such as its skybox's.
@@ -5380,20 +5432,14 @@ namespace Editor
 			var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
 			if (scene.isLoaded)
 			{
-				foreach (var root in scene.GetRootGameObjects())
-				{
-					foreach (var renderer in root.GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, into); }
-				}
+				foreach (var root in scene.GetRootGameObjects()) { AddTexturesUnder(root, into); }
 				return;
 			}
 			foreach (var dependency in AssetDatabase.GetDependencies(path, true))
 			{
 				var type = AssetDatabase.GetMainAssetTypeAtPath(dependency);
 				if (type == typeof(Material)) { MeshExporter.AddTextures(AssetDatabase.LoadAssetAtPath<Material>(dependency), into); }
-				else if (type == typeof(GameObject))
-				{
-					foreach (var renderer in AssetDatabase.LoadAssetAtPath<GameObject>(dependency).GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, into); }
-				}
+				else if (type == typeof(GameObject)) { AddTexturesUnder(AssetDatabase.LoadAssetAtPath<GameObject>(dependency), into); }
 				else if (AssetImporter.GetAtPath(dependency) is TextureImporter { textureType: TextureImporterType.Sprite })
 				{
 					into.Add(AssetDatabase.LoadAssetAtPath<Texture2D>(dependency));
@@ -5413,7 +5459,7 @@ namespace Editor
 			try
 			{
 				UnityEngine.SceneManagement.SceneManager.SetActiveScene(scene);
-				return builder.Scene(name, scene);
+				return builder.Scene(name, scene.GetRootGameObjects());
 			}
 			finally
 			{
