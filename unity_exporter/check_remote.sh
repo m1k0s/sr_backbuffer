@@ -6,7 +6,9 @@
 cd "$here/.."
 . unity_exporter/native/remote.sh
 
+# Unity's class libraries for the Mono of a Windows player, and where debian's Unity has its own Mono.
 mono=$contents/MonoBleedingEdge/lib/mono
+linux_mono="\$HOME/Unity/Hub/Editor/$version/Editor/Data/MonoBleedingEdge/bin/mono"
 windows_mono=$(dirname "$contents")/../PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_mono/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll
 
 stage() # SYSTEM ASSEMBLIES..., into $out/SYSTEM
@@ -20,14 +22,11 @@ stage() # SYSTEM ASSEMBLIES..., into $out/SYSTEM
 
 check_linux()
 {
-    stage LINUX "$mono"/unityjit-linux/Facades/netstandard.dll || return 1
+    stage LINUX || return 1
     rsync -a --delete "$out/LINUX/" "$linux:unity/$checkout/check/" || return 1
-    # The image is made once.
-    on_linux 'docker build -q -t sr-unity-mono - > /dev/null' < unity_exporter/mono.Dockerfile &&
-        on_linux "cd 'unity/$checkout' && python3 -I unity_exporter/native/check.py check/check.srpack check/check.png 0.5 &&
-            docker run --rm -v \"\$PWD:/checkout:ro\" -w /checkout/check -e MONO_PATH=/checkout/check sr-unity-mono sh -c '
-                library=../unity_exporter/package/Runtime/Plugins/libsr_unity_development.so
-                mono BindingsCheck.exe \$library check.srpack check.ppm 0.5 && mono InspectorCheck.exe \$library check.srpack'" 2>&1 | sed 's/^/Linux: /'
+    on_linux "cd 'unity/$checkout/check' && python3 -I ../unity_exporter/native/check.py check.srpack check.png 0.5 &&
+        library=../unity_exporter/package/Runtime/Plugins/libsr_unity_development.so && export MONO_PATH=. &&
+        $linux_mono BindingsCheck.exe \$library check.srpack check.ppm 0.5 && $linux_mono InspectorCheck.exe \$library check.srpack" 2>&1 | sed 's/^/Linux: /'
     return "${PIPESTATUS[0]}"
 }
 

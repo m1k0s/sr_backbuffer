@@ -4,12 +4,12 @@ The libraries that the Unity package loads: the live view's (`sr_view.c`, notes 
 and the C# bindings' (`sr_unity.c`), with asserts and without, whose C# is in `../package/Runtime/`,
 namespace `SR`. `build.sh` (`build.bat` on Windows) builds them into `../package/`, where git ignores
 them, and `package.sh` packs it with them into a `.tgz`. `../check.sh` checks them, the bindings with
-`../BindingsCheck.cs`, and `../check_player.sh` runs that in players: run it after a change to how
-they load or are built.
+`../BindingsCheck.cs`, and `../check_player.sh` runs that in Unity's editor and in players: run it
+after a change to how they load or are built.
 
 - All four take `--remote`, for Linux and Windows too (`remote.sh`): CI builds those libraries but runs
-  none. Neither machine has Unity: `check.sh` runs what their editors do in Mono alone, and
-  `check_player.sh` the players of each system whose Build Support this Mac's Unity has.
+  none. `check_player.sh` runs debian's Unity, of the same version as the Mac's, in projects of its own
+  under `~/unity/`: `~/Personal-Unity/Crash` there is the user's, as on the Mac.
 
 - `plugins/` has the libraries' `.meta` files, which `build.sh` copies beside them: committed in
   `../package/`, Unity would delete them from a checkout that hasn't built the libraries. Which of

@@ -15,8 +15,8 @@
 // PACK is PackCheck.cs's, and HarnessAssets the ids that it wrote in C#. Prints what is wrong, and exits with 1 for anything.
 //
 // It is compiled for the system that it runs on (UNITY_EDITOR_OSX, _WIN or _LINUX), as the editor's
-// loading of the library is. PlayerCheck.cs runs it in players too, whose library is their own. A
-// released one's has no asserts.
+// loading of the library is. PlayerCheck.cs runs it in Unity's editor too, and in players, whose
+// library is their own. A released one's has no asserts.
 
 using System;
 using System.Collections.Generic;
@@ -56,7 +56,7 @@ internal static unsafe class BindingsCheck
 		Expect(what, "no exception", typeof(T).Name);
 	}
 
-#if UNITY_STANDALONE && !DEVELOPMENT_BUILD
+#if UNITY_STANDALONE && !DEVELOPMENT_BUILD && !UNITY_EDITOR
 	private const bool HasAsserts = false;
 #else
 	private const bool HasAsserts = true;
@@ -84,7 +84,7 @@ internal static unsafe class BindingsCheck
 #if !ENABLE_IL2CPP
 		ChecksGarbage(pack);    // IL2CPP can't count what is allocated: it stops the program.
 #endif
-#if !UNITY_STANDALONE
+#if UNITY_EDITOR
 		ChecksClosing(pack);
 #endif
 		if (_wrong == 0) { Console.WriteLine($"the C# bindings draw the same {Width} x {Height} pixels, and refuse what they should"); }
@@ -630,7 +630,7 @@ internal static unsafe class BindingsCheck
 		pack.Dispose();
 	}
 
-#if !UNITY_STANDALONE
+#if UNITY_EDITOR
 	// Whether a library is still loaded, and how many threads this process has.
 #if UNITY_EDITOR_WIN
 	[DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandleW(string path);
@@ -689,7 +689,13 @@ internal static unsafe class BindingsCheck
 	private static void ChecksClosing(byte[] bytes)
 	{
 		Library.Close();
+#if UNITY_STANDALONE
+		// Unity's own threads come and go.
+		void ExpectThreads(string what, int wanted) { }
+#else
 		int threads = ProcessThreads();
+		void ExpectThreads(string what, int wanted) => Expect(what, ProcessThreads() - threads, wanted);
+#endif
 		for (int i = 0; i < 3; ++i)
 		{
 			Threads.count = 8;
@@ -701,11 +707,11 @@ internal static unsafe class BindingsCheck
 			world.Draw(shown.backbuffer, depths);
 			shown.Present();
 			world.Draw(shown.backbuffer, depths);
-			Expect("the threads that drawing on 8 started", ProcessThreads() - threads, 7);
+			ExpectThreads("the threads that drawing on 8 started", 7);
 			var loaded = Library.loaded;
 			Expect("whether the library is loaded", IsLoaded(loaded), true);
 			Library.Close();
-			Expect("those left after closing", ProcessThreads() - threads, 0);
+			ExpectThreads("those left after closing", 0);
 			Expect("what is left after closing", Library.Undisposed(), null);
 			// Otherwise a rebuilt one would never be loaded.
 			Expect("whether the library is loaded after closing", IsLoaded(loaded), false);
