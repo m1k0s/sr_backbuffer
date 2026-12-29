@@ -19,7 +19,7 @@ describes. A change to the pixels drawn is listed under Changed.
 
 - The Unity exporter is a package that a project reads from this repository's checkout, so its
   scripts are no longer copied into the project. A project that has copies must delete them first,
-  and its scripts that name `SrFade` need `using SrBackbuffer;`.
+  and its scripts that name `SrFade` name `SR.Fade` instead.
 - The Unity exporter strips a mesh once, not at every export: exporting a scene again takes tens of
   milliseconds rather than a second.
 

@@ -2950,7 +2950,7 @@ namespace SrBackbuffer.Editor
 		// with, is left out; a disabled camera is kept, for the game to switch to. A GameObject with
 		// none of these is a group. Its node's id is the hash of its name if it is tagged, else 0, and
 		// its scope the bit of its layer, so a pick whose scope leaves out bit 2 misses what is on
-		// Unity's Ignore Raycast layer. An inactive one is hidden, and an SrFade is its node's fade; one
+		// Unity's Ignore Raycast layer. An inactive one is hidden, and an SR.Fade is its node's fade; one
 		// tagged EditorOnly is left out with its subtree, as a build leaves it out.
 		//
 		// An Animator or Animation with clips makes an animation on its node, of every clip, sampled
@@ -2960,7 +2960,7 @@ namespace SrBackbuffer.Editor
 		// GameObject under one is a node on that bone of the first skin with it (AddOnBone).
 		//
 		// A group that a game can't find, being untagged, and that changes nothing, being active and
-		// without an SrFade, is folded away, its placement multiplied into its children's, as each node costs each draw its
+		// without an SR.Fade, is folded away, its placement multiplied into its children's, as each node costs each draw its
 		// placing: unless it scales unevenly above a child that turns, which no placement holds. With
 		// names (NamesAll), every GameObject is kept as a node with an id.
 		private sealed class PrefabBuilder
@@ -3107,7 +3107,7 @@ namespace SrBackbuffer.Editor
 				var objects = new Objects(t, true);
 				var clips = MeshExporter.AnimatorClips(t);
 
-				if (!NamesAll && clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SrFade>() == null && CanFold(t, placement))
+				if (!NamesAll && clips == null && !objects.Any && t.CompareTag("Untagged") && t.gameObject.activeSelf && t.GetComponent<SR.Fade>() == null && CanFold(t, placement))
 				{
 					++prefab.Folded;
 					animated?.Folded.Add(t);
@@ -3117,7 +3117,7 @@ namespace SrBackbuffer.Editor
 
 				if (clips != null) { animated = NewAnimatedRoot(t, clips); }
 				int index = AddObjects(prefab, t, parent, placement, t.gameObject.activeSelf ? (byte)0 : NodeHidden, objects, animated);
-				byte FadeNow() => FadeOf(SrFade.AlphaOf(t));
+				byte FadeNow() => FadeOf(SR.Fade.AlphaOf(t));
 				prefab.Nodes[index].Fade = FadeNow();
 				if (animated != null)
 				{
@@ -3218,7 +3218,7 @@ namespace SrBackbuffer.Editor
 			// skin's mesh's space against the mesh at rest, so that it moves with the bone as the
 			// skin is posed; or under the subtree's root node if no skin has such a bone. Then its
 			// subtree, as Add adds one. It is hidden if it or a GameObject above it, under the root, is
-			// inactive, as Unity hides it, and faded by their SrFades, but for those above the skin
+			// inactive, as Unity hides it, and faded by their SR.Fades, but for those above the skin
 			// too, whose nodes fade the skin's and so d's.
 			private void AddOnBone(PackPrefab prefab, AnimatedRoot animated, Transform d, Objects objects)
 			{
@@ -3245,7 +3245,7 @@ namespace SrBackbuffer.Editor
 				byte Fade()
 				{
 					float alpha = 1.0f;
-					for (var a = d; a != root; a = a.parent) { if (skin == null || !skin.IsChildOf(a)) { alpha *= SrFade.AlphaOf(a); } }
+					for (var a = d; a != root; a = a.parent) { if (skin == null || !skin.IsChildOf(a)) { alpha *= SR.Fade.AlphaOf(a); } }
 					return FadeOf(alpha);
 				}
 				var placement = PlacementOf(fromWorld() * d.localToWorldMatrix, d.name);

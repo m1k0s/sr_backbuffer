@@ -21,7 +21,7 @@
 // - grouped: the bearer with its skeleton and then its skin in one plain group;
 // - nested: the bearer with its skin under its hips, after the bones that hold the sword;
 // - fan: rigid parts with no skin, turned, moved, hidden by a clip turning off a group that is
-//   folded away, and faded by an SrFade on the group of a globe that is half faded at rest;
+//   folded away, and faded by an SR.Fade on the group of a globe that is half faded at rest;
 // - signs: a row whose materials move: a texture that scrolls right round, one that flips through its
 //   quarters, and in a second clip through two of them, one tiled by its mesh that shrinks, a colour
 //   given to both materials of one, and a pane that fades by its alpha;
@@ -209,7 +209,7 @@ namespace SrBackbuffer.Editor
 				{
 					Rotation(c, "hub", t => Quaternion.Euler(0.0f, 0.0f, 360.0f * t));
 					Active(c, "lamp", 0.25f, 0.75f);
-					c.clip.SetCurve("glow", typeof(SrFade), "fade", Keys(c, 1, t => new[] { Mathf.Abs(1.0f - 2.0f * t) })[0]);
+					c.clip.SetCurve("glow", typeof(SR.Fade), "fade", Keys(c, 1, t => new[] { Mathf.Abs(1.0f - 2.0f * t) })[0]);
 				}),
 				Clip("stop", 0.5f, false, c =>
 				{
@@ -571,7 +571,7 @@ namespace SrBackbuffer.Editor
 		}
 
 		// A stand with blades on a hub, a lamp group holding a bulb, and a slider, none tagged, so
-		// the hub and the lamp are folded away; and a globe in a group with an SrFade, which isn't. The
+		// the hub and the lamp are folded away; and a globe in a group with an SR.Fade, which isn't. The
 		// blades differ, so each quarter turn shows.
 		private static Transform Fan(Vector3 position)
 		{
@@ -587,7 +587,7 @@ namespace SrBackbuffer.Editor
 			Shape(PrimitiveType.Sphere, "bulb", lamp, Vector3.zero, Vector3.one * 0.2f, Material("bulb", new Color(1.0f, 0.9f, 0.3f)));
 			Shape(PrimitiveType.Cube, "slider", root, new Vector3(-0.4f, 0.1f, 0.0f), Vector3.one * 0.2f, Material("slider", new Color(0.3f, 0.8f, 0.3f)));
 			var glow = Group("glow", root, new Vector3(0.45f, 0.5f, 0.0f));
-			glow.gameObject.AddComponent<SrFade>().fade = 0.5f;
+			glow.gameObject.AddComponent<SR.Fade>().fade = 0.5f;
 			var blended = Material("globe", new Color(0.4f, 0.6f, 1.0f));
 			Blend(blended);
 			Shape(PrimitiveType.Sphere, "globe", glow, Vector3.zero, Vector3.one * 0.35f, blended);

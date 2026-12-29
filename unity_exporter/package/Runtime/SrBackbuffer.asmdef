@@ -1,6 +1,6 @@
 {
   "name": "SrBackbuffer",
-  "rootNamespace": "SrBackbuffer",
+  "rootNamespace": "SR",
   "references": [],
   "includePlatforms": []
 }

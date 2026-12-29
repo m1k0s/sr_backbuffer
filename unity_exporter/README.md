@@ -18,8 +18,8 @@ To use another checkout's exporter, change the path.
 
 A project that holds copies of the scripts (`MeshExporter.cs`, `TriangleStripper.cs`,
 `ExportTest.cs`, `PackCheck.cs`, `ExporterSync/` and `SrFade.cs`) must lose them and their `.meta`
-files first. Scenes and prefabs that use `SrFade` keep it, as the package's has the same GUID. A
-script that names it needs `using SrBackbuffer;`.
+files first. Scenes and prefabs that use `SrFade` keep it: it is the package's `SR.Fade`, which has
+the same GUID. A script that names it needs the new name.
 
 ## The menus
 
