@@ -1,0 +1,7 @@
+{
+  "name": "com.sr_backbuffer.unity",
+  "version": "0.1.0",
+  "displayName": "sr_backbuffer",
+  "description": "Exports meshes, prefabs, sprites and scenes for sr_backbuffer's 3D pipeline and scene graph.",
+  "unity": "2022.3"
+}

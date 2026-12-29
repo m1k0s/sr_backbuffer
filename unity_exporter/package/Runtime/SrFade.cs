@@ -6,8 +6,7 @@
 // they are drawn. The materials themselves don't change. Only a material that blends looks faded in
 // Unity, such as one whose Rendering Mode is Fade; the library fades every material.
 //
-// It isn't an editor script, as Unity attaches none from Assets/Editor: Sync Exporter From...
-// copies it to Assets/SrBackbuffer/.
+// Scenes and prefabs find it by the GUID in its .meta file, which must stay.
 
 using System.Collections.Generic;
 using UnityEngine;

@@ -243,7 +243,7 @@ tools/
   assets/            M3G to sr_3d.h headers, and make_pack.py for asset packs
   ci/                the maintainers' local CI server
 external/            Nuklear 4.13.4, with small local edits
-unity_exporter/      the Unity scripts that write the meshes in apps/*/meshes and asset packs
+unity_exporter/      the Unity package that writes the meshes in apps/*/meshes and asset packs
 ```
 
 ## Testing

@@ -1,20 +1,21 @@
 # unity_exporter
 
-`MeshExporter.cs` (File > Export > Export Mesh; Assets > Export Meshes... for a Project
-selection) and `TriangleStripper.cs` (no Unity dependencies, so it can be compiled and tested
-outside Unity) aren't built here: they run in the Unity project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Assets/Editor/` holds
-copies. The user takes a checkout's or worktree's copies there with File > Export > Sync Exporter
-From... (`sync/`), so a change here reaches Unity only when synced: say so when handing one over.
-`SrFade.cs`, a component that fades a GameObject's subtree, goes to `Assets/SrBackbuffer/`, as
-Unity attaches none from an Editor folder.
+`package/` is a Unity package, which Unity projects read in place (`README.md` says how to install
+it): `Editor/MeshExporter.cs` (File > Export > Export Mesh; Assets > Export Meshes... for a Project
+selection), `Editor/TriangleStripper.cs` (no Unity dependencies, so it can be compiled and tested
+outside Unity) and `Runtime/SrFade.cs`, a component that fades a GameObject's subtree. They run in
+the Unity project that exports the meshes (`~/Personal-Unity/Crash/`), whose
+`Packages/manifest.json` names a checkout's `package/`: a change in another worktree reaches it only
+when the user changes that path, so say so when handing one over, and to change it back before the
+worktree goes.
 
-- `sync/` is its own editor assembly in Unity (`Assets/Editor/ExporterSync/`), so it survives
-  an exporter that doesn't compile; it never overwrites itself. After changing it, the user
-  copies it there again (its header has the command).
-- `check.sh` type-checks the exporter, and `sync/` apart from it, against the Unity project's
-  editor, without opening Unity, then runs `PackCheck.cs`: the pack writer on a prefab and a scene
-  made by hand, loaded and drawn by `make_pack.py --view` (`check.sh PNG` keeps the drawing). Run
-  it after every change here. Nothing outside Unity reads GameObjects: hand those changes over.
+- Unity writes a `.meta` file beside each new file in `package/`: commit them. `SrFade.cs.meta`'s
+  GUID is how scenes and prefabs find the component. What Unity shouldn't import stays out of
+  `package/`.
+- `check.sh` type-checks the package against the Unity project's editor, without opening Unity, then
+  runs `PackCheck.cs`: the pack writer on a prefab and a scene made by hand, loaded and drawn by
+  `make_pack.py --view` (`check.sh PNG` keeps the drawing). Run it after every change here. Nothing
+  outside Unity reads GameObjects: hand those changes over.
 - A mesh lives with its users: `apps/content/meshes/` when two or more apps include it, else its
   app's `meshes/` (included as `"meshes/<name>.h"`). Both exports start in the folder holding the
   header; move a header when its users change.
@@ -57,8 +58,8 @@ Unity attaches none from an Editor folder.
   Animator's clips are sampled on every node under it
   (`SampleAnimation`) and baked into its skins, which loop only as `clip.isLooping` says so both
   agree; skins' bones aren't nodes (`AddOnBone`). Nothing outside Unity samples a clip:
-  `PackCheck.cs` builds an animation by hand, and `ExportTest.cs`, copied into the project, builds
-  prefabs of skins, a held sword and rigid parts there, and a scene of them, exports them through the
+  `PackCheck.cs` builds an animation by hand, and `ExportTest.cs` builds prefabs of skins, a held
+  sword and rigid parts in the Unity project, and a scene of them, exports them through the
   menu's own `PackOf` and renders Unity's view to compare
   with `--view` (its header has the batch-mode command, which runs only while the project is
   closed). The menu makes the same bytes of the same assets, with names ticked: keep it so. Its meshes are sampled in their nodes' space
@@ -84,8 +85,8 @@ Unity attaches none from an Editor folder.
   within what `sr_assets.h` checks. Its texture is read whether or not it is readable (`DrawnPixels`),
   as Unity's own never are, and has the start, material and lifetime's mean colours baked in. A clip's
   curve on its emission reaches it as `EmissionModule.rateOverTime.scalar`.
-- `ExportTest.cs` can run while the user's project is open: copy it, the exporter and `SrFade.cs` into
-  an empty project whose TagManager has the tag `hand_right`.
+- `ExportTest.cs` can run while the user's project is open, in an empty project that has the package
+  and the tag `hand_right` in its TagManager.
 - A change to the mesh data's layout is made here too, and applied by script to every generated
   file in `apps/*/meshes/` and `apps/*/make_pack_reference/` (headers kept only to check a
   pack against); tell the user, who re-exports. Those files carry hand edits, so

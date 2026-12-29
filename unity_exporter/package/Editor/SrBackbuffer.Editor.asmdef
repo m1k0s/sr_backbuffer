@@ -1,0 +1,9 @@
+{
+  "name": "SrBackbuffer.Editor",
+  "references": [
+    "SrBackbuffer"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ]
+}

@@ -2102,16 +2102,24 @@ namespace Editor
 			return objectName.ToLower().Replace(" ", "_").Replace("-", "_");
 		}
 
-		// The mesh folders of the checkout the exporter was synced from (File > Export > Sync
-		// Exporter From..., sync/ExporterSync.cs), so a worktree's exporter exports into the same
+		// The checkout of sr_backbuffer that holds this package, or null if none does.
+		private static string Checkout()
+		{
+			var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(ExportMesh).Assembly);
+			if (package == null) return null;
+			var checkout = Path.GetFullPath(Path.Combine(package.resolvedPath, "..", ".."));
+			return Directory.Exists(Path.Combine(checkout, "apps")) ? checkout : null;
+		}
+
+		// The mesh folders of the checkout, so that a worktree's exporter exports into the same
 		// worktree: apps/content/meshes first, for meshes two or more apps share, then each app's
 		// meshes/, for its own. Empty if there's no checkout.
-		private static List<string> SyncedMeshFolders()
+		private static List<string> MeshFolders()
 		{
 			var folders = new List<string>();
-			var source = EditorPrefs.GetString("ExporterSync.Source", "");
-			var apps = source.Length > 0 ? Path.Combine(source, "apps") : "";
-			if (!Directory.Exists(apps)) return folders;
+			var checkout = Checkout();
+			if (checkout == null) return folders;
+			var apps = Path.Combine(checkout, "apps");
 			var shared = Path.Combine(apps, "content", "meshes");
 			if (Directory.Exists(shared)) { folders.Add(shared); }
 			var owned = new List<string>();
@@ -2125,12 +2133,12 @@ namespace Editor
 			return folders;
 		}
 
-		// Where a mesh's export goes in the synced checkout: the folder that holds its header, so
+		// Where a mesh's export goes in the checkout: the folder that holds its header, so
 		// that a re-export replaces it where its owner keeps it, else apps/content/meshes. "" if
 		// there's no checkout.
-		private static string SyncedMeshFolder(string meshName)
+		private static string MeshFolder(string meshName)
 		{
-			var folders = SyncedMeshFolders();
+			var folders = MeshFolders();
 			foreach (var folder in folders)
 			{
 				if (File.Exists(Path.Combine(folder, meshName + ".h"))) return folder;
@@ -2148,7 +2156,7 @@ namespace Editor
 			}
 
 			var meshName = MeshFileName(Selection.gameObjects[0].name);
-			var fileName = EditorUtility.SaveFilePanel("Export .h file", SyncedMeshFolder(meshName), meshName, "h");
+			var fileName = EditorUtility.SaveFilePanel("Export .h file", MeshFolder(meshName), meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
 			var textures = new HashSet<Texture2D>();
 			foreach (var renderer in Selection.gameObjects[0].GetComponentsInChildren<Renderer>(true)) { MeshExporter.AddTextures(renderer, textures); }
@@ -2207,7 +2215,7 @@ namespace Editor
 			var assets = SelectedMeshAssets();
 			if (assets.Count == 0) return;
 
-			var meshFolders = SyncedMeshFolders();
+			var meshFolders = MeshFolders();
 			var start = EditorPrefs.GetString(BatchFolderPref, "");
 			if (!Directory.Exists(start)) { start = meshFolders.Count > 0 ? meshFolders[0] : ""; }
 			var folder = EditorUtility.OpenFolderPanel($"Export {assets.Count} meshes into", start, "");
@@ -2224,7 +2232,7 @@ namespace Editor
 			foreach (var asset in assets)
 			{
 				var meshName = MeshFileName(asset.name);
-				var fileName = Path.Combine(intoCheckout ? SyncedMeshFolder(meshName) : folder, meshName + ".h");
+				var fileName = Path.Combine(intoCheckout ? MeshFolder(meshName) : folder, meshName + ".h");
 				if (intoCheckout && !File.Exists(fileName)) { fileName = Path.Combine(folder, meshName + ".h"); }
 				if (!seen.Add(fileName))
 				{
@@ -5417,7 +5425,6 @@ namespace Editor
 		// Exports the mesh under root to fileName, a single header named after the file.
 		private static void WriteMesh(Transform root, string fileName)
 		{
-			var source = EditorPrefs.GetString("ExporterSync.Source", "");
 			var mesh = MeshExporter.CreateSimpleMesh(root);
 
 			// The whole file: a single header, as the fonts are. It declares the mesh,
@@ -5718,10 +5725,7 @@ namespace Editor
 				sw.Write(sb);
 			}
 		
-			var code = source.Length > 0
-				? $"the exporter synced from {source}, {EditorPrefs.GetString("ExporterSync.Description", "")}"
-				: "an exporter not synced from a checkout";
-			Debug.Log($"Exported Mesh: {mesh.Name}, with {code}");
+			Debug.Log($"Exported Mesh: {mesh.Name}, with the exporter in {Checkout() ?? "no checkout"}");
 		}
 	}
 }
