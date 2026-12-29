@@ -38,6 +38,8 @@ namespace SrBackbuffer.Editor
 		/// <summary>Loads the library at path, or throws an IOException that says why it can't.</summary>
 		public NativeView(string path)
 		{
+			// Mono finds a function at its first call, which clears the error that dlerror() has: so find it first.
+			dlerror();
 			_library = dlopen(path, Now | Local);
 			if (_library == IntPtr.Zero) { throw new IOException(Text(dlerror())); }
 			try

@@ -86,6 +86,8 @@ namespace SR
 		private static void Load()
 		{
 			if (!exists) { throw new FileNotFoundException($"SR's library isn't built: {BuildIt}.", path); }
+			// Mono finds a function at its first call, which clears the error that dlerror() has: so find it first.
+			dlerror();
 			_library = dlopen(path, Now | Local);
 			if (_library == IntPtr.Zero) { throw new IOException(Marshal.PtrToStringAnsi(dlerror())); }
 			var get = dlsym(_library, "sr_unity_library");
