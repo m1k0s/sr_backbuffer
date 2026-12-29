@@ -2928,6 +2928,7 @@ namespace SrBackbuffer.Editor
 			public string Name;
 			public PackPrefab Environment;
 			public int Camera;
+			public string CameraName;	// null without one.
 			public byte Clear = SceneClearColor;
 			public Color32 Background = new (0, 0, 0, 255);
 			public bool Fog;
@@ -3017,6 +3018,7 @@ namespace SrBackbuffer.Editor
 				{
 					var camera = chosen.camera;
 					packScene.Camera = chosen.node;
+					packScene.CameraName = camera.name;
 					packScene.Background = camera.backgroundColor;
 					packScene.Background.a = 255;
 					switch (camera.clearFlags)
@@ -5440,8 +5442,8 @@ namespace SrBackbuffer.Editor
 		// asset once it is saved: the active scene, or the root of the prefab open in Prefab Mode if that
 		// isn't null. What is open isn't touched: sampling a clip marks what it moves as edited, so
 		// animated GameObjects are exported from copies. meshStarted is given each mesh's name before it is
-		// made, and may throw to stop.
-		internal static byte[] PackOfOpen(GameObject prefab, System.Action<string> meshStarted)
+		// made, and may throw to stop. camera is the name of the one that the scene is drawn through, or null.
+		internal static (byte[] pack, string camera) PackOfOpen(GameObject prefab, System.Action<string> meshStarted)
 		{
 			var builder = new PrefabBuilder(new List<PackMesh>(), new List<PackSprite>()) { NamesAll = EditorPrefs.GetBool(PackNamesPref, false), MeshStarted = meshStarted };
 			var prefabs = new List<PackPrefab>();
@@ -5465,7 +5467,8 @@ namespace SrBackbuffer.Editor
 					scenes.Add(builder.Scene(scene.name.Length > 0 ? MeshFileName(scene.name) : "untitled", System.Array.ConvertAll(scene.GetRootGameObjects(), Untouched)));
 					prefabs.Add(scenes[0].Environment);
 				}
-				return BuildPack(builder.Meshes, builder.Sprites, prefabs, scenes, builder.NodeNames, builder.UntaggedNames, "OPEN", "open.srpack", builder.NamesAll).Item1;
+				var pack = BuildPack(builder.Meshes, builder.Sprites, prefabs, scenes, builder.NodeNames, builder.UntaggedNames, "OPEN", "open.srpack", builder.NamesAll).Item1;
+				return (pack, scenes.Count > 0 ? scenes[0].CameraName : null);
 			}
 			finally
 			{

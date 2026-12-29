@@ -34,7 +34,7 @@ namespace SrBackbuffer.Editor
 		// What the user chose, which Unity keeps with the window.
 		[SerializeField] private int screen;
 		[SerializeField] private bool turned;
-		[SerializeField] private bool sceneCamera;
+		[SerializeField] private bool sceneCamera;			// Looks through the scene's camera, if it has one, not the Scene view's.
 		[SerializeField] private bool playing;
 
 		private static LiveView _open;
@@ -50,6 +50,7 @@ namespace SrBackbuffer.Editor
 		[NonSerialized] private bool _changed = true;		// What is open has changed since the last export.
 		[NonSerialized] private bool _redraw = true;
 		[NonSerialized] private byte[] _pack;
+		[NonSerialized] private string _cameraName;			// Its camera's, or null.
 		[NonSerialized] private Vector3 _origin;			// Where the pack's origin is in the Scene view: a prefab's root.
 		[NonSerialized] private double _exportSeconds;
 		[NonSerialized] private double _nextExportSeconds;	// The same, without stripping meshes that are now known.
@@ -244,7 +245,7 @@ namespace SrBackbuffer.Editor
 			Debug.unityLogger.logHandler = new Log(_messages);
 			try
 			{
-				var pack = ExportMesh.PackOfOpen(prefab, mesh =>
+				var (pack, cameraName) = ExportMesh.PackOfOpen(prefab, mesh =>
 				{
 					if (clock.Elapsed.TotalSeconds < LongExportSeconds) return;
 					if (EditorUtility.DisplayCancelableProgressBar("SR Live View", $"Stripping meshes, once each: '{mesh}'", 0.5f)) { throw new OperationCanceledException("Cancelled. Refresh exports it again."); }
@@ -253,6 +254,7 @@ namespace SrBackbuffer.Editor
 				if (_refused == null)
 				{
 					_pack = pack;
+					_cameraName = cameraName;
 					// A pack leaves a prefab's root at the origin, wherever Prefab Mode shows it.
 					_origin = prefab != null ? prefab.transform.localPosition : Vector3.zero;
 				}
@@ -384,9 +386,12 @@ namespace SrBackbuffer.Editor
 				screen = EditorGUILayout.Popup(screen, Array.ConvertAll(Screens, s => s.name), EditorStyles.toolbarPopup, GUILayout.Width(230.0f));
 				turned = GUILayout.Toggle(turned, new GUIContent("Turned", "The screen on its side"), EditorStyles.toolbarButton);
 				GUILayout.Space(6.0f);
-				using (new EditorGUI.DisabledScope(_native == null || _pack == null || !_native.HasCamera))
+				// What was chosen is kept while what is open has no camera, as a prefab.
+				bool either = _native != null && _cameraName != null;
+				using (new EditorGUI.DisabledScope(!either))
 				{
-					sceneCamera = GUILayout.Toggle(sceneCamera, new GUIContent("Scene's Camera", "Through the scene's own camera, not the Scene view's"), EditorStyles.toolbarButton);
+					int camera = EditorGUILayout.Popup(either && sceneCamera ? 1 : 0, either ? new[] { "Scene View Camera", _cameraName } : new[] { "Scene View Camera" }, EditorStyles.toolbarPopup, GUILayout.Width(140.0f));
+					if (either) { sceneCamera = camera == 1; }
 				}
 				if (change.changed) { _redraw = true; }
 			}

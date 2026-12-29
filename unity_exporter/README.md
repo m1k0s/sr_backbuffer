@@ -40,7 +40,7 @@ strip only what has changed.
 Window > SR Live View shows the open scene as the library draws it, in RGB565 at a board's size, and
 follows each edit: something moved, added, deleted or undone, a light, a material, a texture. The
 scene needn't be saved. In Prefab Mode it shows the prefab, lit as `pack_viewer` lights one. Dock it
-beside the Scene view.
+beside the Scene view, whose camera it looks through until you choose the scene's own.
 
 It needs a Mac, and a library that the window's Build It button builds, or
 `unity_exporter/native/build.sh`. After a change to the library in `lib/`, build it again: an open
@@ -49,7 +49,7 @@ window loads the new one at once.
 | In the toolbar | What it does |
 |---|---|
 | The screen's size, Turned | Which board's screen, and whether it is on its side. |
-| Scene's Camera | Looks through the scene's own camera, not the Scene view's. |
+| The camera | Which one it looks through: Scene View Camera, or the scene's own by its name, such as Main Camera. |
 | Play | Plays the animations and particles, which are otherwise held at their start. |
 | Refresh | Exports the scene again. Use it after a script has moved something without `Undo`, which Unity doesn't report. |
 
@@ -59,7 +59,11 @@ until the scene can be exported.
 
 Through the Scene view's camera, the Scene view's fog switch turns the picture's fog on and off too,
 and surfaces close to one another can show through each other more than they would in the game:
-check those with Scene's Camera.
+check those through the scene's own.
+
+The library fogs a mesh at its vertices, not at each pixel as Unity does, so large triangles, such as
+a ground's, fade differently from Unity's picture. A board draws them the same: split them, or make
+the fog's range longer.
 
 The view waits while Unity is in Play Mode or the Animation window previews a clip. It doesn't show
 how fast a board draws the scene: measure that on the board.
