@@ -11,6 +11,8 @@
 // - Drawing allocates nothing for the garbage collector.
 //
 // PACK is PackCheck.cs's, and HarnessAssets the ids that it wrote in C#. Prints what is wrong, and exits with 1 for anything.
+//
+// PlayerCheck.cs runs it in players too, whose library is their own. A released one's has no asserts.
 
 using System;
 using System.Collections.Generic;
@@ -50,9 +52,23 @@ internal static unsafe class BindingsCheck
 		Expect(what, "no exception", typeof(T).Name);
 	}
 
-	private static int Main(string[] args)
+#if UNITY_STANDALONE_OSX && !DEVELOPMENT_BUILD
+	private const bool HasAsserts = false;
+#else
+	private const bool HasAsserts = true;
+#endif
+
+	// A call that breaks its contract, which only asserts catch.
+	private static void Asserts(string what, string says, Action action)
 	{
+		if (HasAsserts) { Throws<AssertException>(what, says, action); }
+	}
+
+	internal static int Main(string[] args)
+	{
+#if !UNITY_STANDALONE_OSX
 		Library.path = Path.GetFullPath(args[0]);
+#endif
 		var pack = File.ReadAllBytes(args[1]);
 		ChecksLayouts();
 		ChecksValues();
@@ -60,8 +76,12 @@ internal static unsafe class BindingsCheck
 		ChecksScene(pack, args[2], (int)Math.Round(float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) * 4096));
 		ChecksNodes(pack);
 		ChecksMistakes(pack);
-		ChecksGarbage(pack);
+#if !ENABLE_IL2CPP
+		ChecksGarbage(pack);    // IL2CPP can't count what is allocated: it stops the program.
+#endif
+#if !UNITY_STANDALONE_OSX
 		ChecksClosing(pack);
+#endif
 		if (_wrong == 0) { Console.WriteLine($"the C# bindings draw the same {Width} x {Height} pixels, and refuse what they should"); }
 		return _wrong == 0 ? 0 : 1;
 	}
@@ -296,13 +316,22 @@ internal static unsafe class BindingsCheck
 
 	private delegate void DrawCallback(Native.sr_backbuffer_t* backbuffer, void* data);
 
+	private static Backbuffer _bitmap;
+
+	// What IL2CPP lets C call is static, and says so.
+	[AOT.MonoPInvokeCallback(typeof(DrawCallback))]
+	private static void DrawsWrongly(Native.sr_backbuffer_t* backbuffer, void* data)
+	{
+		Asserts("an assert in a callback", "bitmap", () => _bitmap.DrawPolyline(new Point[2], default));
+	}
+
 	private static void ChecksMistakes(byte[] bytes)
 	{
 		var pack = Assets.Load(bytes);
 		var mesh = pack.Get<Mesh>("tiled");
 		var screen = new Backbuffer(64, 64);
 		var depths = new ZBuffer(64, 64);
-		Throws<AssertException>("a near plane of 0", "assertion failed: near", () => Projection.Perspective(60, 1, 0, 10));
+		Asserts("a near plane of 0", "assertion failed: near", () => Projection.Perspective(60, 1, 0, 10));
 		var camera = new Camera { transform = Transform.Identity(), projection = Projection.Perspective(60, 1, 1, 10), halfWidth = 32, halfHeight = 32 };
 		var lighting = new Lighting { ambient = new Color(1, 1, 1) };
 		var model = Transform.Identity();
@@ -321,11 +350,11 @@ internal static unsafe class BindingsCheck
 
 		// A bitmap has no lines, which sr_draw_polyline() asserts. What calls back into C# is entered twice,
 		// and its own assert must still find its way back.
-		var bitmap = Backbuffer.Bitmap(8, 8);
-		DrawCallback inside = (_, _) => Throws<AssertException>("an assert in a callback", "bitmap", () => bitmap.DrawPolyline(new Point[2], default));
+		var bitmap = _bitmap = Backbuffer.Bitmap(8, 8);
+		DrawCallback inside = DrawsWrongly;
 		Native.sr_draw_callback(screen.native, 0, 63, Marshal.GetFunctionPointerForDelegate(inside), null, 0);
 		GC.KeepAlive(inside);
-		Throws<AssertException>("an assert after a callback", "bitmap", () => bitmap.DrawPolyline(new Point[2], default));
+		Asserts("an assert after a callback", "bitmap", () => bitmap.DrawPolyline(new Point[2], default));
 
 		// Of its own memory, large and small, and of others'.
 		var big = new Backbuffer(1000, 1000);
@@ -379,6 +408,7 @@ internal static unsafe class BindingsCheck
 		pack.Dispose();
 	}
 
+#if !UNITY_STANDALONE_OSX
 	[DllImport("/usr/lib/libSystem.B.dylib")] private static extern IntPtr dlopen(string path, int mode);
 	private const int NoLoad = 0x10;    // Only if it is loaded already.
 
@@ -398,4 +428,5 @@ internal static unsafe class BindingsCheck
 		Library.Close();
 		GC.KeepAlive((world, screen));
 	}
+#endif
 }

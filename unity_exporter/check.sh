@@ -11,6 +11,8 @@
 #
 #   unity_exporter/check.sh [PNG]
 #
+# KEEP=FOLDER keeps the pack, its ids and its drawing there, for check_player.sh.
+#
 # Needs Mono (csc, mono), a Unity editor on this Mac and the host's C compiler. Neither step runs
 # what needs Unity, such as reading GameObjects: test an export in Unity before telling the user
 # it works.
@@ -89,3 +91,4 @@ echo "the pack loads"
 "$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5
 # On Unity's own Mono, which is of this Mac's processor, as the library is.
 "$contents/MonoBleedingEdge/bin/mono" "$out/BindingsCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" "$out/check.ppm" 0.5
+if [ -n "$KEEP" ]; then cp "$out"/check.srpack "$out"/check.ppm "$out"/check_assets.cs "$KEEP/"; fi
