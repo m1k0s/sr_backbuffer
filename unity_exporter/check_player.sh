@@ -21,7 +21,7 @@ make_project() # FOLDER
 {
     local project=${1:?} module number
     mkdir -p "$project/Assets/Resources" "$project/Packages" "$project/ProjectSettings"
-    cp "$here/BindingsCheck.cs" "$here/PlayerCheck.cs" "$players/check_assets.cs" "$project/Assets/"
+    cp "$here/BindingsCheck.cs" "$here/PlayerCheck.cs" "$here/native/generated/Layouts.cs" "$players/check_assets.cs" "$project/Assets/"
     cp "$players/check.srpack" "$project/Assets/Resources/"
     echo '{ "name": "BindingsCheck", "references": ["SrBackbuffer"], "allowUnsafeCode": true }' > "$project/Assets/BindingsCheck.asmdef"
     echo "m_EditorVersion: $version" > "$project/ProjectSettings/ProjectVersion.txt"

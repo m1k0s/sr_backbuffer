@@ -11,7 +11,7 @@ how they load or are built.
   `../package/`, Unity would delete them from a checkout that hasn't built the libraries. Which of
   the bindings' two a player gets is up to `PlayerLibraries.cs`: Unity ignores a native plugin's
   define constraints.
-- `make_bindings.py` makes `../package/Runtime/Generated/` and `generated/exports.c` from the
+- `make_bindings.py` makes `../package/Runtime/Generated/` and `generated/` from the
   library's headers: run it after changing one, comments included, as they are the C#'s docs. A new
   public declaration that its tables don't cover stops it and so `tools/precommit.sh`: say in a
   table what becomes of it in C#.

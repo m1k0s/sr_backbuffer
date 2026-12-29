@@ -84,7 +84,7 @@ view=$!
 "$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "$out/check.ppm" "$out/check_assets.h" --time 0.5 --xrgb8888 &
 view_xrgb8888=$!
 "$here/native/build.sh"
-compile BindingsCheck.exe -t:exe -r:"$out/SrBackbuffer.dll" "$here/BindingsCheck.cs" "$out/check_assets.cs"
+compile BindingsCheck.exe -t:exe -r:"$out/SrBackbuffer.dll" "$here/BindingsCheck.cs" "$here/native/generated/Layouts.cs" "$out/check_assets.cs"
 wait $view
 wait $view_xrgb8888
 echo "the pack loads"
