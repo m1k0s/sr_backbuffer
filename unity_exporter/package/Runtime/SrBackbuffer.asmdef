@@ -1,6 +1,16 @@
 {
   "name": "SrBackbuffer",
   "rootNamespace": "SR",
-  "references": [],
-  "includePlatforms": []
+  "references": [
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [],
+  "allowUnsafeCode": true,
+  "versionDefines": [
+    {
+      "name": "com.unity.ugui",
+      "expression": "",
+      "define": "SR_UGUI"
+    }
+  ]
 }

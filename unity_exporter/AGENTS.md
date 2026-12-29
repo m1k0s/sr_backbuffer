@@ -2,19 +2,19 @@
 
 `package/` is a Unity package, which Unity projects read in place (`README.md` says how to install
 it, and what its menus do): `Editor/MeshExporter.cs`, `Editor/TriangleStripper.cs` (no Unity
-dependencies, so it can be compiled and tested outside Unity) and `Runtime/Fade.cs`, a component
-that fades a GameObject's subtree. They run in the Unity project that exports the meshes
-(`~/Personal-Unity/Crash/`), whose `Packages/manifest.json` names a checkout's `package/`: a change
-in another worktree reaches it only when the user changes that path, so say so when handing one
-over, and to change it back before the worktree goes.
+dependencies, so it can be compiled and tested outside Unity), `Runtime/Fade.cs` (a component
+that fades a GameObject's subtree) and the C# bindings (`native/AGENTS.md`). They run in the Unity
+project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Packages/manifest.json` names a
+checkout's `package/`: a change in another worktree reaches it only when the user changes that path,
+so say so when handing one over and to change it back before the worktree goes.
 
 - Unity writes a `.meta` file beside each new file in `package/`: commit them. `Fade.cs.meta`'s
   GUID is how scenes and prefabs find the component. What Unity shouldn't import stays out of
   `package/`.
 - `check.sh` type-checks the package against the Unity project's editor, without opening Unity, then
   runs `PackCheck.cs`: the pack writer on a prefab and a scene made by hand, loaded and drawn by
-  `make_pack.py --view` (`check.sh PNG` keeps the drawing) and by the live view's library. Run it
-  after every change here. Nothing outside Unity reads GameObjects: test those changes with
+  `make_pack.py --view` (`check.sh PNG` keeps the drawing), the live view's library and the bindings.
+  Run it after every change here. Nothing outside Unity reads GameObjects: test those changes with
   `-batchmode` in a copy of the project (`cp -c -R`, `Library/` too), never in the user's.
 - `Editor/LiveView.cs` (Window > SR Live View) exports what is open after each edit (`PackOfOpen`)
   and draws it with `native/`'s library, whose functions `NativeView.cs` and `native/check.py`
@@ -74,7 +74,7 @@ over, and to change it back before the worktree goes.
   on (`CellsOf`), else the export is refused. Atlases rest on Unity's editor packing (`SpritesOf`).
   Test a change to either with `ExportTest.BatchAtlas`.
 - A clip's curves on materials become channels of the submeshes (`AnimatedMaterials`), read from the
-  curves, not from the posed renderers, whose property blocks `SR.Fade` writes too. Measured in Unity
+  curves, not from the posed renderers, whose property blocks `SR.Fade` writes too. In Unity
   2022.3: `material._Color.r` reaches every slot whose material has `_Color`; `material[1]._Color.r`
   binds nothing; and once a clip has one component of a property, those without a curve are 0, not
   the material's. An alpha is a transparency only on a material that blends in Unity.

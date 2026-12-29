@@ -1,8 +1,9 @@
 # The Unity package
 
 `package/` is a Unity package (Unity 2022.3 or later) that exports models, prefabs, sprites and
-scenes for `sr_3d.h`, `sr_3d_scene.h` and `sr_assets.h`, and shows the open scene as a board would
-draw it. A project reads it from this repository's checkout, so nothing is copied.
+scenes for `sr_3d.h`, `sr_3d_scene.h` and `sr_assets.h`, shows the open scene as a board would
+draw it and lets C# scripts draw with the library. A project reads it from this repository's
+checkout, so nothing is copied.
 
 ## Installing it
 
@@ -67,3 +68,77 @@ the fog's range longer.
 
 The view waits while Unity is in Play Mode or the Animation window previews a clip. It doesn't show
 how fast a board draws the scene: measure that on the board.
+
+## Drawing with the library in C#
+
+The namespace `SR` is the whole library in C#: `SR.Backbuffer` for 2D, `SR.ZBuffer`, `SR.Mesh` and
+`SR.Camera` for 3D, `SR.World` for the scene graph and `SR.Assets` for asset packs. It runs in the
+Mac's editor, in Edit Mode and Play Mode; players and other editors are to come. It needs a library,
+which `unity_exporter/native/build.sh` builds, or the live view's Build It button.
+
+Write the names with `SR.`, not `using SR;`: Unity has a `Mesh`, a `Camera` and a `Color` too.
+
+```csharp
+using UnityEngine;
+
+public class Game : MonoBehaviour
+{
+    public SR.Pack pack;        // Drag a .srpack file onto it.
+    public SR.Screen screen;    // On a Quad, or a RawImage.
+
+    private SR.World _world;
+    private SR.Node _crate;
+
+    private void OnEnable()
+    {
+        _world = new SR.World(pack.assets.Get<SR.Scene>(RaidAssets.SCENE_YARD));
+        _crate = _world.Instantiate(pack.assets.Get<SR.Prefab>(RaidAssets.PREFAB_CRATE));
+        screen.draw += Draw;
+    }
+
+    private void OnDisable()
+    {
+        screen.draw -= Draw;
+        _world.Dispose();
+    }
+
+    private void Update()
+    {
+        _crate.placement.position.x += Time.deltaTime;
+        _world.Advance(Time.deltaTime);
+    }
+
+    private void Draw(SR.Screen screen)
+    {
+        _world.Draw(screen.backbuffer, screen.zBuffer);
+        screen.backbuffer.DrawText("Score 10", 4, 12, SR.Font.BuiltIn, Color.white);
+    }
+}
+```
+
+- **Packs.** A `.srpack` file in the project is an `SR.Pack`. Exported into the project's `Assets`
+  folder, `raid.srpack` comes with `raid_assets.cs`, whose `RaidAssets` holds the ids of its
+  assets.
+- **Screens.** `SR.Screen` shows what `draw` drew, each frame of Play Mode. `SR.Texture` is the
+  same without the component, to draw when you like. `screen.PixelAt(hit.textureCoord)` gives the
+  pixel for `World.Pick()`.
+- **Numbers.** `SR.Fixed` is the library's fixed point. Floats and ints turn into one by
+  themselves. `(float)x` turns it back. Colours do so too, between Unity's `Color` and
+  `SR.Pixel`.
+- **Coordinates.** Unity's z is away from the viewer and the library's is towards it.
+  `SR.Convert.ToSR()` and `SR.Convert.ToUnity()` turn positions, rotations, transforms and cameras.
+- **What to dispose of.** Whatever `new` made of `Backbuffer`, `ZBuffer`, `World`, `Particles` and
+  `TriangleList`, or `Assets.Load()` loaded: call `Dispose()` on each, once. When Unity reloads the
+  scripts, what wasn't disposed of is freed and the Console names it.
+- **Mistakes.** A failed assert of the library's is an `SR.AssertException` that says which. Using
+  another copy of a handle after its `Dispose()` is an exception too, until 8 MB more has been
+  freed.
+- **`SR.Native`** has every C function under its own name, with C's pointers, for what the methods
+  leave out, such as displays, probes and scanline functions. It takes `unsafe` code.
+
+Pixels are in `SR_PIXEL_XRGB8888`, not a board's RGB565: the live view shows those. Drawing is on
+one thread. A `Ref`, such as `Get()`'s, is an address: it isn't checked and lasts as long as its
+pack.
+
+After a change to the library in `lib/`, build it again. When Unity next has the focus, it reloads
+the scripts and the new library with them.

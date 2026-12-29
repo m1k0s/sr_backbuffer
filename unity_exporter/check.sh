@@ -4,9 +4,10 @@
 # exporting project uses (its ProjectSettings/ProjectVersion.txt), else of the newest editor Unity
 # Hub installed. Then runs PackCheck.cs, the exporter's pack writer on a prefab and a scene made by
 # hand, and tools/assets/make_pack.py --view, which must load the pack and draw it: into PNG if
-# given, to look at. Last it builds the live view's library (native/) and checks that it draws the
-# pack's scene the same. Prints the compiler's errors and warnings, and exits with the first
-# failure's status.
+# given, to look at. Last it builds the package's libraries (native/), and checks that the live
+# view's draws the pack's scene the same, and the C# bindings', through C#, as --view does in
+# their XRGB8888 (BindingsCheck.cs). Prints the compiler's errors and warnings, and exits with the
+# first failure's status.
 #
 #   unity_exporter/check.sh [PNG]
 #
@@ -43,24 +44,37 @@ trap 'rm -rf "$out"' EXIT
 echo "compiling against Unity $version"
 # Unity's assemblies stand in for Mono's own (-nostdlib -noconfig); CS1701 and CS1702 are the
 # version mismatches between them, which don't matter for a type check.
-status=0
 compile() # OUTPUT ARGUMENTS..., OUTPUT a file name in $out
 {
     local name=$1 result=0
     shift
-    csc -nologo -nostdlib -noconfig -langversion:9 -nowarn:1701,1702 -out:"$out/$name" \
-        $references "$@" > "$out/log.txt" 2>&1 || result=$?
-    grep -v '^$' "$out/log.txt" || true
-    if [ $result -eq 0 ]; then echo "${name%.*} compiles"; else status=$result; fi
+    csc -nologo -nostdlib -noconfig -unsafe -langversion:9 -nowarn:1701,1702 -out:"$out/$name" \
+        $references "$@" > "$out/$name.txt" 2>&1 || result=$?
+    grep -v '^$' "$out/$name.txt" || true
+    if [ $result -eq 0 ]; then echo "${name%.*} compiles"; fi
+    return $result
 }
-compile SrBackbuffer.dll -t:library "$here"/package/Runtime/*.cs
-[ $status -eq 0 ] || exit $status
-compile exporter.dll -t:library -r:"$out/SrBackbuffer.dll" "$here"/package/Editor/*.cs
-[ $status -eq 0 ] || exit $status
-compile PackCheck.exe -t:exe -r:"$out/exporter.dll" "$here/PackCheck.cs"
-[ $status -eq 0 ] || exit $status
-MONO_PATH="$contents/Managed/UnityEngine:$contents/Managed" mono "$out/PackCheck.exe" "$out/exporter.dll" "$out/check.srpack" "$out/check_assets.h"
-"$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "${png:-$out/check.png}" "$out/check_assets.h" --time 0.5
-echo "the pack loads"
+"$here/native/make_bindings.py" --check
+runtime=("$here"/package/Runtime/*.cs "$here"/package/Runtime/Generated/*.cs)
+# As in a player, and as in the editor. The assemblies' names are those of their .asmdef files.
+compile player.dll -t:library "${runtime[@]}" &
+player=$!
+compile SrBackbuffer.dll -t:library -define:UNITY_EDITOR,UNITY_EDITOR_OSX "${runtime[@]}"
+wait $player
+compile SrBackbuffer.Editor.dll -t:library -r:"$out/SrBackbuffer.dll" "$here"/package/Editor/*.cs
+compile PackCheck.exe -t:exe -r:"$out/SrBackbuffer.Editor.dll" "$here/PackCheck.cs"
+export MONO_PATH="$contents/Managed/UnityEngine:$contents/Managed"
+mono "$out/PackCheck.exe" "$out/SrBackbuffer.Editor.dll" "$out/check.srpack" "$out/check_assets.h"
+# What doesn't wait for anything else, at the same time.
+"$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "${png:-$out/check.png}" "$out/check_assets.h" --time 0.5 &
+view=$!
+"$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "$out/check.ppm" "$out/check_assets.h" --time 0.5 --xrgb8888 &
+view_xrgb8888=$!
 "$here/native/build.sh"
+compile BindingsCheck.exe -t:exe -r:"$out/SrBackbuffer.dll" "$here/BindingsCheck.cs" "$out/check_assets.cs"
+wait $view
+wait $view_xrgb8888
+echo "the pack loads"
 "$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5
+# On Unity's own Mono, which is of this Mac's processor, as the library is.
+"$contents/MonoBleedingEdge/bin/mono" "$out/BindingsCheck.exe" "$here/native/build/libsr_unity.dylib" "$out/check.srpack" "$out/check.ppm" 0.5

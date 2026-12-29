@@ -74,7 +74,7 @@ app()
             platforms/macos/build.sh release hello_2d_world &&
             platforms/macos/build.sh release hello_3d_world && platforms/macos/build.sh release hello_platform &&
             platforms/macos/build.sh release orbit_camera && platforms/macos/build.sh release animation_viewer && platforms/macos/build.sh release animated_crate && platforms/macos/build.sh release particle_fountain && platforms/macos/build.sh release alien_march && platforms/macos/build.sh release alien_march_3d && platforms/macos/build.sh release ruin_dash --trace && platforms/macos/build.sh release ruin_dash && platforms/macos/build.sh release procedural_worlds && platforms/macos/build.sh release scene_raid && platforms/macos/build.sh release pack_viewer && platforms/macos/build.sh release power_test &&
-            unity_exporter/native/build.sh ;;
+            unity_exporter/native/make_bindings.py --check && unity_exporter/native/build.sh ;;
         Linux) platforms/linux/build.sh debug && platforms/linux/build.sh release &&
             platforms/linux/build.sh release hello_2d_world &&
             platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform &&
