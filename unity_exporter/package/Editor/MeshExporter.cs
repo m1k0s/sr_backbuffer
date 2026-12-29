@@ -4059,6 +4059,17 @@ namespace SrBackbuffer.Editor
 				return System.Array.ConvertAll(pm.BoneSources, b => b < 0 ? t : bones[b]);
 			}
 
+			// What tells an object from every other while Unity runs, for keys. None is 0.
+			private static string IdOf(UnityEngine.Object o)
+			{
+				if (o == null) return "0";
+#if UNITY_6000_4_OR_NEWER
+				return o.GetEntityId().ToString();
+#else
+				return o.GetInstanceID().ToString();
+#endif
+			}
+
 			// What a skin's mesh in the pack is made from, so that instances alike in it share one, as a
 			// prefab and its instances in a scene are: its mesh, materials, blend shapes' weights and
 			// clips, and how it and its bones are placed at rest under the Animator, or under
@@ -4073,17 +4084,17 @@ namespace SrBackbuffer.Editor
 				{
 					while (root != null && !System.Array.TrueForAll(bones, b => b == null || b.IsChildOf(root))) { root = root.parent; }
 				}
-				if (root == null || !System.Array.TrueForAll(bones, b => b != null && b.IsChildOf(root))) return $"node {t.GetInstanceID()}";
+				if (root == null || !System.Array.TrueForAll(bones, b => b != null && b.IsChildOf(root))) return $"node {IdOf(t)}";
 
-				var key = new StringBuilder($"skin {skin.sharedMesh.GetInstanceID()}");
-				foreach (var m in skin.sharedMaterials) { key.Append($",{(m == null ? 0 : m.GetInstanceID())}"); }
+				var key = new StringBuilder($"skin {IdOf(skin.sharedMesh)}");
+				foreach (var m in skin.sharedMaterials) { key.Append($",{IdOf(m)}"); }
 				key.Append(":");
 				for (int i = 0; i < skin.sharedMesh.blendShapeCount; ++i) { key.Append($"{Exact(skin.GetBlendShapeWeight(i))},"); }
 				if (animated != null)
 				{
-					foreach (var clip in animated.Clips) { key.Append($":clip {clip.GetInstanceID()}"); }
+					foreach (var clip in animated.Clips) { key.Append($":clip {IdOf(clip)}"); }
 					var animator = root.GetComponent<Animator>();
-					if (animator != null && animator.avatar != null) { key.Append($":avatar {animator.avatar.GetInstanceID()}"); }
+					if (animator != null && animator.avatar != null) { key.Append($":avatar {IdOf(animator.avatar)}"); }
 				}
 				// Each Transform's name, which clips find it by, and placement, and its parent's number.
 				var numbers = new Dictionary<Transform, int> { { root, 0 } };
@@ -4120,7 +4131,7 @@ namespace SrBackbuffer.Editor
 				{
 					var mesh = t.GetComponent<MeshFilter>().sharedMesh;
 					var materials = t.GetComponent<MeshRenderer>().sharedMaterials;
-					key = $"mesh {mesh.GetInstanceID()}:{string.Join(",", System.Array.ConvertAll(materials, m => m == null ? 0 : m.GetInstanceID()))}";
+					key = $"mesh {IdOf(mesh)}:{string.Join(",", System.Array.ConvertAll(materials, IdOf))}";
 					name = mesh.name;
 				}
 				if (!meshesByKey.TryGetValue(key, out var pm))
@@ -4168,7 +4179,7 @@ namespace SrBackbuffer.Editor
 			// its clips show several.
 			private int SpriteObject(PackPrefab prefab, SpriteRenderer renderer, List<Sprite> sprites)
 			{
-				var key = string.Join(",", sprites.ConvertAll(s => s == null ? 0 : s.GetInstanceID()));
+				var key = string.Join(",", sprites.ConvertAll(IdOf));
 				if (!spritesByKey.TryGetValue(key, out var ps))
 				{
 					ps = SheetOf(sprites.Count == 1 ? sprites[0].name : renderer.name, CellsOf(sprites, renderer.name));
@@ -4577,7 +4588,7 @@ namespace SrBackbuffer.Editor
 
 				var bytes = new int[4];
 				for (int i = 0; i < 4; ++i) { bytes[i] = Mathf.RoundToInt(Mathf.Clamp(tint[i], 0.0f, 8.0f) * 255.0f); }
-				var textureKey = $"{material.GetInstanceID()} {string.Join(",", bytes)}";
+				var textureKey = $"{IdOf(material)} {string.Join(",", bytes)}";
 				var key = $"{textureKey} {columns} {rows} {first} {count} {Exact(width)} {Exact(height)}";
 				if (particlesSprites.TryGetValue(key, out var sprite)) return sprite;
 

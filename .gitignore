@@ -32,3 +32,8 @@ platformio_local.ini
 
 # Python
 __pycache__/
+
+# The Unity package's libraries (unity_exporter/native/build.sh)
+unity_exporter/package/Native~/
+unity_exporter/package/Runtime/Plugins/
+unity_exporter/package/Runtime/Plugins.meta
