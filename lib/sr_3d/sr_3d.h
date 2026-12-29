@@ -979,15 +979,15 @@ typedef struct
 
 /**
  *  Sets a transform to the identity.
- *  @param transform    the transform.
+ *  @param[out] transform   the transform.
  */
 void sr_3d_transform_identity(sr_3d_transform_t* transform);
 
 /**
  *  Multiplies two transforms: the result applies b, then a.
- *  @param result   the product a * b; it may be a or b.
- *  @param a        the left-hand transform.
- *  @param b        the right-hand transform.
+ *  @param[out] result  the product a * b; it may be a or b.
+ *  @param a            the left-hand transform.
+ *  @param b            the right-hand transform.
  */
 void sr_3d_transform_multiply(sr_3d_transform_t* result, const sr_3d_transform_t* a, const sr_3d_transform_t* b);
 
@@ -1040,7 +1040,7 @@ void sr_3d_transform_scale(sr_3d_transform_t* transform, sr_fixed_t x, sr_fixed_
 
 /**
  *  Transforms a point.
- *  @param result       the transformed point, 3 entries; it may be point.
+ *  @param[out] result  the transformed point, 3 entries; it may be point.
  *  @param transform    the transform.
  *  @param point        the point, 3 entries.
  */
@@ -1048,7 +1048,7 @@ void sr_3d_transform_point(sr_fixed_t* result, const sr_3d_transform_t* transfor
 
 /**
  *  Transforms a direction: by the linear part only, without the translation.
- *  @param result       the transformed direction, 3 entries; it may be direction.
+ *  @param[out] result  the transformed direction, 3 entries; it may be direction.
  *  @param transform    the transform.
  *  @param direction    the direction, 3 entries.
  */
@@ -1082,7 +1082,7 @@ typedef struct
 /**
  *  Sets a quaternion to a rotation about an axis: counter-clockwise looking from the axis
  *  towards the origin, as glRotate does and sr_3d_transform_rotate_x() turns about x.
- *  @param q        the quaternion.
+ *  @param[out] q   the quaternion.
  *  @param degrees  the angle in degrees, any value: negative or a turn and more.
  *  @param x        the axis's x.
  *  @param y        the axis's y.
@@ -1094,9 +1094,9 @@ void sr_3d_quaternion_rotation(sr_3d_quaternion_t* q, sr_fixed_t degrees, sr_fix
  *  Multiplies two rotations: the result turns by b, then by a. To turn q about a fixed axis of
  *  the space it turns in, multiply on the left (q = turn * q). To turn it about one of its own
  *  axes, multiply on the right (q = q * turn), as sr_3d_transform_rotate_x() does.
- *  @param result   the product a * b; it may be a or b.
- *  @param a        the left-hand rotation, a unit quaternion.
- *  @param b        the right-hand rotation, a unit quaternion.
+ *  @param[out] result  the product a * b; it may be a or b.
+ *  @param a            the left-hand rotation, a unit quaternion.
+ *  @param b            the right-hand rotation, a unit quaternion.
  */
 void sr_3d_quaternion_multiply(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b);
 
@@ -1104,10 +1104,10 @@ void sr_3d_quaternion_multiply(sr_3d_quaternion_t* result, const sr_3d_quaternio
  *  Blends two rotations, the short way round: a straight line between them, brought back to unit
  *  length. Between nearby rotations, such as two updates of an animation, it turns at close to
  *  an even rate. Between rotations far apart it turns faster in the middle than at the ends.
- *  @param result   the blend; it may be a or b.
- *  @param a        the rotation at f = 0, a unit quaternion.
- *  @param b        the rotation at f = SR_FIXED_1, a unit quaternion.
- *  @param f        how far from a to b, from 0 to SR_FIXED_1.
+ *  @param[out] result  the blend; it may be a or b.
+ *  @param a            the rotation at f = 0, a unit quaternion.
+ *  @param b            the rotation at f = SR_FIXED_1, a unit quaternion.
+ *  @param f            how far from a to b, from 0 to SR_FIXED_1.
  */
 void sr_3d_quaternion_interpolate(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b, sr_fixed_t f);
 
@@ -1144,8 +1144,8 @@ typedef struct
  *  Builds a transform from a placement by applying its scale, rotation and translation, rounding
  *  each entry once. To place one object relative to another, multiply their transforms
  *  (sr_3d_transform_multiply()).
- *  @param transform    the transform.
- *  @param placement    the placement.
+ *  @param[out] transform   the transform.
+ *  @param placement        the placement.
  */
 void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_placement_t* placement);
 
@@ -1163,11 +1163,11 @@ void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_pl
  *  sr_3d_linear_interpolate(&glow, &glows[pose.frame], &glows[pose.next_frame], pose.blend, 1);
  *  sr_3d_transform_from_placement(&model, &crate);
  *  @endcode
- *  @param result   the blend, count entries; it may be a or b.
- *  @param a        the values at f = 0, count entries.
- *  @param b        the values at f = SR_FIXED_1, count entries.
- *  @param f        how far from a to b, from 0 to SR_FIXED_1, such as a pose's blend.
- *  @param count    how many values.
+ *  @param[out] result  the blend, count entries; it may be a or b.
+ *  @param a            the values at f = 0, count entries.
+ *  @param b            the values at f = SR_FIXED_1, count entries.
+ *  @param f            how far from a to b, from 0 to SR_FIXED_1, such as a pose's blend.
+ *  @param count        how many values.
  */
 void sr_3d_linear_interpolate(sr_fixed_t* result, const sr_fixed_t* a, const sr_fixed_t* b, sr_fixed_t f, uint32_t count);
 
@@ -1175,10 +1175,10 @@ void sr_3d_linear_interpolate(sr_fixed_t* result, const sr_fixed_t* a, const sr_
  *  Sets a transform like gluLookAt(): the -z axis points from eye to target, and +y points as
  *  close as possible to up. Use it to place a camera or aim a light, which also shines along -z.
  *  The transform contains only rotation and translation; it has no scale.
- *  @param transform    the transform.
- *  @param eye          where it is, 3 entries.
- *  @param target       what it looks at, 3 entries, not eye.
- *  @param up           which way is up, 3 entries of any length but 0, not along target - eye.
+ *  @param[out] transform   the transform.
+ *  @param eye              where it is, 3 entries.
+ *  @param target           what it looks at, 3 entries, not eye.
+ *  @param up               which way is up, 3 entries of any length but 0, not along target - eye.
  */
 void sr_3d_transform_look_at(sr_3d_transform_t* transform, const sr_fixed_t* eye, const sr_fixed_t* target, const sr_fixed_t* up);
 
@@ -1192,13 +1192,13 @@ void sr_3d_transform_look_at(sr_3d_transform_t* transform, const sr_fixed_t* eye
 /**
  *  Sets up a perspective projection, as gluPerspective() does. What the camera sees depends on
  *  fovy and aspect alone, as nothing is clipped against the far plane.
- *  @param projection   the projection to set up.
- *  @param fovy         the field of view in degrees, between the viewport's top and bottom edges:
- *                      more than 0 and less than 180.
- *  @param aspect       the viewport's width / height.
- *  @param near         the distance to the near plane, at least 1/128. Triangles are clipped
- *                      against it.
- *  @param far          the distance to the far plane, more than near.
+ *  @param[out] projection  the projection to set up.
+ *  @param fovy             the field of view in degrees, between the viewport's top and bottom
+ *                          edges: more than 0 and less than 180.
+ *  @param aspect           the viewport's width / height.
+ *  @param near             the distance to the near plane, at least 1/128. Triangles are clipped
+ *                          against it.
+ *  @param far              the distance to the far plane, more than near.
  */
 void sr_3d_perspective_init(sr_3d_projection_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
@@ -1211,12 +1211,12 @@ void sr_3d_perspective_init(sr_3d_projection_t* projection, sr_fixed_t fovy, sr_
  *
  *  The z-buffer tells depths apart (far - near) / 65535 units apart at every distance. What lies
  *  beyond the far plane is still drawn, all of it at the farthest depth.
- *  @param projection   the projection to set up.
- *  @param width        the box's width in world units, more than 0.
- *  @param height       the box's height in world units, more than 0.
- *  @param near         the distance to the near plane, at least 0. Triangles are clipped against
- *                      it.
- *  @param far          the distance to the far plane, at least 1/64 more than near.
+ *  @param[out] projection  the projection to set up.
+ *  @param width            the box's width in world units, more than 0.
+ *  @param height           the box's height in world units, more than 0.
+ *  @param near             the distance to the near plane, at least 0. Triangles are clipped
+ *                          against it.
+ *  @param far              the distance to the far plane, at least 1/64 more than near.
  */
 void sr_3d_orthographic_init(sr_3d_projection_t* projection, sr_fixed_t width, sr_fixed_t height, sr_fixed_t near, sr_fixed_t far);
 
@@ -1280,13 +1280,13 @@ void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
  *  sr_3d_z_buffer_read(z_buffer, 0, 0, width, height, depths);
  *  const bool covered = depths[y * width + x] != 0;
  *  @endcode
- *  @param z_buffer the z-buffer.
- *  @param x        the rectangle's first column. The rectangle must lie within the z-buffer.
- *  @param y        the rectangle's first row.
- *  @param width    the rectangle's width in pixels. If it is 0, nothing is copied.
- *  @param height   the rectangle's height in pixels. If it is 0, nothing is copied.
- *  @param depths   where the depths are written: width * height entries, row by row, with no gaps
- *                  between rows.
+ *  @param z_buffer     the z-buffer.
+ *  @param x            the rectangle's first column. The rectangle must lie within the z-buffer.
+ *  @param y            the rectangle's first row.
+ *  @param width        the rectangle's width in pixels. If it is 0, nothing is copied.
+ *  @param height       the rectangle's height in pixels. If it is 0, nothing is copied.
+ *  @param[out] depths  where the depths are written: width * height entries, row by row, with no
+ *                      gaps between rows.
  */
 void sr_3d_z_buffer_read(sr_3d_z_buffer_t* z_buffer, int32_t x, int32_t y, int32_t width, int32_t height, sr_3d_depth_t* depths);
 
@@ -1379,10 +1379,10 @@ typedef struct
  *  Finds the key frames either side of a time in the clip and how far to blend between them.
  *  Looping clips wrap the time, including negative times. Non-looping clips hold their first frame
  *  before time 0 and their last frame after the clip ends.
- *  @param clip     the clip.
- *  @param time     the clip's time in seconds: the game's time less the time the clip started.
- *                  Any value: a looping clip wraps it, and one that doesn't loop clamps it.
- *  @param pose     the pose, set.
+ *  @param clip         the clip.
+ *  @param time         the clip's time in seconds: the game's time less the time the clip started.
+ *                      Any value: a looping clip wraps it, and one that doesn't loop clamps it.
+ *  @param[out] pose    the pose, set.
  */
 void sr_3d_animation_pose(const sr_3d_animation_clip_t* clip, sr_fixed_t time, sr_3d_pose_t* pose);
 
@@ -1397,10 +1397,10 @@ void sr_3d_animation_pose(const sr_3d_animation_clip_t* clip, sr_fixed_t time, s
  *  @endcode
  *  The sword is then placed as it was modelled against the mesh at rest. Unlike M3G's
  *  getBoneTransform(), which gives a bone's at-rest transform, it gives the posed one.
- *  @param mesh         a mesh with a skin (sr_3d_mesh_t::skin).
- *  @param pose         the pose (sr_3d_pose_t), or NULL for its first frame.
- *  @param bone         the bone, under the skin's bones_count.
- *  @param transform    the bone's transform, set.
+ *  @param mesh             a mesh with a skin (sr_3d_mesh_t::skin).
+ *  @param pose             the pose (sr_3d_pose_t), or NULL for its first frame.
+ *  @param bone             the bone, under the skin's bones_count.
+ *  @param[out] transform   the bone's transform, set.
  */
 void sr_3d_skin_bone_transform(const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, uint32_t bone, sr_3d_transform_t* transform);
 
@@ -1501,11 +1501,11 @@ typedef struct
 
 /**
  *  Initialises an animator to play a clip from its start at normal speed, unpaused.
- *  @param animator     the animator.
- *  @param clips        the clips it plays, such as an animated mesh's (sr_3d_mesh_t::clips). They
- *                      must stay valid while the animator is used.
- *  @param clips_count  how many clips there are, at least 1.
- *  @param clip         the clip, an index into clips.
+ *  @param[out] animator    the animator.
+ *  @param clips            the clips it plays, such as an animated mesh's (sr_3d_mesh_t::clips).
+ *                          They must stay valid while the animator is used.
+ *  @param clips_count      how many clips there are, at least 1.
+ *  @param clip             the clip, an index into clips.
  */
 void sr_3d_animator_init(sr_3d_animator_t* animator, const sr_3d_animation_clip_t* clips, uint32_t clips_count, uint32_t clip);
 
@@ -1544,8 +1544,8 @@ void sr_3d_animator_seek(sr_3d_animator_t* animator, sr_fixed_t time);
 /**
  *  Gets the animator's current pose, for drawing its mesh or interpolating caller-defined key-frame
  *  data.
- *  @param animator the animator.
- *  @param pose     the pose, set.
+ *  @param animator     the animator.
+ *  @param[out] pose    the pose, set.
  */
 void sr_3d_animator_pose(const sr_3d_animator_t* animator, sr_3d_pose_t* pose);
 
@@ -2301,7 +2301,7 @@ typedef struct
  *  sr_3d_camera_ray(&ray, &camera, SR_INT32_TO_FIXED(touch->x), SR_INT32_TO_FIXED(touch->y));
  *  for (int32_t i = 0; i < 3; ++i) { grabbed[i] = ray.origin[i] + SR_FIXED_MUL(grab_t, ray.direction[i]); }
  *  @endcode
- *  @param ray      the ray, set.
+ *  @param[out] ray the ray, set.
  *  @param camera   the camera (sr_3d_camera_t), perspective or orthographic.
  *  @param x        the column in the viewport, in pixels, which spans 0 to twice the camera's
  *                  half_width. A whole number is a pixel's centre, where drawing samples it.
@@ -2337,13 +2337,13 @@ void sr_3d_camera_ray(sr_3d_ray_t* ray, const sr_3d_camera_t* camera, sr_fixed_t
  *    drawn or on several threads at once. For full precision, keep the mesh, its points and the
  *    ray within about 512 units of the ray's origin. Precision decreases with each doubling of
  *    that distance.
- *  @param ray      the ray (sr_3d_ray_t), in world space.
- *  @param mesh     the mesh (sr_3d_mesh_t).
- *  @param pose     an animated mesh's pose (sr_3d_pose_t), or NULL for its first frame, as
- *                  sr_3d_draw_mesh() takes it.
- *  @param model    the mesh's model transform, from model space to world space.
- *  @param hit      the hit record. Its t is the farthest distance to search; if a nearer triangle
- *                  is found, all fields are set.
+ *  @param ray          the ray (sr_3d_ray_t), in world space.
+ *  @param mesh         the mesh (sr_3d_mesh_t).
+ *  @param pose         an animated mesh's pose (sr_3d_pose_t), or NULL for its first frame, as
+ *                      sr_3d_draw_mesh() takes it.
+ *  @param model        the mesh's model transform, from model space to world space.
+ *  @param[in,out] hit  the hit record. Its t is the farthest distance to search; if a nearer
+ *                      triangle is found, all fields are set.
  *  @return true if the mesh was hit nearer than the previous hit->t, and hit was updated.
  */
 bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, sr_3d_hit_t* hit);
@@ -2380,13 +2380,13 @@ bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_
  *    (SR_3D_DEPTH_TEST_OFF) is still hit at its depth.
  *  - The function allocates nothing and only reads the sprite, its sheet and image, so it can run
  *    while they are drawn or on several threads at once.
- *  @param ray      the ray (sr_3d_ray_t), in world space.
- *  @param camera   the camera (sr_3d_camera_t) the sprite is drawn with, perspective or
- *                  orthographic.
- *  @param sprite   the sprite and its position (sr_3d_sprite_instance_t), as
- *                  sr_3d_draw_sprites() takes them.
- *  @param hit      the hit record. Its t is the farthest distance to search; if the sprite is hit
- *                  nearer, all fields are set.
+ *  @param ray          the ray (sr_3d_ray_t), in world space.
+ *  @param camera       the camera (sr_3d_camera_t) the sprite is drawn with, perspective or
+ *                      orthographic.
+ *  @param sprite       the sprite and its position (sr_3d_sprite_instance_t), as
+ *                      sr_3d_draw_sprites() takes them.
+ *  @param[in,out] hit  the hit record. Its t is the farthest distance to search; if the sprite is
+ *                      hit nearer, all fields are set.
  *  @return true if the sprite was hit nearer than the previous hit->t, and hit was updated.
  */
 bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprite, sr_3d_hit_t* hit);
@@ -2408,7 +2408,7 @@ bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, con
  *  @param hit      the hit.
  *  @param material the material that the submesh hit was drawn with in place of its own, or NULL
  *                  for its own.
- *  @param uv       u and v, set: 0 to SR_FIXED_1 across the map once, or both 0 for a mesh
+ *  @param[out] uv  u and v, set: 0 to SR_FIXED_1 across the map once, or both 0 for a mesh
  *                  without texture coordinates.
  */
 void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, const sr_3d_material_t* material, sr_fixed_t* uv);

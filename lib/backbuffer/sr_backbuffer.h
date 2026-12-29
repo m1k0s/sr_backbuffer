@@ -605,8 +605,8 @@ typedef struct
  *      // pixels.used of pixels.size bytes, the largest free block pixels.largest
  *  }
  *  @endcode
- *  @param allocator the allocator.
- *  @param usage     filled in with what it holds.
+ *  @param allocator    the allocator.
+ *  @param[out] usage   filled in with what it holds.
  *  @return false, leaving usage as it was, if the allocator has no usage function or it can't
  *  tell.
  */
@@ -1632,8 +1632,8 @@ typedef struct sr_probe_scope_t
 
 /**
  *  Starts a run of a probe. Normally, use SR_PROBE_BEGIN() instead.
- *  @param scope    the run, which this function fills in.
- *  @param probe    the probe. It must stay valid for as long as the program runs.
+ *  @param[out] scope   the run, which this function fills in.
+ *  @param probe        the probe. It must stay valid for as long as the program runs.
  */
 void sr_probe_begin(sr_probe_scope_t* scope, sr_probe_t* probe);
 
@@ -2702,8 +2702,8 @@ typedef struct
  *  inside a sprite. If the sheet has a frame table (sr_sprite_sheet_t::frames), this is the size of
  *  the whole frame, not the size of the rectangle that holds its pixels.
  *  @param sheet    the sprite sheet.
- *  @param w        receives the width of a frame, in pixels.
- *  @param h        receives the height of a frame, in pixels.
+ *  @param[out] w   receives the width of a frame, in pixels.
+ *  @param[out] h   receives the height of a frame, in pixels.
  */
 void sr_sprite_sheet_frame_size(const sr_sprite_sheet_t* sheet, int16_t* w, int16_t* h);
 
@@ -3085,13 +3085,13 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, uint16
  *  vertices and calculating attribute gradients. Set up a triangle once if it will be drawn
  *  several times, across several row bands, or before it can be drawn. Draw it with
  *  sr_interpolate_set_up_triangle().
- *  @param triangle where to store the set-up triangle. It uses as many values as the three input
- *                  vertices: the top vertex, the other two vertices' x and y, then the
- *                  attributes' gradients along x and y.
- *  @param n        the vertex size, as for sr_interpolate_triangle().
- *  @param v0       the first vertex.
- *  @param v1       the second vertex.
- *  @param v2       the third vertex.
+ *  @param[out] triangle    where to store the set-up triangle. It uses as many values as the three
+ *                          input vertices: the top vertex, the other two vertices' x and y, then
+ *                          the attributes' gradients along x and y.
+ *  @param n                the vertex size, as for sr_interpolate_triangle().
+ *  @param v0               the first vertex.
+ *  @param v1               the second vertex.
+ *  @param v2               the third vertex.
  *  @return false if the triangle draws nothing anywhere: it has no area, it lies between two
  *  columns or two rows of pixel centres, or a gradient doesn't fit in sr_fixed_t. triangle is
  *  then undefined.
