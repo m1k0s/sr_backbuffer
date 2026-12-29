@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -5311,7 +5312,8 @@ namespace SrBackbuffer.Editor
 		}
 
 		// Exports assets into the pack fileName and its ids header, which goes beside the app if the
-		// pack goes into its resources/ folder, else beside the pack.
+		// pack goes into its resources/ folder, else beside the pack. A pack in the project's own
+		// Assets folder gets its ids in C# there too, for the bindings (package/Runtime).
 		private static void WritePack(string title, List<GameObject> assets, List<Object> spriteAssets, List<SceneAsset> sceneAssets, bool flatten, string fileName)
 		{
 			var folder = Path.GetDirectoryName(fileName);
@@ -5337,6 +5339,14 @@ namespace SrBackbuffer.Editor
 				var (pack, ids) = PackOf(title, assets, spriteAssets, sceneAssets, flatten, EditorPrefs.GetBool(PackNamesPref, false), Path.GetFileName(fileName), Progress);
 				File.WriteAllBytes(fileName, pack);
 				File.WriteAllText(headerName, ids);
+				if (Path.GetFullPath(fileName).StartsWith(Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar))
+				{
+					var scriptName = Path.ChangeExtension(headerName, ".cs");
+					var script = ConstantsOf(ids, CIdentifier(Path.GetFileNameWithoutExtension(fileName)));
+					// Written only if it has changed, as Unity reloads the scripts for it.
+					if (!File.Exists(scriptName) || File.ReadAllText(scriptName) != script) { File.WriteAllText(scriptName, script); }
+					AssetDatabase.Refresh();
+				}
 				Debug.Log($"{title}: written into {fileName}, ids in {headerName}.");
 			}
 			catch (System.OperationCanceledException)
@@ -5353,6 +5363,23 @@ namespace SrBackbuffer.Editor
 			{
 				EditorUtility.ClearProgressBar();
 			}
+		}
+
+		// An ids header's constants in C#: RAID_MESH_FENCE is RaidAssets.MESH_FENCE. packName is the
+		// identifier that the header's prefix is in capitals.
+		internal static string ConstantsOf(string ids, string packName)
+		{
+			var name = string.Concat(packName.Split('_').Where(word => word.Length > 0).Select(word => char.ToUpper(word[0]) + word.Substring(1)));
+			var script = new StringBuilder();
+			script.Append($"// The ids of the assets in {packName}.srpack, for SR.Assets.Get(), and of its nodes, for SR.Node.Find(); and the\n");
+			script.Append($"// indices of its clips and bones. unity_exporter/MeshExporter.cs exported them, as {packName}_assets.h has them.\n");
+			script.Append($"public static class {(char.IsDigit(name[0]) ? "_" : "")}{name}Assets\n{{\n");
+			foreach (Match id in Regex.Matches(ids, $@"^#define {packName.ToUpper()}_(\w+) (\w+)$", RegexOptions.Multiline))
+			{
+				var value = id.Groups[2].Value;
+				script.Append($"\tpublic const {(value.EndsWith("u") ? "uint" : "int")} {id.Groups[1].Value} = {value};\n");
+			}
+			return script.Append("}\n").ToString();
 		}
 
 		// The pack of assets, as ExportPack writes it to a file named fileName, and its ids header. It is

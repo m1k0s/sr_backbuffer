@@ -646,6 +646,8 @@ static class PackCheck
 		if (sheet != "-1 0 16 16 0 0 0 1  1 1 14 14 1 1") { Console.Error.WriteLine($"PackCheck: the disc's sheet and its table are {sheet}"); return 1; }
 		File.WriteAllBytes(args[1], pack);
 		File.WriteAllText(args[2], ids);
+		// As a pack called harness, for BindingsCheck.cs to be compiled with.
+		File.WriteAllText(Path.ChangeExtension(args[2], ".cs"), (string)E.GetMethod("ConstantsOf", Any).Invoke(null, new object[] { ids, "harness" }));
 		Console.WriteLine($"{pack.Length} bytes");
 		return 0;
 	}
