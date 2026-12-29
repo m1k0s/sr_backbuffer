@@ -292,17 +292,16 @@ check_windows()
         exit \$failed"
 }
 
+# One after the other here, as each takes the memory of a Unity and its compilers.
 pids=
 result=0
 if [ -n "$systems" ]; then
-    # One after the other, as each takes the memory of a Unity and its compilers. Each has its own shell, for its trap.
+    # Each in a shell of its own, for its trap.
     for system in $systems; do
         (check_compiled_in $system) || result=1
     done
     exit $result
 fi
-check_mac mono &
-pids="$pids $!"
 if [ -n "$remote" ]; then
     cd "$here/.."
     . unity_exporter/native/remote.sh
@@ -311,6 +310,7 @@ if [ -n "$remote" ]; then
     check_windows &
     pids="$pids $!"
 fi
+check_mac mono || result=1
 check_mac il2cpp || result=1
 for pid in $pids; do wait $pid || result=1; done
 exit $result
