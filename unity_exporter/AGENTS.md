@@ -1,9 +1,8 @@
 # unity_exporter
 
-`package/` is a Unity package, which Unity projects read in place (`README.md` says how to install
-it, and what its menus do): `Editor/MeshExporter.cs`, `Editor/TriangleStripper.cs` (no Unity
-dependencies, so it can be compiled and tested outside Unity), `Runtime/Fade.cs` (a component
-that fades a GameObject's subtree) and the C# bindings (`native/AGENTS.md`). They run in the Unity
+`package/` is a Unity package, read in place by projects (`README.md`: installation, menus):
+`Editor/MeshExporter.cs`, `Editor/TriangleStripper.cs` (compiles outside Unity), `Runtime/Fade.cs`
+(fades a GameObject's subtree) and the C# bindings (`native/AGENTS.md`). They run in the Unity
 project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Packages/manifest.json` names a
 checkout's `package/`: another worktree's reaches it only when the user changes that path, so say so
 when handing one over and to change it back before the worktree goes.
@@ -11,10 +10,9 @@ when handing one over and to change it back before the worktree goes.
 - Unity writes a `.meta` file beside each new file in `package/`: commit them. `Fade.cs.meta`'s
   GUID is how scenes and prefabs find the component. What Unity shouldn't import goes elsewhere,
   or in a folder named `...~`.
-- `check.sh` type-checks the package against the Unity project's editor, without opening Unity, then
-  runs `PackCheck.cs`: the pack writer on a prefab and a scene made by hand, loaded and drawn by
-  `make_pack.py --view` (`check.sh PNG` keeps the drawing), the live view's library and the bindings.
-  Run it after every change here. Nothing outside Unity reads GameObjects: test those changes with
+- `check.sh` type-checks the package without opening Unity, then checks the pack writer, the live
+  view's library, the bindings and the packs' inspector (`check.sh PNG` keeps a drawing). Run it
+  after every change here. Nothing outside Unity reads GameObjects: test those changes with
   `-batchmode` in a copy of the project (`cp -c -R`, `Library/` too), never in the user's.
 - `Editor/LiveView.cs` (Window > SR Live View) exports what is open after each edit (`PackOfOpen`)
   and draws it with `native/`'s library, whose functions `NativeView.cs` and `native/check.py`
@@ -22,6 +20,9 @@ when handing one over and to change it back before the worktree goes.
   as sampling a clip does, or it would start the next: what is animated is exported from copies.
   Unity keeps a window's private fields through a script reload, with null strings empty, unless
   they are `[NonSerialized]`.
+- A `.srpack`'s inspector lists `PackContents.cs`'s text and shows `PackPicture.cs`'s thumbnail, drawn
+  at import. `InspectorCheck.cs` runs both outside Unity: they call nothing of the editor's. A change
+  to the drawing raises `PackImporter`'s version, or packs keep their old ones.
 - A mesh lives with its users: `apps/content/meshes/` when two or more apps include it, else its
   app's `meshes/` (included as `"meshes/<name>.h"`). Both exports start in the folder holding the
   header; move a header when its users change.

@@ -7,6 +7,7 @@ using UnityEngine;
 
 [assembly: InternalsVisibleTo("SrBackbuffer.Editor")]
 [assembly: InternalsVisibleTo("BindingsCheck")]
+[assembly: InternalsVisibleTo("InspectorCheck")]
 
 namespace SR
 {
@@ -79,6 +80,9 @@ namespace SR
 		/// <summary>Whether there is a library to load.</summary>
 		public static bool exists => File.Exists(path);
 
+		/// <summary>When the library that is loaded was built, or the one that would be if none is: default for none.</summary>
+		public static DateTime built => _library != IntPtr.Zero ? _built : exists ? File.GetLastWriteTimeUtc(path) : default;
+
 		private static void Load()
 		{
 			if (!exists) { throw new FileNotFoundException($"SR's library isn't built: {BuildIt}.", path); }
@@ -110,6 +114,9 @@ namespace SR
 #else
 		/// <summary>Whether there is a library to load.</summary>
 		public static bool exists => false;
+
+		/// <summary>When the library was built: default for none.</summary>
+		public static DateTime built => default;
 
 		/// <summary>Does nothing where there is none.</summary>
 		public static void ReloadIfRebuilt() { }

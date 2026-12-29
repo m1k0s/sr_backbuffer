@@ -41,6 +41,20 @@ the same GUID. A script that names it needs the new name.
 The first export after Unity loads its scripts can take seconds, as it strips each mesh; later ones
 strip only what has changed.
 
+## A pack in the project
+
+Select a `.srpack` file in the Project window, and the Inspector lists what is in it: scenes, prefabs,
+meshes, sprites, sprite sheets, textures, materials, animation clips and fonts, each with its nodes,
+triangles, size or length. Triangles are those of the strips, and a scene's or a prefab's are what
+all its nodes draw. A pack that was exported without names gets them from its ids header
+(`raid_assets.h` beside `raid.srpack`), and without that file shows ids.
+
+The file's icon, and the Inspector's preview, is a picture of the pack as the library draws it: its
+first scene through the scene's camera, or else up to nine of its prefabs, meshes, sprite sheets,
+fonts or textures. It is drawn as Unity imports the pack and kept in the project's `Library` folder, so
+nothing is added to `Assets`. Both need the library, as the live view does: once it is built or
+rebuilt, Unity imports the packs again by itself.
+
 ## The live view
 
 Window > SR Live View shows the open scene as the library draws it, in RGB565 at a board's size, and

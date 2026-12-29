@@ -214,6 +214,7 @@ namespace SrBackbuffer.Editor
 				if (build.ExitCode != 0) { Debug.LogError($"The libraries don't build:\n{errors}"); }
 				_libraryChecked = 0.0;
 				SR.Library.ReloadIfRebuilt();
+				PackImporter.ImportIfRebuilt();
 			}
 			finally
 			{

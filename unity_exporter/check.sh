@@ -6,8 +6,9 @@
 # hand, and tools/assets/make_pack.py --view, which must load the pack and draw it: into PNG if
 # given, to look at. Last it builds the package's libraries (native/), and checks that the live
 # view's draws the pack's scene the same, and the C# bindings', through C#, as --view does in
-# their XRGB8888 (BindingsCheck.cs). Prints the compiler's errors and warnings, and exits with the
-# first failure's status.
+# their XRGB8888 (BindingsCheck.cs); and what a pack's inspector and thumbnail show
+# (InspectorCheck.cs). Prints the compiler's errors and warnings, and exits with the first
+# failure's status.
 #
 #   unity_exporter/check.sh [PNG]
 #
@@ -84,11 +85,16 @@ view=$!
 "$here/../tools/assets/make_pack.py" --view "$out/check.srpack" "$out/check.ppm" "$out/check_assets.h" --time 0.5 --xrgb8888 &
 view_xrgb8888=$!
 "$here/native/build.sh"
+compile InspectorCheck.exe -t:exe -r:"$out/SrBackbuffer.dll" "$here/InspectorCheck.cs" "$here"/package/Editor/Pack{Contents,Picture}.cs &
+inspector=$!
 compile BindingsCheck.exe -t:exe -r:"$out/SrBackbuffer.dll" "$here/BindingsCheck.cs" "$here/native/generated/Layouts.cs" "$out/check_assets.cs"
+wait $inspector
 wait $view
 wait $view_xrgb8888
 echo "the pack loads"
 "$here/native/check.py" "$out/check.srpack" "${png:-$out/check.png}" 0.5
 # On Unity's own Mono, which is of this Mac's processor, as the library is.
+"$contents/MonoBleedingEdge/bin/mono" "$out/InspectorCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" \
+    "$here"/../apps/ruin_dash/resources/ruin_dash{,_fonts}.srpack
 "$contents/MonoBleedingEdge/bin/mono" "$out/BindingsCheck.exe" "$here/package/Runtime/Plugins/libsr_unity_development.dylib" "$out/check.srpack" "$out/check.ppm" 0.5
 if [ -n "$KEEP" ]; then cp "$out"/check.srpack "$out"/check.ppm "$out"/check_assets.cs "$KEEP/"; fi
