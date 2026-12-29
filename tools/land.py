@@ -37,6 +37,9 @@
 # a sync on a master that has only gained notes. Otherwise it says whether to --sync first. It
 # goes by the ci_inputs.py that would land: a branch may change that, and its run was recorded by its own.
 #
+# In a Claude Code session whose context has grown long, the preview says how long, as every turn of
+# landing reads it all again.
+#
 # Gitea's master gains commits by itself: GitHub's (.github/workflows/follow_github.yml). Landing and
 # --sync first fast-forward the main checkout's master to it, as the push would be refused with the
 # merge already made; the preview, which changes nothing, says when it has commits that master lacks.
@@ -66,7 +69,7 @@
 # files, the merge in progress to finish; the uncommitted work then waits under refs/sync/<branch>
 # for `git stash apply refs/sync/<branch>` once the merge is committed.
 import argparse, os, re, shutil, subprocess, sys, types
-import ci_inputs, debian
+import ci_inputs, debian, retro
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
@@ -74,6 +77,8 @@ sys.stdout.reconfigure(line_buffering=True)
 # Issue numbers in a commit message: `#12`, `issue 12`, `issues 12, 34`. The issues get new
 # numbers when they move to GitHub, so a message names none.
 ISSUE_NUMBER = re.compile(r'#\d+|\bissues?\s+\d+(?:\s*(?:,|and)\s*\d+)*', re.IGNORECASE)
+
+LONG_CONTEXT = 200_000      # tokens past which the preview says to suggest /compact
 
 
 def git(*args, cwd=None, check=True):
@@ -333,6 +338,10 @@ if previewing:
     step(f'{args.branch}: {ahead} commits master lacks' +
          (f'; master has {behind} it lacks, which the merge brings together' if behind != '0' else ''))
     step(why)
+    context = retro.context_of(os.environ.get('CLAUDE_CODE_SESSION_ID'))
+    if context > LONG_CONTEXT:
+        step(f"context: {context // 1000}k tokens in this session, which each turn of landing reads again: "
+             "in the message that asks for the user's OK, suggest that they run /compact first (/land, step 6)")
     if uncommitted:
         step(f'uncommitted in {worktree}, which landing refuses:\n{uncommitted}')
     step('\n' + git('log', '--reverse', '--format=--- %h %s%n%n%b', f'master..{args.branch}', cwd=repo))
@@ -344,8 +353,6 @@ if previewing:
     if blocking:
         step(f'\nin the way in {main}, which landing refuses:\n  ' + '\n  '.join(blocking))
     step(f'\nto land it, with a merge message the user has approved: tools/land.py {args.branch} -F FILE [--close N]')
-    step('in a long session (context past about 200k tokens), suggest that the user runs /compact first: '
-         'each turn of landing reads it all again (/land, step 6)')
     sys.exit(0)
 
 if uncommitted:

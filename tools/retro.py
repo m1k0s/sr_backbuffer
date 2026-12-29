@@ -146,6 +146,31 @@ def usage_of(path):
     return len(seen), read, out
 
 
+def tokens_read(usage):
+    """The context of a request: what it read, cached or not."""
+    return sum(usage.get(key) or 0 for key in
+               ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+
+
+def context_of(session):
+    """The tokens that a session's last turn read, by its id: 0 if it isn't known (land.py)."""
+    path = next((p for p in transcripts() if session and os.path.basename(p) == f'{session}.jsonl'), None)
+    last = 0
+    for line in open(path, errors='replace') if path else ():
+        if '"usage"' not in line and '"compact_boundary"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:      # the line being written
+            continue
+        if record.get('subtype') == 'compact_boundary':
+            last = 0
+        usage = (record.get('message') or {}).get('usage')
+        if record.get('type') == 'assistant' and usage and not record.get('isSidechain'):
+            last = tokens_read(usage) or last
+    return last
+
+
 def parse(path):
     s = dict(id=os.path.basename(path)[:-6], path=path, start=None, end=None, title='',
              prompts=[], turns=0, cache_read=0, out=0, peak=0, compactions=0, ci_runs=0,
@@ -225,8 +250,7 @@ def parse(path):
             usage = message.get('usage')
             if usage and key not in seen_requests:
                 seen_requests.add(key)
-                context = (usage.get('input_tokens', 0) + usage.get('cache_read_input_tokens', 0)
-                           + usage.get('cache_creation_input_tokens', 0))
+                context = tokens_read(usage)
                 s['turns'] += 1
                 s['cache_read'] += usage.get('cache_read_input_tokens', 0)
                 s['out'] += usage.get('output_tokens', 0)
@@ -404,8 +428,7 @@ def turns(path, pattern, width, results):
         blocks = content if isinstance(content, list) else [{'type': 'text', 'text': content}] if content else []
         if record.get('type') == 'assistant':
             usage = message.get('usage') or {}
-            context = sum(usage.get(key) or 0 for key in
-                          ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+            context = tokens_read(usage)
             key = record.get('requestId') or message.get('id')
             turn += key not in seen
             seen.add(key)
