@@ -68,14 +68,16 @@ compile() # OUTPUT ARGUMENTS..., OUTPUT a file name in $out
 }
 "$here/native/make_bindings.py" --check
 runtime=("$here"/package/Runtime/*.cs "$here"/package/Runtime/Generated/*.cs)
-# As in each kind of player, in a player that has no library, such as a phone's, and in each system's
-# editor. The editors' assemblies have the names of their .asmdef files, which let the one see the
-# other's internals.
+# As in each kind of player: a desktop's, one that the library is compiled into, and one that has none,
+# such as Mono's on Android. Then in each system's editor, whose assemblies have the names of their
+# .asmdef files, which let the one see the other's internals.
 compile player.dll -t:library -define:UNITY_STANDALONE "${runtime[@]}" &
 others=$!
 compile player_development.dll -t:library -define:UNITY_STANDALONE,DEVELOPMENT_BUILD "${runtime[@]}" &
 others="$others $!"
-compile player_elsewhere.dll -t:library "${runtime[@]}" &
+compile player_compiled_in.dll -t:library -define:UNITY_IOS,ENABLE_IL2CPP "${runtime[@]}" &
+others="$others $!"
+compile player_without.dll -t:library -define:UNITY_ANDROID,ENABLE_MONO "${runtime[@]}" &
 others="$others $!"
 for system in WIN LINUX; do
     mkdir "$out/$system"

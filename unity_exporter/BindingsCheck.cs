@@ -56,7 +56,7 @@ internal static unsafe class BindingsCheck
 		Expect(what, "no exception", typeof(T).Name);
 	}
 
-#if UNITY_STANDALONE && !DEVELOPMENT_BUILD && !UNITY_EDITOR
+#if !DEVELOPMENT_BUILD && !UNITY_EDITOR
 	private const bool HasAsserts = false;
 #else
 	private const bool HasAsserts = true;
@@ -70,7 +70,7 @@ internal static unsafe class BindingsCheck
 
 	internal static int Main(string[] args)
 	{
-#if !UNITY_STANDALONE
+#if !UNITY_2022_3_OR_NEWER // Outside Unity.
 		Library.path = Path.GetFullPath(args[0]);
 #endif
 		var pack = File.ReadAllBytes(args[1]);
@@ -689,7 +689,7 @@ internal static unsafe class BindingsCheck
 	private static void ChecksClosing(byte[] bytes)
 	{
 		Library.Close();
-#if UNITY_STANDALONE
+#if UNITY_2022_3_OR_NEWER
 		// Unity's own threads come and go.
 		void ExpectThreads(string what, int wanted) { }
 #else
