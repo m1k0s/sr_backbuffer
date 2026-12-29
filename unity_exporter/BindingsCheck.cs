@@ -184,13 +184,38 @@ internal static unsafe class BindingsCheck
 		masked.Dispose();
 		copy.Dispose();
 
-		// As a texture holds them: the bottom row first, and opaque.
-		screen.Clear(black);
-		screen.DrawPixel(1, 0, green);
-		var pixels = new uint[40 * 30];
-		fixed (uint* first = pixels) { Native.sr_unity_copy_pixels(screen.native, first); }
-		Expect("a texture's pixels", (pixels[29 * 40 + 1], pixels[0]), (0xff00ff00u, 0xff000000u));
 		screen.Dispose();
+
+		// As a texture holds them: the bottom row first, and opaque.
+		var shown = new Shown(40, 30);
+		shown.backbuffer.Clear(black);
+		shown.backbuffer.DrawPixel(1, 0, green);
+		shown.Present();
+		Expect("a texture's pixels", (shown.pixels[29 * 40 + 1], shown.pixels[0]), (0xff00ff00u, 0xff000000u));
+		Throws<InvalidOperationException>("disposing of a texture's backbuffer", "isn't yours", () => shown.backbuffer.Dispose());
+		shown.Dispose();
+	}
+
+	// What SR.Texture is but for its Texture2D, which is Unity's own C++.
+	private sealed class Shown
+	{
+		public readonly Backbuffer backbuffer;
+		public readonly uint[] pixels;
+		private readonly Native.sr_display_t* _display;
+
+		public Shown(int width, int height)
+		{
+			_display = Native.sr_unity_display_create((ushort)width, (ushort)height);
+			backbuffer = _display->backbuffer;
+			pixels = new uint[width * height];
+		}
+
+		public void Present()
+		{
+			fixed (uint* first = pixels) { Native.sr_unity_display_present(_display, first); }
+		}
+
+		public void Dispose() => Native.sr_display_destroy(_display);
 	}
 
 	private static int Count(Backbuffer screen, Pixel color)

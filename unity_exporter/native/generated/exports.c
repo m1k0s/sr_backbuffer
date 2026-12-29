@@ -896,14 +896,14 @@ static uint8_t bound_sr_3d_clear_with_args(sr_backbuffer_t *backbuffer, sr_3d_z_
 static uint8_t bound_sr_3d_draw_mesh_with_args(sr_backbuffer_t *backbuffer, sr_3d_z_buffer_t *z_buffer, const sr_3d_camera_t *camera, const sr_3d_lighting_t *lighting, const sr_3d_mesh_t *mesh, const sr_3d_pose_t *pose, const sr_3d_draw_mesh_args_t* args)
 {
     SR_UNITY_ENTER();
-    sr_3d_draw_mesh_with_args(backbuffer, z_buffer, camera, lighting, mesh, pose, *args);
+    sr_unity_draw_mesh(backbuffer, z_buffer, camera, lighting, mesh, pose, *args);
     SR_UNITY_LEAVE();
 }
 
 static uint8_t bound_sr_3d_draw_sprites_with_args(sr_backbuffer_t *backbuffer, sr_3d_z_buffer_t *z_buffer, const sr_3d_camera_t *camera, const sr_3d_sprite_instance_t *sprites, const sr_3d_draw_sprites_args_t* args)
 {
     SR_UNITY_ENTER();
-    sr_3d_draw_sprites_with_args(backbuffer, z_buffer, camera, sprites, *args);
+    sr_unity_draw_sprites(backbuffer, z_buffer, camera, sprites, *args);
     SR_UNITY_LEAVE();
 }
 
@@ -980,7 +980,7 @@ static uint8_t bound_sr_3d_prepare_sprites_with_args(sr_3d_triangle_list_t *list
 static uint8_t bound_sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t *list, const sr_3d_draw_triangle_list_args_t* args)
 {
     SR_UNITY_ENTER();
-    sr_3d_draw_triangle_list_with_args(list, *args);
+    sr_unity_draw_triangle_list(list, *args);
     SR_UNITY_LEAVE();
 }
 
@@ -1169,7 +1169,7 @@ static uint8_t bound_sr_3d_world_node_burst(sr_3d_world_t *world, sr_3d_world_no
 static uint8_t bound_sr_3d_world_draw_with_args(sr_3d_world_t *world, sr_backbuffer_t *backbuffer, const sr_3d_world_draw_args_t* args)
 {
     SR_UNITY_ENTER();
-    sr_3d_world_draw_with_args(world, backbuffer, *args);
+    sr_unity_draw_world(world, backbuffer, *args);
     SR_UNITY_LEAVE();
 }
 
@@ -1273,10 +1273,38 @@ static uint8_t bound_sr_unity_error(const char ** sr_result)
     SR_UNITY_LEAVE();
 }
 
-static uint8_t bound_sr_unity_copy_pixels(const sr_backbuffer_t *backbuffer, uint32_t *pixels)
+static uint8_t bound_sr_unity_display_create(sr_display_t ** sr_result, uint16_t width, uint16_t height)
 {
     SR_UNITY_ENTER();
-    sr_unity_copy_pixels(backbuffer, pixels);
+    *sr_result = sr_unity_display_create(width, height);
+    SR_UNITY_LEAVE();
+}
+
+static uint8_t bound_sr_unity_display_present(sr_display_t *display, uint32_t *pixels)
+{
+    SR_UNITY_ENTER();
+    sr_unity_display_present(display, pixels);
+    SR_UNITY_LEAVE();
+}
+
+static uint8_t bound_sr_unity_draw_queued(void)
+{
+    SR_UNITY_ENTER();
+    sr_unity_draw_queued();
+    SR_UNITY_LEAVE();
+}
+
+static uint8_t bound_sr_unity_threads(uint32_t* sr_result)
+{
+    SR_UNITY_ENTER();
+    *sr_result = sr_unity_threads();
+    SR_UNITY_LEAVE();
+}
+
+static uint8_t bound_sr_unity_set_threads(uint32_t count)
+{
+    SR_UNITY_ENTER();
+    sr_unity_set_threads(count);
     SR_UNITY_LEAVE();
 }
 
@@ -1498,7 +1526,11 @@ static const sr_unity_function_t functions[] =
     (sr_unity_function_t)bound_sr_assets_write,
     (sr_unity_function_t)bound_sr_assets_write_with_args,
     (sr_unity_function_t)bound_sr_unity_error,
-    (sr_unity_function_t)bound_sr_unity_copy_pixels,
+    (sr_unity_function_t)bound_sr_unity_display_create,
+    (sr_unity_function_t)bound_sr_unity_display_present,
+    (sr_unity_function_t)bound_sr_unity_draw_queued,
+    (sr_unity_function_t)bound_sr_unity_threads,
+    (sr_unity_function_t)bound_sr_unity_set_threads,
     (sr_unity_function_t)bound_sr_unity_assets_load,
     (sr_unity_function_t)bound_sr_unity_assets_unload,
     (sr_unity_function_t)bound_sr_unity_font,
@@ -2009,7 +2041,7 @@ static const uint32_t layouts[] =
 
 const sr_unity_library_t* sr_unity_library(void)
 {
-    static const sr_unity_library_t library = { 0x1be5a9fcu, sizeof(functions) / sizeof(*functions), functions,
+    static const sr_unity_library_t library = { 0x4b028b8fu, sizeof(functions) / sizeof(*functions), functions,
         sizeof(layouts) / sizeof(*layouts), layouts };
     return &library;
 }

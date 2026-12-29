@@ -98,7 +98,11 @@ UNBOUND = re.compile(r"SR_(\w+_H_|HOT|MAY_ALIAS|NOINLINE|NOIPA|UNROLL|ALWAYS_INL
                      r"3D_DRAW_MESH_BANDS_PER_THREAD|RECORD_TEXT_GLYPHS|3D_WORLD_CHUNK_NODES|CLIP_CHECKED_NONE)$")
 
 # Functions that C# can't call or that aren't public, though declared.
-UNBOUND_FUNCTIONS = {"sr_probe_ticks", "sr_internal_sprite_cut", "sr_unity_library", "sr_unity_thread"}
+UNBOUND_FUNCTIONS = {"sr_probe_ticks", "sr_internal_sprite_cut", "sr_unity_library", "sr_unity_thread", "sr_unity_draw_mesh", "sr_unity_draw_sprites",
+                     "sr_unity_draw_triangle_list", "sr_unity_draw_world", "sr_unity_queued", "sr_unity_queue_failed"}
+# Functions that exports.c calls another in place of, with the same parameters (sr_unity.h).
+EXPORTED_AS = {"sr_3d_draw_mesh_with_args": "sr_unity_draw_mesh", "sr_3d_draw_sprites_with_args": "sr_unity_draw_sprites",
+               "sr_3d_draw_triangle_list_with_args": "sr_unity_draw_triangle_list", "sr_3d_world_draw_with_args": "sr_unity_draw_world"}
 # Functions that only Native has: displays, probes, scanline functions and what only they need, and
 # what writes a struct that only Native has.
 NATIVE_ONLY = re.compile(r"sr_(display_|probe|backbuffer_(defer|identify|band_rows)$|font_identify|3d_mesh_identify|interpolate_|set_up_|attributes_|"
@@ -939,7 +943,8 @@ class Bindings:
         tabs = "\t\t\t"
         if short == "destroy" or short == "unload":
             lines.append("\t\tpublic void Dispose()\n\t\t{\n\t\t\tvar disposed = native;\n\t\t\tnative = null;\n")
-            lines.append("\t\t\tif (Library.Disposing(disposed, \"%s\")) { Native.%s(disposed); }\n\t\t}\n\n" % (owner, name))
+            lines.append("\t\t\tif (!Library.Disposing(disposed, \"%s\")) { return; }\n" % owner)
+            lines.append("\t\t\ttry { Native.sr_unity_draw_queued(); }\n\t\t\tfinally { Native.%s(disposed); }\n\t\t}\n\n" % name)
             return owner, "".join(lines)
         statement = after
         if short == "new":
@@ -1107,7 +1112,7 @@ class Bindings:
                     arguments.append(p)
             out.append("static uint8_t bound_%s(%s)\n{\n    SR_UNITY_ENTER();\n" % (name, ", ".join(parameters) or "void"))
             out += ["    %s\n" % line for line in before]
-            out.append("    %s%s(%s);\n    SR_UNITY_LEAVE();\n}\n\n" % ("*sr_result = " if has_result else "", name, ", ".join(arguments)))
+            out.append("    %s%s(%s);\n    SR_UNITY_LEAVE();\n}\n\n" % ("*sr_result = " if has_result else "", EXPORTED_AS.get(name, name), ", ".join(arguments)))
         out.append("static const sr_unity_function_t functions[] =\n{\n")
         out += ["    (sr_unity_function_t)bound_%s,\n" % f["name"] for f in self.exported]
         out.append("};\n\nstatic const uint32_t layouts[] =\n{\n")
@@ -1136,7 +1141,7 @@ class Bindings:
         for name in sorted(HAND):
             if "Native.%s(" % HAND_CALLS.get(name, name) not in written:
                 self.error("%s has no method: nothing in package/Runtime calls Native.%s()" % (name, HAND_CALLS.get(name, name)))
-        for name in list(HAND) + list(METHODS) + list(UNBOUND_FUNCTIONS):
+        for name in list(HAND) + list(METHODS) + list(UNBOUND_FUNCTIONS) + list(EXPORTED_AS):
             if name not in self.h.functions:
                 self.error("there is no %s, which a table names" % name)
 

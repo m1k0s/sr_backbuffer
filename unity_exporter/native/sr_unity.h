@@ -17,12 +17,40 @@
 const char* sr_unity_error(void);
 
 /**
- *  Copies a pixmap's pixels as a BGRA32 texture of Unity's holds them: the bottom row first, and
- *  opaque.
- *  @param backbuffer   the pixmap.
+ *  Creates SR.Texture's display, whose backbuffer holds the whole frame: 3D drawn into it is queued,
+ *  then drawn on sr_unity_threads() threads. sr_display_destroy() destroys it.
+ *  @param width    the width in pixels.
+ *  @param height   the height in pixels.
+ *  @return the display, or NULL if there was no memory for it.
+ */
+sr_display_t* sr_unity_display_create(uint16_t width, uint16_t height);
+
+/**
+ *  Draws what is queued in a display that sr_unity_display_create() created, then copies its pixels
+ *  as a BGRA32 texture of Unity's holds them: the bottom row first, and opaque.
+ *  @param display      the display.
  *  @param[out] pixels  the texture's memory, width * height pixels.
  */
-void sr_unity_copy_pixels(const sr_backbuffer_t* backbuffer, uint32_t* pixels);
+void sr_unity_display_present(sr_display_t* display, uint32_t* pixels);
+
+/**
+ *  Draws the 3D that is queued in a display's backbuffer, if any is. Call it before destroying or
+ *  changing what that may use, and before reading its pixels or depths. A banded display's stays
+ *  queued, as it can only be drawn as the frame is presented.
+ */
+void sr_unity_draw_queued(void);
+
+/** Returns how many threads 3D is drawn on, the calling one included: as many as there are processors, until sr_unity_set_threads(). */
+uint32_t sr_unity_threads(void);
+
+/**
+ *  Sets how many threads 3D is drawn on. A display's work is split to suit them from its next frame on.
+ *  @param count    how many, the calling one included: 1 to SR_UNITY_THREADS_MAX.
+ */
+void sr_unity_set_threads(uint32_t count);
+
+/** The most threads that sr_unity_set_threads() takes. */
+#define SR_UNITY_THREADS_MAX 64
 
 /**
  *  Loads an asset pack from a copy of its bytes, which it keeps with it.
@@ -50,8 +78,8 @@ const sr_font_t* sr_unity_font(void);
 void sr_unity_free(void* block);
 
 /**
- *  Frees all that the library has allocated, whoever holds it. Nothing of the library can be used
- *  after it: it is for closing the library.
+ *  Stops the library's threads and frees all that it has allocated, whoever holds it. Nothing of the
+ *  library can be used after it: it is for closing the library.
  */
 void sr_unity_free_all(void);
 
@@ -71,6 +99,26 @@ typedef struct sr_unity_thread_t
 /** Returns the calling thread's. */
 sr_unity_thread_t* sr_unity_thread(void);
 
+// What exports.c calls in place of the functions they are named after (make_bindings.py's
+// EXPORTED_AS), as C# can't keep to what those ask of their callers: 3D drawn into a display's
+// backbuffer is drawn later. A material or fog that C# passes by value is gone once the call
+// returns, so it is copied. What is queued for another backbuffer is drawn first, as that one may be
+// the texture of what is drawn here.
+void sr_unity_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_lighting_t* lighting, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_draw_mesh_args_t args);
+void sr_unity_draw_sprites(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, sr_3d_draw_sprites_args_t args);
+void sr_unity_draw_triangle_list(sr_3d_triangle_list_t* list, sr_3d_draw_triangle_list_args_t args);
+void sr_unity_draw_world(sr_3d_world_t* world, sr_backbuffer_t* backbuffer, sr_3d_world_draw_args_t args);
+
+/** Returns the backbuffer that has 3D queued, or NULL. */
+sr_backbuffer_t* sr_unity_queued(void);
+
+/**
+ *  Forgets what was being drawn from the queue as an assert failed, so that more can be queued.
+ *  What is still only queued stays.
+ *  @param queued   what sr_unity_queued() returned before the call that failed.
+ */
+void sr_unity_queue_failed(sr_backbuffer_t* queued);
+
 /**
  *  @def SR_UNITY_ENTER
  *  Starts a function that C# calls, which returns 1 if an assert fails in it, and otherwise 0, by
@@ -87,12 +135,14 @@ sr_unity_thread_t* sr_unity_thread(void);
 #else
 #define SR_UNITY_ENTER() \
     jmp_buf sr_unity_here; \
+    sr_backbuffer_t* const sr_unity_queued_before = sr_unity_queued(); \
     sr_unity_thread_t* const sr_unity_this = sr_unity_thread(); \
     jmp_buf* const sr_unity_outer = sr_unity_this->called; \
     sr_unity_this->called = &sr_unity_here; \
     if (_setjmp(sr_unity_here) != 0) \
     { \
         sr_unity_this->called = sr_unity_outer; \
+        sr_unity_queue_failed(sr_unity_queued_before); \
         return 1; \
     }
 

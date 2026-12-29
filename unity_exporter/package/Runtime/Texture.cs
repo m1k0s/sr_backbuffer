@@ -7,9 +7,17 @@ namespace SR
 	/// A pixmap to draw into, its z-buffer and the Texture2D that shows it in Unity. Draw into backbuffer, then
 	/// call Present(). SR.Screen is one that is drawn each frame.
 	/// </summary>
-	public sealed class Texture : IDisposable
+	/// <remarks>
+	/// It is a display in C, so 3D drawn into it is queued, then drawn together on Threads.count threads: at the
+	/// next 2D call, or in Present(). Until then, leave the meshes, materials and textures that it uses as they are.
+	/// A material or fog passed by value is copied, and Dispose() draws what is queued before it destroys anything.
+	/// An assert that fails in that drawing is thrown by the call that draws, and the rest of the queue is dropped.
+	/// </remarks>
+	public sealed unsafe class Texture : IDisposable
 	{
-		/// <summary>What to draw into.</summary>
+		private Native.sr_display_t* _display;
+
+		/// <summary>What to draw into. It is this texture's to dispose of.</summary>
 		public readonly Backbuffer backbuffer;
 
 		/// <summary>The z-buffer to draw 3D with, or one that doesn't exist.</summary>
@@ -21,7 +29,8 @@ namespace SR
 		/// <param name="withZBuffer">Whether to make a z-buffer, which 3D needs.</param>
 		public Texture(int width, int height, bool withZBuffer = true)
 		{
-			backbuffer = new Backbuffer(width, height);
+			_display = Library.Created(Native.sr_unity_display_create(Library.Ushort(width, nameof(width)), Library.Ushort(height, nameof(height))), "Texture");
+			backbuffer = _display->backbuffer;
 			if (withZBuffer) { zBuffer = new ZBuffer(width, height); }
 			texture = new Texture2D(width, height, TextureFormat.BGRA32, false)
 			{
@@ -29,21 +38,29 @@ namespace SR
 			};
 		}
 
-		/// <summary>Copies what was drawn into the texture.</summary>
-		public unsafe void Present()
+		/// <summary>Draws what is queued, and copies what was drawn into the texture.</summary>
+		public void Present()
 		{
-			fixed (uint* pixels = texture.GetRawTextureData<uint>().AsSpan()) { Native.sr_unity_copy_pixels(backbuffer.live, pixels); }
+			fixed (uint* pixels = texture.GetRawTextureData<uint>().AsSpan()) { Native.sr_unity_display_present(Library.Live(_display, "Texture"), pixels); }
 			texture.Apply(false);
 		}
 
 		public void Dispose()
 		{
-			// Through copies, as these fields must stay as they are: a second call throws.
-			var (pixmap, depths) = (backbuffer, zBuffer);
-			pixmap.Dispose();
-			depths.Dispose();
-			// Destroy() waits for the end of the frame, which doesn't come as Play Mode ends.
-			UnityEngine.Object.DestroyImmediate(texture);
+			var disposed = _display;
+			_display = null;
+			if (!Library.Disposing(disposed, "Texture")) { return; }
+			// Through a copy, as the field must stay as it is.
+			var depths = zBuffer;
+			// Another texture's queue may draw with this one's pixels.
+			try { Native.sr_unity_draw_queued(); }
+			finally
+			{
+				Native.sr_display_destroy(disposed);
+				depths.Dispose();
+				// Destroy() waits for the end of the frame, which doesn't come as Play Mode ends.
+				UnityEngine.Object.DestroyImmediate(texture);
+			}
 		}
 	}
 }

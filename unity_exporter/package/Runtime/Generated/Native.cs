@@ -11,8 +11,8 @@ namespace SR
 	/// </summary>
 	public static unsafe partial class Native
 	{
-		internal const uint Hash = 0x1be5a9fc;
-		internal const int FunctionsCount = 187;
+		internal const uint Hash = 0x4b028b8f;
+		internal const int FunctionsCount = 191;
 
 		/// <summary>The library's major version. It changes when a release breaks code or data written for the one
 		/// before.</summary>
@@ -68,6 +68,8 @@ namespace SR
 		public const int SR_3D_WORLD_NODE_NONE = 0;
 		/// <summary>Node.bone of a node that hangs from its parent, not from a bone.</summary>
 		public const int SR_3D_WORLD_NODE_NO_BONE = 255;
+		/// <summary>The most threads that Native.sr_unity_set_threads() takes.</summary>
+		public const int SR_UNITY_THREADS_MAX = 64;
 
 		/// <summary>Known only by its address.</summary>
 		public struct sr_3d_particle_motion_t { }
@@ -2421,13 +2423,50 @@ namespace SR
 			return result;
 		}
 
-		/// <summary>Copies a pixmap's pixels as a BGRA32 texture of Unity's holds them: the bottom row first, and
-		/// opaque.</summary>
-		/// <param name="backbuffer">The pixmap.</param>
-		/// <param name="pixels">The texture's memory, width * height pixels.</param>
-		internal static void sr_unity_copy_pixels(sr_backbuffer_t* backbuffer, uint* pixels)
+		/// <summary>Creates SR.Texture's display, whose backbuffer holds the whole frame: 3D drawn into it is queued,
+		/// then drawn on Native.sr_unity_threads() threads. Native.sr_display_destroy() destroys it.</summary>
+		/// <param name="width">The width in pixels.</param>
+		/// <param name="height">The height in pixels.</param>
+		/// <returns>The display, or null if there was no memory for it.</returns>
+		internal static sr_display_t* sr_unity_display_create(ushort width, ushort height)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, uint*, byte>)Library.Function(181))(backbuffer, pixels) != 0) { throw Library.Failed("sr_unity_copy_pixels"); }
+			sr_display_t* result;
+			if (((delegate* unmanaged[Cdecl]<sr_display_t**, ushort, ushort, byte>)Library.Function(181))(&result, width, height) != 0) { throw Library.Failed("sr_unity_display_create"); }
+			return result;
+		}
+
+		/// <summary>Draws what is queued in a display that Native.sr_unity_display_create() created, then copies its
+		/// pixels as a BGRA32 texture of Unity's holds them: the bottom row first, and opaque.</summary>
+		/// <param name="display">The display.</param>
+		/// <param name="pixels">The texture's memory, width * height pixels.</param>
+		internal static void sr_unity_display_present(sr_display_t* display, uint* pixels)
+		{
+			if (((delegate* unmanaged[Cdecl]<sr_display_t*, uint*, byte>)Library.Function(182))(display, pixels) != 0) { throw Library.Failed("sr_unity_display_present"); }
+		}
+
+		/// <summary>Draws the 3D that is queued in a display's backbuffer, if any is. Call it before destroying or
+		/// changing what that may use, and before reading its pixels or depths. A banded display's stays queued, as it
+		/// can only be drawn as the frame is presented.</summary>
+		internal static void sr_unity_draw_queued()
+		{
+			if (((delegate* unmanaged[Cdecl]<byte>)Library.Function(183))() != 0) { throw Library.Failed("sr_unity_draw_queued"); }
+		}
+
+		/// <summary>Returns how many threads 3D is drawn on, the calling one included: as many as there are processors,
+		/// until Native.sr_unity_set_threads().</summary>
+		internal static uint sr_unity_threads()
+		{
+			uint result;
+			if (((delegate* unmanaged[Cdecl]<uint*, byte>)Library.Function(184))(&result) != 0) { throw Library.Failed("sr_unity_threads"); }
+			return result;
+		}
+
+		/// <summary>Sets how many threads 3D is drawn on. A display's work is split to suit them from its next frame
+		/// on.</summary>
+		/// <param name="count">How many, the calling one included: 1 to Native.SR_UNITY_THREADS_MAX.</param>
+		internal static void sr_unity_set_threads(uint count)
+		{
+			if (((delegate* unmanaged[Cdecl]<uint, byte>)Library.Function(185))(count) != 0) { throw Library.Failed("sr_unity_set_threads"); }
 		}
 
 		/// <summary>Loads an asset pack from a copy of its bytes, which it keeps with it.</summary>
@@ -2439,7 +2478,7 @@ namespace SR
 		internal static sr_assets_t* sr_unity_assets_load(void* pack, uint size, byte* error, uint error_size)
 		{
 			sr_assets_t* result;
-			if (((delegate* unmanaged[Cdecl]<sr_assets_t**, void*, uint, byte*, uint, byte>)Library.Function(182))(&result, pack, size, error, error_size) != 0) { throw Library.Failed("sr_unity_assets_load"); }
+			if (((delegate* unmanaged[Cdecl]<sr_assets_t**, void*, uint, byte*, uint, byte>)Library.Function(186))(&result, pack, size, error, error_size) != 0) { throw Library.Failed("sr_unity_assets_load"); }
 			return result;
 		}
 
@@ -2447,14 +2486,14 @@ namespace SR
 		/// <param name="assets">The pack.</param>
 		internal static void sr_unity_assets_unload(sr_assets_t* assets)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_assets_t*, byte>)Library.Function(183))(assets) != 0) { throw Library.Failed("sr_unity_assets_unload"); }
+			if (((delegate* unmanaged[Cdecl]<sr_assets_t*, byte>)Library.Function(187))(assets) != 0) { throw Library.Failed("sr_unity_assets_unload"); }
 		}
 
 		/// <summary>Returns a small font that is always there: Minogram, 6 by 10 pixels.</summary>
 		internal static Font* sr_unity_font()
 		{
 			Font* result;
-			if (((delegate* unmanaged[Cdecl]<Font**, byte>)Library.Function(184))(&result) != 0) { throw Library.Failed("sr_unity_font"); }
+			if (((delegate* unmanaged[Cdecl]<Font**, byte>)Library.Function(188))(&result) != 0) { throw Library.Failed("sr_unity_font"); }
 			return result;
 		}
 
@@ -2463,14 +2502,14 @@ namespace SR
 		/// <param name="block">The block, or null to do nothing.</param>
 		public static void sr_unity_free(void* block)
 		{
-			if (((delegate* unmanaged[Cdecl]<void*, byte>)Library.Function(185))(block) != 0) { throw Library.Failed("sr_unity_free"); }
+			if (((delegate* unmanaged[Cdecl]<void*, byte>)Library.Function(189))(block) != 0) { throw Library.Failed("sr_unity_free"); }
 		}
 
-		/// <summary>Frees all that the library has allocated, whoever holds it. Nothing of the library can be used after
-		/// it: it is for closing the library.</summary>
+		/// <summary>Stops the library's threads and frees all that it has allocated, whoever holds it. Nothing of the
+		/// library can be used after it: it is for closing the library.</summary>
 		internal static void sr_unity_free_all()
 		{
-			if (((delegate* unmanaged[Cdecl]<byte>)Library.Function(186))() != 0) { throw Library.Failed("sr_unity_free_all"); }
+			if (((delegate* unmanaged[Cdecl]<byte>)Library.Function(190))() != 0) { throw Library.Failed("sr_unity_free_all"); }
 		}
 	}
 }
