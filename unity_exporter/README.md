@@ -126,9 +126,15 @@ public class Game : MonoBehaviour
 - **Packs.** A `.srpack` file in the project is an `SR.Pack`. Exported into the project's `Assets`
   folder, `raid.srpack` comes with `raid_assets.cs`, whose `RaidAssets` holds the ids of its
   assets.
-- **Screens.** `SR.Screen` shows what `draw` drew, each frame of Play Mode. `SR.Texture` is the
+- **Screens.** `SR.Screen` shows what `draw` drew, each frame of Play Mode. `SR.Display` is the
   same without the component, to draw when you like. `screen.PixelAt(hit.textureCoord)` gives the
   pixel for `World.Pick()`.
+- **Threads.** 3D in an `SR.Screen` or an `SR.Display` is drawn on every processor, or on
+  `SR.Threads.count` threads: 1 is the calling one alone. It is queued, then drawn together at the
+  next 2D call or in `Present()`, which `SR.Screen` calls after `draw`. Until then, leave the meshes,
+  textures and materials that it uses as they are, and the fog that a world's `fog` refers to. Nodes
+  can change at once, and `Dispose()` draws what is queued first. An `SR.Backbuffer` made with `new`
+  is drawn at once, on the calling thread. Call the library from one thread at a time.
 - **Numbers.** `SR.Fixed` is the library's fixed point. Floats and ints turn into one by
   themselves. `(float)x` turns it back. Colours do so too, between Unity's `Color` and
   `SR.Pixel`.
@@ -139,15 +145,15 @@ public class Game : MonoBehaviour
   scripts, what wasn't disposed of is freed and the Console names it.
 - **Mistakes.** A failed assert of the library's is an `SR.AssertException` that says which. Using
   another copy of a handle after its `Dispose()` is an exception too, until 8 MB more has been
-  freed. The library's asserts are in the editor and in Development Builds. A released player has
+  freed. An assert that fails as queued 3D is drawn is thrown by the call that draws it, such as
+  `Present()`, and the rest of the queue isn't drawn. The library's asserts are in the editor and in Development Builds. A released player has
   none, so a call that breaks its contract there can do anything, as in C: try a game in one of the
   others first.
 - **`SR.Native`** has every C function under its own name, with C's pointers, for what the methods
   leave out, such as displays, probes and scanline functions. It takes `unsafe` code.
 
-Pixels are in `SR_PIXEL_XRGB8888`, not a board's RGB565: the live view shows those. Drawing is on
-one thread. A `Ref`, such as `Get()`'s, is an address: it isn't checked and lasts as long as its
-pack.
+Pixels are in `SR_PIXEL_XRGB8888`, not a board's RGB565: the live view shows those. A `Ref`, such as
+`Get()`'s, is an address: it isn't checked and lasts as long as its pack.
 
 After a change to the library in `lib/`, build it again. When Unity next has the focus, it reloads
 the scripts and the new library with them. The players' libraries are built with it: a player has

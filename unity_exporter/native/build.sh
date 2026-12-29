@@ -3,7 +3,7 @@
 #
 #   package/Native~/libsr_view.dylib      the live view's, in a board's RGB565: sr_view.c and the
 #                                         headers in lib/
-#   package/Runtime/Plugins/              the C# bindings', in XRGB8888: sr_unity.c,
+#   package/Runtime/Plugins/              the C# bindings', in XRGB8888: sr_unity.c, sr_unity_3d.c,
 #                                         generated/exports.c and the same headers
 #       libsr_unity_development.dylib     with asserts: the editor's and Development Builds'
 #       libsr_unity.dylib                 without: other players'
@@ -31,8 +31,10 @@ compile() # TARGET LIBRARY PREFIX ARGUMENTS..., exporting the functions whose na
 {
     local target=$1 library=$2 prefix=$3 folder=$out/$2/$1
     shift 3
+    # Only what is compiled here is linked, not what an earlier build left.
+    rm -f $folder/*.o
     "$program" objects --out $folder --target=$target -I$native \
-        apps/shared/sr_{backbuffer,3d,3d_scene,assets}_implementation.c "$@"
+        apps/shared/sr_{backbuffer,3d_scene,assets}_implementation.c "$@"
     cc -dynamiclib --target=$target -Wl,-x -Wl,-install_name,@rpath/$library.dylib \
         -Wl,-exported_symbol,"_$prefix"'_*' -o $folder/$library.dylib $folder/*.o
 }
@@ -53,8 +55,9 @@ library() # FOLDER LIBRARY PREFIX ARGUMENTS..., as compile()
     mv $out/$library.new $folder/$library.dylib
 }
 
-unity="sr_unity -DSR_PIXEL_XRGB8888 -DSR_ASSETS_WRITER=1 $native/sr_unity.c $native/generated/exports.c"
-library $package/Native~ libsr_view sr_view -DSR_PIXEL_RGB565 $native/sr_view.c &
+# sr_3d.h's implementation is in sr_unity_3d.c for the bindings, and on its own for the live view.
+unity="sr_unity -DSR_PIXEL_XRGB8888 -DSR_ASSETS_WRITER=1 $native/sr_unity.c $native/sr_unity_3d.c $native/generated/exports.c"
+library $package/Native~ libsr_view sr_view -DSR_PIXEL_RGB565 $native/sr_view.c apps/shared/sr_3d_implementation.c &
 view=$!
 library $package/Runtime/Plugins libsr_unity_development $unity &
 development=$!

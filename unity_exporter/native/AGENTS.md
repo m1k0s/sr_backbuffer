@@ -18,6 +18,12 @@ how they load or are built.
 - It goes by the headers' docs: `@param[out]`, `@param[in,out]`, "NULL" where a pointer may be and
   "To read:" or "Internal:" at the start of an object's field's. A wrong method is often a parameter
   documented wrongly.
+- `SR.Display` is a whole-frame display on the threads of `sr_unity.c`, so its 3D is drawn after the
+  call returns. What C# passes by value is copied (`sr_unity_3d.c`, which has sr_3d's implementation
+  to reach its queue), and what frees or reads something draws the queue first
+  (`sr_unity_draw_queued`): a new pointer that a draw call keeps needs one or the other.
+- The threads never call C#, and stop before the library is closed (`sr_unity_free_all`), as
+  `dlclose()` would leave them in code that is gone.
 - No `__thread` variables: macOS never unloads a library that has any, though `dlclose()` returns 0.
   Unity would go on with the old one after a build.
 - A failed assert jumps back to the function that Unity called (`assert.h`): an exception in C#. The

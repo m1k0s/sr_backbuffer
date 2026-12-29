@@ -9,12 +9,14 @@ namespace SR
 	{
 		/// <summary>
 		/// A row of a pixmap's pixels, to read or to write. It isn't cut to the scissor, and it lasts as long as
-		/// the pixmap.
+		/// the pixmap. What is queued in an SR.Display's backbuffer is drawn first: ask for the row again after
+		/// drawing more 3D, which is only queued.
 		/// </summary>
 		/// <param name="y">The row, from 0 at the top.</param>
 		public readonly Span<Pixel> Row(int y)
 		{
 			if ((live->type & BackbufferType.Pixmap) == 0) { throw new InvalidOperationException("Only a pixmap's pixels can be read by the row."); }
+			if (live->display != null && live->display->deferred != IntPtr.Zero) { Native.sr_unity_draw_queued(); }
 			return new Span<Pixel>(live->buffer.pointer + Library.Index(y, height) * live->pitch, width);
 		}
 	}
@@ -29,6 +31,7 @@ namespace SR
 		public readonly void Read(int x, int y, int width, int height, Span<ushort> depths)
 		{
 			if ((long)width * height > depths.Length) { throw new ArgumentException($"It has room for {depths.Length} depths and needs {(long)width * height}.", nameof(depths)); }
+			Native.sr_unity_draw_queued();
 			fixed (ushort* first = depths) { Native.sr_3d_z_buffer_read(live, x, y, width, height, first); }
 		}
 	}
@@ -53,7 +56,9 @@ namespace SR
 		{
 			var disposed = native;
 			native = null;
-			if (Library.Disposing(disposed, "Assets")) { Native.sr_unity_assets_unload(disposed); }
+			if (!Library.Disposing(disposed, "Assets")) { return; }
+			try { Native.sr_unity_draw_queued(); }
+			finally { Native.sr_unity_assets_unload(disposed); }
 		}
 
 		/// <summary>

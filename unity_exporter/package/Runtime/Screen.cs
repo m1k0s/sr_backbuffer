@@ -23,7 +23,7 @@ namespace SR
 		[SerializeField, Tooltip("Needed to draw 3D.")] private bool withZBuffer = true;
 		[SerializeField, Tooltip("Point shows square pixels.")] private FilterMode filterMode = FilterMode.Point;
 
-		private Texture _texture;
+		private Display _display;
 
 		/// <summary>Raised when it is time to draw a frame. The last one's pixels are still there.</summary>
 		public event Action<Screen> draw;
@@ -50,16 +50,16 @@ namespace SR
 			return new Point(Mathf.Clamp((int)(uv.x * width), 0, width - 1), Mathf.Clamp((int)((1.0f - uv.y) * height), 0, height - 1));
 		}
 
-		private Texture Current()
+		private Display Current()
 		{
-			if (_texture == null || _texture.backbuffer.width != width || _texture.backbuffer.height != height || _texture.zBuffer.exists != withZBuffer)
+			if (_display == null || _display.backbuffer.width != width || _display.backbuffer.height != height || _display.zBuffer.exists != withZBuffer)
 			{
-				_texture?.Dispose();
-				_texture = new Texture(width, height, withZBuffer);
-				Show(_texture.texture);
+				_display?.Dispose();
+				_display = new Display(width, height, withZBuffer);
+				Show(_display.texture);
 			}
-			_texture.texture.filterMode = filterMode;
-			return _texture;
+			_display.texture.filterMode = filterMode;
+			return _display;
 		}
 
 		private void LateUpdate()
@@ -68,15 +68,15 @@ namespace SR
 			var current = Current();
 			draw(this);
 			// Unless it was resized or disabled by what drew.
-			if (current == _texture) { current.Present(); }
+			if (current == _display) { current.Present(); }
 		}
 
 		private void OnDisable()
 		{
-			if (_texture == null) { return; }
+			if (_display == null) { return; }
 			Show(null);
-			_texture.Dispose();
-			_texture = null;
+			_display.Dispose();
+			_display = null;
 		}
 
 		private void Show(Texture2D shown)

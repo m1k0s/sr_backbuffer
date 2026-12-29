@@ -122,7 +122,9 @@ namespace SR
 		{
 			var disposed = native;
 			native = null;
-			if (Library.Disposing(disposed, "Backbuffer")) { Native.sr_backbuffer_destroy(disposed); }
+			if (!Library.Disposing(disposed, "Backbuffer")) { return; }
+			try { Native.sr_unity_draw_queued(); }
+			finally { Native.sr_backbuffer_destroy(disposed); }
 		}
 
 		/// <summary>Resets the scissor to the whole backbuffer.</summary>
@@ -750,7 +752,9 @@ namespace SR
 		{
 			var disposed = native;
 			native = null;
-			if (Library.Disposing(disposed, "ZBuffer")) { Native.sr_3d_z_buffer_destroy(disposed); }
+			if (!Library.Disposing(disposed, "ZBuffer")) { return; }
+			try { Native.sr_unity_draw_queued(); }
+			finally { Native.sr_3d_z_buffer_destroy(disposed); }
 		}
 
 		/// <summary>Clears a z-buffer to the far value, lazily: it only resets which parts of it have been cleared. Call
@@ -832,7 +836,9 @@ namespace SR
 		{
 			var disposed = native;
 			native = null;
-			if (Library.Disposing(disposed, "World")) { Native.sr_3d_world_destroy(disposed); }
+			if (!Library.Disposing(disposed, "World")) { return; }
+			try { Native.sr_unity_draw_queued(); }
+			finally { Native.sr_3d_world_destroy(disposed); }
 		}
 
 		/// <summary>Makes an instance of a prefab: a group at the identity, with the prefab's roots as its children in
@@ -1019,7 +1025,9 @@ namespace SR
 		{
 			var disposed = native;
 			native = null;
-			if (Library.Disposing(disposed, "Particles")) { Native.sr_3d_particles_destroy(disposed); }
+			if (!Library.Disposing(disposed, "Particles")) { return; }
+			try { Native.sr_unity_draw_queued(); }
+			finally { Native.sr_3d_particles_destroy(disposed); }
 		}
 
 		/// <summary>Moves a particle system on: ages and moves its particles, removes those at the end of their lives,
@@ -1091,7 +1099,9 @@ namespace SR
 		{
 			var disposed = native;
 			native = null;
-			if (Library.Disposing(disposed, "TriangleList")) { Native.sr_3d_triangle_list_destroy(disposed); }
+			if (!Library.Disposing(disposed, "TriangleList")) { return; }
+			try { Native.sr_unity_draw_queued(); }
+			finally { Native.sr_3d_triangle_list_destroy(disposed); }
 		}
 
 		/// <summary>Empties a triangle list without drawing it.</summary>
