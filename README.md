@@ -233,7 +233,7 @@ apps/
 platforms/
   common/            app.h and platform.h: the interface between an app and a platform
   desktop/           what macOS, Linux and Windows share
-  posix/             the clock and thread pool macOS and Linux share
+  posix/             the clock, memory and file calls macOS and Linux share
   macos/ linux/ windows/ esp32/
                      each platform's entry point, config.h, display driver and build files
 tools/

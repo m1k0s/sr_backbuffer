@@ -2,7 +2,7 @@
 // but for IOKit's power sources (platform_power): the entry point and its loop, a window whose
 // view shows the display's frames, and events (app_event): keyboard and mouse input, and the
 // window's and app's lifecycle (resized, minimised or hidden, focus, quit requested). The clock
-// and the thread pool are platforms/posix/platform_posix.c's.
+// and the threads are platforms/posix/platform_posix.c's.
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the
 // display from that and gives it to the app (app_init), then runs the loop itself, as the

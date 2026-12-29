@@ -1,15 +1,14 @@
 // The C# bindings' side in C: see sr_unity.h. build.sh builds it with the library and
 // generated/exports.c into one file, in Unity's own SR_PIXEL_XRGB8888.
 #include <assert.h>
-#include <dispatch/dispatch.h>
 #include <pthread.h>
-#include <pthread/qos.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "sr_unity.h"
+#include "thread_pool.h"
 #define MINOGRAM_6X10_IMPLEMENTATION
 #include "minogram_6x10.h"
 
@@ -84,139 +83,76 @@ const char* sr_unity_error(void)
 // ---------------------------------------------------------------------------------------
 // The threads that 3D is drawn on
 
-// As platforms/posix/platform_posix.c's pool: each worker waits on start, takes jobs until none are
-// left, then posts done. These also stop, as the library can't be closed while a thread is in it, and
-// catch what fails in a job. They never call C#.
+#if SR_UNITY_THREADS_MAX > THREAD_POOL_THREADS_MAX
+#error "SR_UNITY_THREADS_MAX is more than thread_pool.h's pool can have"
+#endif
+
+// What display_run adds to platforms/desktop/thread_pool.c's pool, which it shares with the desktops.
+// The pool's threads never call C#.
 static struct
 {
-    pthread_t workers[SR_UNITY_THREADS_MAX - 1];
-    uint32_t started;                   // How many workers there are. They stay when fewer are asked for.
     uint32_t threads;                   // sr_unity_threads()'s, or 0 until it is first asked for.
-    dispatch_semaphore_t start;
-    dispatch_semaphore_t done;
-    bool stopping;
     uint32_t running;                   // Not 0 while jobs run, atomic.
     sr_job_t job;
     void* data;
-    uint32_t count;
-    uint32_t next;                      // The next job's index, atomic.
     uint32_t failed;                    // Not 0 once an assert has failed in a job, atomic.
     char error[sizeof(((sr_unity_thread_t*)NULL)->error)];  // What the first was.
-} pool;
+} jobs;
 
 uint32_t sr_unity_threads(void)
 {
-    if (pool.threads == 0)
+    if (jobs.threads == 0)
     {
-        const long processors = sysconf(_SC_NPROCESSORS_ONLN);
-        pool.threads = processors < 1 ? 1 : processors > SR_UNITY_THREADS_MAX ? SR_UNITY_THREADS_MAX : (uint32_t)processors;
+        const uint32_t processors = thread_pool_processors();
+        jobs.threads = processors > SR_UNITY_THREADS_MAX ? SR_UNITY_THREADS_MAX : processors;
     }
-    return pool.threads;
+    return jobs.threads;
 }
 
 void sr_unity_set_threads(uint32_t count)
 {
     assert(count >= 1 && count <= SR_UNITY_THREADS_MAX);
-    pool.threads = count;
+    jobs.threads = count;
 }
 
-// Runs a job. An assert that fails in it ends that job alone: the others are run, and pool_run
+// Runs a job. An assert that fails in it ends that job alone: the others are run, and display_run
 // then fails on the thread that C# called from.
-static void pool_job(uint32_t index)
+static void job_caught(void* data, uint32_t index)
 {
+    SR_UNUSED(data);
 #if defined(NDEBUG)
-    pool.job(pool.data, index);
+    jobs.job(jobs.data, index);
 #else
     jmp_buf here;
     sr_unity_thread_t* const thread = sr_unity_thread();
     jmp_buf* const outer = thread->called;
     thread->called = &here;
-    if (_setjmp(here) == 0) { pool.job(pool.data, index); }
-    else if (__atomic_exchange_n(&pool.failed, 1u, __ATOMIC_RELAXED) == 0) { memcpy(pool.error, thread->error, sizeof(pool.error)); }
+    if (_setjmp(here) == 0) { jobs.job(jobs.data, index); }
+    else if (__atomic_exchange_n(&jobs.failed, 1u, __ATOMIC_RELAXED) == 0) { memcpy(jobs.error, thread->error, sizeof(jobs.error)); }
     thread->called = outer;
 #endif
 }
 
-static void pool_work(void)
-{
-    for (;;)
-    {
-        const uint32_t index = __atomic_fetch_add(&pool.next, 1u, __ATOMIC_RELAXED);
-        if (index >= pool.count) { return; }
-        pool_job(index);
-    }
-}
-
-static void* pool_worker(void* data)
-{
-    for (;;)
-    {
-        dispatch_semaphore_wait(pool.start, DISPATCH_TIME_FOREVER);
-        if (pool.stopping) { return data; }
-        pool_work();
-        dispatch_semaphore_signal(pool.done);
-    }
-}
-
-// Starts workers until there are count, or as many as there can be.
-static void pool_grow(uint32_t count)
-{
-    if (pool.started >= count) { return; }
-    if (pool.start == NULL)
-    {
-        pool.start = dispatch_semaphore_create(0);
-        pool.done = dispatch_semaphore_create(0);
-        if (pool.start == NULL || pool.done == NULL) { abort(); }
-    }
-    // As urgent as Unity's main thread, which waits for them: otherwise macOS may keep them on the
-    // slower processors.
-    pthread_attr_t attributes;
-    pthread_attr_init(&attributes);
-    pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
-    while (pool.started < count && pthread_create(&pool.workers[pool.started], &attributes, pool_worker, NULL) == 0) { ++pool.started; }
-    pthread_attr_destroy(&attributes);
-}
-
 // The displays' sr_display_t::run.
-static void pool_run(sr_job_t job, void* data, uint32_t count)
+static void display_run(sr_job_t job, void* data, uint32_t count)
 {
+    const uint32_t thread_count = sr_unity_threads();
     // On another thread's jobs, or one alone, there is nobody to share them with.
-    if (count <= 1 || sr_unity_threads() == 1 || __atomic_exchange_n(&pool.running, 1u, __ATOMIC_ACQUIRE) != 0)
+    if (count <= 1 || thread_count == 1 || __atomic_exchange_n(&jobs.running, 1u, __ATOMIC_ACQUIRE) != 0)
     {
         sr_run_serial(job, data, count);
         return;
     }
-    const uint32_t others = sr_unity_threads() - 1;
-    pool_grow(others);
-    pool.job = job;
-    pool.data = data;
-    pool.count = count;
-    pool.failed = 0;
-    __atomic_store_n(&pool.next, 0u, __ATOMIC_RELAXED);
-    // No more than there are jobs for, beside this thread's.
-    uint32_t woken = others < count - 1 ? others : count - 1;
-    if (woken > pool.started) { woken = pool.started; }
-    for (uint32_t i = 0; i < woken; ++i) { dispatch_semaphore_signal(pool.start); }
-    pool_work();
-    for (uint32_t i = 0; i < woken; ++i) { dispatch_semaphore_wait(pool.done, DISPATCH_TIME_FOREVER); }
-    const bool failed = pool.failed != 0;
+    jobs.job = job;
+    jobs.data = data;
+    jobs.failed = 0;
+    thread_pool_start(thread_count, NULL);
+    thread_pool_run(thread_count, &job_caught, NULL, count);
+    const bool failed = jobs.failed != 0;
     sr_unity_thread_t* const thread = failed ? sr_unity_thread() : NULL;
-    if (failed) { memcpy(thread->error, pool.error, sizeof(thread->error)); }
-    __atomic_store_n(&pool.running, 0u, __ATOMIC_RELEASE);
+    if (failed) { memcpy(thread->error, jobs.error, sizeof(thread->error)); }
+    __atomic_store_n(&jobs.running, 0u, __ATOMIC_RELEASE);
     if (failed) { thread_failed(thread); }
-}
-
-// Before the library is closed, not as it is: threads that end then would wait for the loader, which
-// waits for them.
-static void pool_stop(void)
-{
-    if (pool.start == NULL) { return; }
-    pool.stopping = true;
-    for (uint32_t i = 0; i < pool.started; ++i) { dispatch_semaphore_signal(pool.start); }
-    for (uint32_t i = 0; i < pool.started; ++i) { pthread_join(pool.workers[i], NULL); }
-    dispatch_release(pool.start);
-    dispatch_release(pool.done);
-    memset(&pool, 0, sizeof(pool));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -329,7 +265,9 @@ static void blocks_free(block_t* list)
 
 void sr_unity_free_all(void)
 {
-    pool_stop();
+    // Before the library is closed, as thread_pool_stop asks.
+    thread_pool_stop();
+    jobs.threads = 0;
     pthread_mutex_lock(&lock);
     blocks_free(&live);
     blocks_free(&kept);
@@ -357,7 +295,7 @@ sr_display_t* sr_unity_display_create(uint16_t width, uint16_t height)
 {
     sr_display_t* display = sr_display_create(width, height, 0, sr_unity_allocator, NULL, &display_send, NULL, sr_unity_allocator);
     if (display == NULL) { return NULL; }
-    display->run = &pool_run;
+    display->run = &display_run;
     display->run_threads = sr_unity_threads();
     return display;
 }

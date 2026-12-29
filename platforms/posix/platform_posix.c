@@ -1,21 +1,15 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
-// platform_micros, platform_micros64, and desktop_clock_us, _ns and _fix), the thread
-// pool (platform_thread_count, platform_run_parallel, platform_stack), a worker per CPU core
-// after the first on pthreads, started on first use, and the memory (platform_memory); the
+// platform_micros, platform_micros64, and desktop_clock_us, _ns and _fix), the threads
+// (platform_thread_count, platform_run_parallel, platform_stack), one per CPU core in
+// thread_pool.c's pool, started on first use, and the memory (platform_memory); the
 // default allocator (desktop_allocator); and the file system calls platform_files.c makes
 // (desktop_file_open and the rest). The macOS and Linux apps and the check driver (tools/check)
 // build it; each provides the rest of platform.h.
 //
-// Each worker waits on start, takes job indices from next until none are left, then posts
-// done. The semaphores order the job's fields before the workers read them and the workers'
-// writes before platform_run_parallel returns. macOS has no unnamed POSIX semaphores (sem_init
-// fails), so it uses dispatch semaphores. Atomics are gcc's and clang's __atomic builtins, which
-// C99 builds take: every compiler that builds this file has them.
-//
 // Each thread records its stack's bounds where it starts (thread_stack_record): the app's thread
-// in pool_start, which platform_thread_count and platform_run_parallel call first from it, and
-// each worker before pool_start returns. platform_stack scans them from any thread: the lowest
-// resident page is the deepest the thread has reached, as a stack's pages stay once touched.
+// in platform_thread_count, which platform_run_parallel calls first, and each worker before that
+// returns. platform_stack scans them from any thread: the lowest resident page is the deepest the
+// thread has reached, as a stack's pages stay once touched.
 #if !defined(__APPLE__)
 #define _GNU_SOURCE                     // pthread_getattr_np
 #endif
@@ -33,24 +27,14 @@
 #include <unistd.h>
 #include "platform.h"
 #include "platform_desktop.h"
+#include "thread_pool.h"
 
 #if defined(__APPLE__)
-#include <dispatch/dispatch.h>
 #include <malloc/malloc.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
-typedef dispatch_semaphore_t pool_semaphore_t;
-static void pool_semaphore_init(pool_semaphore_t* semaphore) { *semaphore = dispatch_semaphore_create(0); }
-static void pool_semaphore_post(pool_semaphore_t* semaphore) { dispatch_semaphore_signal(*semaphore); }
-static void pool_semaphore_wait(pool_semaphore_t* semaphore) { dispatch_semaphore_wait(*semaphore, DISPATCH_TIME_FOREVER); }
 #else
 #include <malloc.h>
-#include <semaphore.h>
-#include <stdio.h>
-typedef sem_t pool_semaphore_t;
-static void pool_semaphore_init(pool_semaphore_t* semaphore) { sem_init(semaphore, 0, 0); }
-static void pool_semaphore_post(pool_semaphore_t* semaphore) { sem_post(semaphore); }
-static void pool_semaphore_wait(pool_semaphore_t* semaphore) { while (sem_wait(semaphore) != 0) {} }
 #endif
 
 static uint64_t clock_fixed_us = DESKTOP_CLOCK_FREE;
@@ -94,26 +78,13 @@ uint32_t platform_millis(void)
     return (uint32_t)(platform_micros64() / 1000u);
 }
 
-#define POOL_MAX_WORKERS 63
-static struct
-{
-    pthread_t threads[POOL_MAX_WORKERS];
-    int32_t workers;                    // -1 until started
-    pool_semaphore_t start;
-    pool_semaphore_t done;
-    sr_job_t job;
-    void* data;
-    uint32_t count;
-    uint32_t next;                      // the next job's index, atomic
-} pool = { .workers = -1 };
-
 // Each thread's stack, [low, high), as platform_stack numbers them: 0 the app's, then the
-// workers'. Each is written once, by its own thread, before pool_start returns.
+// workers'. Each is written once, by its own thread, before platform_thread_count first returns.
 static struct
 {
     uintptr_t low;
     uintptr_t high;
-} thread_stacks[POOL_MAX_WORKERS + 1];
+} thread_stacks[THREAD_POOL_THREADS_MAX];
 
 static void thread_stack_record(uint32_t thread)
 {
@@ -142,70 +113,27 @@ static void thread_stack_record(uint32_t thread)
     thread_stacks[thread].high = high;
 }
 
-// The probe is each thread's share of a run of jobs: a gap between two is a thread with none.
-static void pool_work(void)
+// What each thread records as it starts.
+static void thread_started(uint32_t thread)
 {
-    SR_PROBE_BEGIN(pool_work);
-    for (;;)
-    {
-        const uint32_t index = __atomic_fetch_add(&pool.next, 1u, __ATOMIC_RELAXED);
-        if (index >= pool.count) { break; }
-        pool.job(pool.data, index);
-    }
-    SR_PROBE_END(pool_work);
-}
-
-// Workers run until the process exits: nothing needs them stopped before then.
-static void* pool_worker(void* data)
-{
-    thread_stack_record((uint32_t)(uintptr_t)data);
-    desktop_profiler_thread((uint32_t)(uintptr_t)data);
-    pool_semaphore_post(&pool.done);
-    for (;;)
-    {
-        pool_semaphore_wait(&pool.start);
-        pool_work();
-        pool_semaphore_post(&pool.done);
-    }
-    return NULL;
-}
-
-static void pool_start(void)
-{
-    if (pool.workers >= 0) { return; }
-    pool_semaphore_init(&pool.start);
-    pool_semaphore_init(&pool.done);
-    thread_stack_record(0);
-    desktop_profiler_thread(0);
-    int32_t workers = (int32_t)sysconf(_SC_NPROCESSORS_ONLN) - 1;
-    if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
-    for (pool.workers = 0; pool.workers < workers; ++pool.workers)
-    {
-        void* thread = (void*)(uintptr_t)(pool.workers + 1);
-        if (pthread_create(&pool.threads[pool.workers], NULL, &pool_worker, thread) != 0) { break; }
-    }
-    // Each worker posts done once its stack is recorded.
-    for (int32_t i = 0; i < pool.workers; ++i) { pool_semaphore_wait(&pool.done); }
+    thread_stack_record(thread);
+    desktop_profiler_thread(thread);
 }
 
 uint32_t platform_thread_count(void)
 {
-    pool_start();
-    return (uint32_t)pool.workers + 1;
+    static uint32_t threads;            // 0 until the pool has started
+    if (threads == 0)
+    {
+        thread_started(0);
+        threads = thread_pool_start(thread_pool_processors(), &thread_started);
+    }
+    return threads;
 }
 
 void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
 {
-    pool_start();
-    pool.job = job;
-    pool.data = data;
-    pool.count = count;
-    __atomic_store_n(&pool.next, 0u, __ATOMIC_RELAXED);
-    // Wake no more workers than there are jobs for, beside this thread's.
-    const int32_t woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int32_t)(count - 1)) : 0;
-    for (int32_t i = 0; i < woken; ++i) { pool_semaphore_post(&pool.start); }
-    pool_work();
-    for (int32_t i = 0; i < woken; ++i) { pool_semaphore_wait(&pool.done); }
+    thread_pool_run(platform_thread_count(), job, data, count);
 }
 
 // The deepest page touched, found as the lowest that mincore says is resident. Its vector is

@@ -1,5 +1,5 @@
 // The platform hooks the check driver needs (see platform.h) beyond what
-// platforms/posix/platform_posix.c (the clock and the thread pool) provides: log lines on
+// platforms/posix/platform_posix.c (the clock and the threads) provides: log lines on
 // stdout when CHECK_LOG is set.
 #include <stdio.h>
 #include <stdlib.h>

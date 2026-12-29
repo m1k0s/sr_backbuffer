@@ -1,19 +1,15 @@
 // The parts of platform.h that don't need the window, as platforms/posix/platform_posix.c
 // gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
 // platform_micros64, and desktop_clock_us, _ns and _fix), on the performance counter,
-// and the thread pool (platform_thread_count, platform_run_parallel, platform_stack), a worker
-// per logical processor after the first, started on first use, and the memory
+// and the threads (platform_thread_count, platform_run_parallel, platform_stack), one per
+// logical processor in thread_pool.c's pool, started on first use, and the memory
 // (platform_memory); the default allocator (desktop_allocator); and the file system calls
 // platform_files.c makes (desktop_file_open and the rest), on wide paths. main_windows.c
 // provides the rest of platform.h.
 //
-// Each worker waits on start, takes job indices from next until none are left, then releases
-// done. The semaphores order the job's fields before the workers read them and the workers'
-// writes before platform_run_parallel returns.
-//
 // Each thread records its stack's bounds where it starts (thread_stack_record): the app's thread
-// in pool_start, which platform_thread_count and platform_run_parallel call first from it, and
-// each worker before pool_start returns. platform_stack reads them from any thread.
+// in platform_thread_count, which platform_run_parallel calls first, and each worker before that
+// returns. platform_stack reads them from any thread.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -25,6 +21,7 @@
 #include <stdlib.h>
 #include "platform.h"
 #include "platform_desktop.h"
+#include "thread_pool.h"
 
 // The performance counter's ticks per second, read once (it is fixed at boot).
 static uint64_t counter_frequency(void)
@@ -81,96 +78,40 @@ uint32_t platform_millis(void)
     return (uint32_t)(platform_micros64() / 1000u);
 }
 
-#define POOL_MAX_WORKERS 63
-static struct
-{
-    HANDLE threads[POOL_MAX_WORKERS];
-    int32_t workers;                    // -1 until started
-    HANDLE start;
-    HANDLE done;
-    sr_job_t job;
-    void* data;
-    uint32_t count;
-    volatile LONG next;
-} pool = { .workers = -1 };
-
 // Each thread's stack, [low, high), as platform_stack numbers them: 0 the app's, then the
-// workers'. Each is written once, by its own thread, before pool_start returns.
+// workers'. Each is written once, by its own thread, before platform_thread_count first returns.
 static struct
 {
     ULONG_PTR low;
     ULONG_PTR high;
-} thread_stacks[POOL_MAX_WORKERS + 1];
+} thread_stacks[THREAD_POOL_THREADS_MAX];
 
 static void thread_stack_record(uint32_t thread)
 {
     GetCurrentThreadStackLimits(&thread_stacks[thread].low, &thread_stacks[thread].high);
 }
 
-// The probe is each thread's share of a run of jobs: a gap between two is a thread with none.
-static void pool_work(void)
+// What each thread records as it starts.
+static void thread_started(uint32_t thread)
 {
-    SR_PROBE_BEGIN(pool_work);
-    for (;;)
-    {
-        const uint32_t index = (uint32_t)InterlockedIncrement(&pool.next) - 1;
-        if (index >= pool.count) { break; }
-        pool.job(pool.data, index);
-    }
-    SR_PROBE_END(pool_work);
-}
-
-// Workers run until the process exits: nothing needs them stopped before then.
-static DWORD WINAPI pool_worker(LPVOID data)
-{
-    thread_stack_record((uint32_t)(uintptr_t)data);
-    desktop_profiler_thread((uint32_t)(uintptr_t)data);
-    ReleaseSemaphore(pool.done, 1, NULL);
-    for (;;)
-    {
-        WaitForSingleObject(pool.start, INFINITE);
-        pool_work();
-        ReleaseSemaphore(pool.done, 1, NULL);
-    }
-}
-
-static void pool_start(void)
-{
-    if (pool.workers >= 0) { return; }
-    pool.start = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
-    pool.done = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
-    thread_stack_record(0);
-    desktop_profiler_thread(0);
-    int32_t workers = (int32_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) - 1;
-    if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
-    for (pool.workers = 0; pool.workers < workers; ++pool.workers)
-    {
-        void* thread = (void*)(uintptr_t)(pool.workers + 1);
-        pool.threads[pool.workers] = CreateThread(NULL, 0, &pool_worker, thread, 0, NULL);
-        if (pool.threads[pool.workers] == NULL) { break; }
-    }
-    // Each worker releases done once its stack is recorded.
-    for (int32_t i = 0; i < pool.workers; ++i) { WaitForSingleObject(pool.done, INFINITE); }
+    thread_stack_record(thread);
+    desktop_profiler_thread(thread);
 }
 
 uint32_t platform_thread_count(void)
 {
-    pool_start();
-    return (uint32_t)pool.workers + 1;
+    static uint32_t threads;            // 0 until the pool has started
+    if (threads == 0)
+    {
+        thread_started(0);
+        threads = thread_pool_start(thread_pool_processors(), &thread_started);
+    }
+    return threads;
 }
 
 void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
 {
-    pool_start();
-    pool.job = job;
-    pool.data = data;
-    pool.count = count;
-    InterlockedExchange(&pool.next, 0);
-    // Wake no more workers than there are jobs for, beside this thread's.
-    const int32_t woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int32_t)(count - 1)) : 0;
-    if (woken > 0) { ReleaseSemaphore(pool.start, woken, NULL); }
-    pool_work();
-    for (int32_t i = 0; i < woken; ++i) { WaitForSingleObject(pool.done, INFINITE); }
+    thread_pool_run(platform_thread_count(), job, data, count);
 }
 
 // A stack is reserved whole and committed from its top down as the thread reaches each page,
