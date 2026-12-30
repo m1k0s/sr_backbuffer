@@ -19,6 +19,8 @@
 # made for it, the Web's in Chrome without a window, and Android's on the device or emulator that adb
 # finds: without one it is built and has its library, but the check fails. Each needs Unity's module for it.
 #
+# UNITY_VERSION is the oldest on this Mac that the package supports, unless given.
+#
 # Needs what check.sh does, which it runs first for its pack, and Unity's Mac Build Support (IL2CPP):
 # --remote needs Linux's and Windows' on their machines. The projects stay in native/build/players/, with
 # Unity's logs and the reports: debian's in ~/unity/<checkout>/players/, the VM's in C:\unity\<checkout>\players\.
@@ -40,11 +42,12 @@ if [ -n "$remote" ] && [ -n "$systems" ]; then
     echo "check_player.sh: --remote is for the desktops' players alone" >&2
     exit 2
 fi
-version=${1:-$(awk '/^m_EditorVersion:/ { print $2 }' ~/Personal-Unity/Crash/ProjectSettings/ProjectVersion.txt)}
+. "$here/unity_versions.sh"
+version=${1:-$(supported_versions | head -1)}
 unity=/Applications/Unity/Hub/Editor/$version/Unity.app/Contents
 players=$here/native/build/players/$version
 mkdir -p "$players"
-KEEP=$players "$here/check.sh" $remote > "$players/check.log" 2>&1 || { cat "$players/check.log"; exit 1; }
+KEEP=$players "$here/check.sh" $remote -v "$version" > "$players/check.log" 2>&1 || { cat "$players/check.log"; exit 1; }
 "$here/native/package.sh" $remote "$players/package.tgz" > /dev/null
 view=check$format.ppm
 

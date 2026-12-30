@@ -10,10 +10,11 @@ when handing one over and to change it back before the worktree goes.
 - Unity writes a `.meta` file beside each new file in `package/`: commit them. `Fade.cs.meta`'s
   GUID is how scenes and prefabs find the component. What Unity shouldn't import goes elsewhere,
   or in a folder named `...~`.
-- `check.sh` type-checks the package without opening Unity, then checks the pack writer, the live
-  view's library, the bindings and the packs' inspector (`check.sh PNG` keeps a drawing). Run it
-  after every change here. Nothing outside Unity reads GameObjects or opens windows: test those
-  changes with `run_in_unity.sh` (`-p` copies the user's project), never in the user's.
+- `check.sh` type-checks the package against each installed Unity, without opening it, then checks
+  the pack writer, the live view's library, the bindings and the packs' inspector (`check.sh PNG`
+  keeps a drawing). Run it after every change here. Nothing outside Unity reads GameObjects or opens
+  windows: test those changes with `run_in_unity.sh` (`-p` copies the user's project), never in the
+  user's.
 - `Editor/LiveView.cs` (Window > SR > Live View) exports what is open after each edit (`PackOfOpen`)
   and draws it with `native/`'s library, whose functions `NativeView.cs` and `native/check.py`
   repeat. Its packs are the menu's without names, byte for byte. An export mustn't mark the open scene
