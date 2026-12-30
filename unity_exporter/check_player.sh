@@ -17,7 +17,8 @@
 # --ios, --android and --web check those players in place of the Mac's: IL2CPP's, a Development Build and
 # a released one, with the library compiled in, and asserts only in the first. iOS's runs in a simulator
 # made for it, the Web's in Chrome without a window, and Android's on the device or emulator that adb
-# finds: without one it is built and has its library, but the check fails. Each needs Unity's module for it.
+# finds: without one it is built and has its library, but the check fails. A phone starts unlocked, and is
+# kept awake until the script ends. Each needs Unity's module for it.
 #
 # UNITY_VERSION is the oldest on this Mac that the package supports, unless given.
 #
@@ -45,8 +46,19 @@ fi
 . "$here/unity_versions.sh"
 version=${1:-$(supported_versions | head -1)}
 unity=/Applications/Unity/Hub/Editor/$version/Unity.app/Contents
+adb=/Applications/Unity/Hub/Editor/$version/PlaybackEngines/AndroidPlayer/SDK/platform-tools/adb
 players=$here/native/build/players/$version
 mkdir -p "$players"
+case $systems in
+    *android*)
+        # The build outlasts a phone's screen timeout, and a player doesn't run behind the lock screen. The
+        # first key wakes the phone but doesn't restart the timeout of one that is awake: the second does.
+        while kill -0 $$; do
+            "$adb" shell input keyevent KEYCODE_WAKEUP KEYCODE_SHIFT_LEFT || true
+            sleep 10
+        done > /dev/null 2>&1 &
+        ;;
+esac
 KEEP=$players "$here/check.sh" $remote -v "$version" > "$players/check.log" 2>&1 || { cat "$players/check.log"; exit 1; }
 "$here/native/package.sh" $remote "$players/package.tgz" > /dev/null
 view=check$format.ppm
@@ -206,7 +218,6 @@ run_android() # PROJECT KIND LOG
     for processor in arm64-v8a armeabi-v7a; do
         unzip -p "$project/$kind.apk" lib/$processor/libil2cpp.so | check_asserts "android $processor" $kind || return 1
     done
-    local adb=/Applications/Unity/Hub/Editor/$version/PlaybackEngines/AndroidPlayer/SDK/platform-tools/adb
     # It lists none for the first seconds after its server starts, and Unity may have stopped that.
     for ((i = 0; i < 20; ++i)); do
         if "$adb" get-state > /dev/null 2>&1; then break; fi
