@@ -8,14 +8,17 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
 ### Added
 
 - In Unity, Window > SR > Live View shows the open scene, or the prefab open in Prefab Mode, as the
   library draws it on a board, and follows each edit (`unity_exporter/README.md`).
 - In Unity, C# can use the whole library: the namespace `SR` has its 2D, 3D, scene graph and asset
   packs, with a component, `SR.Screen`, that shows what a script draws, in the editor and in players
-  on macOS, Windows, Linux, iOS, Android and the Web (`unity_exporter/README.md`). A pack exported into the project gets its ids as C#
-  constants. 3D is drawn on every processor, or on `SR.Threads.count` threads.
+  on macOS, Windows, Linux, iOS, Android and the Web (`unity_exporter/README.md`). A pack exported
+  into the project gets its ids as C# constants. 3D is drawn on every processor, or on
+  `SR.Threads.count` threads.
 - In Unity, a project that adds `SR_PIXEL_RGB565` to its scripting define symbols has its C# draw in a
   board's RGB565 with its dithering, not in XRGB8888 (`unity_exporter/README.md`).
 - Each release has the Unity package as one `.tgz`, with its libraries, for a project that has no
@@ -28,9 +31,8 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ### Changed
 
-- The Unity exporter is a package that a project reads from this repository's checkout, so its
-  scripts are no longer copied into the project. A project that has copies must delete them first,
-  and its scripts that name `SrFade` name `SR.Fade` instead.
+- The Unity exporter is a package, so its scripts are no longer copied into the project. A project
+  that has copies must delete them first, and its scripts that name `SrFade` name `SR.Fade` instead.
 - The Unity exporter's menus are all under SR: Assets > SR for packs and meshes, GameObject > SR for a
   mesh in the scene, in place of File > Export, and Window > SR. One mesh a prefab (Flattened) and
   names are settings of each pack in Window > SR > Packs, not menu items.
@@ -466,6 +468,7 @@ The first versioned release. Earlier history is in git.
   the same on clang, gcc, clang-cl and cl, with coverage and a check of the ESP32 build's pixel
   loops. A local CI that runs them on every platform, and runs the performance suite on boards.
 
-[Unreleased]: https://github.com/m1k0s/sr_backbuffer/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/m1k0s/sr_backbuffer/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/m1k0s/sr_backbuffer/releases/tag/v1.1.0
 [1.0.0]: https://github.com/m1k0s/sr_backbuffer/releases/tag/v1.0.0
 [0.9.0]: https://github.com/m1k0s/sr_backbuffer/releases/tag/v0.9.0

@@ -8,14 +8,13 @@ it, or reads it from a checkout of this repository.
 ## Installing it
 
 Download `com.steliaros.sr_backbuffer.unity-<version>.tgz` from the
-[latest release](https://github.com/m1k0s/sr_backbuffer/releases/latest) (1.0.0 is older than the
-package and has none). In Unity, open Window > Package Manager, choose + > Add package from
-tarball... and pick the file. The project goes on reading it from where it is, so keep it with the
-project, such as in its `Packages` folder. It has the libraries of macOS, Windows and Linux, and the
-source that iOS, Android and Web players are built with. To update, add the newer release's file in
-the same way.
+[latest release](https://github.com/m1k0s/sr_backbuffer/releases/latest). In Unity, open Window >
+Package Manager, choose + > Add package from tarball... and pick the file. The project goes on
+reading it from where it is, so keep it with the project, such as in its `Packages` folder. It has
+the libraries of macOS, Windows and Linux, and the source that iOS, Android and Web players are
+built with. To update, add the newer release's file in the same way.
 
-The package has the library's version: 1.2.0 of the package draws with sr_backbuffer 1.2.0 and
+The package has the library's version: 1.1.0 of the package draws with sr_backbuffer 1.1.0 and
 exports packs for it. The C# API is new and may still change in a minor version.
 
 ### From a checkout
