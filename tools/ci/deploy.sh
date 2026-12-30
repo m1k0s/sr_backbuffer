@@ -1,7 +1,8 @@
 #!/bin/bash
 # Copies compose.yaml and runner.yaml to ~/gitea on debian, builds the image of the runner's jobs
 # (job-ubuntu.Dockerfile) and starts (or updates) what they describe there, and installs the
-# nightly gitea dump (debian/gitea_dump.*):
+# nightly backups, a gitea dump (debian/gitea_dump.*) and a copy on TrueNAS
+# (debian/gitea_to_truenas.*):
 #
 #   tools/ci/deploy.sh
 #
@@ -20,8 +21,8 @@ if grep -q 'runner\.yaml' <<< "$changed"; then
     ssh -o BatchMode=yes "$host" 'cd gitea && docker compose restart runner'
 fi
 ssh -o BatchMode=yes "$host" 'cd gitea && docker compose ps'
-# The nightly gitea dump (debian/gitea_dump.*), as a systemd user timer.
+# The nightly backups, as systemd user timers.
 ssh -o BatchMode=yes "$host" 'mkdir -p .config/systemd/user'
-rsync -a "$here/debian/gitea_dump.sh" "$host:gitea/"
-rsync -a "$here/debian/gitea_dump.service" "$here/debian/gitea_dump.timer" "$host:.config/systemd/user/"
-ssh -o BatchMode=yes "$host" 'systemctl --user daemon-reload && systemctl --user enable --now gitea_dump.timer'
+rsync -a "$here"/debian/gitea_*.sh "$host:gitea/"
+rsync -a "$here"/debian/gitea_*.service "$here"/debian/gitea_*.timer "$host:.config/systemd/user/"
+ssh -o BatchMode=yes "$host" 'systemctl --user daemon-reload && systemctl --user enable --now gitea_dump.timer gitea_to_truenas.timer'

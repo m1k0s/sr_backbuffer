@@ -46,6 +46,10 @@ jobs:
               debian.local:gitea_backups/ ./
           drop_old
           ls -lh
+      # Nothing else shows that debian's nightly timers failed: the dump, or the copy on TrueNAS.
+      - name: Check debian's last dump and copy to TrueNAS
+        run: |
+          ssh -o BatchMode=yes debian.local '! systemctl --user is-failed gitea_dump gitea_to_truenas'
 
   issues:
     if: github.server_url != 'https://github.com'

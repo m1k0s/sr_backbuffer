@@ -1,0 +1,9 @@
+# Gitea's data to TrueNAS (gitea_to_truenas.sh), started by gitea_to_truenas.timer. A systemd user
+# service: deploy.sh copies it to ~/.config/systemd/user. `journalctl --user -u gitea_to_truenas`
+# has its output.
+[Unit]
+Description=Gitea's data to TrueNAS
+
+[Service]
+Type=oneshot
+ExecStart=%h/gitea/gitea_to_truenas.sh
