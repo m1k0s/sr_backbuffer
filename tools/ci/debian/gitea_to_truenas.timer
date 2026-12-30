@@ -1,0 +1,12 @@
+# Runs gitea_to_truenas.service every night, after gitea_dump.timer's dump and before TrueNAS takes
+# its snapshot (1_server.md), and at the next boot when debian was off then. Runs without a login,
+# as lingering is on (loginctl enable-linger).
+[Unit]
+Description=Nightly copy of Gitea's data to TrueNAS
+
+[Timer]
+OnCalendar=*-*-* 03:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

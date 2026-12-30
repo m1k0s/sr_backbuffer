@@ -66,7 +66,8 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
 - A workflow with a `schedule` is disabled on GitHub (`gh workflow disable <file>`), where it would
   make an empty run each time.
 - Its backups (`1_server.md`): a nightly `gitea dump` into `~/gitea_backups` on debian, copied to
-  the Mac's `~/Backups/gitea` by `backup.yml`. Restore a dump by its SQL, not the `gitea.db`
+  the Mac's `~/Backups/gitea` by `backup.yml`, and a nightly copy of `~/gitea/data` on TrueNAS,
+  whose snapshots keep the older ones. Restore a dump by its SQL, not the `gitea.db`
   inside it. `backup.yml` also commits GitHub's issues to `backup/github_issues` on `local`, which
   never goes to GitHub.
 - Docker shares debian's firewall with libvirt: after a change to Docker's networking, check

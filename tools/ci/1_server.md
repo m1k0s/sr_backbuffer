@@ -102,6 +102,42 @@ older ones: a dump is 35 GB. It has everything: the database, repositories, CI l
 Check it: `ssh debian.local 'ls -lh gitea_backups; journalctl --user -u gitea_dump -n 3'`,
 `ls -lh ~/Backups/gitea`.
 
+### The copy on TrueNAS
+
+Every night at 03:30, `debian/gitea_to_truenas.sh` (`gitea_to_truenas.timer`, which `deploy.sh`
+installs too) brings a copy of `~/gitea/data` on TrueNAS up to date with rsync over SSH, the
+database through SQLite's own backup. It is a folder, not a dump, as ZFS snapshots of it cost only
+what changed; a dump repeats every LFS object, which never change. debian logs in as a user of
+TrueNAS that owns only its home there and can't delete the snapshots, so nothing that goes wrong on
+debian loses the older copies. `backup.yml` fails when the last night's dump or copy did.
+
+Set up once, in the web interface of TrueNAS CORE:
+
+1. Storage, Pools, the pool's menu, Add Dataset: name `gitea_backup`.
+2. Accounts, Users, Add: username `gbackup` (CORE refuses `gitea_backup` as too long), Disable
+   Password `Yes`, Home Directory the dataset (`/mnt/<pool>/gitea_backup`, where CORE makes the
+   home, `gbackup`), its permissions the user's alone (700, as `app.ini` holds Gitea's secrets),
+   Shell `sh`, Samba Authentication off, and SSH Public Key what this prints:
+
+   ```bash
+   ssh debian.local cat .ssh/id_ed25519.pub
+   ```
+
+3. Services: SSH on, and started automatically.
+4. Tasks, Periodic Snapshot Tasks, Add: the dataset, daily at 05:00, kept 3 months.
+
+Then give debian TrueNAS's host key, from the Mac, which knows it, and make the first copy:
+
+```bash
+ssh-keygen -F truenas.local | grep -v '^#' | ssh debian.local 'cat >> .ssh/known_hosts'
+```
+
+```bash
+ssh debian.local 'systemctl --user start gitea_to_truenas; journalctl --user -u gitea_to_truenas -n 20'
+```
+
+Check it: `ssh debian.local 'journalctl --user -u gitea_to_truenas -n 20; ssh gbackup@truenas.local ls ../.zfs/snapshot'`.
+
 ### GitHub's issues
 
 `backup.yml`'s other job, `issues`, runs `tools/issues.py export` on the Mac runner, with your `gh`
@@ -144,3 +180,19 @@ cd .. && rm -rf restore && docker compose up -d && docker exec -u git gitea gite
 
 Use the image version of `compose.yaml` at the time of the dump. The runners keep their
 registrations, as these are in the database.
+
+### Restoring from TrueNAS
+
+On debian, or a new machine as above whose SSH key TrueNAS's `gbackup` has. This replaces
+Gitea's data with the last copy, or with an older one from
+`gbackup@truenas.local:../.zfs/snapshot/<name>/gbackup/gitea/`:
+
+```bash
+cd ~/gitea && docker compose down && rsync -a --delete --exclude=/ssh gbackup@truenas.local:gitea/ data/
+```
+
+```bash
+docker compose up -d && docker exec -u git gitea gitea admin regenerate hooks
+```
+
+The image version is the one at the time of the copy, as for a dump.
