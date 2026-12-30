@@ -18,8 +18,8 @@ describes. A change to the pixels drawn is listed under Changed.
   constants. 3D is drawn on every processor, or on `SR.Threads.count` threads.
 - In Unity, a project that adds `SR_PIXEL_RGB565` to its scripting define symbols has its C# draw in a
   board's RGB565 with its dithering, not in XRGB8888 (`unity_exporter/README.md`).
-- The Unity package can be packed with its libraries into one `.tgz`, for a project that has no
-  checkout of this repository (`unity_exporter/native/package.sh`).
+- Each release has the Unity package as one `.tgz`, with its libraries, for a project that has no
+  checkout of this repository (`unity_exporter/README.md`). The package's version is the library's.
 - In Unity, Window > SR > Packs lists the packs exported from the project. Each keeps its assets, its
   file and its settings, and is exported again with one click, or the last one with Assets > SR >
   Export Pack Again.

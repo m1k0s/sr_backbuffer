@@ -2,12 +2,26 @@
 
 `package/` is a Unity package (Unity 2022.3 or later) that exports models, prefabs, sprites and
 scenes for `sr_3d.h`, `sr_3d_scene.h` and `sr_assets.h`, shows the open scene as a board would
-draw it and lets C# scripts draw with the library. A project reads it from this repository's
-checkout, so nothing is copied, or from one file that holds all of it.
+draw it and lets C# scripts draw with the library. A project has it from one file that holds all of
+it, or reads it from a checkout of this repository.
 
 ## Installing it
 
-In Unity, open Window > Package Manager, choose + > Add package from disk..., and pick
+Download `com.steliaros.sr_backbuffer.unity-<version>.tgz` from the
+[latest release](https://github.com/m1k0s/sr_backbuffer/releases/latest) (1.0.0 is older than the
+package and has none). In Unity, open Window > Package Manager, choose + > Add package from
+tarball... and pick the file. The project goes on reading it from where it is, so keep it with the
+project, such as in its `Packages` folder. It has the libraries of macOS, Windows and Linux, and the
+source that iOS, Android and Web players are built with. To update, add the newer release's file in
+the same way.
+
+The package has the library's version: 1.2.0 of the package draws with sr_backbuffer 1.2.0 and
+exports packs for it. The C# API is new and may still change in a minor version.
+
+### From a checkout
+
+To change the library or the exporter, or to use what no release has yet, have the project read the
+package from a checkout. Choose + > Add package from disk... and pick
 `unity_exporter/package/package.json`. Or, with the project closed, add a line to the dependencies
 in its `Packages/manifest.json`, with an absolute path or one from the `Packages` folder:
 
@@ -17,12 +31,11 @@ in its `Packages/manifest.json`, with an absolute path or one from the `Packages
 
 To use another checkout's exporter, change the path.
 
-For a project without a checkout, `unity_exporter/native/package.sh` builds the package's libraries
-and packs it with them into `com.steliaros.sr_backbuffer.unity-0.1.0.tgz`. In Unity, choose + > Add
-package from tarball..., or give the file's path in `manifest.json` in place of the folder's. Its
-libraries are those of the system that it was made on, a Mac or Linux, and the source that iOS, Android
-and Web players are built with. With `--remote`, which needs the maintainer's machines, it has the
-libraries of macOS, Windows and Linux.
+Its libraries aren't in the checkout: the live view's Build It button builds them, or
+`unity_exporter/native/build.sh`. `unity_exporter/native/package.sh` packs a `.tgz` such as a
+release's, with the libraries of the system that it runs on, a Mac or Linux, alone.
+
+### From copied scripts
 
 A project that holds copies of the scripts (`MeshExporter.cs`, `TriangleStripper.cs`,
 `ExportTest.cs`, `PackCheck.cs`, `ExporterSync/` and `SrFade.cs`) must lose them and their `.meta`

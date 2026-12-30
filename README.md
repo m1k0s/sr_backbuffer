@@ -301,6 +301,8 @@ release:
 - **Asset packs** that an earlier 1.x release wrote load with it. A pack with something newer in it
   may not load with an older release.
 - **Pixels** may change in a minor version, as may the sizes of structures.
+- **The Unity package** (`unity_exporter/`) has the library's version. Its C# API is new, and may
+  still change in a minor version.
 
 [CHANGELOG.md](CHANGELOG.md) lists what changed, and what code for 0.9.0 has to change.
 

@@ -1,7 +1,19 @@
 {
   "name": "com.steliaros.sr_backbuffer.unity",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "displayName": "sr_backbuffer",
   "description": "Exports meshes, prefabs, sprites and scenes for sr_backbuffer's 3D pipeline and scene graph, shows the open scene as the library draws it and lets C# draw with the library.",
-  "unity": "2022.3"
+  "unity": "2022.3",
+  "license": "Zlib",
+  "author": {
+    "name": "Michael Steliaros",
+    "url": "https://github.com/m1k0s"
+  },
+  "documentationUrl": "https://github.com/m1k0s/sr_backbuffer/blob/master/unity_exporter/README.md",
+  "changelogUrl": "https://github.com/m1k0s/sr_backbuffer/blob/master/CHANGELOG.md",
+  "licensesUrl": "https://github.com/m1k0s/sr_backbuffer/blob/master/LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/m1k0s/sr_backbuffer.git"
+  }
 }

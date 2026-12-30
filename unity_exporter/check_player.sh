@@ -5,8 +5,11 @@
 # have the one library that is meant for it. Mono's run on both of a Mac's processors, if this one has
 # Rosetta. No window opens.
 #
-#   unity_exporter/check_player.sh [--rgb565] [--remote] [UNITY_VERSION]
-#   unity_exporter/check_player.sh [--rgb565] [--ios] [--android] [--web] [UNITY_VERSION]
+#   unity_exporter/check_player.sh [--package FILE] [--rgb565] [--remote] [UNITY_VERSION]
+#   unity_exporter/check_player.sh [--package FILE] [--rgb565] [--ios] [--android] [--web] [UNITY_VERSION]
+#
+# --package checks that .tgz, such as a release's, which package.sh made of this checkout, in place of one
+# packed for the check. With --remote, it must have the three systems' libraries.
 #
 # --rgb565 checks projects that have SR_PIXEL_RGB565 among their scripting define symbols in place of those
 # that don't.
@@ -30,8 +33,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 remote=
 systems=
 format=
+package=
 while [ $# -gt 0 ]; do
     case $1 in
+        --package) package=${2?--package needs a file}; shift ;;
         --remote) remote=--remote ;;
         --rgb565) format=_rgb565 ;;
         --ios | --android | --web) systems="$systems ${1#--}" ;;
@@ -39,6 +44,10 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+if [ -n "$package" ] && [ ! -f "$package" ]; then
+    echo "check_player.sh: no file $package" >&2
+    exit 2
+fi
 if [ -n "$remote" ] && [ -n "$systems" ]; then
     echo "check_player.sh: --remote is for the desktops' players alone" >&2
     exit 2
@@ -60,7 +69,11 @@ case $systems in
         ;;
 esac
 KEEP=$players "$here/check.sh" $remote -v "$version" > "$players/check.log" 2>&1 || { cat "$players/check.log"; exit 1; }
-"$here/native/package.sh" $remote "$players/package.tgz" > /dev/null
+if [ -n "$package" ]; then
+    cp "$package" "$players/package.tgz"
+else
+    "$here/native/package.sh" $remote "$players/package.tgz" > /dev/null
+fi
 view=check$format.ppm
 
 make_project() # FOLDER

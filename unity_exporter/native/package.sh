@@ -3,20 +3,31 @@
 # can use without a checkout of this repository: Window > Package Manager > + > Add package from
 # tarball..., or its path in Packages/manifest.json, as a checkout's.
 #
-#   unity_exporter/native/package.sh [--remote] [FILE.tgz]
+#   unity_exporter/native/package.sh [--remote] [--sign ORGANISATION] [FILE.tgz]
 #
 # By default the file is build/<the package's name>-<its version>.tgz, here. It has the libraries of the
 # system that this runs on alone, or with --remote (build.sh), as a release's does, those of all three. The
 # source for iOS, Android and the Web is in both.
+#
+# --sign, on a Mac, opens Unity to pack and sign it for one of your Unity organisations, by its ID
+# (cloud.unity.com), as the account that Unity Hub is signed in to: without it, Unity's Package Manager
+# warns of the package from 6000.3 on. The file then names the organisation. It takes 6000.3 or later, the
+# newest here (SignPackage.cs).
 set -e
 cd "$(dirname "$0")/../.."
 native=unity_exporter/native
-field() { sed -n "s/^ *\"$1\": \"\\(.*\\)\",*\$/\\1/p" unity_exporter/package/package.json; }
+field() { sed -n "s/^  \"$1\": \"\\(.*\\)\",*\$/\\1/p" unity_exporter/package/package.json; }
 remote=
-if [ "$1" = --remote ]; then
-    remote=--remote
+organisation=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --remote) remote=--remote ;;
+        --sign) organisation=${2?--sign needs an organisation\'s ID}; shift ;;
+        -*) echo "usage: $native/package.sh [--remote] [--sign ORGANISATION] [FILE.tgz]" >&2; exit 2 ;;
+        *) break ;;
+    esac
     shift
-fi
+done
 file=${1:-$native/build/$(field name)-$(field version).tgz}
 $native/build.sh $remote
 # As npm packs one: all of it in a folder called package.
@@ -29,6 +40,8 @@ for system in Darwin:dylib Linux:so Windows:dll; do
     # Built for a check, maybe of older sources.
     rm -f $stage/package/Native~/*."${system#*:}" $stage/package/Runtime/Plugins/*."${system#*:}" $stage/package/Runtime/Plugins/*."${system#*:}".meta
 done
+# A test of ours, which the exporter doesn't use.
+rm $stage/package/Editor/ExportTest.cs{,.meta}
 # Unity shows the Markdown files of Documentation~ as the package's.
 mkdir -p $stage/package/Documentation~
 cp unity_exporter/README.md $stage/package/Documentation~/
@@ -42,6 +55,23 @@ if [ -n "$missing" ]; then
     printf 'package.sh: no .meta file beside these, so Unity would leave them out:\n%s\n' "$missing" >&2
     exit 1
 fi
-COPYFILE_DISABLE=1 tar -czf "$file" -C $stage package
+if [ -n "$organisation" ]; then
+    signed=$native/build/signed
+    rm -rf $signed
+    mkdir -p $signed/files
+    unity_exporter/run_in_unity.sh -w -s 120 SignPackage.Run $native/SignPackage.cs -- \
+        -folder "$PWD/$stage/package" -target "$PWD/$signed" -organisation "$organisation" >&2
+    # The signature is for these very files, so nothing may be missing from them or change after it.
+    tar -xzf $signed/*.tgz -C $signed/files
+    if [ ! -s $signed/files/package/.attestation.p7m ]; then
+        echo "package.sh: Unity packed it without a signature: $signed" >&2
+        exit 1
+    fi
+    diff -r -x .attestation.p7m $stage/package $signed/files/package >&2 || { echo "package.sh: Unity packed other files" >&2; exit 1; }
+    mv $signed/*.tgz "$file"
+    rm -rf $signed
+else
+    COPYFILE_DISABLE=1 tar -czf "$file" -C $stage package
+fi
 rm -rf $stage
 echo "$file"
