@@ -56,20 +56,21 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 if [ -n "$organisation" ]; then
-    signed=$native/build/signed
-    rm -rf $signed
-    mkdir -p $signed/files
+    # Outside the repository: in it, Unity writes the checkout's remote and commit into package.json.
+    signed=$(mktemp -d)
+    trap 'rm -rf "$signed"' EXIT
+    mv $stage/package "$signed/"
+    mkdir "$signed/files"
     unity_exporter/run_in_unity.sh -w -s 120 SignPackage.Run $native/SignPackage.cs -- \
-        -folder "$PWD/$stage/package" -target "$PWD/$signed" -organisation "$organisation" >&2
+        -folder "$signed/package" -target "$signed" -organisation "$organisation" >&2
     # The signature is for these very files, so nothing may be missing from them or change after it.
-    tar -xzf $signed/*.tgz -C $signed/files
-    if [ ! -s $signed/files/package/.attestation.p7m ]; then
-        echo "package.sh: Unity packed it without a signature: $signed" >&2
+    tar -xzf "$signed"/*.tgz -C "$signed/files"
+    if [ ! -s "$signed/files/package/.attestation.p7m" ]; then
+        echo "package.sh: Unity packed it without a signature" >&2
         exit 1
     fi
-    diff -r -x .attestation.p7m $stage/package $signed/files/package >&2 || { echo "package.sh: Unity packed other files" >&2; exit 1; }
-    mv $signed/*.tgz "$file"
-    rm -rf $signed
+    diff -r -x .attestation.p7m "$signed/package" "$signed/files/package" >&2 || { echo "package.sh: Unity packed other files" >&2; exit 1; }
+    mv "$signed"/*.tgz "$file"
 else
     COPYFILE_DISABLE=1 tar -czf "$file" -C $stage package
 fi
