@@ -33,7 +33,7 @@ import argparse, hashlib, os, re, subprocess, sys, time
 # resources/ is read whatever its name.
 UNREAD = re.compile(r'''^(?!apps/[^/]+/resources/)(
     .*\.md
-    |(docs|\.claude|\.zed|unity_exporter(?!/native/|/package/Runtime/)|tools/(icons|fonts))/.*
+    |(docs|\.claude|\.zed|unity_exporter(?!/native/|/package/Runtime/|/package/package\.json$)|tools/(icons|fonts))/.*
     |LICENSE|compile_flags\.txt|\.(clangd|editorconfig|mailmap)
     |tools/(board|boards|ci|debian|issues|land|land_wiki|loc|retro)\.py
     |tools/(precommit\.sh|verify\.sh|verify\.bat)

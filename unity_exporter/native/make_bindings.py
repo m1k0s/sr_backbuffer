@@ -16,6 +16,8 @@ and native/generated/, which Unity doesn't compile:
   exports.c    the C functions that Native.cs calls (sr_unity.h says what they add)
   Layouts.cs   every struct's size and offsets in C#, for BindingsCheck.cs to compare with C's
 
+The version in package/package.json is the library's, SR_BACKBUFFER_VERSION, which it writes there too.
+
 Each is for both pixel formats of the bindings, SR_PIXEL_XRGB8888 and, where that is defined,
 SR_PIXEL_RGB565: the headers are read in each, and what differs is between #if and #endif.
 
@@ -30,6 +32,7 @@ import concurrent.futures, itertools, json, os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 RUNTIME = os.path.join(REPO, "unity_exporter", "package", "Runtime")
+MANIFEST = os.path.join(REPO, "unity_exporter", "package", "package.json")
 HEADERS = ["lib/backbuffer/sr_backbuffer.h", "lib/sr_3d/sr_3d.h", "lib/sr_3d_scene/sr_3d_scene.h", "lib/sr_assets/sr_assets.h",
            "unity_exporter/native/sr_unity.h"]
 # Without what the headers declare for some processors alone: sr_probe_ticks().
@@ -1180,6 +1183,17 @@ def for_both(name, xrgb8888, rgb565):
     return "\n".join(lines)
 
 
+def manifest(headers):
+    """The package's package.json, with the library's version."""
+    with open(MANIFEST) as f:
+        text = f.read()
+    version = ".".join(str(headers.constants["SR_BACKBUFFER_VERSION_" + part][0]) for part in ("MAJOR", "MINOR", "PATCH"))
+    text, found = re.subn(r'("version": ")[^"]*', r"\g<1>" + version, text)
+    if found != 1:
+        raise BindingError("%s has %d versions, not one" % (os.path.relpath(MANIFEST, REPO), found))
+    return text
+
+
 def main():
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
@@ -1192,6 +1206,7 @@ def main():
                                    (package, "Methods.cs", Bindings.methods_file), (native, "exports.c", Bindings.exports_file),
                                    (native, "Layouts.cs", Bindings.layouts_file)):
             files[os.path.join(folder, name)] = for_both(name, *[make(bindings) for bindings in formats])
+        files[MANIFEST] = manifest(formats[0].h)
     except BindingError as e:
         sys.exit("make_bindings.py: %s" % e)
     stale = []

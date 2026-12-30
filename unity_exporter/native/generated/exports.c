@@ -2182,9 +2182,9 @@ static const uint32_t layouts[] =
 const sr_unity_library_t* sr_unity_library(void)
 {
 #if defined(SR_PIXEL_RGB565)
-    static const sr_unity_library_t library = { 0x6649ef59u, sizeof(functions) / sizeof(*functions), functions,
+    static const sr_unity_library_t library = { 0xb700a3b0u, sizeof(functions) / sizeof(*functions), functions,
 #else
-    static const sr_unity_library_t library = { 0xe09a5df4u, sizeof(functions) / sizeof(*functions), functions,
+    static const sr_unity_library_t library = { 0x54e15035u, sizeof(functions) / sizeof(*functions), functions,
 #endif
         sizeof(layouts) / sizeof(*layouts), layouts };
     return &library;

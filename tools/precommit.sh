@@ -136,7 +136,7 @@ fi
 if touches '^(tools/assets|lib/sr_assets|lib/sr_3d_scene)/'; then
     step packs python3 -I tools/assets/check_make_pack.py
 fi
-if [ "$(uname)" = Darwin ] && touches '^lib/(backbuffer|sr_3d|sr_3d_scene|sr_assets)/.*\.h$|^unity_exporter/(native|package/Runtime)/'; then
+if [ "$(uname)" = Darwin ] && touches '^lib/(backbuffer|sr_3d|sr_3d_scene|sr_assets)/.*\.h$|^unity_exporter/(native/|package/Runtime/|package/package\.json)'; then
     step bindings unity_exporter/native/make_bindings.py --check
 fi
 if touches '^(\.github|tools/ci/check_workflows\.py)'; then

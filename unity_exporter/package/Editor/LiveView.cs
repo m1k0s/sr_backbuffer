@@ -15,6 +15,9 @@ namespace SR.Editor
 	/// memory, as Export Pack does (ExportMesh.PackOfOpen), and the library loads and draws that
 	/// pack (NativeView). A camera that moves only draws it again.
 	/// </summary>
+#if UNITY_6000_7_OR_NEWER
+	[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]	// The window stays open through Play Mode.
+#endif
 	public sealed class LiveView : EditorWindow
 	{
 		private static readonly (string name, int longer, int shorter)[] Screens =

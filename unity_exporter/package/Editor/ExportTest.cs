@@ -59,6 +59,9 @@ namespace SR.Editor
 	using UnityEngine.SceneManagement;
 	using Object = UnityEngine.Object;
 
+#if UNITY_6000_7_OR_NEWER
+	[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]	// It runs outside Play Mode.
+#endif
 	public static class ExportTest
 	{
 		private const string Folder = "Assets/ExportTest";
