@@ -2146,6 +2146,7 @@ static void add_check_driver(const check_t *check, const check_tools_t *tools,
     }
     add_shared_sources(check, "demo", &sources);
     const char *const driver[] = {"tools/check/platform_host.c", CHECK_PLATFORM_SOURCE,
+                                  "platforms/desktop/platform_convert.c",
                                   "platforms/desktop/platform_files.c",
                                   "platforms/desktop/thread_pool.c", "tools/check/check.c",
                                   "tools/check/check_assets.c", "tools/check/check_scene.c",
@@ -2190,6 +2191,7 @@ static void add_examples(const check_t *check, const check_tools_t *tools, const
     compile_t scripted = check_compile(check, tools, NULL, &platform_defines, objects_folder);
 
     const char *const platform[] = {"tools/check/examples.c", CHECK_PLATFORM_SOURCE,
+                                    "platforms/desktop/platform_convert.c",
                                     "platforms/desktop/platform_desktop.c",
                                     "platforms/desktop/platform_files.c",
                                     "platforms/desktop/thread_pool.c", NULL};

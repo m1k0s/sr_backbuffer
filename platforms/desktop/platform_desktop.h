@@ -142,6 +142,10 @@ uint32_t desktop_grow(uint32_t size, uint32_t capacity);
 // from the app's thread.
 void desktop_convert(uint8_t* out, size_t stride, const sr_pixel_t* in, int32_t pitch, uint32_t width, uint32_t height, uint32_t alpha, bool swap);
 
+// Converts one row of width pixels as desktop_convert does, without the swap. in and out can have
+// any alignment that their types allow.
+void desktop_convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width, uint32_t alpha);
+
 // Click counts, for a windowing system that doesn't count them (X), or only to two (Windows).
 typedef struct
 {
