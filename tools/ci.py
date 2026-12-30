@@ -25,9 +25,10 @@
 # another workflow (follow_github.yml, backup.yml).
 #
 # Nothing is run again for a tree whose fingerprint has passed, nor for a branch that changes
-# nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). A full run on a branch that
-# lacks commits on master which change what CI reads starts with a warning: what lands is tested
-# with them (tools/land.py --sync).
+# nothing CI reads: ci.py says why and exits 0 (--again runs it anyway). Nor is a full run started on
+# a branch that lacks commits on master which change what CI reads, as what lands is tested with
+# them: it says to bring them in (tools/land.py --sync) and exits 1. --behind runs it anyway, to
+# test work that isn't about to land.
 #
 # A dropped connection is retried for up to 10 minutes (through the tunnel when debian.py finds
 # only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
@@ -172,14 +173,17 @@ parser.add_argument('--perf', metavar='ENV', help='the same with --perf: time th
 parser.add_argument('--run', metavar='N|URL', type=run_id, help="follow run N (or a run's or a job's URL), already started, pushing nothing")
 parser.add_argument('--started', metavar='COMMIT', help='name the run that pushing COMMIT started, and exit')
 parser.add_argument('--again', action='store_true', help='run even if this tree has passed before')
+parser.add_argument('--behind', action='store_true', help='run though master has changed what CI reads since the branch last had it')
 parser.add_argument('--steps', action='store_true', help='at the end, each job\'s steps with their times')
 args, board_args = parser.parse_known_args()
 run = None
 if args.board and args.perf:
     parser.error('--board or --perf, not both')
 board = args.board or args.perf
-if args.started and (board or args.run or args.again or args.steps):
+if args.started and (board or args.run or args.again or args.behind or args.steps):
     parser.error('--started goes alone')
+if args.behind and (board or args.run):
+    parser.error('--behind goes with a full run')
 if args.perf:
     board_args = ['--perf'] + board_args
 if args.run:
@@ -240,9 +244,10 @@ if not board and not args.run and not args.started:
         print('all passed')
         sys.exit(0)
     untested = ci_inputs.changed(base, 'master')
-    if untested:
-        print(f'warning: master has changed what CI reads ({ci_inputs.named(untested)}) since this branch last had it, '
-              "which this run doesn't test: to land it, stop this, run tools/land.py --sync and start again")
+    if untested and not args.behind:
+        sys.exit(f'ci.py: nothing started, as master has changed what CI reads ({ci_inputs.named(untested)}) since this '
+                 'branch last had it, and what lands is tested with it: run tools/land.py --sync, then this again '
+                 '(--behind runs it as it is, for work that is not about to land)')
 # board.py's own parser checks its arguments here, before the push and the wait for a runner.
 if board and not args.run:
     checked = subprocess.run([sys.executable, os.path.join(repo, 'tools', 'board.py'), board, '--check-args'] + board_args)

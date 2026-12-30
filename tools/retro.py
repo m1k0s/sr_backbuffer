@@ -41,7 +41,8 @@ import subprocess
 import sys
 
 # A session is flagged for a retro when it crosses one of these: about a fifth of sessions do.
-# ci_runs and ci_failed count tools/ci.py's builds, not its --board and --perf runs.
+# ci_runs and ci_failed count the builds that tools/ci.py started, not its --board and --perf runs, nor
+# the runs it only followed or named (--run, --started), such as master's.
 FLAG_RULES = (
     ('ci_failed', lambda s: s['ci_failed'] >= 2),
     ('ci_runs', lambda s: s['ci_runs'] >= 5),
@@ -62,7 +63,7 @@ GUARD = ('Refusing to run', 'too complex to verify')
 DENIED = ("doesn't want to proceed", 'was rejected', 'user denied', 'Permission to use',
           'was denied by')   # the user, a permission rule or auto mode's classifier
 INTERRUPTED = '[Request interrupted by user'
-CI_BUILD = r'(^|python3\s+|[;&|]\s*)tools/ci\.py(?!\s+(-h|--board|--perf))'
+CI_BUILD = r'(^|python3\s+|[;&|]\s*)tools/ci\.py(?!\s+(-h|--board|--perf|--run|--started))'
 FINAL_LINE = r'\s*\**(friction|result|failed):\**\s*(.*)'
 NO_FRICTION = r'\W*(none|nothing)\b|\W*$'     # a friction line that says there was none
 
@@ -145,6 +146,31 @@ def usage_of(path):
     return len(seen), read, out
 
 
+def tokens_read(usage):
+    """The context of a request: what it read, cached or not."""
+    return sum(usage.get(key) or 0 for key in
+               ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+
+
+def context_of(session):
+    """The tokens that a session's last turn read, by its id: 0 if it isn't known (land.py)."""
+    path = next((p for p in transcripts() if session and os.path.basename(p) == f'{session}.jsonl'), None)
+    last = 0
+    for line in open(path, errors='replace') if path else ():
+        if '"usage"' not in line and '"compact_boundary"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:      # the line being written
+            continue
+        if record.get('subtype') == 'compact_boundary':
+            last = 0
+        usage = (record.get('message') or {}).get('usage')
+        if record.get('type') == 'assistant' and usage and not record.get('isSidechain'):
+            last = tokens_read(usage) or last
+    return last
+
+
 def parse(path):
     s = dict(id=os.path.basename(path)[:-6], path=path, start=None, end=None, title='',
              prompts=[], turns=0, cache_read=0, out=0, peak=0, compactions=0, ci_runs=0,
@@ -155,7 +181,7 @@ def parse(path):
     commands = collections.Counter()
     error_kinds = collections.Counter()
     ci_calls = 0
-    runs = {}           # ci.py's run number: [board or ci, failed jobs, first error, passed, job lines]
+    runs = {}           # ci.py's run number: [ci, board or other, failed jobs, first error, passed, job lines]
     prompt = None       # [time, text, turns, cache read] of the prompt being answered
 
     def job_lines(text):
@@ -164,14 +190,16 @@ def parse(path):
     def scan_ci(text):
         # ci.py prints "pushed ... to wip/... (or board/...)", "run N on BRANCH: URL", a line per
         # job and "== job: step" then the first error of each failed one. Its output can be read
-        # more than once (a background task's file), so each run counts once.
-        starts = [m for m in re.finditer(r'^run (\d+)(?: on \S+)?: \S+/actions/runs/\d+', text,
+        # more than once (a background task's file), so each run counts once. ci.py pushes to wip/
+        # and board/ alone: a run on another branch is one it followed (other).
+        starts = [m for m in re.finditer(r'^run (\d+)(?: on (\S+))?: \S+/actions/runs/\d+', text,
                                          re.M)]
         for i, found in enumerate(starts):
             block = text[found.start():starts[i + 1].start() if i + 1 < len(starts) else None]
             before = text[max(0, found.start() - 400):found.start()]
-            run = runs.setdefault(found.group(1), ['board' if 'to board/' in before else 'ci',
-                                                   set(), '', False, set()])
+            on = found.group(2) or ('board/' if 'to board/' in before else 'wip/')
+            kind = 'board' if on.startswith('board/') else 'ci' if on.startswith('wip/') else 'other'
+            run = runs.setdefault(found.group(1), [kind, set(), '', False, set()])
             run[4].update(job_lines(block))
             run[1].update(one_line(j, 90) for j in re.findall(r'^\s*FAILED\s+(.+)$', block, re.M))
             error = re.search(r'^== .*\n(.+)', block, re.M)
@@ -222,8 +250,7 @@ def parse(path):
             usage = message.get('usage')
             if usage and key not in seen_requests:
                 seen_requests.add(key)
-                context = (usage.get('input_tokens', 0) + usage.get('cache_read_input_tokens', 0)
-                           + usage.get('cache_creation_input_tokens', 0))
+                context = tokens_read(usage)
                 s['turns'] += 1
                 s['cache_read'] += usage.get('cache_read_input_tokens', 0)
                 s['out'] += usage.get('output_tokens', 0)
@@ -321,7 +348,7 @@ def parse(path):
                              (f' | {error}' if failed and error else ''))
     builds = [run for run in runs.values() if run[0] == 'ci']
     s['ci_runs'] = max(len(builds), ci_calls)
-    s['board_runs'] = len(runs) - len(builds)
+    s['board_runs'] = sum(1 for run in runs.values() if run[0] == 'board')
     s['ci_failed'] = sum(1 for run in builds if run[1] and not run[3])
     s['branch'] = next((b for b, _ in branches.most_common() if b not in ('HEAD',)), '')
     s['error_kinds'] = error_kinds.most_common()
@@ -401,8 +428,7 @@ def turns(path, pattern, width, results):
         blocks = content if isinstance(content, list) else [{'type': 'text', 'text': content}] if content else []
         if record.get('type') == 'assistant':
             usage = message.get('usage') or {}
-            context = sum(usage.get(key) or 0 for key in
-                          ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+            context = tokens_read(usage)
             key = record.get('requestId') or message.get('id')
             turn += key not in seen
             seen.add(key)
