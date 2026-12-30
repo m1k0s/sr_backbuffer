@@ -16,9 +16,12 @@
 #
 # --ios, --android and --web check those players in place of the Mac's: IL2CPP's, a Development Build and
 # a released one, with the library compiled in, and asserts only in the first. iOS's runs in a simulator
-# made for it, the Web's in Chrome without a window, and Android's on the device or emulator that adb
-# finds: without one it is built and has its library, but the check fails. A phone starts unlocked, and is
-# kept awake until the script ends. Each needs Unity's module for it.
+# made for it, Android's in an emulator made for it and the Web's in Chrome without a window. Each needs
+# Unity's module for it, and Android's an emulator and a system image in that module's SDK: without them it
+# is built and has its library, but the check fails and says how to install them.
+#
+# ANDROID_SERIAL in the environment names a device for Android's instead, as "adb devices" lists it. A phone
+# starts unlocked, and is kept awake until the script ends.
 #
 # UNITY_VERSION is the oldest on this Mac that the package supports, unless given.
 #
@@ -46,10 +49,11 @@ fi
 . "$here/unity_versions.sh"
 version=${1:-$(supported_versions | head -1)}
 unity=/Applications/Unity/Hub/Editor/$version/Unity.app/Contents
-adb=/Applications/Unity/Hub/Editor/$version/PlaybackEngines/AndroidPlayer/SDK/platform-tools/adb
+android=/Applications/Unity/Hub/Editor/$version/PlaybackEngines/AndroidPlayer
+adb=$android/SDK/platform-tools/adb
 players=$here/native/build/players/$version
 mkdir -p "$players"
-case $systems in
+case ${ANDROID_SERIAL:+$systems} in
     *android*)
         # The build outlasts a phone's screen timeout, and a player doesn't run behind the lock screen. The
         # first key wakes the phone but doesn't restart the timeout of one that is awake: the second does.
@@ -212,27 +216,75 @@ run_web() # PROJECT KIND LOG
     wait $browser $server 2> /dev/null || true
 }
 
+# Starts an emulator without a window, which goes when the script ends. Its adb server is one of its own, on
+# another port and without the phones: on the usual server it would be a second device to whatever else
+# uses that, which then fails unless it names one.
+start_emulator() # PROJECT
+{
+    local project=$1 image i
+    image=$(cd "$android/SDK" && find system-images -maxdepth 3 -name arm64-v8a 2> /dev/null | sort | tail -1)
+    if [ ! -x "$android/SDK/emulator/emulator" ] || [ -z "$image" ]; then
+        echo "android: built, not run: this Unity's Android SDK has no emulator or no system image. To install them:"
+        echo "  JAVA_HOME=$android/OpenJDK $android/SDK/cmdline-tools/*/bin/sdkmanager emulator 'system-images;android-36;default;arm64-v8a'"
+        return 1
+    fi
+    export ANDROID_ADB_SERVER_PORT=5038 ANDROID_AVD_HOME=$project/avd
+    rm -rf "$ANDROID_AVD_HOME"
+    mkdir -p "$ANDROID_AVD_HOME/check.avd"
+    echo "path=$ANDROID_AVD_HOME/check.avd" > "$ANDROID_AVD_HOME/check.ini"
+    printf '%s\n' "image.sysdir.1=$image/" abi.type=arm64-v8a hw.cpu.arch=arm64 hw.cpu.ncore=4 hw.ramSize=2048 \
+        disk.dataPartition.size=2G hw.lcd.width=720 hw.lcd.height=1280 hw.lcd.density=320 hw.gpu.enabled=yes \
+        > "$ANDROID_AVD_HOME/check.avd/config.ini"
+    # By a name of its own, as a Unity that starts stops every process called adb from another SDK than its own.
+    cp "$adb" "$project/check_adb"
+    adb=$project/check_adb
+    "$adb" --one-device none start-server > /dev/null 2>&1
+    # Past the ports that every adb server looks for emulators on, 5554 to 5585.
+    "$android/SDK/emulator/emulator" -avd check -port 5680 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+        > "$project/emulator.log" 2>&1 &
+    emulator=$!
+    trap '"$adb" -s emulator-5680 emu kill > /dev/null 2>&1 || kill $emulator; wait $emulator; "$adb" kill-server; rm -rf "$ANDROID_AVD_HOME"' EXIT
+    for ((i = 0; i < 360; ++i)); do
+        if [ "$("$adb" -s emulator-5680 shell getprop sys.boot_completed 2> /dev/null)" = 1 ]; then
+            export ANDROID_SERIAL=emulator-5680
+            "$adb" shell svc power stayon true
+            # Or Android's hint about full screens takes the focus, without which Unity 6's players wait.
+            "$adb" shell settings put secure immersive_mode_confirmations confirmed
+            return
+        fi
+        if ! kill -0 $emulator 2> /dev/null; then break; fi
+        sleep 0.5
+    done
+    echo "android: built, not run: the emulator doesn't start: $project/emulator.log"
+    return 1
+}
+
 run_android() # PROJECT KIND LOG
 {
     local project=$1 kind=$2 log=$3 process processor i
     for processor in arm64-v8a armeabi-v7a; do
         unzip -p "$project/$kind.apk" lib/$processor/libil2cpp.so | check_asserts "android $processor" $kind || return 1
     done
+    if [ -z "$ANDROID_SERIAL" ]; then start_emulator "$project" || return 1; fi
     # It lists none for the first seconds after its server starts, and Unity may have stopped that.
     for ((i = 0; i < 20; ++i)); do
         if "$adb" get-state > /dev/null 2>&1; then break; fi
         sleep 0.5
     done
     if [ $i = 20 ]; then
-        echo "android $kind: built, not run: adb finds no device, or more than one (ANDROID_SERIAL names one)"
+        echo "android $kind: built, not run: adb doesn't find $ANDROID_SERIAL"
         return 1
     fi
     "$adb" install -r "$project/$kind.apk" > "$project/install.log" 2>&1 || { cat "$project/install.log"; return 1; }
     "$adb" logcat -c
     "$adb" logcat -v raw -s Unity AndroidRuntime DEBUG > "$log" 2>&1 &
     process=$!
-    "$adb" shell monkey -p com.steliaros.srcheck -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
-    wait_for_report "$log" $process
+    # Without --pct-syskeys 0, monkey refuses a device that has no keys of its own, as the emulator hasn't.
+    if "$adb" shell monkey -p com.steliaros.srcheck -c android.intent.category.LAUNCHER --pct-syskeys 0 1 > "$project/start.log" 2>&1; then
+        wait_for_report "$log" $process
+    else
+        cat "$project/start.log"
+    fi
     kill $process 2> /dev/null || true
     wait $process 2> /dev/null || true
     "$adb" uninstall com.steliaros.srcheck > /dev/null
