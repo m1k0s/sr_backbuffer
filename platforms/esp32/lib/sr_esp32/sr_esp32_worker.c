@@ -65,8 +65,10 @@ uint32_t sr_esp32_thread_count(void)
 void sr_esp32_run_parallel(sr_job_t job, void* data, uint32_t count)
 {
     // Another task's jobs, or the one this is called from, have the pool. Not waited for, as a job
-    // would wait for itself.
-    if (__atomic_exchange_n(&pool.running, 1u, __ATOMIC_ACQUIRE) != 0)
+    // would wait for itself. A compare-exchange, as the allocators': GCC calls ESP-IDF's function
+    // for each kind of atomic, and an exchange's would take 98 bytes more of IRAM.
+    uint32_t idle = 0;
+    if (!__atomic_compare_exchange_n(&pool.running, &idle, 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
     {
         sr_run_serial(job, data, count);
         return;
