@@ -2,10 +2,10 @@
 
 `package/` is a Unity package, read in place by projects (`README.md`: installation, menus):
 `Editor/MeshExporter.cs`, `Editor/TriangleStripper.cs` (compiles outside Unity), `Runtime/Fade.cs`
-(fades a GameObject's subtree) and the C# bindings (`native/AGENTS.md`). They run in the Unity
-project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Packages/manifest.json` names a
-checkout's `package/`: another worktree's reaches it only when the user changes that path, so say so
-when handing one over and to change it back before the worktree goes.
+(fades a GameObject's subtree) and the C# bindings (`native/AGENTS.md`). They run in the user's
+Unity project, which exports the meshes and whose `Packages/manifest.json` names a checkout's
+`package/`: another worktree's reaches it only when the user changes that path, so say so when
+handing one over and to change it back before the worktree goes.
 
 - Unity writes a `.meta` file beside each new file in `package/`: commit them. `Fade.cs.meta`'s
   GUID is how scenes and prefabs find the component. What Unity shouldn't import goes elsewhere,
