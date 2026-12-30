@@ -129,9 +129,9 @@ editor, in Edit Mode and Play Mode, and in players, with Mono or IL2CPP, on:
 It needs a library, which the live view's Build It button builds, or `unity_exporter/native/build.sh`
 (on Windows `build.bat`, which needs Visual Studio's C++ build tools and its C++ Clang tools). A
 package that came as a `.tgz` has it. A player needs the library of its own system: one for Windows,
-built in a Mac's editor from a checkout, needs `sr_unity.dll` from a Windows machine in
-`package/Runtime/Plugins/`. An iOS, Android or Web player needs none: IL2CPP compiles the library into it
-from `package/Runtime/Source/`, where any system's build puts it.
+built in a Mac's editor from a checkout, needs `sr_unity.dll` (in RGB565, `sr_unity_rgb565.dll`) from a
+Windows machine in `package/Runtime/Plugins/`. An iOS, Android or Web player needs none: IL2CPP compiles
+the library into it from `package/Runtime/Source/`, where any system's build puts it.
 
 Write the names with `SR.`, not `using SR;`: Unity has a `Mesh`, a `Camera` and a `Color` too.
 
@@ -188,6 +188,14 @@ public class Game : MonoBehaviour
 - **Numbers.** `SR.Fixed` is the library's fixed point. Floats and ints turn into one by
   themselves. `(float)x` turns it back. Colours do so too, between Unity's `Color` and
   `SR.Pixel`.
+- **Pixels.** They are in `SR_PIXEL_XRGB8888`, which has every colour that Unity's `Color32` has. For a
+  board's look, with its RGB565 colours and their dithering, add `SR_PIXEL_RGB565` to Project Settings >
+  Player > Scripting Define Symbols. Unity keeps those for each platform, and the editor uses the ones of the
+  platform that is active. Nothing else changes in a script, unless it uses `SR.Pixel.bits`, which is
+  then a `ushort`, or compares a pixel's `Color32` with the colour that it was drawn in, which has lost its
+  low bits: compare it with that colour as an `SR.Pixel`. The packs' thumbnails are in RGB565 then too. A
+  symbol given to one build alone (`BuildPlayerOptions.extraScriptingDefines`) isn't enough: the player is
+  built without the library that it needs.
 - **Coordinates.** Unity's z is away from the viewer and the library's is towards it.
   `SR.Convert.ToSR()` and `SR.Convert.ToUnity()` turn positions, rotations, transforms and cameras.
 - **What to dispose of.** Whatever `new` made of `Backbuffer`, `ZBuffer`, `World`, `Particles` and
@@ -202,8 +210,7 @@ public class Game : MonoBehaviour
 - **`SR.Native`** has every C function under its own name, with C's pointers, for what the methods
   leave out, such as displays, probes and scanline functions. It takes `unsafe` code.
 
-Pixels are in `SR_PIXEL_XRGB8888`, not a board's RGB565: the live view shows those. A `Ref`, such as
-`Get()`'s, is an address: it isn't checked and lasts as long as its pack.
+A `Ref`, such as `Get()`'s, is an address: it isn't checked and lasts as long as its pack.
 
 After a change to the library in `lib/`, build it again. When Unity next has the focus, it reloads
 the scripts and the new library with them. The players' libraries are built with it: a player has

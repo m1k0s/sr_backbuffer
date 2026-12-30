@@ -1,6 +1,11 @@
 // Made by unity_exporter/native/make_bindings.py from the library's headers: don't edit it.
 using System;
 using System.Runtime.InteropServices;
+#if SR_PIXEL_RGB565
+using PixelBits = System.UInt16;
+#else
+using PixelBits = System.UInt32;
+#endif
 
 namespace SR
 {
@@ -11,7 +16,11 @@ namespace SR
 	/// </summary>
 	public static unsafe partial class Native
 	{
-		internal const uint Hash = 0x4b028b8f;
+#if SR_PIXEL_RGB565
+		internal const uint Hash = 0x6649ef59;
+#else
+		internal const uint Hash = 0xe09a5df4;
+#endif
 		internal const int FunctionsCount = 191;
 
 		/// <summary>The library's major version. It changes when a release breaks code or data written for the one
@@ -36,7 +45,11 @@ namespace SR
 		/// and at least 8. sr_3d.h needs at least 9: a perspective-correct material with specular whose texture has
 		/// mipmaps uses them all.</summary>
 		public const int SR_ATTRIBUTES_MAX_SIZE = 9;
+#if SR_PIXEL_RGB565
+		public const int SR_ALPHA_TEXEL_SHIFT = 16;
+#else
 		public const int SR_ALPHA_TEXEL_SHIFT = 24;
+#endif
 		/// <summary>Number of fractional bits in the 1/z value stored in a z-buffer entry (sr_3d_depth_t): 14 by default.
 		/// Depths closer than 2^(Native.SR_3D_DEPTH_BITS - 16) units (0.25 at 14) saturate to the nearest value. At
 		/// distance z, the smallest distinguishable depth difference is about z^2 / 2^Native.SR_3D_DEPTH_BITS units.
@@ -969,8 +982,8 @@ namespace SR
 		/// <returns>The sum, a pixel in the build's format.</returns>
 		public static Pixel sr_spread_add(uint a, uint b)
 		{
-			uint result;
-			if (((delegate* unmanaged[Cdecl]<uint*, uint, uint, byte>)Library.Function(12))(&result, a, b) != 0) { throw Library.Failed("sr_spread_add"); }
+			PixelBits result;
+			if (((delegate* unmanaged[Cdecl]<PixelBits*, uint, uint, byte>)Library.Function(12))(&result, a, b) != 0) { throw Library.Failed("sr_spread_add"); }
 			return new Pixel(result);
 		}
 
@@ -994,8 +1007,8 @@ namespace SR
 		/// <returns>The blended pixel.</returns>
 		public static Pixel sr_blend_alpha_texel(uint texel, Pixel pixel, uint offset)
 		{
-			uint result;
-			if (((delegate* unmanaged[Cdecl]<uint*, uint, uint, uint, byte>)Library.Function(14))(&result, texel, pixel.bits, offset) != 0) { throw Library.Failed("sr_blend_alpha_texel"); }
+			PixelBits result;
+			if (((delegate* unmanaged[Cdecl]<PixelBits*, uint, PixelBits, uint, byte>)Library.Function(14))(&result, texel, pixel.bits, offset) != 0) { throw Library.Failed("sr_blend_alpha_texel"); }
 			return new Pixel(result);
 		}
 
@@ -1023,7 +1036,7 @@ namespace SR
 		public static uint sr_alpha_texel_fade(uint texel, uint keep, Pixel fog, uint share, uint offset)
 		{
 			uint result;
-			if (((delegate* unmanaged[Cdecl]<uint*, uint, uint, uint, uint, uint, byte>)Library.Function(16))(&result, texel, keep, fog.bits, share, offset) != 0) { throw Library.Failed("sr_alpha_texel_fade"); }
+			if (((delegate* unmanaged[Cdecl]<uint*, uint, uint, PixelBits, uint, uint, byte>)Library.Function(16))(&result, texel, keep, fog.bits, share, offset) != 0) { throw Library.Failed("sr_alpha_texel_fade"); }
 			return result;
 		}
 
@@ -1034,7 +1047,7 @@ namespace SR
 		/// <param name="b">Blue.</param>
 		public static void sr_unpack_pixel(Pixel p, byte* r, byte* g, byte* b)
 		{
-			if (((delegate* unmanaged[Cdecl]<uint, byte*, byte*, byte*, byte>)Library.Function(17))(p.bits, r, g, b) != 0) { throw Library.Failed("sr_unpack_pixel"); }
+			if (((delegate* unmanaged[Cdecl]<PixelBits, byte*, byte*, byte*, byte>)Library.Function(17))(p.bits, r, g, b) != 0) { throw Library.Failed("sr_unpack_pixel"); }
 		}
 
 		/// <summary>Packs fixed-point channels into a pixel, clamping each to 0 to 255.</summary>
@@ -1044,8 +1057,8 @@ namespace SR
 		/// <returns>The pixel.</returns>
 		public static Pixel sr_pack_pixel_fixed(Fixed r, Fixed g, Fixed b)
 		{
-			uint result;
-			if (((delegate* unmanaged[Cdecl]<uint*, int, int, int, byte>)Library.Function(18))(&result, r.bits, g.bits, b.bits) != 0) { throw Library.Failed("sr_pack_pixel_fixed"); }
+			PixelBits result;
+			if (((delegate* unmanaged[Cdecl]<PixelBits*, int, int, int, byte>)Library.Function(18))(&result, r.bits, g.bits, b.bits) != 0) { throw Library.Failed("sr_pack_pixel_fixed"); }
 			return new Pixel(result);
 		}
 
@@ -1056,7 +1069,7 @@ namespace SR
 		/// <param name="b">Blue.</param>
 		public static void sr_unpack_pixel_fixed(Pixel p, Fixed* r, Fixed* g, Fixed* b)
 		{
-			if (((delegate* unmanaged[Cdecl]<uint, Fixed*, Fixed*, Fixed*, byte>)Library.Function(19))(p.bits, r, g, b) != 0) { throw Library.Failed("sr_unpack_pixel_fixed"); }
+			if (((delegate* unmanaged[Cdecl]<PixelBits, Fixed*, Fixed*, Fixed*, byte>)Library.Function(19))(p.bits, r, g, b) != 0) { throw Library.Failed("sr_unpack_pixel_fixed"); }
 		}
 
 		/// <summary>Blends a colour with premultiplied alpha over a pixel: each channel becomes c * a + p * (1 -
@@ -1069,8 +1082,8 @@ namespace SR
 		/// <returns>The blended pixel.</returns>
 		public static Pixel sr_pack_pixel_fixed_blend_premult_alpha(Fixed r_a, Fixed g_a, Fixed b_a, Fixed inv_a, Pixel src)
 		{
-			uint result;
-			if (((delegate* unmanaged[Cdecl]<uint*, int, int, int, int, uint, byte>)Library.Function(20))(&result, r_a.bits, g_a.bits, b_a.bits, inv_a.bits, src.bits) != 0) { throw Library.Failed("sr_pack_pixel_fixed_blend_premult_alpha"); }
+			PixelBits result;
+			if (((delegate* unmanaged[Cdecl]<PixelBits*, int, int, int, int, PixelBits, byte>)Library.Function(20))(&result, r_a.bits, g_a.bits, b_a.bits, inv_a.bits, src.bits) != 0) { throw Library.Failed("sr_pack_pixel_fixed_blend_premult_alpha"); }
 			return new Pixel(result);
 		}
 
@@ -1282,31 +1295,31 @@ namespace SR
 		/// <summary>See Backbuffer.Clear().</summary>
 		public static void sr_clear(sr_backbuffer_t* backbuffer, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, uint, byte>)Library.Function(41))(backbuffer, color.bits) != 0) { throw Library.Failed("sr_clear"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, PixelBits, byte>)Library.Function(41))(backbuffer, color.bits) != 0) { throw Library.Failed("sr_clear"); }
 		}
 
 		/// <summary>See Backbuffer.DrawPixel().</summary>
 		public static void sr_draw_pixel(sr_backbuffer_t* backbuffer, ushort flags, short x, short y, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, uint, byte>)Library.Function(42))(backbuffer, flags, x, y, color.bits) != 0) { throw Library.Failed("sr_draw_pixel"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, PixelBits, byte>)Library.Function(42))(backbuffer, flags, x, y, color.bits) != 0) { throw Library.Failed("sr_draw_pixel"); }
 		}
 
 		/// <summary>See Backbuffer.DrawLine().</summary>
 		public static void sr_draw_line(sr_backbuffer_t* backbuffer, ushort flags, short x0, short y0, short x1, short y1, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, uint, byte>)Library.Function(43))(backbuffer, flags, x0, y0, x1, y1, color.bits) != 0) { throw Library.Failed("sr_draw_line"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, PixelBits, byte>)Library.Function(43))(backbuffer, flags, x0, y0, x1, y1, color.bits) != 0) { throw Library.Failed("sr_draw_line"); }
 		}
 
 		/// <summary>See Backbuffer.DrawLineHorizontal().</summary>
 		public static void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, ushort flags, short x0, short y0, short x1, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, uint, byte>)Library.Function(44))(backbuffer, flags, x0, y0, x1, color.bits) != 0) { throw Library.Failed("sr_draw_line_horizontal"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, PixelBits, byte>)Library.Function(44))(backbuffer, flags, x0, y0, x1, color.bits) != 0) { throw Library.Failed("sr_draw_line_horizontal"); }
 		}
 
 		/// <summary>See Backbuffer.DrawLineVertical().</summary>
 		public static void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, ushort flags, short x0, short y0, short y1, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, uint, byte>)Library.Function(45))(backbuffer, flags, x0, y0, y1, color.bits) != 0) { throw Library.Failed("sr_draw_line_vertical"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, PixelBits, byte>)Library.Function(45))(backbuffer, flags, x0, y0, y1, color.bits) != 0) { throw Library.Failed("sr_draw_line_vertical"); }
 		}
 
 		/// <summary>See Backbuffer.DrawRect().</summary>
@@ -1318,7 +1331,7 @@ namespace SR
 		/// <summary>See Backbuffer.FillRect().</summary>
 		public static void sr_fill_rect(sr_backbuffer_t* backbuffer, ushort flags, short x, short y, short w, short h, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, uint, byte>)Library.Function(47))(backbuffer, flags, x, y, w, h, color.bits) != 0) { throw Library.Failed("sr_fill_rect"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, PixelBits, byte>)Library.Function(47))(backbuffer, flags, x, y, w, h, color.bits) != 0) { throw Library.Failed("sr_fill_rect"); }
 		}
 
 		/// <summary>See Backbuffer.FillRectMultiColor().</summary>
@@ -1336,7 +1349,7 @@ namespace SR
 		/// <summary>See Backbuffer.FillCircle().</summary>
 		public static void sr_fill_circle(sr_backbuffer_t* backbuffer, ushort flags, short x, short y, short w, short h, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, uint, byte>)Library.Function(50))(backbuffer, flags, x, y, w, h, color.bits) != 0) { throw Library.Failed("sr_fill_circle"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, PixelBits, byte>)Library.Function(50))(backbuffer, flags, x, y, w, h, color.bits) != 0) { throw Library.Failed("sr_fill_circle"); }
 		}
 
 		/// <summary>See Backbuffer.DrawRectRounded().</summary>
@@ -1348,7 +1361,7 @@ namespace SR
 		/// <summary>See Backbuffer.FillRectRounded().</summary>
 		public static void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, ushort flags, short x, short y, short w, short h, short radius, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, uint, byte>)Library.Function(52))(backbuffer, flags, x, y, w, h, radius, color.bits) != 0) { throw Library.Failed("sr_fill_rect_rounded"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, PixelBits, byte>)Library.Function(52))(backbuffer, flags, x, y, w, h, radius, color.bits) != 0) { throw Library.Failed("sr_fill_rect_rounded"); }
 		}
 
 		/// <summary>See Backbuffer.DrawArc().</summary>
@@ -1360,55 +1373,55 @@ namespace SR
 		/// <summary>See Backbuffer.DrawArcClosed().</summary>
 		public static void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, ushort flags, short cx, short cy, short radius, Fixed a_min, Fixed a_max, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, int, int, uint, byte>)Library.Function(54))(backbuffer, flags, cx, cy, radius, a_min.bits, a_max.bits, color.bits) != 0) { throw Library.Failed("sr_draw_arc_closed"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, int, int, PixelBits, byte>)Library.Function(54))(backbuffer, flags, cx, cy, radius, a_min.bits, a_max.bits, color.bits) != 0) { throw Library.Failed("sr_draw_arc_closed"); }
 		}
 
 		/// <summary>See Backbuffer.FillArc().</summary>
 		public static void sr_fill_arc(sr_backbuffer_t* backbuffer, ushort flags, short cx, short cy, short radius, Fixed a_min, Fixed a_max, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, int, int, uint, byte>)Library.Function(55))(backbuffer, flags, cx, cy, radius, a_min.bits, a_max.bits, color.bits) != 0) { throw Library.Failed("sr_fill_arc"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, int, int, PixelBits, byte>)Library.Function(55))(backbuffer, flags, cx, cy, radius, a_min.bits, a_max.bits, color.bits) != 0) { throw Library.Failed("sr_fill_arc"); }
 		}
 
 		/// <summary>See Backbuffer.DrawTriangle().</summary>
 		public static void sr_draw_triangle(sr_backbuffer_t* backbuffer, ushort flags, short x0, short y0, short x1, short y1, short x2, short y2, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, short, uint, byte>)Library.Function(56))(backbuffer, flags, x0, y0, x1, y1, x2, y2, color.bits) != 0) { throw Library.Failed("sr_draw_triangle"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, short, PixelBits, byte>)Library.Function(56))(backbuffer, flags, x0, y0, x1, y1, x2, y2, color.bits) != 0) { throw Library.Failed("sr_draw_triangle"); }
 		}
 
 		/// <summary>See Backbuffer.FillTriangle().</summary>
 		public static void sr_fill_triangle(sr_backbuffer_t* backbuffer, ushort flags, short x0, short y0, short x1, short y1, short x2, short y2, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, short, uint, byte>)Library.Function(57))(backbuffer, flags, x0, y0, x1, y1, x2, y2, color.bits) != 0) { throw Library.Failed("sr_fill_triangle"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, short, PixelBits, byte>)Library.Function(57))(backbuffer, flags, x0, y0, x1, y1, x2, y2, color.bits) != 0) { throw Library.Failed("sr_fill_triangle"); }
 		}
 
 		/// <summary>See Backbuffer.DrawCurve().</summary>
 		public static void sr_draw_curve(sr_backbuffer_t* backbuffer, ushort flags, short x0, short y0, short x1, short y1, short x2, short y2, short x3, short y3, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, short, short, short, uint, byte>)Library.Function(58))(backbuffer, flags, x0, y0, x1, y1, x2, y2, x3, y3, color.bits) != 0) { throw Library.Failed("sr_draw_curve"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, short, short, short, short, PixelBits, byte>)Library.Function(58))(backbuffer, flags, x0, y0, x1, y1, x2, y2, x3, y3, color.bits) != 0) { throw Library.Failed("sr_draw_curve"); }
 		}
 
 		/// <summary>See Backbuffer.DrawPolyline().</summary>
 		public static void sr_draw_polyline(sr_backbuffer_t* backbuffer, ushort flags, short* coords, ushort count, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short*, ushort, uint, byte>)Library.Function(59))(backbuffer, flags, coords, count, color.bits) != 0) { throw Library.Failed("sr_draw_polyline"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short*, ushort, PixelBits, byte>)Library.Function(59))(backbuffer, flags, coords, count, color.bits) != 0) { throw Library.Failed("sr_draw_polyline"); }
 		}
 
 		/// <summary>See Backbuffer.DrawPolygon().</summary>
 		public static void sr_draw_polygon(sr_backbuffer_t* backbuffer, ushort flags, short* coords, ushort count, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short*, ushort, uint, byte>)Library.Function(60))(backbuffer, flags, coords, count, color.bits) != 0) { throw Library.Failed("sr_draw_polygon"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short*, ushort, PixelBits, byte>)Library.Function(60))(backbuffer, flags, coords, count, color.bits) != 0) { throw Library.Failed("sr_draw_polygon"); }
 		}
 
 		/// <summary>See Backbuffer.FillPolygon().</summary>
 		public static void sr_fill_polygon(sr_backbuffer_t* backbuffer, ushort flags, short* coords, ushort count, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short*, ushort, uint, byte>)Library.Function(61))(backbuffer, flags, coords, count, color.bits) != 0) { throw Library.Failed("sr_fill_polygon"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short*, ushort, PixelBits, byte>)Library.Function(61))(backbuffer, flags, coords, count, color.bits) != 0) { throw Library.Failed("sr_fill_polygon"); }
 		}
 
 		/// <summary>See Backbuffer.DrawImage().</summary>
 		public static void sr_draw_image(sr_backbuffer_t* backbuffer, ushort flags, short x, short y, short w, short h, sr_backbuffer_t* image, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, sr_backbuffer_t*, uint, byte>)Library.Function(62))(backbuffer, flags, x, y, w, h, image, color.bits) != 0) { throw Library.Failed("sr_draw_image"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, short, short, short, short, sr_backbuffer_t*, PixelBits, byte>)Library.Function(62))(backbuffer, flags, x, y, w, h, image, color.bits) != 0) { throw Library.Failed("sr_draw_image"); }
 		}
 
 		/// <summary>See SpriteSheet.FrameSize().</summary>
@@ -1434,7 +1447,7 @@ namespace SR
 		/// <summary>See Backbuffer.DrawText().</summary>
 		public static void sr_draw_text(sr_backbuffer_t* backbuffer, ushort flags, uint length, byte* text, short x, short y, short w, short h, Font* font, Pixel color)
 		{
-			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, uint, byte*, short, short, short, short, Font*, uint, byte>)Library.Function(66))(backbuffer, flags, length, text, x, y, w, h, font, color.bits) != 0) { throw Library.Failed("sr_draw_text"); }
+			if (((delegate* unmanaged[Cdecl]<sr_backbuffer_t*, ushort, uint, byte*, short, short, short, short, Font*, PixelBits, byte>)Library.Function(66))(backbuffer, flags, length, text, x, y, w, h, font, color.bits) != 0) { throw Library.Failed("sr_draw_text"); }
 		}
 
 		/// <summary>Draws with a caller-supplied function as a single draw call. Use it for content the library does not

@@ -5,6 +5,7 @@
 // - Every struct is laid out in C# as in C.
 // - PACK's first scene, SECONDS into its animations, is VIEW's: the .ppm that make_pack.py --view PACK
 //   VIEW --time SECONDS --xrgb8888 drew, in a pixmap and in what SR.Display draws into, on 1 thread and more.
+//   Compiled with SR_PIXEL_RGB565, for that format's LIBRARY, it is what --view draws without --xrgb8888.
 // - 3D that is queued there looks as it does drawn at once, whatever is changed or disposed of meanwhile.
 // - The 2D calls' arguments reach the library in their order, by what they draw.
 // - What a caller does wrong is an exception, and the library works on after it: a failed assert, one
@@ -62,6 +63,12 @@ internal static unsafe class BindingsCheck
 	private const bool HasAsserts = true;
 #endif
 
+#if SR_PIXEL_RGB565
+	private const string Format = "RGB565";
+#else
+	private const string Format = "XRGB8888";
+#endif
+
 	// A call that breaks its contract, which only asserts catch.
 	private static void Asserts(string what, string says, Action action)
 	{
@@ -87,7 +94,7 @@ internal static unsafe class BindingsCheck
 #if UNITY_EDITOR
 		ChecksClosing(pack);
 #endif
-		if (_wrong == 0) { Console.WriteLine($"the C# bindings draw the same {Width} x {Height} pixels, and refuse what they should"); }
+		if (_wrong == 0) { Console.WriteLine($"the C# bindings draw the same {Width} x {Height} pixels in {Format}, and refuse what they should"); }
 		return _wrong == 0 ? 0 : 1;
 	}
 
@@ -117,8 +124,19 @@ internal static unsafe class BindingsCheck
 		Fixed.LinearInterpolate(a, b, half, between);
 		Expect("between 10 and 20", between[1], 15);
 		Pixel orange = new Color32(255, 128, 0, 255);
+#if SR_PIXEL_RGB565
+		Expect("a pixel", orange.bits, (ushort)0xfc00);
+		Expect("a pixel's green", ((Color32)orange).g, (byte)130);
+		int changed = 0;
+		for (int bits = 0; bits <= ushort.MaxValue; ++bits) { if ((Pixel)(Color32)new Pixel((ushort)bits) != new Pixel((ushort)bits)) { ++changed; } }
+		Expect("pixels that a Color32 changes", changed, 0);
+#else
 		Expect("a pixel", orange.bits, 0xff8000u);
 		Expect("a pixel's green", ((Color32)orange).g, (byte)128);
+#endif
+		byte red, green, blue;
+		Native.sr_unpack_pixel(orange, &red, &green, &blue);
+		Expect("a pixel's channels in C", (red & 0xf8, green, blue), (0xf8, (byte)128, (byte)0));
 		Expect("a name's hash", Assets.Hash("a"), 0xe40c292cu);
 		Expect("a longer name than the stack holds", Assets.Hash(new string('a', 1000)), HashOf(new string('a', 1000)));
 
@@ -172,6 +190,10 @@ internal static unsafe class BindingsCheck
 		screen.Clear(black);
 		screen.FillPolygon(stackalloc Point[] { new (10, 10), new (20, 10), new (20, 20), new (10, 20) }, red);
 		Expect("a polygon", (screen.Row(15)[15], screen.Row(9)[15], screen.Row(15)[25]), (red, black, black));
+		screen.Clear(black);
+		// So many arguments that the colour isn't in a register.
+		screen.DrawCurve(0, 20, 10, 20, 20, 20, 30, 20, green);
+		Expect("a curve", (Count(screen, green), screen.Row(20)[0], screen.Row(20)[30]), (31, green, green));
 		screen.Clear(black);
 		screen.DrawText("Hi", 2, 3, Font.BuiltIn, red);
 		int drawn = Count(screen, red);
@@ -230,7 +252,11 @@ internal static unsafe class BindingsCheck
 			{
 				var row = wanted.Row(y);
 				int first = (wanted.height - 1 - y) * wanted.width;
-				for (int x = 0; x < wanted.width; ++x) { if (pixels[first + x] != (0xff000000 | row[x].bits)) { ++unlike; } }
+				for (int x = 0; x < wanted.width; ++x)
+				{
+					Color32 color = row[x];
+					if (pixels[first + x] != (0xff000000 | (uint)color.r << 16 | (uint)color.g << 8 | color.b)) { ++unlike; }
+				}
 			}
 			return unlike;
 		}

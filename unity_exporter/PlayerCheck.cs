@@ -10,6 +10,10 @@
 // For iOS they are the folders of Xcode's projects, for the simulator, for WebGL those of the pages, and
 // for Android development.apk and release.apk, for both of its processors.
 //
+//   Unity -batchmode -projectPath PROJECT -buildTarget TARGET -executeMethod PlayerCheck.Define
+//
+// first makes it a project that draws in RGB565. VIEW is then that format's.
+//
 //   PLAYER -batchmode -nographics -check PACK VIEW SECONDS -report FILE
 //
 // runs BindingsCheck.cs in a player, and checks what needs Unity: that an imported SR.Pack loads and that
@@ -147,13 +151,26 @@ internal static class PlayerCheck
 	}
 
 #if UNITY_EDITOR
+	private static UnityEditor.Build.NamedBuildTarget Named(UnityEditor.BuildTarget target)
+	{
+		return UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(UnityEditor.BuildPipeline.GetBuildTargetGroup(target));
+	}
+
+	// As Project Settings > Player does. Unity compiles the scripts again as it next starts.
+	private static void Define()
+	{
+		UnityEditor.PlayerSettings.SetScriptingDefineSymbols(Named(UnityEditor.EditorUserBuildSettings.activeBuildTarget), "SR_PIXEL_RGB565");
+		UnityEditor.AssetDatabase.SaveAssets();
+		UnityEditor.EditorApplication.Exit(0);
+	}
+
 	private static void Build()
 	{
 		// The report says what is wrong.
 		Check();
 		bool il2cpp = After("-backend", 1)[0] == "il2cpp";
 		var target = UnityEditor.EditorUserBuildSettings.activeBuildTarget;
-		var named = UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(UnityEditor.BuildPipeline.GetBuildTargetGroup(target));
+		var named = Named(target);
 		UnityEditor.PlayerSettings.SetScriptingBackend(named, il2cpp ? UnityEditor.ScriptingImplementation.IL2CPP : UnityEditor.ScriptingImplementation.Mono2x);
 		UnityEditor.PlayerSettings.SetApplicationIdentifier(named, "com.steliaros.srcheck");
 		UnityEditor.EditorUserBuildSettings.SetPlatformSettings("Standalone", "OSXUniversal", "Architecture", il2cpp ? "ARM64" : "x64ARM64");

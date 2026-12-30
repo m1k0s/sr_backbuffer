@@ -1,11 +1,12 @@
 # unity_exporter/native
 
 The libraries that the Unity package loads: the live view's (`sr_view.c`, notes in `../AGENTS.md`)
-and the C# bindings' (`sr_unity.c`), with asserts and without, whose C# is in `../package/Runtime/`,
-namespace `SR`. `build.sh` (`build.bat` on Windows) builds them into `../package/`, where git ignores
-them, and `package.sh` packs it with them into a `.tgz`. `../check.sh` checks them, the bindings with
-`../BindingsCheck.cs`, and `../check_player.sh` runs that in Unity's editor and in players: run it
-after a change to how they load or are built.
+and the C# bindings' four (`sr_unity.c`): with asserts and without, in XRGB8888 and, for a project that
+defines `SR_PIXEL_RGB565`, in RGB565. The bindings' C# is in `../package/Runtime/`, namespace `SR`.
+`build.sh` (`build.bat` on Windows) builds them into `../package/`, where git ignores them, and
+`package.sh` packs it with them into a `.tgz`. `../check.sh` checks them, the bindings with
+`../BindingsCheck.cs`, and `../check_player.sh` runs that in Unity's editor and in players: run it, and
+again with `--rgb565`, after a change to how they load or are built.
 
 - All four take `--remote`, for Linux and Windows too (`remote.sh`): CI builds those libraries but runs
   none. `check_player.sh` runs debian's Unity and the VM's, of the same version as the Mac's, in projects
@@ -18,12 +19,13 @@ after a change to how they load or are built.
   own C++ would find it. `check_player.sh --ios --android --web` checks those players.
 - `plugins/` has the libraries' `.meta` files, which `build.sh` copies beside them: committed in
   `../package/`, Unity would delete them from a checkout that hasn't built the libraries. Which of
-  the bindings' two a player gets is up to `PlayerLibraries.cs`: Unity ignores a native plugin's
+  the bindings' four a player gets is up to `PlayerLibraries.cs`: Unity ignores a native plugin's
   define constraints.
 - `make_bindings.py` makes `../package/Runtime/Generated/` and `generated/` from the
   library's headers: run it after changing one, comments included, as they are the C#'s docs. A new
   public declaration that its tables don't cover stops it and so `tools/precommit.sh`: say in a
-  table what becomes of it in C#.
+  table what becomes of it in C#. It reads them in both pixel formats: a function that only one declares
+  stops it too.
 - It goes by the headers' docs: `@param[out]`, `@param[in,out]`, "NULL" where a pointer may be and
   "To read:" or "Internal:" at the start of an object's field's. A wrong method is often a parameter
   documented wrongly.

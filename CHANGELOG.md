@@ -16,6 +16,8 @@ describes. A change to the pixels drawn is listed under Changed.
   packs, with a component, `SR.Screen`, that shows what a script draws, in the editor and in players
   on macOS, Windows, Linux, iOS, Android and the Web (`unity_exporter/README.md`). A pack exported into the project gets its ids as C#
   constants. 3D is drawn on every processor, or on `SR.Threads.count` threads.
+- In Unity, a project that adds `SR_PIXEL_RGB565` to its scripting define symbols has its C# draw in a
+  board's RGB565 with its dithering, not in XRGB8888 (`unity_exporter/README.md`).
 - The Unity package can be packed with its libraries into one `.tgz`, for a project that has no
   checkout of this repository (`unity_exporter/native/package.sh`).
 - In Unity, Window > SR > Packs lists the packs exported from the project. Each keeps its assets, its

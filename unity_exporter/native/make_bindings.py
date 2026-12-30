@@ -16,13 +16,16 @@ and native/generated/, which Unity doesn't compile:
   exports.c    the C functions that Native.cs calls (sr_unity.h says what they add)
   Layouts.cs   every struct's size and offsets in C#, for BindingsCheck.cs to compare with C's
 
+Each is for both pixel formats of the bindings, SR_PIXEL_XRGB8888 and, where that is defined,
+SR_PIXEL_RGB565: the headers are read in each, and what differs is between #if and #endif.
+
 The rules are below, as tables where a rule has exceptions, and each names what it is about in C. A
 declaration that no rule covers is an error, not left out: say in a table what becomes of it. What
 the rules go by in the headers' docs is @param[out], @param[in,out] and whether a pointer's text
 says NULL, so a wrong method is often a parameter documented wrongly.
 
 The methods written by hand (HAND) are in package/Runtime/, where each must call its function."""
-import json, os, re, subprocess, sys, tempfile
+import concurrent.futures, itertools, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -30,7 +33,7 @@ RUNTIME = os.path.join(REPO, "unity_exporter", "package", "Runtime")
 HEADERS = ["lib/backbuffer/sr_backbuffer.h", "lib/sr_3d/sr_3d.h", "lib/sr_3d_scene/sr_3d_scene.h", "lib/sr_assets/sr_assets.h",
            "unity_exporter/native/sr_unity.h"]
 # Without what the headers declare for some processors alone: sr_probe_ticks().
-FLAGS = ["-std=gnu99", "-DSR_PIXEL_XRGB8888", "-DSR_ASSETS_WRITER=1", "-DSR_PROBE_TICKS()=0"]
+FLAGS = ["-std=gnu99", "-DSR_ASSETS_WRITER=1", "-DSR_PROBE_TICKS()=0"]
 
 # ---------------------------------------------------------------------------------------
 # The rules
@@ -99,7 +102,7 @@ UNBOUND = re.compile(r"SR_(\w+_H_|HOT|MAY_ALIAS|NOINLINE|NOIPA|UNROLL|ALWAYS_INL
                      r"3D_DRAW_MESH_BANDS_PER_THREAD|RECORD_TEXT_GLYPHS|3D_WORLD_CHUNK_NODES|CLIP_CHECKED_NONE)$")
 
 # Functions that C# can't call or that aren't public, though declared.
-UNBOUND_FUNCTIONS = {"sr_internal_sprite_cut", "sr_unity_library", "sr_unity_thread", "sr_unity_draw_mesh", "sr_unity_draw_sprites",
+UNBOUND_FUNCTIONS = {"sr_internal_sprite_cut", "sr_spread_fold", "sr_unity_library", "sr_unity_thread", "sr_unity_draw_mesh", "sr_unity_draw_sprites",
                      "sr_unity_draw_triangle_list", "sr_unity_draw_world", "sr_unity_queued", "sr_unity_queue_failed"}
 # Functions that exports.c calls another in place of, with the same parameters (sr_unity.h).
 EXPORTED_AS = {"sr_3d_draw_mesh_with_args": "sr_unity_draw_mesh", "sr_3d_draw_sprites_with_args": "sr_unity_draw_sprites",
@@ -155,6 +158,7 @@ SCALARS = {"int8_t": "sbyte", "uint8_t": "byte", "int16_t": "short", "uint16_t":
            "int": "int", "bool": "bool", "sr_fixed_t": "Fixed", "sr_pixel_t": "Pixel", "sr_pixel_argb_t": "uint", "sr_alpha_texel_t": "uint", "sr_3d_depth_t": "ushort",
            NODE: "uint"}
 WIDENED = {"sbyte": "int", "byte": "int", "short": "int", "ushort": "int"}  # What a call takes and returns by value.
+PIXEL_BITS = {"uint32_t": "System.UInt32", "uint16_t": "System.UInt16"}     # What sr_pixel_t is, as C#'s PixelBits.
 KEYWORDS = {"object", "event", "ref", "out", "in", "params", "base", "fixed", "lock"}
 
 
@@ -177,14 +181,14 @@ class Type:
         self.const = plain.startswith("const ")     # What it points to can't be changed.
 
 
-def syntax_tree(text, flags):
+def syntax_tree(text, pixel_format):
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "bindings.c")
         with open(path, "w") as f:
             f.write(text)
         includes = ["-I" + os.path.join(REPO, os.path.dirname(h)) for h in HEADERS[:-1]] + ["-I" + os.path.join(REPO, os.path.dirname(HEADERS[-1]))]
         # The folder of sr_unity.h has an assert.h of its own, which is harmless here.
-        command = ["clang", "-Xclang", "-ast-dump=json", "-fsyntax-only", "-w"] + flags + includes + [path]
+        command = ["clang", "-Xclang", "-ast-dump=json", "-fsyntax-only", "-w", "-D" + pixel_format] + FLAGS + includes + [path]
         ran = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if ran.returncode != 0:
             raise BindingError("clang: " + ran.stderr.decode())
@@ -198,8 +202,9 @@ def comment_text(block):
 
 
 class Headers:
-    """The public declarations of the headers, in order: structs, enums, functions and constants."""
-    def __init__(self):
+    """The public declarations of the headers in a pixel format, in order: structs, enums, functions and constants."""
+    def __init__(self, pixel_format):
+        self.pixel_format = pixel_format
         self.structs, self.enums, self.functions, self.constants, self.typedefs, self.positional = {}, {}, {}, {}, {}, {}
         self.text = ""
         for path in HEADERS:
@@ -207,7 +212,7 @@ class Headers:
                 text = f.read()
             self.text += "\n" + re.split(r"\n#if defined\(SR_\w*IMPLEMENTATION\)", text)[0]
         include = "".join('#include "%s"\n' % os.path.basename(h) for h in HEADERS)
-        self.read_tree(syntax_tree(include, FLAGS))
+        self.read_tree(syntax_tree(include, pixel_format))
         self.read_constants(include)
         for m in re.finditer(r"#define (sr_\w+)\([^)]*\.\.\.\) \\\n\s*(sr_\w+)\(.*?\{ \.(\w+) = __VA_ARGS__", self.text):
             self.positional[m.group(2)] = m.group(3)
@@ -299,7 +304,7 @@ class Headers:
                 names.append(m.group(1))
         probes = "".join("enum { probe_%s = (int64_t)(%s) };\n" % (n, n) for n in names)
         values = {}
-        for node in syntax_tree(include + probes, FLAGS)["inner"]:
+        for node in syntax_tree(include + probes, self.pixel_format)["inner"]:
             for m in node.get("inner", []) if node["kind"] == "EnumDecl" else []:
                 if m.get("name", "").startswith("probe_"):
                     inner = m["inner"][0]
@@ -491,7 +496,7 @@ class Bindings:
         if t.base in SCALARS:
             scalar = SCALARS[t.base]
             if blittable and t.stars == 0:
-                scalar = {"bool": "byte", "Fixed": "int", "Pixel": "uint"}.get(scalar, scalar)
+                scalar = {"bool": "byte", "Fixed": "int", "Pixel": "PixelBits"}.get(scalar, scalar)
             return scalar + "*" * t.stars
         if t.base in self.h.enums:
             return ("uint" if blittable and t.stars == 0 else self.cs_name(t.base)) + "*" * t.stars
@@ -667,7 +672,7 @@ class Bindings:
         return "".join(lines)
 
     def native_file(self):
-        out = [HEAD, "using System;\nusing System.Runtime.InteropServices;\n\nnamespace SR\n{\n"]
+        out = [HEAD, "using System;\nusing System.Runtime.InteropServices;\nusing PixelBits = %s;\n\nnamespace SR\n{\n" % PIXEL_BITS[self.h.typedefs["sr_pixel_t"]]]
         out.append("\t/// <summary>\n\t/// The library's functions under their C names, with C's pointers, for what the methods don't offer. Each throws an\n"
                    "\t/// <see cref=\"AssertException\"/> if an assert fails in it. Every allocator is the bindings' own, so none is a parameter,\n"
                    "\t/// and an args struct's is ignored. What takes a function takes its address, which must stay valid while it is used.\n\t/// </summary>\n")
@@ -698,7 +703,7 @@ class Bindings:
 
     def hash(self):
         """FNV-1a of all that C# and C must agree on."""
-        text = "\n".join([self.signature(f) for f in self.exported] +
+        text = "\n".join(["sr_pixel_t " + self.h.typedefs["sr_pixel_t"]] + [self.signature(f) for f in self.exported] +
                          ["%s { %s }" % (s, "; ".join("%s %s" % (t.text, n) for n, t, _ in fields)) for s, fields in self.h.structs.items()] +
                          ["%s %d" % (n, v) for n, (v, _) in self.h.constants.items()])
         value = 2166136261
@@ -1082,6 +1087,11 @@ class Bindings:
         out.append("\t\t\treturn found;\n\t\t}\n\t}\n")
         return self.finish(out)
 
+    @staticmethod
+    def declared(t, name):
+        """A name with its type, as C declares it."""
+        return t.text + ("" if t.text.endswith("*") else " ") + name
+
     def exports_file(self):
         out = [HEAD, "#include <stddef.h>\n#include \"sr_unity.h\"\n\n"]
         for f in self.exported:
@@ -1109,11 +1119,18 @@ class Bindings:
                     parameters.append("uint8_t %s" % p)
                     arguments.append("%s != 0" % p)
                 else:
-                    parameters.append("%s %s" % (t.text, p) if not t.text.endswith("*") else "%s%s" % (t.text, p))
+                    parameters.append(self.declared(t, p))
                     arguments.append(p)
+            called = EXPORTED_AS.get(name, name)
+            if f["inline"]:
+                # Inlined into what calls SR_UNITY_SET_JUMP(), its locals would be there, and GCC warns of those that change.
+                called = "noinline_" + name
+                out.append("static SR_NOINLINE %s(%s)\n{\n    %s%s(%s);\n}\n\n" % (
+                    self.declared(returns, called), ", ".join(self.declared(t, p) for p, t in f["parameters"]) or "void",
+                    "return " if has_result else "", name, ", ".join(p for p, _ in f["parameters"])))
             out.append("static uint8_t bound_%s(%s)\n{\n    SR_UNITY_ENTER();\n" % (name, ", ".join(parameters) or "void"))
             out += ["    %s\n" % line for line in before]
-            out.append("    %s%s(%s);\n    SR_UNITY_LEAVE();\n}\n\n" % ("*sr_result = " if has_result else "", EXPORTED_AS.get(name, name), ", ".join(arguments)))
+            out.append("    %s%s(%s);\n    SR_UNITY_LEAVE();\n}\n\n" % ("*sr_result = " if has_result else "", called, ", ".join(arguments)))
         out.append("static const sr_unity_function_t functions[] =\n{\n")
         out += ["    (sr_unity_function_t)bound_%s,\n" % f["name"] for f in self.exported]
         out.append("};\n\nstatic const uint32_t layouts[] =\n{\n")
@@ -1147,15 +1164,34 @@ class Bindings:
                 self.error("there is no %s, which a table names" % name)
 
 
+def for_both(name, xrgb8888, rgb565):
+    """One file of what was made for each pixel format, with the lines that differ between #if and #endif."""
+    ours, theirs = xrgb8888.split("\n"), rgb565.split("\n")
+    if len(ours) != len(theirs):
+        raise BindingError("%s has more in one pixel format than in the other: leave out what only one declares (UNBOUND_FUNCTIONS)" % name)
+    condition = "defined(SR_PIXEL_RGB565)" if name.endswith(".c") else "SR_PIXEL_RGB565"
+    lines = []
+    for differ, pairs in itertools.groupby(zip(ours, theirs), lambda pair: pair[0] != pair[1]):
+        pairs = list(pairs)
+        if differ:
+            lines += ["#if " + condition] + [theirs for _, theirs in pairs] + ["#else"] + [ours for ours, _ in pairs] + ["#endif"]
+        else:
+            lines += [ours for ours, _ in pairs]
+    return "\n".join(lines)
+
+
 def main():
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
     try:
-        bindings = Bindings(Headers())
+        with concurrent.futures.ThreadPoolExecutor() as pool:   # Each waits for clang.
+            formats = [Bindings(headers) for headers in pool.map(Headers, ("SR_PIXEL_XRGB8888", "SR_PIXEL_RGB565"))]
         package, native = os.path.join(RUNTIME, "Generated"), os.path.join(HERE, "generated")
-        files = {os.path.join(package, "Native.cs"): bindings.native_file(), os.path.join(package, "Types.cs"): bindings.types_file(),
-                 os.path.join(package, "Methods.cs"): bindings.methods_file(), os.path.join(native, "exports.c"): bindings.exports_file(),
-                 os.path.join(native, "Layouts.cs"): bindings.layouts_file()}
+        files = {}
+        for folder, name, make in ((package, "Native.cs", Bindings.native_file), (package, "Types.cs", Bindings.types_file),
+                                   (package, "Methods.cs", Bindings.methods_file), (native, "exports.c", Bindings.exports_file),
+                                   (native, "Layouts.cs", Bindings.layouts_file)):
+            files[os.path.join(folder, name)] = for_both(name, *[make(bindings) for bindings in formats])
     except BindingError as e:
         sys.exit("make_bindings.py: %s" % e)
     stale = []
@@ -1173,6 +1209,7 @@ def main():
                 f.write(text)
     if stale and sys.argv[1:] == ["--check"]:
         sys.exit("make_bindings.py: the headers have changed since %s: run unity_exporter/native/make_bindings.py" % ", ".join(stale))
+    bindings = formats[1]   # RGB565's: it has a function more, which a table names.
     try:
         bindings.check_hand()
     except BindingError as e:
