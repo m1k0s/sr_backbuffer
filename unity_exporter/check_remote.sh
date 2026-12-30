@@ -7,9 +7,9 @@ cd "$here/.."
 . unity_exporter/native/remote.sh
 
 # Unity's class libraries for the Mono of a Windows player, and where debian's Unity has its own Mono.
-mono=$contents/MonoBleedingEdge/lib/mono
+mono=$scripting/MonoBleedingEdge/lib/mono
 linux_mono="\$HOME/Unity/Hub/Editor/$version/Editor/Data/MonoBleedingEdge/bin/mono"
-windows_mono=$(dirname "$contents")/../PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_mono/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll
+windows_mono=$editors/$version/PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_mono/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll
 
 stage() # SYSTEM ASSEMBLIES..., into $out/SYSTEM, whose rgb565/ has the checks in that format
 {
@@ -17,7 +17,10 @@ stage() # SYSTEM ASSEMBLIES..., into $out/SYSTEM, whose rgb565/ has the checks i
     bindings_check "$1/BindingsCheck.exe" "$1" && inspector_check "$1/InspectorCheck.exe" &&
         bindings_check "$1/rgb565/BindingsCheck.exe" "$1" SR_PIXEL_RGB565 && inspector_check "$1/rgb565/InspectorCheck.exe" || return 1
     shift
-    cp "$out"/check.srpack "$out"/check{,_rgb565}.ppm "$contents"/Managed/UnityEngine/Unity{Engine.Core,Engine.SharedInternals,Editor.Core}Module.dll "$@" "$folder/" &&
+    # All of Unity's modules, as which ones the core needs differs by version, with their times (-p), by
+    # which rsync and robocopy skip those that are there.
+    cp -p "$scripting"/Managed/UnityEngine/*.dll "$@" "$folder/" &&
+        cp "$out"/check.srpack "$out"/check{,_rgb565}.ppm "$folder/" &&
         cp "${png:-$out/check.png}" "$folder/check.png"
 }
 
