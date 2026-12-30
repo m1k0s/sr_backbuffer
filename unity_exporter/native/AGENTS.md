@@ -10,7 +10,7 @@ again with `--rgb565`, after a change to how they load or are built.
 
 - All four take `--remote`, for Linux and Windows too (`remote.sh`): CI builds those libraries but runs
   none. `check_player.sh` runs debian's Unity and the VM's, of the same version as the Mac's, in projects
-  of its own under `~/unity/` and `C:\unity\`: `~/Personal-Unity/Crash` there is the user's, as on the Mac.
+  of its own under `~/unity/` and `C:\unity\`: any other Unity project there is the user's.
 
 - On iOS, Android and the Web, IL2CPP compiles the bindings' library into the player:
   `sr_unity_source.c` and all that it includes, which `build.sh` joins into one file in
