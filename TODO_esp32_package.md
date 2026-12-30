@@ -69,13 +69,18 @@ void app_main(void)
     sr_display_t* display = sr_esp32_board_display_create(&sr_esp32_board_t_display_s3_amoled_touch, sr_display_rotation_90);
     if (display == NULL) { return; }
 
+    uint32_t last_held = 0;
     while (true)
     {
-        sr_esp32_board_input_t input;
-        sr_esp32_board_read_input(&input);
-        for (uint32_t i = 0; i < input.touch_count; ++i)
+        const uint32_t held = sr_esp32_board_read_buttons();
+        if ((held & ~last_held & SR_ESP32_BUTTON_1) != 0) { pressed(); }
+        last_held = held;
+
+        sr_esp32_board_touch_t touch;
+        sr_esp32_board_read_touch(&touch);
+        for (uint32_t i = 0; i < touch.count; ++i)
         {
-            if (input.touches[i].type == SR_ESP32_TOUCH_DOWN) { tapped(input.touches[i].x, input.touches[i].y); }
+            if (touch.touches[i].type == SR_ESP32_TOUCH_DOWN) { tapped(touch.touches[i].x, touch.touches[i].y); }
         }
         sr_display_wait(display);
         draw(display->backbuffer);
@@ -244,9 +249,27 @@ void sr_esp32_resources_close(sr_esp32_resources_t* resources);
 #endif
 ```
 
+### How a frame reaches the panel
+
+The user never calls `esp_lcd_panel_draw_bitmap()`: it is what the display's `send` is made of.
+
+```
+sr_display_present(display)
+  draws a band, then display->send:     waits for the last band's semaphore, then
+                                        esp_lcd_panel_draw_bitmap(panel, x, y, x + w, y + h, pixels)
+                                          the panel's driver sets the window and queues the DMA
+  draws the next band meanwhile
+  the transfer ends, an interrupt:      on_color_trans_done gives the semaphore
+```
+
+That one call is why any panel works: every `esp_lcd` driver has it, ESP-IDF's own and the component
+registry's. `sr_esp32_board` uses it for the T-Display-S3 alone. The RM67162 and SH8601 drivers have
+a `send` of their own on ESP-IDF's SPI driver, as the SH8601's landscape needs column windows, which
+`esp_lcd` can't send.
+
 ## The API: `sr_esp32_board.h`
 
-The whole public surface: 8 functions, 1 macro, 4 boards, 7 structs and 2 enums. One board at a
+The whole public surface: 9 functions, 1 macro, 4 boards, 7 structs and 3 enums. One board at a
 time, as it is the board the program runs on.
 
 ```c
@@ -261,11 +284,18 @@ time, as it is the board the program runs on.
 extern "C" {
 #endif
 
-/** The most touches sr_esp32_board_read_input() gives at once. */
+/** The most touches sr_esp32_board_read_touch() gives at once. */
 #define SR_ESP32_BOARD_TOUCHES_MAX 6
 
-/** A board's drivers. Internal. */
+/** A board's drivers: its panel, touch controller, buttons, motion sensor and power. Internal. */
 typedef struct sr_esp32_board_drivers_t sr_esp32_board_drivers_t;
+
+/** A board's buttons: bits of what sr_esp32_board_read_buttons() returns. */
+typedef enum
+{
+    SR_ESP32_BUTTON_1 = 1 << 0,     ///< The first: BOOT on every board so far.
+    SR_ESP32_BUTTON_2 = 1 << 1      ///< The second.
+} sr_esp32_button_t;
 
 /** A board: what a program may want to know of it. Use one of those declared below. */
 typedef struct
@@ -274,6 +304,7 @@ typedef struct
     uint16_t width;                             ///< Its panel's width at sr_display_rotation_0, in pixels.
     uint16_t height;                            ///< Its height.
     uint8_t safe_inset;                         ///< How far in from every edge to keep content, out from under the rounded corners, in pixels.
+    uint32_t buttons;                           ///< The buttons it has: sr_esp32_button_t bits.
     int8_t te_pin;                              ///< The GPIO that rises as each refresh of the panel ends, or -1 if it isn't wired.
     const sr_esp32_board_drivers_t* drivers;    ///< Internal.
 } sr_esp32_board_t;
@@ -327,23 +358,32 @@ sr_display_t* sr_esp32_board_display_create_with_args(const sr_esp32_board_t* bo
 
 /**
  *  Turns the display between frames. 90 and 270 exchange its backbuffer's width and height.
+ *  @param display  the board's display.
  *  @param rotation the rotation.
  *  @return false without the memory for the new shape, which leaves the display as it was.
  */
-bool sr_esp32_board_set_rotation(sr_display_rotation_t rotation);
+bool sr_esp32_board_set_rotation(sr_display_t* display, sr_display_rotation_t rotation);
 
 /**
  *  Turns the panel off or on between frames. Off, it draws next to no power: send no frames until
  *  it is on again.
- *  @param on   true to turn it on.
+ *  @param display  the board's display.
+ *  @param on       true to turn it on.
  */
-void sr_esp32_board_set_panel_on(bool on);
+void sr_esp32_board_set_panel_on(sr_display_t* display, bool on);
 
 /**
  *  Sets the panel's brightness between frames, while it is on. It lasts while the panel is off.
+ *  @param display  the board's display.
  *  @param level    0, the darkest, to 255, or -1 for the panel's default.
  */
-void sr_esp32_board_set_brightness(int32_t level);
+void sr_esp32_board_set_brightness(sr_display_t* display, int32_t level);
+
+/**
+ *  Reads the buttons. Call it once a frame and compare with the last call for those just pressed.
+ *  @return the buttons held now: sr_esp32_button_t bits.
+ */
+uint32_t sr_esp32_board_read_buttons(void);
 
 /** What a finger did. */
 typedef enum
@@ -363,20 +403,20 @@ typedef struct
     int32_t y;                  ///< The row.
 } sr_esp32_touch_t;
 
-/** The input since the last read, as sr_esp32_board_read_input() gives it. */
+/** What fingers did since the last read, as sr_esp32_board_read_touch() gives it. */
 typedef struct
 {
-    uint32_t buttons;                                       ///< The buttons held now: bit 0 for the first, bit 1 for the second or the touch key.
-    uint32_t buttons_changed;                               ///< Those that differ from the last read.
-    uint32_t touch_count;                                   ///< How many touches follow.
-    sr_esp32_touch_t touches[SR_ESP32_BOARD_TOUCHES_MAX];   ///< What fingers did, in order. A quick tap is a down and an up in one read.
-} sr_esp32_board_input_t;
+    uint32_t count;                                         ///< How many touches follow.
+    sr_esp32_touch_t touches[SR_ESP32_BOARD_TOUCHES_MAX];   ///< The touches, in order. A quick tap is a down and an up in one read.
+    bool key;                                               ///< Whether the touch key is held: the circle below the T-Display-S3-AMOLED's screen. False on boards without one.
+} sr_esp32_board_touch_t;
 
 /**
- *  Reads the buttons and the touch screen. Call it once a frame.
- *  @param[out] input   the input since the last call.
+ *  Reads the touch screen. Call it once a frame: it asks the controller only when there can be
+ *  something new.
+ *  @param[out] touch   what fingers did since the last call. Nothing on a board without touch.
  */
-void sr_esp32_board_read_input(sr_esp32_board_input_t* input);
+void sr_esp32_board_read_touch(sr_esp32_board_touch_t* touch);
 
 /** A vector along the backbuffer's axes: x right, y down and z into the screen. */
 typedef struct
@@ -439,6 +479,38 @@ const sr_esp32_board_t* sr_esp32_board(void);
 #endif
 ```
 
+### What a board is made of
+
+`sr_esp32_board_drivers_t` is private, in `lib/sr_esp32_board/`. It is a struct of pointers to
+drivers, each a struct of functions, NULL for what the board lacks:
+
+```
+struct sr_esp32_board_drivers_t
+{
+    const panel_driver_t* panel;        // start, turn, send, wait, sleep, brightness
+    const buttons_driver_t* buttons;    // start, read: from GPIOs on today's boards
+    const touch_driver_t* touch[2];     // start, read: the first that answers
+    const motion_driver_t* motion;
+    const power_driver_t* power;
+    // and the wiring: pins and how the touch controller and sensor are mounted
+};
+```
+
+Naming a board links its drivers and no others. It is private so that it can change: a user with
+other hardware uses `sr_esp32` with drivers of their own. Made public later, it would let them
+describe a board.
+
+Room for boards we don't have, none of it built until we do:
+
+- **More buttons.** There are 32 bits. A board with d-pads adds named ones (`SR_ESP32_BUTTON_UP` and
+  the rest, with a second set for a second pad), and `sr_esp32_board_t::buttons` says which a board
+  has. A buttons driver can read an I2C expander or a shift register as well as GPIOs.
+- **Sticks.** Analogue and Hall-effect ones are readings, as motion is, not presses: a function of
+  their own, `sr_esp32_board_read_sticks()`, with each axis in fixed point from -1 to 1. Centring
+  and the dead zone would be the driver's.
+- **A second panel.** The functions for a panel take its display, so they needn't change. The create
+  call would gain an optional argument for which panel, and a touch would say which it was on.
+
 ## What the platform keeps
 
 | `platform.h` | Becomes |
@@ -446,10 +518,11 @@ const sr_esp32_board_t* sr_esp32_board(void);
 | `platform_run_parallel`, `platform_thread_count` | a call to `sr_esp32` |
 | `platform_stack` | `sr_esp32_worker_stack_used()` for the worker; its own for the app's thread |
 | `platform_screen`, `platform_set_rotation`, `platform_set_brightness` | calls to `sr_esp32_board` |
-| touch and button events | made from `sr_esp32_board_read_input()`, in the same order as today |
+| button events | made from `sr_esp32_board_read_buttons()` |
+| touch events | made from `sr_esp32_board_read_touch()`, whose `key` stays the second button's event |
 | `platform_motion`, `platform_power` | calls to `sr_esp32_board`, with the fields copied |
 | `platform_file_*` for resources | calls to `sr_esp32_resources_*` |
-| `platform_file_*` for data and cache, `platform_filesystem` | stay |
+| `platform_file_*` for data and cache, `platform_filesystem` | stay, `platform_file_write` with them |
 | `platform_millis` and the other clocks, `platform_log`, `platform_memory` | stay |
 | `platform_keep_screen_on`, idle, vsync, traces, snapshots, scripted input | stay |
 
@@ -557,15 +630,14 @@ and that a program using `sr_esp32` alone links none of the board drivers or the
 and `-DREPORT_INPUT=1` before and after must print the same events, and a person must try a tap, a
 drag, two fingers and waking from idle.
 
-## Decisions wanted
+## Decided
 
 1. **Files: only resources are packaged.** Reading packs in place is what ESP-IDF doesn't have.
    Writing files needs LittleFS, a dependency from the component registry, for about 30 lines of
-   ours. *Recommended: leave writing out.*
-2. **Input is one call a frame**, for buttons and touch together, as a touch key arrives with the
-   touches. *Recommended, rather than a call for each or callbacks.*
-3. **The new API is a preview at first.** Everything public has to stay for all of 1.x, and nobody
-   outside has used this yet. *Recommended: call both modules a preview in the first release that
-   has them, and promise them from the one after.*
-4. **One component or two?** Two would let somebody take the portable libraries alone, but each
-   needs its own version and release. *Recommended: one.*
+   ours: `platform_file_write()` stays in the platform.
+2. **Buttons and touch are read separately**, as they come from different hardware. The touch key,
+   which the touch controller reports, comes with the touches.
+3. **The new API is a preview at first.** Both modules are called a preview in the first release that
+   has them and promised for the rest of 1.x from the one after.
+4. **One component**, with the portable libraries and both modules. Two would each need a version
+   and a release.
