@@ -9,7 +9,7 @@ static uint8_t bound_sr_allocator_usage(uint8_t* sr_result, const sr_allocator_t
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE sr_fixed_t outlined_sr_fixed_round(sr_fixed_t n)
+static SR_NOINLINE sr_fixed_t noinline_sr_fixed_round(sr_fixed_t n)
 {
     return sr_fixed_round(n);
 }
@@ -17,7 +17,7 @@ static SR_NOINLINE sr_fixed_t outlined_sr_fixed_round(sr_fixed_t n)
 static uint8_t bound_sr_fixed_round(sr_fixed_t* sr_result, sr_fixed_t n)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_fixed_round(n);
+    *sr_result = noinline_sr_fixed_round(n);
     SR_UNITY_LEAVE();
 }
 
@@ -42,7 +42,7 @@ static uint8_t bound_sr_hash_string(uint32_t* sr_result, const char *text)
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE sr_pixel_argb_t outlined_sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+static SR_NOINLINE sr_pixel_argb_t noinline_sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     return sr_pack_pixel_argb(r, g, b, a);
 }
@@ -50,11 +50,11 @@ static SR_NOINLINE sr_pixel_argb_t outlined_sr_pack_pixel_argb(uint8_t r, uint8_
 static uint8_t bound_sr_pack_pixel_argb(sr_pixel_argb_t* sr_result, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_pack_pixel_argb(r, g, b, a);
+    *sr_result = noinline_sr_pack_pixel_argb(r, g, b, a);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a)
+static SR_NOINLINE void noinline_sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a)
 {
     sr_unpack_pixel_argb(p, r, g, b, a);
 }
@@ -62,11 +62,11 @@ static SR_NOINLINE void outlined_sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t
 static uint8_t bound_sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a)
 {
     SR_UNITY_ENTER();
-    outlined_sr_unpack_pixel_argb(p, r, g, b, a);
+    noinline_sr_unpack_pixel_argb(p, r, g, b, a);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t *r, sr_fixed_t *g, sr_fixed_t *b, sr_fixed_t *a)
+static SR_NOINLINE void noinline_sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t *r, sr_fixed_t *g, sr_fixed_t *b, sr_fixed_t *a)
 {
     sr_unpack_pixel_argb_fixed(p, r, g, b, a);
 }
@@ -74,11 +74,11 @@ static SR_NOINLINE void outlined_sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, s
 static uint8_t bound_sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t *r, sr_fixed_t *g, sr_fixed_t *b, sr_fixed_t *a)
 {
     SR_UNITY_ENTER();
-    outlined_sr_unpack_pixel_argb_fixed(p, r, g, b, a);
+    noinline_sr_unpack_pixel_argb_fixed(p, r, g, b, a);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE uint32_t outlined_sr_rotate_right(uint32_t x, uint32_t n)
+static SR_NOINLINE uint32_t noinline_sr_rotate_right(uint32_t x, uint32_t n)
 {
     return sr_rotate_right(x, n);
 }
@@ -86,11 +86,11 @@ static SR_NOINLINE uint32_t outlined_sr_rotate_right(uint32_t x, uint32_t n)
 static uint8_t bound_sr_rotate_right(uint32_t* sr_result, uint32_t x, uint32_t n)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_rotate_right(x, n);
+    *sr_result = noinline_sr_rotate_right(x, n);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE uint32_t outlined_sr_coverage_spread(uint32_t color)
+static SR_NOINLINE uint32_t noinline_sr_coverage_spread(uint32_t color)
 {
     return sr_coverage_spread(color);
 }
@@ -98,11 +98,11 @@ static SR_NOINLINE uint32_t outlined_sr_coverage_spread(uint32_t color)
 static uint8_t bound_sr_coverage_spread(uint32_t* sr_result, uint32_t color)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_coverage_spread(color);
+    *sr_result = noinline_sr_coverage_spread(color);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE uint32_t outlined_sr_spread_scale(uint32_t spread, uint32_t weight, uint32_t offset)
+static SR_NOINLINE uint32_t noinline_sr_spread_scale(uint32_t spread, uint32_t weight, uint32_t offset)
 {
     return sr_spread_scale(spread, weight, offset);
 }
@@ -110,11 +110,11 @@ static SR_NOINLINE uint32_t outlined_sr_spread_scale(uint32_t spread, uint32_t w
 static uint8_t bound_sr_spread_scale(uint32_t* sr_result, uint32_t spread, uint32_t weight, uint32_t offset)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_spread_scale(spread, weight, offset);
+    *sr_result = noinline_sr_spread_scale(spread, weight, offset);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE uint32_t outlined_sr_spread_add_bits(uint32_t a, uint32_t b)
+static SR_NOINLINE uint32_t noinline_sr_spread_add_bits(uint32_t a, uint32_t b)
 {
     return sr_spread_add_bits(a, b);
 }
@@ -122,11 +122,11 @@ static SR_NOINLINE uint32_t outlined_sr_spread_add_bits(uint32_t a, uint32_t b)
 static uint8_t bound_sr_spread_add_bits(uint32_t* sr_result, uint32_t a, uint32_t b)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_spread_add_bits(a, b);
+    *sr_result = noinline_sr_spread_add_bits(a, b);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE sr_pixel_t outlined_sr_spread_add(uint32_t a, uint32_t b)
+static SR_NOINLINE sr_pixel_t noinline_sr_spread_add(uint32_t a, uint32_t b)
 {
     return sr_spread_add(a, b);
 }
@@ -134,11 +134,11 @@ static SR_NOINLINE sr_pixel_t outlined_sr_spread_add(uint32_t a, uint32_t b)
 static uint8_t bound_sr_spread_add(sr_pixel_t* sr_result, uint32_t a, uint32_t b)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_spread_add(a, b);
+    *sr_result = noinline_sr_spread_add(a, b);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_alpha_dither_offsets(int32_t x, int32_t y, uint32_t *offsets)
+static SR_NOINLINE void noinline_sr_alpha_dither_offsets(int32_t x, int32_t y, uint32_t *offsets)
 {
     sr_alpha_dither_offsets(x, y, offsets);
 }
@@ -146,11 +146,11 @@ static SR_NOINLINE void outlined_sr_alpha_dither_offsets(int32_t x, int32_t y, u
 static uint8_t bound_sr_alpha_dither_offsets(int32_t x, int32_t y, uint32_t *offsets)
 {
     SR_UNITY_ENTER();
-    outlined_sr_alpha_dither_offsets(x, y, offsets);
+    noinline_sr_alpha_dither_offsets(x, y, offsets);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE sr_pixel_t outlined_sr_blend_alpha_texel(sr_alpha_texel_t texel, sr_pixel_t pixel, uint32_t offset)
+static SR_NOINLINE sr_pixel_t noinline_sr_blend_alpha_texel(sr_alpha_texel_t texel, sr_pixel_t pixel, uint32_t offset)
 {
     return sr_blend_alpha_texel(texel, pixel, offset);
 }
@@ -158,11 +158,11 @@ static SR_NOINLINE sr_pixel_t outlined_sr_blend_alpha_texel(sr_alpha_texel_t tex
 static uint8_t bound_sr_blend_alpha_texel(sr_pixel_t* sr_result, sr_alpha_texel_t texel, sr_pixel_t pixel, uint32_t offset)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_blend_alpha_texel(texel, pixel, offset);
+    *sr_result = noinline_sr_blend_alpha_texel(texel, pixel, offset);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_blend_alpha_store(sr_pixel_t *dst, sr_alpha_texel_t texel, uint32_t offset)
+static SR_NOINLINE void noinline_sr_blend_alpha_store(sr_pixel_t *dst, sr_alpha_texel_t texel, uint32_t offset)
 {
     sr_blend_alpha_store(dst, texel, offset);
 }
@@ -170,11 +170,11 @@ static SR_NOINLINE void outlined_sr_blend_alpha_store(sr_pixel_t *dst, sr_alpha_
 static uint8_t bound_sr_blend_alpha_store(sr_pixel_t *dst, sr_alpha_texel_t texel, uint32_t offset)
 {
     SR_UNITY_ENTER();
-    outlined_sr_blend_alpha_store(dst, texel, offset);
+    noinline_sr_blend_alpha_store(dst, texel, offset);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE sr_alpha_texel_t outlined_sr_alpha_texel_fade(sr_alpha_texel_t texel, uint32_t keep, sr_pixel_t fog, uint32_t share, uint32_t offset)
+static SR_NOINLINE sr_alpha_texel_t noinline_sr_alpha_texel_fade(sr_alpha_texel_t texel, uint32_t keep, sr_pixel_t fog, uint32_t share, uint32_t offset)
 {
     return sr_alpha_texel_fade(texel, keep, fog, share, offset);
 }
@@ -182,11 +182,11 @@ static SR_NOINLINE sr_alpha_texel_t outlined_sr_alpha_texel_fade(sr_alpha_texel_
 static uint8_t bound_sr_alpha_texel_fade(sr_alpha_texel_t* sr_result, sr_alpha_texel_t texel, uint32_t keep, sr_pixel_t fog, uint32_t share, uint32_t offset)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_alpha_texel_fade(texel, keep, fog, share, offset);
+    *sr_result = noinline_sr_alpha_texel_fade(texel, keep, fog, share, offset);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_unpack_pixel(sr_pixel_t p, uint8_t *r, uint8_t *g, uint8_t *b)
+static SR_NOINLINE void noinline_sr_unpack_pixel(sr_pixel_t p, uint8_t *r, uint8_t *g, uint8_t *b)
 {
     sr_unpack_pixel(p, r, g, b);
 }
@@ -194,11 +194,11 @@ static SR_NOINLINE void outlined_sr_unpack_pixel(sr_pixel_t p, uint8_t *r, uint8
 static uint8_t bound_sr_unpack_pixel(sr_pixel_t p, uint8_t *r, uint8_t *g, uint8_t *b)
 {
     SR_UNITY_ENTER();
-    outlined_sr_unpack_pixel(p, r, g, b);
+    noinline_sr_unpack_pixel(p, r, g, b);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE sr_pixel_t outlined_sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
+static SR_NOINLINE sr_pixel_t noinline_sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
 {
     return sr_pack_pixel_fixed(r, g, b);
 }
@@ -206,11 +206,11 @@ static SR_NOINLINE sr_pixel_t outlined_sr_pack_pixel_fixed(sr_fixed_t r, sr_fixe
 static uint8_t bound_sr_pack_pixel_fixed(sr_pixel_t* sr_result, sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_pack_pixel_fixed(r, g, b);
+    *sr_result = noinline_sr_pack_pixel_fixed(r, g, b);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t *r, sr_fixed_t *g, sr_fixed_t *b)
+static SR_NOINLINE void noinline_sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t *r, sr_fixed_t *g, sr_fixed_t *b)
 {
     sr_unpack_pixel_fixed(p, r, g, b);
 }
@@ -218,11 +218,11 @@ static SR_NOINLINE void outlined_sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t 
 static uint8_t bound_sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t *r, sr_fixed_t *g, sr_fixed_t *b)
 {
     SR_UNITY_ENTER();
-    outlined_sr_unpack_pixel_fixed(p, r, g, b);
+    noinline_sr_unpack_pixel_fixed(p, r, g, b);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE sr_pixel_t outlined_sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src)
+static SR_NOINLINE sr_pixel_t noinline_sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src)
 {
     return sr_pack_pixel_fixed_blend_premult_alpha(r_a, g_a, b_a, inv_a, src);
 }
@@ -230,7 +230,7 @@ static SR_NOINLINE sr_pixel_t outlined_sr_pack_pixel_fixed_blend_premult_alpha(s
 static uint8_t bound_sr_pack_pixel_fixed_blend_premult_alpha(sr_pixel_t* sr_result, sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_pack_pixel_fixed_blend_premult_alpha(r_a, g_a, b_a, inv_a, src);
+    *sr_result = noinline_sr_pack_pixel_fixed_blend_premult_alpha(r_a, g_a, b_a, inv_a, src);
     SR_UNITY_LEAVE();
 }
 
@@ -283,7 +283,7 @@ static uint8_t bound_sr_font_identify(sr_font_t *font)
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE uint8_t *outlined_sr_backbuffer_row(const sr_backbuffer_t *backbuffer, int32_t y)
+static SR_NOINLINE uint8_t *noinline_sr_backbuffer_row(const sr_backbuffer_t *backbuffer, int32_t y)
 {
     return sr_backbuffer_row(backbuffer, y);
 }
@@ -291,7 +291,7 @@ static SR_NOINLINE uint8_t *outlined_sr_backbuffer_row(const sr_backbuffer_t *ba
 static uint8_t bound_sr_backbuffer_row(uint8_t ** sr_result, const sr_backbuffer_t *backbuffer, int32_t y)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_backbuffer_row(backbuffer, y);
+    *sr_result = noinline_sr_backbuffer_row(backbuffer, y);
     SR_UNITY_LEAVE();
 }
 
@@ -367,7 +367,7 @@ static uint8_t bound_sr_scissor(sr_backbuffer_t *backbuffer, int16_t x, int16_t 
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE bool outlined_sr_scissor_is_empty(const sr_backbuffer_t *backbuffer)
+static SR_NOINLINE bool noinline_sr_scissor_is_empty(const sr_backbuffer_t *backbuffer)
 {
     return sr_scissor_is_empty(backbuffer);
 }
@@ -375,7 +375,7 @@ static SR_NOINLINE bool outlined_sr_scissor_is_empty(const sr_backbuffer_t *back
 static uint8_t bound_sr_scissor_is_empty(uint8_t* sr_result, const sr_backbuffer_t *backbuffer)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_scissor_is_empty(backbuffer);
+    *sr_result = noinline_sr_scissor_is_empty(backbuffer);
     SR_UNITY_LEAVE();
 }
 
@@ -582,7 +582,7 @@ static uint8_t bound_sr_attributes_step(uint16_t n, sr_fixed_t *a, const sr_fixe
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step1(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step1(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step1(n, a, a_step);
 }
@@ -590,11 +590,11 @@ static SR_NOINLINE void outlined_sr_attributes_step1(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step1(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step1(n, a, a_step);
+    noinline_sr_attributes_step1(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step2(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step2(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step2(n, a, a_step);
 }
@@ -602,11 +602,11 @@ static SR_NOINLINE void outlined_sr_attributes_step2(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step2(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step2(n, a, a_step);
+    noinline_sr_attributes_step2(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step3(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step3(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step3(n, a, a_step);
 }
@@ -614,11 +614,11 @@ static SR_NOINLINE void outlined_sr_attributes_step3(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step3(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step3(n, a, a_step);
+    noinline_sr_attributes_step3(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step4(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step4(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step4(n, a, a_step);
 }
@@ -626,11 +626,11 @@ static SR_NOINLINE void outlined_sr_attributes_step4(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step4(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step4(n, a, a_step);
+    noinline_sr_attributes_step4(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step5(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step5(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step5(n, a, a_step);
 }
@@ -638,11 +638,11 @@ static SR_NOINLINE void outlined_sr_attributes_step5(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step5(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step5(n, a, a_step);
+    noinline_sr_attributes_step5(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step6(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step6(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step6(n, a, a_step);
 }
@@ -650,11 +650,11 @@ static SR_NOINLINE void outlined_sr_attributes_step6(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step6(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step6(n, a, a_step);
+    noinline_sr_attributes_step6(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step7(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step7(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step7(n, a, a_step);
 }
@@ -662,11 +662,11 @@ static SR_NOINLINE void outlined_sr_attributes_step7(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step7(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step7(n, a, a_step);
+    noinline_sr_attributes_step7(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE void outlined_sr_attributes_step8(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
+static SR_NOINLINE void noinline_sr_attributes_step8(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     sr_attributes_step8(n, a, a_step);
 }
@@ -674,7 +674,7 @@ static SR_NOINLINE void outlined_sr_attributes_step8(uint32_t n, sr_fixed_t *a, 
 static uint8_t bound_sr_attributes_step8(uint32_t n, sr_fixed_t *a, const sr_fixed_t *a_step)
 {
     SR_UNITY_ENTER();
-    outlined_sr_attributes_step8(n, a, a_step);
+    noinline_sr_attributes_step8(n, a, a_step);
     SR_UNITY_LEAVE();
 }
 
@@ -727,7 +727,7 @@ static uint8_t bound_sr_interpolate_polygon(sr_backbuffer_t *backbuffer, uint16_
     SR_UNITY_LEAVE();
 }
 
-static SR_NOINLINE bool outlined_sr_backbuffer_is_recording(const sr_backbuffer_t *backbuffer)
+static SR_NOINLINE bool noinline_sr_backbuffer_is_recording(const sr_backbuffer_t *backbuffer)
 {
     return sr_backbuffer_is_recording(backbuffer);
 }
@@ -735,7 +735,7 @@ static SR_NOINLINE bool outlined_sr_backbuffer_is_recording(const sr_backbuffer_
 static uint8_t bound_sr_backbuffer_is_recording(uint8_t* sr_result, const sr_backbuffer_t *backbuffer)
 {
     SR_UNITY_ENTER();
-    *sr_result = outlined_sr_backbuffer_is_recording(backbuffer);
+    *sr_result = noinline_sr_backbuffer_is_recording(backbuffer);
     SR_UNITY_LEAVE();
 }
 

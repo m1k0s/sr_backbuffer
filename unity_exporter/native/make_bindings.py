@@ -1124,7 +1124,7 @@ class Bindings:
             called = EXPORTED_AS.get(name, name)
             if f["inline"]:
                 # Inlined into what calls SR_UNITY_SET_JUMP(), its locals would be there, and GCC warns of those that change.
-                called = "outlined_" + name
+                called = "noinline_" + name
                 out.append("static SR_NOINLINE %s(%s)\n{\n    %s%s(%s);\n}\n\n" % (
                     self.declared(returns, called), ", ".join(self.declared(t, p) for p, t in f["parameters"]) or "void",
                     "return " if has_result else "", name, ", ".join(p for p, _ in f["parameters"])))
