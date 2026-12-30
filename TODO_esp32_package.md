@@ -481,8 +481,8 @@ const sr_esp32_board_t* sr_esp32_board(void);
 
 ### What a board is made of
 
-`sr_esp32_board_drivers_t` is private, in `lib/sr_esp32_board/`. It is a struct of pointers to
-drivers, each a struct of functions, NULL for what the board lacks:
+`sr_esp32_board_drivers_t` is private, in `platforms/esp32/lib/sr_esp32_board/`. It is a struct of
+pointers to drivers, each a struct of functions, NULL for what the board lacks:
 
 ```
 struct sr_esp32_board_drivers_t
@@ -584,13 +584,43 @@ fonts and both modules. The linker leaves out what a program doesn't call.
 - `CMakeLists.txt`, `idf_component.yml` and `Kconfig`: the pixel format, hot code in IRAM (on) and
   `-O2` (on), as [#147](https://github.com/m1k0s/sr_backbuffer/issues/147) designed. Nuklear is left
   out until it has examples that suit small displays.
+- The portable libraries are compiled from the implementation files in `apps/shared/`, which our apps
+  build too.
 - `sr_backbuffer_create_resources_image(PARTITION FOLDER)`, a CMake function like ESP-IDF's
   `spiffs_create_partition_image()`: it packs a folder with `tools/pack_resources.py` and flashes it
   with the program. PlatformIO users get the same from a script that their `platformio.ini` names.
 - `library.json` for PlatformIO, from the same files. Its build flags set the pixel format.
-- The code is in `lib/sr_esp32/` and `lib/sr_esp32_board/`, as `.c` and `.cpp` files, not single
-  headers: they include ESP-IDF's headers and have interrupt handlers. Each file is empty unless
-  `ESP_PLATFORM` is defined, so that a PlatformIO project for a computer still builds.
+- Both modules are `.c` and `.cpp` files, not single headers: they include ESP-IDF's headers and have
+  interrupt handlers. Each file is empty unless `ESP_PLATFORM` is defined, so that a PlatformIO
+  project for a computer still builds.
+
+### Where the files go
+
+```
+CMakeLists.txt, idf_component.yml, Kconfig      the component
+project_include.cmake                           sr_backbuffer_create_resources_image()
+library.json                                    the PlatformIO package
+examples/                                       the package's examples
+apps/shared/                                    the portable libraries' implementations and the fonts'
+platforms/esp32/lib/sr_esp32/                   any esp_lcd panel, the worker, memory, resources
+platforms/esp32/lib/sr_esp32_board/             our boards and their drivers
+platforms/esp32/                                the script that packs a PlatformIO user's resources
+```
+
+- **The modules are in `platforms/esp32/lib/`**, not `lib/`, which is for the portable libraries:
+  `tools/board.py --against-lib` swaps all of `lib/` for a revision's, and `tools/precommit.sh` runs
+  the desktops' checks when it changes. The drivers there today all move into `sr_esp32_board`, so
+  the folder ends up with the two modules alone. Neither includes `app.h` or `platform.h`.
+- **The component is at the root** because the component manager copies only a component's own
+  folder. ESP-IDF reads `project_include.cmake` there by itself, before any component's
+  `CMakeLists.txt`, so a project can call the function without including anything.
+- **`examples/` is for the package's users**, whose projects have no `app.h`, and is where the
+  component registry looks. The examples in `apps/` are apps for our platforms.
+- PlatformIO takes a `CMakeLists.txt` at the root for the project's when the framework is ESP-IDF, so
+  our own `platformio.ini` stays on the Arduino framework, which doesn't read it.
+- The modules' headers join the API documentation: their folders go in `backbuffer.dox`,
+  `HEADER_FOLDERS` in `tools/docs/doxygen2md.py`, `DOCS` in `tools/ci_inputs.py` and the docs line
+  of `tools/precommit.sh`.
 
 Examples, each an ESP-IDF project that PlatformIO builds too:
 
@@ -606,7 +636,8 @@ panel code `esp_lcd_panel` replaces.
 
 Each step lands by itself, with every board working and `platform.h` unchanged.
 
-1. **The worker and the allocators** move from `main_esp32.cpp` to `lib/sr_esp32/`.
+1. **The worker and the allocators** move from `main_esp32.cpp` to
+   `platforms/esp32/lib/sr_esp32/`.
 2. **The display on an `esp_lcd` panel**, with its example. The T-Display-S3's own driver then moves
    onto it: that panel is already sent to through `esp_lcd`, so one of our boards uses this path
    every day.
