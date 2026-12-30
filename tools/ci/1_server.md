@@ -132,10 +132,10 @@ rm -rf ../data/gitea ../data/git && mkdir -p ../data/gitea/conf ../data/git && m
 ```
 
 The dump's `data/` holds a copy of the database taken while Gitea ran; rebuild it from the dump's
-SQL, which is consistent:
+SQL, which is consistent, in one transaction (each of its 200,000 rows would wait for the disk):
 
 ```bash
-rm ../data/gitea/gitea.db && docker run --rm --user 1000:1000 --entrypoint sh -v ~/gitea/data:/data -v "$PWD":/r gitea/gitea:28.4.0 -c 'sqlite3 /data/gitea/gitea.db < /r/gitea-db.sql'
+rm ../data/gitea/gitea.db && docker run --rm --user 1000:1000 --entrypoint sh -v ~/gitea/data:/data -v "$PWD":/r gitea/gitea:28.4.0 -c '(echo "BEGIN;"; cat /r/gitea-db.sql; echo "COMMIT;") | sqlite3 /data/gitea/gitea.db'
 ```
 
 ```bash
