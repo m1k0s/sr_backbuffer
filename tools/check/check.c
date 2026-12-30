@@ -5713,13 +5713,14 @@ static uint32_t converted_pixel(sr_pixel_t pixel, uint32_t alpha, bool swap)
 }
 
 // desktop_convert (platforms/desktop/platform_convert.c): every value of a 16-bit pixel, in a frame
-// large enough to be shared among its most threads, then rows of every width up to
-// CONVERT_WIDTH_MAX that start at any pixel, as a row's last pixels are converted apart from those
-// before them. What is around the rows must stay.
+// large enough to be streamed (CONVERT_STREAM_PIXELS) and shared among its most threads, whose rows
+// start at each pixel of 16 bytes, then rows of every width up to CONVERT_WIDTH_MAX that start at
+// any pixel, as a row's last pixels are converted apart from those before them. What is around the
+// rows must stay.
 #define CONVERT_WIDTH_MAX 67
 static void convert_checks(void)
 {
-    enum { side = 256, rows = 1024, pixels = side * rows, untouched = 0x5aa55aa5 };
+    enum { side = 2048, rows = 1024, pixels = side * rows, untouched = 0x5aa55aa5 };
     sr_pixel_t* in = (sr_pixel_t*)malloc(pixels * sizeof(*in));
     uint32_t* out = (uint32_t*)malloc(pixels * sizeof(*out));
     uint32_t wrong = 0;
@@ -5736,11 +5737,15 @@ static void convert_checks(void)
     {
         const uint32_t alpha = (kind & 1) != 0 ? 0xff : 0;
         const bool swap = (kind & 2) != 0;
-        desktop_convert((uint8_t*)out, side * sizeof(*out), in, side * (int32_t)sizeof(*in), side, rows, alpha, swap);
-        for (uint32_t i = 0; i < pixels; ++i) { wrong += out[i] != converted_pixel(in[i], alpha, swap); }
+        for (uint32_t first = 0; first < 4; ++first)
+        {
+            for (uint32_t i = 0; i < pixels; ++i) { out[i] = untouched; }
+            desktop_convert((uint8_t*)&out[first], side * sizeof(*out), in, side * (int32_t)sizeof(*in), side - first, rows, alpha, swap);
+            for (uint32_t i = 0; i < pixels; ++i) { wrong += out[i] != (i % side >= first ? converted_pixel(in[i - first], alpha, swap) : (uint32_t)untouched); }
+        }
         for (uint32_t width = 1; width <= CONVERT_WIDTH_MAX; ++width)
         {
-            // Two rows, from pixel first of the 256 on; then the same first pixel for out.
+            // Two rows, from pixel first on; then the same first pixel for out.
             for (uint32_t first = 0; first < 16; ++first)
             {
                 const uint32_t from = first + width * 509;

@@ -10,8 +10,9 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ### Changed
 
-- The desktops convert RGB565 frames for the window with NEON or SSE2 instructions. On an M3 Pro, a
-  2380x1546 frame of the pack viewer takes 0.37 ms to send rather than 0.48.
+- The desktops convert RGB565 frames for the window with NEON or SSE2 instructions, and store large
+  ones past the cache. On an M3 Pro, a 2380x1546 frame of the pack viewer takes 0.23 ms to send
+  rather than 0.48; on a Ryzen 7 5700G, converting a 3024x1898 one takes 0.67 ms rather than 1.21.
 
 ## [1.1.0] - 2026-12-30
 
