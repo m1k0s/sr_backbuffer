@@ -128,7 +128,7 @@ cd ~/gitea && docker compose down && mkdir restore && cd restore && unzip -q ~/g
 ```
 
 ```bash
-rm -rf ../data/gitea ../data/git && mkdir -p ../data/gitea/conf ../data/git && mv data/* ../data/gitea/ && mv app.ini ../data/gitea/conf/ && mv repos ../data/git/repositories
+rm -rf ../data/gitea ../data/git && mkdir -p ../data/gitea/conf ../data/git && mv data/lfs ../data/git/ && mv data/* ../data/gitea/ && mv app.ini ../data/gitea/conf/ && mv repos ../data/git/repositories
 ```
 
 The dump's `data/` holds a copy of the database taken while Gitea ran; rebuild it from the dump's
