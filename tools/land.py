@@ -34,7 +34,11 @@
 # since BRANCH was tested. It needs no CI run of its own if it changes nothing that CI reads on
 # master, or if a run has passed the same but for what CI doesn't read (tools/ci_inputs.py: notes,
 # most tools and most comments). So a branch of notes lands as it is, and a tested one lands without
-# a sync on a master that has only gained notes. Otherwise it says whether to --sync first.
+# a sync on a master that has only gained notes. Otherwise it says whether to --sync first. It
+# goes by the ci_inputs.py that would land: a branch may change that, and its run was recorded by its own.
+#
+# In a Claude Code session whose context has grown long, the preview says how long, as every turn of
+# landing reads it all again.
 #
 # Gitea's master gains commits by itself: GitHub's (.github/workflows/follow_github.yml). Landing and
 # --sync first fast-forward the main checkout's master to it, as the push would be refused with the
@@ -64,8 +68,8 @@
 # Unreleased lines don't conflict. Conflicts anywhere else are listed and left marked in the
 # files, the merge in progress to finish; the uncommitted work then waits under refs/sync/<branch>
 # for `git stash apply refs/sync/<branch>` once the merge is committed.
-import argparse, os, re, shutil, subprocess, sys
-import ci_inputs, debian
+import argparse, os, re, shutil, subprocess, sys, types
+import ci_inputs, debian, retro
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
@@ -73,6 +77,8 @@ sys.stdout.reconfigure(line_buffering=True)
 # Issue numbers in a commit message: `#12`, `issue 12`, `issues 12, 34`. The issues get new
 # numbers when they move to GitHub, so a message names none.
 ISSUE_NUMBER = re.compile(r'#\d+|\bissues?\s+\d+(?:\s*(?:,|and)\s*\d+)*', re.IGNORECASE)
+
+LONG_CONTEXT = 200_000      # tokens past which the preview says to suggest /compact
 
 
 def git(*args, cwd=None, check=True):
@@ -249,6 +255,15 @@ def issues(*arguments, text=None):
                           input=text, capture_output=True, text=True)
 
 
+def ci_rules(tree):
+    # The tree's own tools/ci_inputs.py, as a module.
+    source = git('show', f'{tree}:tools/ci_inputs.py', cwd=main)
+    rules = types.ModuleType('ci_inputs')
+    rules.__file__ = ci_inputs.__file__
+    exec(compile(source, f'{tree[:12]}:tools/ci_inputs.py', 'exec'), rules.__dict__)
+    return rules
+
+
 def ci_status(branch):
     # Whether BRANCH may land as far as CI goes: (True or False, a line saying why). It judges the
     # tree that the merge will make, which git merge-tree writes without touching a checkout.
@@ -259,17 +274,18 @@ def ci_status(branch):
     if merged.returncode != 0:
         sys.exit(f'land.py: git merge-tree failed:\n{merged.stderr.strip()}')
     tree = merged.stdout.strip()
-    changed = ci_inputs.changed('master', tree)
+    rules = ci_rules(tree)
+    changed = rules.changed('master', tree)
     if not changed:
         return True, 'CI: not needed, as it changes nothing that CI reads'
-    run, exact = ci_inputs.passed_run(tree)
+    run, exact = rules.passed_run(tree)
     if run:
         return True, f"CI: what lands passed in {run}" + ('' if exact else ', but for what CI doesn\'t read')
-    gained = ci_inputs.changed(git('merge-base', 'master', branch, cwd=main), 'master')
+    gained = rules.changed(git('merge-base', 'master', branch, cwd=main), 'master')
     if gained:
-        return False, (f'CI: master has changed what CI reads ({ci_inputs.named(gained)}) since the branch last had it: '
+        return False, (f'CI: master has changed what CI reads ({rules.named(gained)}) since the branch last had it: '
                        'tools/land.py --sync in its worktree, then tools/ci.py there')
-    return False, (f'CI: what lands has not passed, and changes what CI reads ({ci_inputs.named(changed)}): '
+    return False, (f'CI: what lands has not passed, and changes what CI reads ({rules.named(changed)}): '
                    'tools/ci.py in its worktree, with everything committed, runs it')
 
 
@@ -322,6 +338,10 @@ if previewing:
     step(f'{args.branch}: {ahead} commits master lacks' +
          (f'; master has {behind} it lacks, which the merge brings together' if behind != '0' else ''))
     step(why)
+    context = retro.context_of(os.environ.get('CLAUDE_CODE_SESSION_ID'))
+    if context > LONG_CONTEXT:
+        step(f"context: {context // 1000}k tokens in this session, which each turn of landing reads again: "
+             "in the message that asks for the user's OK, suggest that they run /compact first (/land, step 6)")
     if uncommitted:
         step(f'uncommitted in {worktree}, which landing refuses:\n{uncommitted}')
     step('\n' + git('log', '--reverse', '--format=--- %h %s%n%n%b', f'master..{args.branch}', cwd=repo))
@@ -333,8 +353,6 @@ if previewing:
     if blocking:
         step(f'\nin the way in {main}, which landing refuses:\n  ' + '\n  '.join(blocking))
     step(f'\nto land it, with a merge message the user has approved: tools/land.py {args.branch} -F FILE [--close N]')
-    step('in a long session (context past about 200k tokens), suggest that the user runs /compact first: '
-         'each turn of landing reads it all again (/land, step 6)')
     sys.exit(0)
 
 if uncommitted:

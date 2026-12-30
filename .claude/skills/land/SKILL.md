@@ -48,11 +48,12 @@ again, show the message again and ask again.
    if it says more than the commit, goes in another file. Load `ExitWorktree` in the same turn.
 6. **Ask**, while CI runs: summarise the preview (commits, files), show the message whole, name
    the issues landing will close, and say that CI takes about 8 minutes, or why it isn't needed.
-   Then ask, in a paragraph of its own, whether to land it (if CI passes), and end the turn. An OK while CI runs: say that
-   you will land it when CI passes, and end the turn again. In a long session (context past about
-   200k tokens) also suggest that the user runs `/compact` now: landing takes 10 to 20 more
-   turns, each of which reads the whole context again. Name the message's file, the issues it
-   closes and the CI run in the same reply, so that the summary keeps them. When CI
+   If the preview had a `context:` line, suggest in the same message that the user runs
+   `/compact` with their OK: landing takes 10 to 20 more turns, each of which reads the whole
+   context again. Name the message's file, the issues it closes and the CI run there too, so
+   that the summary keeps them. Then ask, in a paragraph of its own, whether to land it (if CI
+   passes), and end the turn.
+   An OK while CI runs: say that you will land it when CI passes, and end the turn again. When CI
    finishes, read its output's end:
    - **Passed, with the OK**: step 7.
    - **Passed, without it yet**: say so, and that the message above waits for the OK. Wait for

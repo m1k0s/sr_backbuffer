@@ -33,8 +33,8 @@ one of these:
 - **Habit**: something for the user or the session to do differently, such as starting a new
   session for a new design or running `regression.sh` everywhere before `ci.py`.
 
-Before proposing anything, look for it already done or decided: `python3 tools/issues.py list
---all -s WORD`, the `AGENTS.md` notes, and `git log --oneline -20 -- tools`. A cost that a fix
+Before proposing anything, look for it already done or decided: `python3 tools/issues.py
+search WORD`, the `AGENTS.md` notes, and `git log --oneline -20 -- tools`. A cost that a fix
 already landed for is a check on that fix: say whether it worked.
 
 ## 3. Report
