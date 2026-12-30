@@ -138,8 +138,8 @@ uint32_t desktop_grow(uint32_t size, uint32_t capacity);
 // 0xAARRGGBB, its alpha the one given (0 or 0xff), into a frame of 32-bit pixels whose rows are
 // stride bytes apart, from out on. 565 channels are widened by repeating their top bits, so
 // that white stays white. swap reverses each pixel's bytes, for a server of the other byte
-// order. The rows are shared among the platform's threads (platform_run_parallel), so call it
-// from the app's thread.
+// order. Rows start on whole pixels (asserted) and need no more alignment than that. They are
+// shared among the platform's threads (platform_run_parallel), so call it from the app's thread.
 void desktop_convert(uint8_t* out, size_t stride, const sr_pixel_t* in, int32_t pitch, uint32_t width, uint32_t height, uint32_t alpha, bool swap);
 
 // Converts one row of width pixels as desktop_convert does, without the swap. in and out can have

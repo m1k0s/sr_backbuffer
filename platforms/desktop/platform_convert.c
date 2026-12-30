@@ -1,5 +1,6 @@
 // desktop_convert and desktop_convert_row: see platform_desktop.h. Separate from
 // platform_desktop.c, so that the check driver can link it.
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "platform.h"
@@ -135,6 +136,12 @@ static void convert_job(void* data, uint32_t index)
 
 void desktop_convert(uint8_t* out, size_t stride, const sr_pixel_t* in, int32_t pitch, uint32_t width, uint32_t height, uint32_t alpha, bool swap)
 {
+    // Every row starts on a whole pixel, which is all that convert_vector's loads and stores need.
+    // Not on a vector's 16 bytes: a display's rows are as far apart as its width takes. Those off
+    // them take as long on an M3 Pro, and 7% longer on a Ryzen 7 5700G where it is out's that are.
+    assert((uintptr_t)out % sizeof(uint32_t) == 0 && stride % sizeof(uint32_t) == 0);
+    assert((uintptr_t)in % sizeof(sr_pixel_t) == 0 && pitch % (int32_t)sizeof(sr_pixel_t) == 0);
+
     const uint32_t threads = platform_thread_count();
     const uint32_t most = width * height / CONVERT_JOB_PIXELS;
     uint32_t jobs = threads < most ? threads : most;
