@@ -8,6 +8,11 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ## [Unreleased]
 
+### Changed
+
+- The desktops convert RGB565 frames for the window with NEON or SSE2 instructions. On an M3 Pro, a
+  2380x1546 frame of the pack viewer takes 0.37 ms to send rather than 0.48.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

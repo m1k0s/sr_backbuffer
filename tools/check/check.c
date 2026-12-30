@@ -5712,13 +5712,14 @@ static uint32_t converted_pixel(sr_pixel_t pixel, uint32_t alpha, bool swap)
     return swap ? b << 24 | g << 16 | r << 8 | alpha : alpha << 24 | r << 16 | g << 8 | b;
 }
 
-// desktop_convert (platforms/desktop/platform_convert.c): every value of a 16-bit pixel, on several
-// threads, then rows of every width up to CONVERT_WIDTH_MAX that start at any pixel, as a row's
-// last pixels are converted apart from those before them. What is around the rows must stay.
+// desktop_convert (platforms/desktop/platform_convert.c): every value of a 16-bit pixel, in a frame
+// large enough to be shared among its most threads, then rows of every width up to
+// CONVERT_WIDTH_MAX that start at any pixel, as a row's last pixels are converted apart from those
+// before them. What is around the rows must stay.
 #define CONVERT_WIDTH_MAX 67
 static void convert_checks(void)
 {
-    enum { side = 256, pixels = side * side, untouched = 0x5aa55aa5 };
+    enum { side = 256, rows = 1024, pixels = side * rows, untouched = 0x5aa55aa5 };
     sr_pixel_t* in = (sr_pixel_t*)malloc(pixels * sizeof(*in));
     uint32_t* out = (uint32_t*)malloc(pixels * sizeof(*out));
     uint32_t wrong = 0;
@@ -5735,7 +5736,7 @@ static void convert_checks(void)
     {
         const uint32_t alpha = (kind & 1) != 0 ? 0xff : 0;
         const bool swap = (kind & 2) != 0;
-        desktop_convert((uint8_t*)out, side * sizeof(*out), in, side * (int32_t)sizeof(*in), side, side, alpha, swap);
+        desktop_convert((uint8_t*)out, side * sizeof(*out), in, side * (int32_t)sizeof(*in), side, rows, alpha, swap);
         for (uint32_t i = 0; i < pixels; ++i) { wrong += out[i] != converted_pixel(in[i], alpha, swap); }
         for (uint32_t width = 1; width <= CONVERT_WIDTH_MAX; ++width)
         {
