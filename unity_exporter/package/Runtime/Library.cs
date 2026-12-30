@@ -27,6 +27,9 @@ namespace SR
 	/// DllImport. The editor loads it from its file (LibraryFile.cs), and a rebuilt one takes its place at
 	/// the next script reload. On iOS, Android and the Web, IL2CPP compiles it into the player from Source/.
 	/// </summary>
+#if UNITY_6000_7_OR_NEWER
+	[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]	// The library stays loaded through Play Mode.
+#endif
 	internal static unsafe class Library
 	{
 		/// <summary>The library's name in this project's pixel format, without asserts and with them.</summary>
@@ -36,6 +39,8 @@ namespace SR
 		public const string Release = "sr_unity", Development = "sr_unity_development";
 #endif
 
+		// Unity 6000.7 deprecates DEVELOPMENT_BUILD, but which library a player ships with goes by it.
+#pragma warning disable UAC0009
 #if SR_COMPILED_IN
 		[DllImport("__Internal")] private static extern Exports* sr_unity_library();
 #elif UNITY_STANDALONE && DEVELOPMENT_BUILD && !UNITY_EDITOR
@@ -43,6 +48,7 @@ namespace SR
 #elif UNITY_STANDALONE && !UNITY_EDITOR
 		[DllImport(Release)] private static extern Exports* sr_unity_library();
 #endif
+#pragma warning restore UAC0009
 
 		// sr_unity.h's sr_unity_library_t.
 		[StructLayout(LayoutKind.Sequential)]

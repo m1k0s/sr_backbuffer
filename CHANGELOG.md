@@ -47,7 +47,8 @@ describes. A change to the pixels drawn is listed under Changed.
   `SR_ANTIALIAS` 0 too, where a function was unused. The README says which warnings of `-Wextra` to
   turn off.
 - With `-Wextra` and `NDEBUG`, including `sr_backbuffer.h` no longer warns of unused parameters.
-- The Unity exporter compiles in Unity 6000.6, where `GetInstanceID()` is an error.
+- The Unity exporter compiles in Unity 6000.6, where `GetInstanceID()` is an error, and in 6000.7
+  without warnings.
 
 ## [1.0.0] - 2026-12-28
 

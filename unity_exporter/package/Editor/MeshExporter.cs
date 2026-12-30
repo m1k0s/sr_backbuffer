@@ -11,6 +11,9 @@ namespace SR.Editor
 	using UnityEngine.U2D;
 	using UnityEditor.U2D;
 
+#if UNITY_6000_7_OR_NEWER
+	[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]	// The strips it knows are as good after Play Mode.
+#endif
 	public static class MeshExporter
 	{
 		// Animated meshes export a skin (sr_3d_skin_t): each vertex on its two heaviest bones,
