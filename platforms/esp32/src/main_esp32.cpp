@@ -15,6 +15,8 @@
 #include <soc/rtc.h>
 #include "lcd_display.h"
 #include "lcd.h"
+#include "sr_esp32.h"
+#include "sr_esp32_internal.h"
 #include "app.h"
 #include "platform.h"
 #include "config.h"
@@ -254,81 +256,14 @@ static bool pin_interrupt(int32_t pin, bool pull_up, gpio_int_type_t edge, gpio_
     return gpio_isr_handler_add((gpio_num_t)pin, handler, NULL) == ESP_OK;
 }
 
-// The worker's stack, in bytes.
-static const uint32_t pool_stack_size = 8192;
-
-// The worker platform_run_parallel runs jobs on besides the calling thread: a task on the
-// other core, started in esp32_start right after the display (pool_start), so that its stack comes
-// out of internal RAM after the display's pixels have, and before anything else can take what is
-// left: allocations of up to 4 KB go to internal RAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL),
-// the library's small blocks among them, and once a test had made them first, there was no
-// room for the stack and every job ran on one core. Without the worker, jobs run on the
-// calling thread. It waits on start, takes job indices from next until none are left, then
-// gives done. The semaphores order the job's fields before the worker reads them and
-// the worker's writes before platform_run_parallel returns.
-static struct
-{
-    TaskHandle_t worker;
-    SemaphoreHandle_t start;
-    SemaphoreHandle_t done;
-    sr_job_t job;
-    void* data;
-    uint32_t count;
-    uint32_t next;
-} pool;
-
-// The probe is each thread's share of a run of jobs: a gap between two is a thread with none.
-static void pool_work(void)
-{
-    SR_PROBE_BEGIN(pool_work);
-    for (;;)
-    {
-        const uint32_t index = __atomic_fetch_add(&pool.next, 1u, __ATOMIC_RELAXED);
-        if (index >= pool.count) { break; }
-        pool.job(pool.data, index);
-    }
-    SR_PROBE_END(pool_work);
-}
-
-static void pool_worker(void* data)
-{
-    SR_UNUSED(data);
-    for (;;)
-    {
-        xSemaphoreTake(pool.start, portMAX_DELAY);
-        pool_work();
-        xSemaphoreGive(pool.done);
-    }
-}
-
-static bool pool_start(void)
-{
-    assert(pool.worker == NULL);
-    if (portNUM_PROCESSORS < 2) { return false; }
-    if (pool.start == NULL) { pool.start = xSemaphoreCreateBinary(); }
-    if (pool.done == NULL) { pool.done = xSemaphoreCreateBinary(); }
-    if (pool.start == NULL || pool.done == NULL) { return false; }
-    // On the core the app's loop isn't on, at its priority. The deepest jobs (the 3D scene's
-    // and the perf suite's) use about 3.3 KB of stack.
-    const BaseType_t core = xPortGetCoreID() == 0 ? 1 : 0;
-    return xTaskCreatePinnedToCore(&pool_worker, "sr_worker", pool_stack_size, NULL, uxTaskPriorityGet(NULL), &pool.worker, core) == pdPASS;
-}
-
 uint32_t platform_thread_count(void)
 {
-    return pool.worker != NULL ? 2 : 1;
+    return sr_esp32_thread_count();
 }
 
 void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
 {
-    pool.job = job;
-    pool.data = data;
-    pool.count = count;
-    __atomic_store_n(&pool.next, 0u, __ATOMIC_RELAXED);
-    const bool woken = count > 1 && pool.worker != NULL;
-    if (woken) { xSemaphoreGive(pool.start); }
-    pool_work();
-    if (woken) { xSemaphoreTake(pool.done, portMAX_DELAY); }
+    sr_esp32_run_parallel(job, data, count);
 }
 
 // The app's thread, the task esp32_start and esp32_frame run on (esp32_start), for
@@ -339,11 +274,16 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
 {
     assert(thread < platform_thread_count());
     assert(stack != NULL);
-    const TaskHandle_t task = thread == 0 ? loop_task : pool.worker;
-    if (task == NULL) { return false; }
+    if (thread > 0)
+    {
+        stack->size = SR_ESP32_WORKER_STACK;
+        stack->used = sr_esp32_worker_stack_used();
+        return true;
+    }
+    if (loop_task == NULL) { return false; }
     // A task's high-water mark is the least of its stack it has had left, in bytes on ESP-IDF.
-    stack->size = thread == 0 ? (uint32_t)LOOP_STACK_SIZE : pool_stack_size;
-    stack->used = stack->size - (uint32_t)uxTaskGetStackHighWaterMark(task);
+    stack->size = (uint32_t)LOOP_STACK_SIZE;
+    stack->used = stack->size - (uint32_t)uxTaskGetStackHighWaterMark(loop_task);
     return true;
 }
 
@@ -489,70 +429,6 @@ extern "C" void IRAM_ATTR __wrap_rom_config_data_cache_mode(uint32_t size, uint8
 // (soc_memory_regions in ESP-IDF's heap/port/esp32s3/memory_layout.c).
 SOC_RESERVE_MEMORY_REGION(0x3FCF0000, 0x3FCF8000, data_cache);
 #endif
-
-// The internal RAM the app's allocations leave free for ESP-IDF and the drivers, which allocate
-// some as they run: the full-screen 3D scene's blocks took all but 500 bytes without it. A
-// guess with margin; the scene ran as fast with it as without.
-#define INTERNAL_RAM_RESERVE (16 * 1024)
-
-// The default allocator's blocks, in bytes, as the heap sizes them: those not yet freed and the
-// most there have been. Atomic: the worker task allocates too.
-static size_t default_used = 0;
-static size_t default_peak = 0;
-
-// Records a block allocated or freed, of the size the heap gives it (see trace).
-#if REPORT_TRACE
-static void trace_block(size_t bytes, bool freed);
-#else
-static inline void trace_block(size_t bytes, bool freed) { SR_UNUSED(bytes); SR_UNUSED(freed); }
-#endif
-
-// The display's allocator unless the app gives one. Small blocks go to internal RAM, as malloc
-// gives them (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), while that leaves INTERNAL_RAM_RESERVE free:
-// the full-screen 3D scene ran 4% slower with its small blocks in PSRAM. The rest go to PSRAM.
-static void* default_allocate(sr_handle_t data, size_t size)
-{
-    SR_UNUSED(data);
-    void* block;
-    if (size <= CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL && heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= size + INTERNAL_RAM_RESERVE)
-    {
-        block = malloc(size);
-    }
-    else
-    {
-        block = heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
-    }
-    if (block != NULL)
-    {
-        const size_t bytes = heap_caps_get_allocated_size(block);
-        const size_t used = __atomic_add_fetch(&default_used, bytes, __ATOMIC_RELAXED);
-        size_t peak = __atomic_load_n(&default_peak, __ATOMIC_RELAXED);
-        while (used > peak && !__atomic_compare_exchange_n(&default_peak, &peak, used, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-        trace_block(bytes, false);
-    }
-    return block;
-}
-
-static void default_free(sr_handle_t data, void* p)
-{
-    SR_UNUSED(data);
-    if (p == NULL) { return; }
-    const size_t bytes = heap_caps_get_allocated_size(p);
-    __atomic_sub_fetch(&default_used, bytes, __ATOMIC_RELAXED);
-    trace_block(bytes, true);
-    free(p);
-}
-
-// The heap it allocates from is the default one, internal RAM and PSRAM together.
-static bool default_usage(sr_handle_t data, sr_allocator_usage_t* usage)
-{
-    SR_UNUSED(data);
-    usage->size = heap_caps_get_total_size(MALLOC_CAP_DEFAULT);
-    usage->used = __atomic_load_n(&default_used, __ATOMIC_RELAXED);
-    usage->largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
-    usage->peak = __atomic_load_n(&default_peak, __ATOMIC_RELAXED);
-    return true;
-}
 
 #if HAS_TOUCH
 // The touch controller. Its interrupt says it has something to report; it's read before a
@@ -1092,7 +968,7 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
 #if REPORT_TRACE
 // Traces: the host sends "trace" (tools/board.py --trace), and the runs of the probes from then on
 // are recorded (sr_probe_hook_begin and sr_probe_hook_end), with the blocks that the default
-// allocator allocates and frees (trace_block), until a core's buffer is full or trace_seconds
+// allocator allocates and frees (trace_allocator), until a core's buffer is full or trace_seconds
 // have passed. Those of the whole frames then go to the host, between two frames:
 //
 //     @@trace recording                               at once, in answer
@@ -1140,7 +1016,7 @@ static struct
     uint32_t frames;
     uint32_t ticks_max;         // trace_seconds
     uint32_t offset;            // the worker's CCOUNT less the app's
-    size_t allocated;           // default_used when the recording started
+    size_t allocated;           // the default allocator's bytes when the recording started
     uint64_t start_us;
 } trace;
 
@@ -1173,6 +1049,7 @@ void sr_probe_hook_end(sr_probe_scope_t* scope)
     event->ticks = ticks - core->start;
 }
 
+// Records a block allocated or freed, of the size the heap gives it.
 static void trace_block(size_t bytes, bool freed)
 {
     if (!trace.recording || __atomic_load_n(&trace.full, __ATOMIC_RELAXED)) { return; }
@@ -1187,6 +1064,28 @@ static void trace_block(size_t bytes, bool freed)
     trace_event_t* event = &core->events[core->count++];
     event->what = (uint32_t)bytes | trace_event_block | (freed ? trace_event_end : 0);
     event->ticks = ticks;
+}
+
+static void* trace_allocate(sr_handle_t data, size_t size)
+{
+    void* block = sr_esp32_allocator().allocate(data, size);
+    if (block != NULL) { trace_block(heap_caps_get_allocated_size(block), false); }
+    return block;
+}
+
+static void trace_free(sr_handle_t data, void* block)
+{
+    if (block != NULL) { trace_block(heap_caps_get_allocated_size(block), true); }
+    sr_esp32_allocator().free(data, block);
+}
+
+// The default allocator of a build with traces: sr_esp32_allocator, with its blocks recorded.
+static sr_allocator_t trace_allocator(void)
+{
+    sr_allocator_t allocator = sr_esp32_allocator();
+    allocator.allocate = &trace_allocate;
+    allocator.free = &trace_free;
+    return allocator;
 }
 
 // The app's core asks and the worker's answers with its CCOUNT, trace_clock_rounds times. The
@@ -1271,7 +1170,9 @@ static void trace_start(void)
     trace.ticks_max = trace_seconds * esp_rom_get_cpu_ticks_per_us() * 1000000u;
     trace_clock_measure();
     trace.offset = trace_clock.offset;
-    trace.allocated = __atomic_load_n(&default_used, __ATOMIC_RELAXED);
+    const sr_allocator_t allocator = sr_esp32_allocator();
+    sr_allocator_usage_t usage;
+    trace.allocated = sr_allocator_usage(&allocator, &usage) ? usage.used : 0;
     trace.start_us = board_micros64();
     const uint32_t start = SR_PROBE_TICKS();
     for (uint32_t i = 0; i < portNUM_PROCESSORS; ++i)
@@ -1548,7 +1449,11 @@ static void esp32_start(void)
     config.resize = APP_RESIZE_FIXED;
     config.vsync = true;
     config.motion_rate = 0;
-    config.allocator = { { NULL }, &default_allocate, &default_free, &default_usage };
+#if REPORT_TRACE
+    config.allocator = trace_allocator();
+#else
+    config.allocator = sr_esp32_allocator();
+#endif
     config.find_target = NULL;
     config.list_targets = NULL;
     app_configure(&config);
@@ -1568,8 +1473,8 @@ static void esp32_start(void)
     memory_after_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_after_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
-    // Straight after the display's pixels (see pool).
-    if (portNUM_PROCESSORS > 1 && !pool_start())
+    // Straight after the display's pixels, while there is internal RAM for its stack.
+    if (!sr_esp32_start_worker())
     {
         platform_log("platform_run_parallel: couldn't start the worker task, so jobs run on one core\n");
     }

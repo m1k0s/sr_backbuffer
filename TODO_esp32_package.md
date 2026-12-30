@@ -1,7 +1,7 @@
 # The libraries as an ESP32 package
 
-A design, not built yet. It is about what somebody with an ESP-IDF project of their own needs from
-this repository, how they add it and what they write.
+A design, built in steps (under Building it). It is about what somebody with an ESP-IDF project of
+their own needs from this repository, how they add it and what they write.
 
 Today they can copy the headers. What they then lack is everything between a working panel and a
 fast frame: bands in DMA-capable memory, waiting for each transfer, which memory to put what in and
@@ -123,12 +123,12 @@ extern "C" {
 #define SR_ESP32_BAND_ROWS 64
 #endif
 
-/** The worker thread's stack, in bytes, from internal RAM. 8192 by default. */
+/** The worker thread's stack, in bytes, from internal RAM. 8192 by default. Set it for the whole build. */
 #ifndef SR_ESP32_WORKER_STACK
 #define SR_ESP32_WORKER_STACK 8192
 #endif
 
-/** The internal RAM that sr_esp32_allocator() leaves free for ESP-IDF, in bytes. 16384 by default. */
+/** The internal RAM that sr_esp32_allocator() leaves free for ESP-IDF, in bytes. 16384 by default. Set it for the whole build. */
 #ifndef SR_ESP32_INTERNAL_RESERVE
 #define SR_ESP32_INTERNAL_RESERVE 16384
 #endif
@@ -175,22 +175,26 @@ sr_display_t* sr_esp32_display_create_with_args(esp_lcd_panel_io_handle_t io, es
     sr_esp32_display_create_with_args(io, panel, width, SR_ARGS(sr_esp32_display_args_t){ .height = __VA_ARGS__ })
 
 /**
- *  Returns the allocator for the libraries' own data: blocks of up to 4 KB from internal RAM while
- *  that leaves SR_ESP32_INTERNAL_RESERVE free there, the rest from PSRAM. Without PSRAM, all of it
- *  is internal. Any task can use it. sr_allocator_usage() tells what it holds.
+ *  Returns the allocator for the libraries' own data: blocks of up to 4 KB come from internal RAM
+ *  while that leaves SR_ESP32_INTERNAL_RESERVE free there, and the rest from PSRAM. Without PSRAM,
+ *  every block is internal and nothing is held back. Any task can use it. sr_allocator_usage()
+ *  tells what it holds.
  *  @return the allocator. Each call returns the same one.
  */
 sr_allocator_t sr_esp32_allocator(void);
 
 /**
- *  Returns the allocator for pixels that are sent to a panel: DMA-capable internal RAM.
+ *  Returns the allocator for pixels that are sent to a panel: DMA-capable internal RAM, in blocks
+ *  aligned to 16 bytes. Any task can use it. sr_allocator_usage() tells what it holds.
  *  @return the allocator. Each call returns the same one.
  */
 sr_allocator_t sr_esp32_pixel_allocator(void);
 
 /**
- *  Runs jobs on both cores, as an sr_run_parallel_t. A display's run is this function. If another
- *  task is already running jobs, the calling task runs all of its own.
+ *  Runs jobs on both cores, as an sr_run_parallel_t, and returns once they have all run. A
+ *  display's run is this function. If jobs are already running, whether another task's or the one
+ *  that calls this, the calling task runs all of the new ones itself. It also does so when there is
+ *  no worker thread.
  *  @param job      the job.
  *  @param data     passed to every job.
  *  @param count    how many jobs to run.
@@ -547,8 +551,10 @@ Three things keep traces and snapshots working:
 | The worker's stack | 8 KB | 8 KB |
 
 The worker is started straight after the bands are allocated: any later and small allocations can
-have used the RAM that its stack needs. Nothing is allocated per frame, apart from the recording,
-which grows by doubling and is kept. The header says to try `band_rows = 32` beside Wi-Fi.
+have used the RAM that its stack needs. It is never stopped: destroying a display leaves it for the
+next one, which `sr_esp32_display_create()`'s documentation says. Nothing is allocated per frame,
+apart from the recording, which grows by doubling and is kept. The header says to try
+`band_rows = 32` beside Wi-Fi.
 
 **A transfer that fails.** `esp_lcd_panel_draw_bitmap()` can return an error, and then
 `on_color_trans_done` never comes. The display must not wait for it: it logs the first failure and
@@ -637,7 +643,7 @@ panel code `esp_lcd_panel` replaces.
 Each step lands by itself, with every board working and `platform.h` unchanged.
 
 1. **The worker and the allocators** move from `main_esp32.cpp` to
-   `platforms/esp32/lib/sr_esp32/`.
+   `platforms/esp32/lib/sr_esp32/`. Built: the header has their declarations.
 2. **The display on an `esp_lcd` panel**, with its example. The T-Display-S3's own driver then moves
    onto it: that panel is already sent to through `esp_lcd`, so one of our boards uses this path
    every day.

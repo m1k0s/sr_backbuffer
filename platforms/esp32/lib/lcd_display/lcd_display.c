@@ -4,6 +4,7 @@
 #include <esp_heap_caps.h>
 #include "lcd_display.h"
 #include "lcd.h"
+#include "sr_esp32.h"
 
 // 0 for a backbuffer that holds the whole screen, in internal DMA capable RAM. Otherwise the
 // display is banded (see sr_display_create): its backbuffer records what is drawn, and the
@@ -53,45 +54,6 @@ static bool lcd_display_by_columns = false;
 // (lcd_display_send_columns), and whose turn it is. Allocated once and kept.
 static sr_pixel_t* lcd_display_windows[2] = { NULL, NULL };
 static uint32_t lcd_display_next_window = 0;
-
-// The pixels' allocator, from internal DMA-capable RAM. Its blocks, in bytes, as the heap sizes
-// them: those not yet freed and the most there have been. Only the display allocates from it,
-// on one thread.
-static size_t dma_used = 0;
-static size_t dma_peak = 0;
-
-static void* dma_allocate(sr_handle_t data, size_t size)
-{
-    SR_UNUSED(data);
-    // Aligned for lcd_display_interleave.
-    void* block = heap_caps_aligned_alloc(16, size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (block != NULL)
-    {
-        dma_used += heap_caps_get_allocated_size(block);
-        if (dma_used > dma_peak) { dma_peak = dma_used; }
-    }
-    return block;
-}
-
-static void dma_free(sr_handle_t data, void* ptr)
-{
-    SR_UNUSED(data);
-    assert(ptr != NULL);
-    dma_used -= heap_caps_get_allocated_size(ptr);
-    heap_caps_free(ptr);
-}
-
-static bool dma_usage(sr_handle_t data, sr_allocator_usage_t* usage)
-{
-    SR_UNUSED(data);
-    usage->size = heap_caps_get_total_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    usage->used = dma_used;
-    usage->largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    usage->peak = dma_peak;
-    return true;
-}
-
-static sr_allocator_t dma_allocator = { .allocate = &dma_allocate, .free = &dma_free, .usage = &dma_usage };
 
 static void lcd_display_destroy(sr_display_t* display)
 {
@@ -256,7 +218,7 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, app_orientation
     {
         return NULL;
     }
-    sr_display_t* display = sr_display_create(rotatable ? largest : width, rotatable ? largest : height, LCD_BAND_ROWS, dma_allocator, &lcd_display_destroy, &lcd_display_send, &lcd_display_wait, allocator);
+    sr_display_t* display = sr_display_create(rotatable ? largest : width, rotatable ? largest : height, LCD_BAND_ROWS, sr_esp32_pixel_allocator(), &lcd_display_destroy, &lcd_display_send, &lcd_display_wait, allocator);
     if (display == NULL)
     {
         return NULL;
