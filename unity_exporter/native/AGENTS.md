@@ -11,7 +11,11 @@ again with `--rgb565`, after a change to how they load or are built.
 - All four take `--remote`, for Linux and Windows too (`remote.sh`): CI builds those libraries but runs
   none. `check_player.sh` runs debian's Unity and the VM's, of the same version as the Mac's, in projects
   of its own under `~/unity/` and `C:\unity\`: any other Unity project there is the user's.
-
+- A release's `.tgz` is made by hand, from a checkout of its tag: `package.sh --remote --sign ORGANISATION`,
+  with the ID of the user's Unity organisation, which stays out of the repository. Check that very file
+  (`check_player.sh --package FILE`) with `--remote` in each version of Unity, with `--rgb565` and with
+  `--ios --android --web`. The user attaches it to the release on GitHub. `package.json`'s version is
+  `SR_BACKBUFFER_VERSION`, which `make_bindings.py` writes there.
 - On iOS, Android and the Web, IL2CPP compiles the bindings' library into the player:
   `sr_unity_source.c` and all that it includes, which `build.sh` joins into one file in
   `../package/Runtime/Source/`. It is one source, so names in our files that are `static` mustn't clash, and

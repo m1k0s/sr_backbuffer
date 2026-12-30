@@ -17,9 +17,9 @@ namespace SR
 	public static unsafe partial class Native
 	{
 #if SR_PIXEL_RGB565
-		internal const uint Hash = 0x6649ef59;
+		internal const uint Hash = 0xb700a3b0;
 #else
-		internal const uint Hash = 0xe09a5df4;
+		internal const uint Hash = 0x54e15035;
 #endif
 		internal const int FunctionsCount = 191;
 
@@ -28,12 +28,12 @@ namespace SR
 		public const int SR_BACKBUFFER_VERSION_MAJOR = 1;
 		/// <summary>The library's minor version. It changes when a release adds to the API without breaking it, which
 		/// includes a field at the end of a structure.</summary>
-		public const int SR_BACKBUFFER_VERSION_MINOR = 0;
+		public const int SR_BACKBUFFER_VERSION_MINOR = 1;
 		/// <summary>The library's patch version. It changes when a release only fixes bugs.</summary>
 		public const int SR_BACKBUFFER_VERSION_PATCH = 0;
 		/// <summary>The library's version as one number, 0xMMmmpp: major, minor and patch a byte each. Compare it to
 		/// require a version:</summary>
-		public const int SR_BACKBUFFER_VERSION = 65536;
+		public const int SR_BACKBUFFER_VERSION = 65792;
 		/// <summary>The most edges of a polygon that can cross any one row in Backbuffer.FillPolygon() and
 		/// Native.sr_interpolate_polygon(), 64 by default. A convex polygon has 2 on every row, so any number of points
 		/// fits. A polygon with up to this many points is drawn fastest; one with more costs a pass over its points for

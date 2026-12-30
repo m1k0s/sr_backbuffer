@@ -32,7 +32,7 @@ remote_copy() # FOLDER PATH...
 }
 
 # What build.sh and build.bat read.
-remote_sources="lib apps/shared apps/content platforms tools/build unity_exporter/native unity_exporter/package/Runtime"
+remote_sources="lib apps/shared apps/content platforms tools/build unity_exporter/native unity_exporter/package/Runtime unity_exporter/package/package.json"
 
 remote_build_linux()
 {

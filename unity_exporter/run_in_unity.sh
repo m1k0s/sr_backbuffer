@@ -10,6 +10,7 @@
 #   -c CHECKOUT   another checkout, whose package it has instead, to compare with; not built
 #   -k            go on with the project as the last run left it, rather than from a fresh one
 #   -s SECONDS    how long it may take, 300 by default
+#   -w            with the editor's window: only then does it have the account that Unity Hub is signed in to
 #
 # The FILEs go into the project's Assets/Editor, with EditorTest.cs, which calls the static method, of one
 # of them or of the package, such as SR.Editor.ExportTest.Batch, and has what a test needs: checks,
@@ -23,14 +24,15 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 editors=/Applications/Unity/Hub/Editor      # where Unity Hub installs them
 usage() { sed -n 's/^#   \(unity_exporter.*\)/usage: \1/p' "$here/run_in_unity.sh" >&2; exit 2; }
-source= version= own_version= package= keep=false seconds=300
-while getopts p:v:c:ks: option; do
+source= version= own_version= package= keep=false seconds=300 window=-batchmode
+while getopts p:v:c:ks:w option; do
     case $option in
         p) source=$(cd "$OPTARG" && pwd) ;;
         v) version=$OPTARG ;;
         c) package=$(cd "$OPTARG/unity_exporter/package" && pwd) ;;
         k) keep=true ;;
         s) seconds=$OPTARG ;;
+        w) window= ;;
         *) usage ;;
     esac
 done
@@ -106,7 +108,7 @@ cp "${files[@]}" "$project/Assets/Editor/"
 rm -f "$folder/report.txt" "$folder/unity.log"
 started=$SECONDS
 # From a folder that lasts, as whatever Unity starts and leaves running keeps it.
-(cd ~ && exec "$unity/MacOS/Unity" -batchmode -projectPath "$project" -executeMethod EditorTest.Start -test "$test" \
+(cd ~ && exec "$unity/MacOS/Unity" $window -projectPath "$project" -executeMethod EditorTest.Start -test "$test" \
     -report "$folder/report.txt" -seconds "$seconds" -logFile "$folder/unity.log" "$@") > /dev/null 2>&1 &
 process=$!
 trap 'kill $process 2> /dev/null' EXIT
@@ -114,6 +116,7 @@ while kill -0 $process 2> /dev/null && [ $((SECONDS - started)) -lt $((seconds +
 if kill -0 $process 2> /dev/null; then
     kill -9 $process
     echo "stopped, as it took over $seconds s"
+    if [ -z "$window" ]; then echo "Is a dialog of Unity's open? A version's first start shows its terms, for the user alone to accept: open it from Unity Hub."; fi
 fi
 status=0
 wait $process 2> /dev/null || status=$?

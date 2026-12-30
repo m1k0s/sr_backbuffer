@@ -26,7 +26,7 @@ particles](docs/screenshots.png)
 ![2D: the landscape and the plain of blocks of Procedural Worlds, Alien March, and antialiased
 circles, ellipses, sectors, arcs and rounded rects](docs/screenshots_2d.png)
 
-The current release is 1.0.0. Its API is stable: see [Versions](#versions).
+The current release is 1.1.0. Its API is stable: see [Versions](#versions).
 
 ## What's here
 
@@ -301,6 +301,8 @@ release:
 - **Asset packs** that an earlier 1.x release wrote load with it. A pack with something newer in it
   may not load with an older release.
 - **Pixels** may change in a minor version, as may the sizes of structures.
+- **The Unity package** (`unity_exporter/`) has the library's version. Its C# API is new, and may
+  still change in a minor version.
 
 [CHANGELOG.md](CHANGELOG.md) lists what changed, and what code for 0.9.0 has to change.
 

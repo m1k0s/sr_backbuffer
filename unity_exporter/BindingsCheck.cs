@@ -719,8 +719,14 @@ internal static unsafe class BindingsCheck
 		// Unity's own threads come and go.
 		void ExpectThreads(string what, int wanted) { }
 #else
+		// The system still counts a thread for some milliseconds after it has been joined.
+		System.Threading.Thread.Sleep(100);
 		int threads = ProcessThreads();
-		void ExpectThreads(string what, int wanted) => Expect(what, ProcessThreads() - threads, wanted);
+		void ExpectThreads(string what, int wanted)
+		{
+			for (int wait = 0; wait < 1000 && ProcessThreads() - threads != wanted; ++wait) { System.Threading.Thread.Sleep(1); }
+			Expect(what, ProcessThreads() - threads, wanted);
+		}
 #endif
 		for (int i = 0; i < 3; ++i)
 		{
