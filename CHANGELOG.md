@@ -24,6 +24,11 @@ describes. A change to the pixels drawn is listed under Changed.
   ones past the cache. On an M3 Pro, a 2380x1546 frame of the pack viewer takes 0.23 ms to send
   rather than 0.48; on a Ryzen 7 5700G, converting a 3024x1898 one takes 0.67 ms rather than 1.21.
 
+### Fixed
+
+- On a Waveshare ESP32-S3-Touch-AMOLED-1.8 V1, turning the display to landscape and back with no frame
+  between no longer leaves portrait frames sent at half the speed.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
