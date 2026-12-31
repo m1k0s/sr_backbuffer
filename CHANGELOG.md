@@ -8,6 +8,12 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ## [Unreleased]
 
+### Added
+
+- An ESP-IDF project can add the library as a component, by this repository's URL. The component
+  compiles the implementations and the fonts, and `menuconfig` has its pixel format (README, "With
+  ESP-IDF").
+
 ### Changed
 
 - The desktops convert RGB565 frames for the window with NEON or SSE2 instructions, and store large

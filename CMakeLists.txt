@@ -1,0 +1,47 @@
+# The library as an ESP-IDF component, for a project that depends on this repository (README.md,
+# "With ESP-IDF"). Kconfig has its settings and idf_component.yml the files that a project gets.
+# tools/check/esp_idf.sh builds it in a project.
+#
+# It isn't for the apps, which platforms/*/build.sh and PlatformIO build. PlatformIO would take this
+# file for the apps' own if platformio.ini's framework were ESP-IDF rather than Arduino.
+if(NOT COMMAND idf_component_register)
+    message(FATAL_ERROR "This is an ESP-IDF component, not a project: README.md says how to use it and build the apps")
+endif()
+
+idf_component_register(
+    SRCS
+        "apps/shared/sr_backbuffer_implementation.c"
+        "apps/shared/sr_3d_implementation.c"
+        "apps/shared/sr_3d_scene_implementation.c"
+        "apps/shared/sr_assets_implementation.c"
+        "apps/shared/fonts.c"
+    INCLUDE_DIRS
+        "lib/backbuffer"
+        "lib/sr_3d"
+        "lib/sr_3d_scene"
+        "lib/sr_assets"
+        "apps/content/fonts"
+)
+
+# Public, so that what includes the headers is compiled as the library was: a pixel must be the same
+# in both, and the headers have inline functions of their own.
+if(CONFIG_SR_PIXEL_RGB565)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC SR_PIXEL_RGB565)
+else()
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC SR_PIXEL_RGB565_SWAPPED)
+endif()
+if(CONFIG_SR_HOT_IN_IRAM)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC "SR_HOT_SECTION=\".iram1.sr_hot\"")
+endif()
+
+# After the project's own optimisation, so it wins.
+if(CONFIG_SR_OPTIMIZE_O2)
+    target_compile_options(${COMPONENT_LIB} PRIVATE -O2)
+endif()
+
+# ESP-IDF compiles with -Wextra: these are what the README says to turn off with it.
+target_compile_options(${COMPONENT_LIB} PRIVATE
+    -Wno-unused-parameter
+    -Wno-missing-field-initializers
+    -Wno-implicit-fallthrough
+)

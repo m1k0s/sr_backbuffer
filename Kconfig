@@ -1,0 +1,37 @@
+menu "sr_backbuffer"
+
+    choice SR_PIXEL_FORMAT
+        prompt "Pixel format"
+        default SR_PIXEL_RGB565_SWAPPED
+        help
+            How a pixel is stored in memory, for the library and for the program that uses it. If
+            colours are wrong on the panel but shapes are right, try the other one, or change the
+            byte order in the panel's own settings.
+
+        config SR_PIXEL_RGB565_SWAPPED
+            bool "RGB565, high byte first"
+            help
+                The order that most panels on SPI and QSPI take their pixels in.
+
+        config SR_PIXEL_RGB565
+            bool "RGB565, low byte first"
+            help
+                The processor's own order, for a panel, or a bus, that swaps the bytes itself.
+    endchoice
+
+    config SR_HOT_IN_IRAM
+        bool "Keep the hot drawing code in internal RAM"
+        default y
+        help
+            The functions that run for every triangle and row of pixels run from internal RAM, not
+            from flash through the instruction cache, which is too small to hold them beside the
+            program. They take up to 10 KB. Turn it off if the program doesn't fit in internal RAM.
+
+    config SR_OPTIMIZE_O2
+        bool "Compile the library with -O2"
+        default y
+        help
+            The library is compiled for speed, whatever the project's own optimization level is.
+            Turn it off to compile it at the project's level, to debug it or to make it smaller.
+
+endmenu

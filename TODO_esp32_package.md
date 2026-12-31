@@ -587,9 +587,10 @@ documentation says so.
 One ESP-IDF component at the repository's root, `sr_backbuffer`, with the portable libraries, the
 fonts and both modules. The linker leaves out what a program doesn't call.
 
-- `CMakeLists.txt`, `idf_component.yml` and `Kconfig`: the pixel format, hot code in IRAM (on) and
-  `-O2` (on), as [#147](https://github.com/m1k0s/sr_backbuffer/issues/147) designed. Nuklear is left
-  out until it has examples that suit small displays.
+- `CMakeLists.txt`, `idf_component.yml` and `Kconfig`, built for the portable libraries and the
+  fonts: each module's step adds its files. Kconfig offers the two RGB565 formats alone, as
+  `sr_esp32.h` refuses XRGB8888, which no panel takes. Nuklear is left out until it has examples that
+  suit small displays.
 - The portable libraries are compiled from the implementation files in `apps/shared/`, which our apps
   build too.
 - `sr_backbuffer_create_resources_image(PARTITION FOLDER)`, a CMake function like ESP-IDF's
@@ -647,7 +648,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
 2. **The display on an `esp_lcd` panel**, with its example. The T-Display-S3's own driver then moves
    onto it: that panel is already sent to through `esp_lcd`, so one of our boards uses this path
    every day.
-3. **The packages**, with CI. From here `sr_esp32` can be used by others.
+3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component is
+   built, with the portable libraries and the fonts (`tools/check/esp_idf.sh`).
 4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.
 5. **The boards' panels**: each driver becomes a struct of functions in place of `lcd_*` functions
    chosen by `-DLCD_*`. Then `sr_esp32_board_display_create()`.

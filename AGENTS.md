@@ -1,7 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in this repository. This file holds what applies
-everywhere; each area's own traps are in an `AGENTS.md` in its folder.
+For AI coding agents: what applies everywhere. Each area's traps are in its folder's `AGENTS.md`.
 How the code works is in its comments and Doxygen. **Maintainer's setup**, at the end, applies
 only with access to the local CI; there it overrides the rest.
 
@@ -12,7 +11,7 @@ bitmaps and pixmaps, triangle interpolation, a small 3D mesh pipeline), a **Nukl
 backend that renders through it, and a test app that runs on four platforms, all building the
 same shared code behind a thin platform layer:
 
-- **ESP32-S3** (the primary target): PlatformIO and Arduino, for small SPI, QSPI and parallel
+- **ESP32-S3** (primary): PlatformIO and Arduino, for small SPI, QSPI and parallel
   panels. Hence `PROGMEM`, 565 pixels and fixed point everywhere.
 - **macOS** (AppKit), **Linux** (Xlib) and **Windows** (Win32 and GDI): desktop harnesses for
   developing and checking the library.
@@ -29,8 +28,9 @@ same shared code behind a thin platform layer:
 - `lib/sr_assets/`: asset packs (`sr_assets.h`). Notes there.
 - `apps/content/`: generated fonts (`tools/fonts/make_fonts.py`) and meshes shared by apps; an
   app's own meshes are in its `meshes/`. Single headers, included by bare name.
-- `apps/shared/`: the library's implementation files, which every app but the `hello_*`
-  examples builds through its `sources.txt`: one path, so ccache shares their objects.
+- `apps/shared/`: the library's and fonts' implementation files, which the ESP-IDF component and
+  (through `sources.txt`) every app but `hello_*` build: one path, for ccache.
+- `CMakeLists.txt`, `Kconfig`, `idf_component.yml`: the ESP-IDF component.
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `hello_platform/`, `orbit_camera/`,
@@ -51,19 +51,19 @@ same shared code behind a thin platform layer:
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c` the
   examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite run; `standalone.sh`
-  builds the headers alone, in C and C++; `codegen.py` checks the ESP32 build's pixel loops
-  against `codegen.txt`, `check_trace.py` a `--trace` recording.
+  builds the headers alone, in C and C++, `esp_idf.sh` the ESP-IDF component; `codegen.py` checks
+  the ESP32 build's pixel loops against `codegen.txt`, `check_trace.py` a `--trace`.
 - `tools/docs/`: `doxygen2md.py`, the API wiki's pages from the headers' Doxygen;
   `tools/land_wiki.py` publishes them. `perfetto_picture.py`: a trace's frame as a picture. Notes:
   `tools/docs/AGENTS.md`.
 - `tools/build/`: `build.c`, the program every desktop's `build.sh` (`build.bat`) runs. Notes:
   `tools/build/AGENTS.md`.
-- `tools/board.py`: builds, flashes and reads a board (`pad_function.py` is its assembler shim,
-  `pio_lock.py` its lock on `.pio`).
+- `tools/board.py`: builds, flashes and reads a board (`pad_function.py`: its assembler shim,
+  `pio_lock.py`: its lock on `.pio`).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `.claude/skills/`: procedures loaded when used: `/start`, `/sync`, `/land`, `/perf`, `/retro`.
-- `tools/precommit.sh`: the check before a commit; `tools/verify.sh` (`.bat`): CI's, locally.
+- `tools/precommit.sh`: the pre-commit check; `tools/verify.sh` (`.bat`): CI's, locally.
 - `tools/ci/`, `tools/ci.py`, `tools/ci_inputs.py`, `tools/land.py`, `tools/issues.py`: the
   maintainer's (see the end).
 - `tools/icons/make_icons.py`: Linux and Windows icons from the Mac's; rerun when it changes.
@@ -121,7 +121,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   runs, and a prompt such as Touch ID's; read its end once it finishes.
 - Performance is measured on the ESP32, not the hosts: `/perf` (`.claude/skills/perf/`).
 - Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
-  into `platforms/desktop/build_flags.txt`, `platformio.ini` and `compile_flags.txt`. A new app
+  into `platforms/desktop/build_flags.txt`, `platformio.ini`, `compile_flags.txt` and, in `lib/`,
+  `CMakeLists.txt` and `idf_component.yml`. A new app
   is a folder in `apps/` (`sources.txt` names what it builds from elsewhere; `resources/` holds
   files it ships).
 - `compile_flags.txt` and `.clangd` (root only: a second confuses editors) set up clangd for
