@@ -52,6 +52,7 @@ probes and frame rates.
 asking the user to press anything. `-DREPORT_INPUT=1` prints every event the app is given
 (`input: ...`, `report_input.h`), on the desktops too. `--trace frames.json` records the probes
 of a few seconds' frames as a timeline of both cores (`/perf`).
+`--esp-idf examples/esp_lcd_panel` runs an ESP-IDF project instead, built in Docker.
 A run waits while another has the board (`--no-wait`: exit 2), so flash only through `board.py`.
 
 ## Memory
