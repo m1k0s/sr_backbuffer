@@ -78,11 +78,33 @@ typedef struct
 {
     int8_t i2c_sda;         // the I2C bus, which all of a board's I2C devices share
     int8_t i2c_scl;
+    int8_t motion_axes[3];  // the motion sensor's axes along the backbuffer's x (right), y (down) and z (into the screen) at sr_display_rotation_0: 1, 2 or 3 for its x, y or z, negative for the opposite
     int8_t battery_adc_pin; // the GPIO that reads the battery through a 1:2 divider
 } board_wiring_t;
 
-// What reads a board's power. Its functions are called from the task that draws, read only once
-// start has returned true.
+// The drivers below are called from the task that draws, read only once start has returned true.
+
+// The units of a motion sensor's readings: this many to a g and to a degree a second.
+#define MOTION_PER_G        4096
+#define MOTION_PER_DPS      16
+
+// A motion sensor: an accelerometer and a gyroscope.
+typedef struct
+{
+    // Starts it at the rate nearest to rate samples a second that it has, which goes in
+    // *actual_rate. Returns false if it doesn't answer.
+    bool (*start)(const board_wiring_t* wiring, uint32_t rate, uint32_t* actual_rate);
+
+    // Reads the samples taken since the last read and adds them to acceleration and rotation_rate
+    // (x, y and z each, along the sensor's axes, in MOTION_PER_G and MOTION_PER_DPS), which the
+    // caller clears. Returns how many there were, or -1 if it didn't answer. A sample in
+    // acceleration is what the sensor measures, the opposite of gravity at rest.
+    int32_t (*read)(int32_t acceleration[3], int32_t rotation_rate[3]);
+} motion_driver_t;
+
+extern const motion_driver_t sr_esp32_motion_qmi8658;   // QST's QMI8658 on the I2C bus.
+
+// What reads a board's power.
 typedef struct
 {
     // Starts it. Returns false if it doesn't answer.
@@ -104,6 +126,7 @@ extern const power_driver_t sr_esp32_power_axp2101; // X-Powers' AXP2101 on the 
 struct sr_esp32_board_drivers_t
 {
     const panel_driver_t* panel;
+    const motion_driver_t* motion;
     const power_driver_t* power;
     board_wiring_t wiring;
 };

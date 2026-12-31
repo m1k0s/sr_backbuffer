@@ -22,6 +22,7 @@ idf_component_register(
         "platforms/esp32/lib/sr_esp32_board/board_lilygo_t_display_s3_amoled.c"
         "platforms/esp32/lib/sr_esp32_board/board_lilygo_t_display_s3_amoled_touch.c"
         "platforms/esp32/lib/sr_esp32_board/board_waveshare_s3_touch_amoled_1_8.c"
+        "platforms/esp32/lib/sr_esp32_board/motion_qmi8658.c"
         "platforms/esp32/lib/sr_esp32_board/panel_rm67162.cpp"
         "platforms/esp32/lib/sr_esp32_board/panel_sh8601.cpp"
         "platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp"

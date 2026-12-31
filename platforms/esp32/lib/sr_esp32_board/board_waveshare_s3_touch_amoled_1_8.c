@@ -4,11 +4,13 @@
 static const sr_esp32_board_drivers_t drivers =
 {
     .panel = &sr_esp32_panel_sh8601,
+    .motion = &sr_esp32_motion_qmi8658,
     .power = &sr_esp32_power_axp2101,
     .wiring =
     {
         .i2c_sda = 15,
         .i2c_scl = 14,
+        .motion_axes = { 2, -1, 3 },    // Checked by holding the board on each edge.
     },
 };
 
