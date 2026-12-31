@@ -5,7 +5,7 @@
 // which way the battery's current flows, its voltage from the chip's ADC and its charge from
 // the chip's fuel gauge. Three I2C reads a call.
 
-#include "i2c_bus.h"
+#include "sr_esp32_board_i2c.h"
 #include "power.h"
 
 #define POWER_ADDRESS           0x34
@@ -27,14 +27,14 @@ static i2c_master_dev_handle_t power_device = NULL;
 static bool power_set_bit(uint8_t reg, uint32_t bit)
 {
     uint8_t value;
-    return i2c_bus_read(power_device, reg, &value, 1) && i2c_bus_write(power_device, reg, (uint8_t)(value | (1u << bit)));
+    return sr_esp32_board_i2c_read(power_device, reg, &value, 1) && sr_esp32_board_i2c_write(power_device, reg, (uint8_t)(value | (1u << bit)));
 }
 
 bool power_init(int32_t sda, int32_t scl)
 {
     uint8_t id;
-    power_ready = i2c_bus_add(sda, scl, POWER_ADDRESS, POWER_I2C_HZ, &power_device)
-        && i2c_bus_read(power_device, POWER_REG_CHIP_ID, &id, 1) && id == POWER_CHIP_ID
+    power_ready = sr_esp32_board_i2c_add(sda, scl, POWER_ADDRESS, POWER_I2C_HZ, &power_device)
+        && sr_esp32_board_i2c_read(power_device, POWER_REG_CHIP_ID, &id, 1) && id == POWER_CHIP_ID
         && power_set_bit(POWER_REG_ADC_CTRL, 0) && power_set_bit(POWER_REG_GAUGE_CTRL, 3);
     return power_ready;
 }
@@ -43,7 +43,7 @@ bool power_read(power_reading_t* reading)
 {
     if (!power_ready) { return false; }
     uint8_t status[2];
-    if (!i2c_bus_read(power_device, POWER_REG_STATUS1, status, sizeof(status))) { return false; }
+    if (!sr_esp32_board_i2c_read(power_device, POWER_REG_STATUS1, status, sizeof(status))) { return false; }
     const bool usb = (status[0] & (1u << 5)) != 0;
     const bool battery = (status[0] & (1u << 3)) != 0;
     const uint32_t current = (status[1] >> 5) & 3u;
@@ -52,9 +52,9 @@ bool power_read(power_reading_t* reading)
     if (battery)
     {
         uint8_t data[2];
-        if (!i2c_bus_read(power_device, POWER_REG_PERCENT, data, 1)) { return false; }
+        if (!sr_esp32_board_i2c_read(power_device, POWER_REG_PERCENT, data, 1)) { return false; }
         percent = data[0] <= 100 ? data[0] : -1;
-        if (!i2c_bus_read(power_device, POWER_REG_BATTERY_MV, data, 2)) { return false; }
+        if (!sr_esp32_board_i2c_read(power_device, POWER_REG_BATTERY_MV, data, 2)) { return false; }
         mv = ((uint32_t)(data[0] & 0x1F) << 8) | data[1];
     }
     if (battery && current == 1)

@@ -16,7 +16,7 @@
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 
-#include "i2c_bus.h"
+#include "sr_esp32_board_i2c.h"
 #include "panel_driver.h"
 
 // The ESP32-S3-Touch-AMOLED-1.8's QSPI AMOLED controllers: the SH8601 on the original board
@@ -212,11 +212,11 @@ static bool sh8601_find_co5300(void)
 {
     for (uint32_t waited_ms = 0; waited_ms < LCD_PROBE_MS; waited_ms += LCD_PROBE_INTERVAL_MS)
     {
-        if (i2c_bus_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_FT3168_ADDRESS))
+        if (sr_esp32_board_i2c_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_FT3168_ADDRESS))
         {
             return false;
         }
-        if (i2c_bus_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_CST820_ADDRESS))
+        if (sr_esp32_board_i2c_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_CST820_ADDRESS))
         {
             return true;
         }

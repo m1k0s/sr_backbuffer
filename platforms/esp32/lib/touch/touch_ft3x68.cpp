@@ -10,7 +10,7 @@
 // high, so it's out of reset without touching the expander (pulsing the expander's pins kept
 // the original board's panel dark).
 
-#include "i2c_bus.h"
+#include "sr_esp32_board_i2c.h"
 #include "touch.h"
 
 #define TOUCH_ADDRESS       0x38
@@ -29,14 +29,14 @@ static i2c_master_dev_handle_t touch_device = NULL;
 
 bool touch_ft3x68_init(int32_t sda, int32_t scl)
 {
-    return i2c_bus_add(sda, scl, TOUCH_ADDRESS, TOUCH_I2C_HZ, &touch_device);
+    return sr_esp32_board_i2c_add(sda, scl, TOUCH_ADDRESS, TOUCH_I2C_HZ, &touch_device);
 }
 
 int32_t touch_ft3x68_read(touch_point_t* points, bool* key)
 {
     *key = false;
     uint8_t data[TOUCH_READ_LENGTH];
-    if (touch_device == NULL || !i2c_bus_read(touch_device, TOUCH_REG_STATUS, data, sizeof(data)))
+    if (touch_device == NULL || !sr_esp32_board_i2c_read(touch_device, TOUCH_REG_STATUS, data, sizeof(data)))
     {
         return -1;
     }
