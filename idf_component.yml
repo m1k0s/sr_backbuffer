@@ -1,0 +1,38 @@
+# The library as an ESP-IDF component, for ESP-IDF's component manager (CMakeLists.txt).
+# The version is SR_BACKBUFFER_VERSION, which tools/check/esp_idf.sh compares it with.
+version: "1.1.0"
+description: >-
+  A fixed-point software rasteriser for small displays: 2D shapes, text, images and gradients, 3D
+  meshes, a scene graph and asset packs. It draws whole frames or, where a frame doesn't fit in RAM,
+  bands of rows
+url: https://github.com/m1k0s/sr_backbuffer
+repository: https://github.com/m1k0s/sr_backbuffer.git
+documentation: https://github.com/m1k0s/sr_backbuffer/wiki
+issues: https://github.com/m1k0s/sr_backbuffer/issues
+license: Zlib
+tags:
+  - graphics
+  - display
+  - lcd
+  - 3d-graphics
+  - font
+dependencies:
+  idf: ">=5.5"
+# What a project gets of the repository: the files that CMakeLists.txt names and the notices.
+files:
+  exclude:
+    - "**/*"
+  include:
+    - CMakeLists.txt
+    - Kconfig
+    - idf_component.yml
+    - LICENSE
+    - THIRD_PARTY_NOTICES.md
+    - README.md
+    - CHANGELOG.md
+    - lib/backbuffer/*.h
+    - lib/sr_3d/*.h
+    - lib/sr_3d_scene/*.h
+    - lib/sr_assets/*.h
+    - apps/shared/*.c
+    - apps/content/fonts/*

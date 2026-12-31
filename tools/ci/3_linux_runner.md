@@ -11,8 +11,13 @@ Windows: [4_windows_runner.md](4_windows_runner.md).
 from the image its label names: `sr-ci-ubuntu`, which `deploy.sh` builds on debian from
 `job-ubuntu.Dockerfile`, Gitea's `runner-images:ubuntu-latest` (1.7 GB) with the packages the
 Linux job installs, so that its apt-get step skips. A package added to that step goes in the
-Dockerfile too. Two jobs at once: in containers, the ESP32 builds don't meet PlatformIO's shared-package
+Dockerfile too. Three jobs at once: in containers, the ESP32 builds don't meet PlatformIO's shared-package
 race (`platforms/esp32/AGENTS.md`).
+
+The `esp_idf` job starts a second container beside its own, through the same socket, from ESP-IDF's
+image (`tools/check/esp_idf.sh`). The image takes 9 GB of debian's disk, and a new version doesn't
+remove the last one: `docker rmi espressif/idf:<version>`. Its ccache is the volume
+`sr-ccache-esp-idf`.
 
 Three settings in `runner.yaml` that it doesn't work without:
 

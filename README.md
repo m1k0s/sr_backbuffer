@@ -120,8 +120,9 @@ This is Nuklear's own demo, drawn by `nuklear_backbuffer.h`. Build `demo` with
 
 ## Using the libraries
 
-Copy the headers you need from `lib/` into your project. Include them the same way everywhere,
-and in exactly one C or C++20 file define the implementation first:
+In an ESP-IDF project, [add the repository as a component](#with-esp-idf). Anywhere else, copy the
+headers you need from `lib/` into your project. Include them the same way everywhere, and in exactly
+one C or C++20 file define the implementation first:
 
 ```c
 #define SR_BACKBUFFER_IMPLEMENTATION
@@ -151,6 +152,42 @@ sr_display_present(display);
 
 `sr_display_create()` takes your screen's send and wait functions. `platforms/` has them for
 each platform here: an ESP32 panel's DMA, an AppKit view, an X11 window and a GDI one.
+
+### With ESP-IDF
+
+The repository is a component for ESP-IDF 5.5 and later. Name it in your project's
+`main/idf_component.yml`:
+
+```yaml
+dependencies:
+  sr_backbuffer:
+    git: https://github.com/m1k0s/sr_backbuffer.git
+```
+
+A line under `git` with a release's tag, such as `version: v1.2.0`, keeps the project on that
+release. The first release that has the component is the one after 1.1.0.
+
+Then include the headers and the fonts that you use, such as `sr_3d.h` and
+`noto_sans_regular_8pt_7b.h`. The component compiles their implementations, so don't define any
+`*_IMPLEMENTATION`. It doesn't have the Nuklear renderer.
+
+`idf.py menuconfig` has the component's settings, under Component config > sr_backbuffer:
+
+- **The pixel format** is `SR_PIXEL_RGB565_SWAPPED` or `SR_PIXEL_RGB565`, for the library and your
+  program alike.
+- **The hot drawing code** runs from internal RAM, of which it takes up to 10 KB.
+- **The library is compiled with `-O2`**, whatever your project's optimisation level is.
+
+Set the headers' other switches in the project's `CMakeLists.txt`, between its `include()` and its
+`project()`. A `#define` in your own code doesn't reach the library's files.
+
+```cmake
+idf_build_set_property(COMPILE_DEFINITIONS "SR_DITHER=0" APPEND)
+```
+
+ESP-IDF's own defaults are not the fastest. In `menuconfig`, raise the processor's speed, which is
+160 MHz where an ESP32-S3 can run at 240, and turn off assertions. Drawing 3D meshes adds about
+800 KB to a program, so choose a partition table with more room for it than the default's 1 MB.
 
 ### Drawing without a screen
 
@@ -245,7 +282,8 @@ lib/
   nuklear/           nuklear_backbuffer.h and .c
 apps/
   content/           fonts/ and meshes/: generated single headers
-  shared/            the libraries' implementation files, which the apps build from
+  shared/            the libraries' and fonts' implementation files, which the apps and the ESP-IDF
+                     component build from
   demo/              the test app, its scenes (tests*.c) and the performance suite (tests_perf.c)
   hello_2d_world/    and the other examples, one app.c each
   */resources/       files an app ships, such as its asset packs (.srpack)

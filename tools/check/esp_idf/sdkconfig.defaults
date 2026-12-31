@@ -1,0 +1,4 @@
+# standalone.c's scenes need more stack than app_main()'s task has by default, 3.5 KB.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+# It links all of the 3D code, too much for the default app partition, 1 MB.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

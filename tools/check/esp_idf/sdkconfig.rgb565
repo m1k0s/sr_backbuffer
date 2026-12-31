@@ -1,0 +1,2 @@
+# The pixel format that isn't the default, as menuconfig writes it.
+CONFIG_SR_PIXEL_RGB565=y
