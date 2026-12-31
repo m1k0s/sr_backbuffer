@@ -66,7 +66,7 @@ With one of our boards:
 
 void app_main(void)
 {
-    sr_display_t* display = sr_esp32_board_display_create(&sr_esp32_board_t_display_s3_amoled_touch, sr_display_rotation_90);
+    sr_display_t* display = sr_esp32_board_display_create(&sr_esp32_board_lilygo_t_display_s3_amoled_touch, sr_display_rotation_90);
     if (display == NULL) { return; }
 
     uint32_t last_held = 0;
@@ -167,26 +167,12 @@ a `send` of their own on ESP-IDF's SPI driver, as the SH8601's landscape needs c
 
 ## The API: `sr_esp32_board.h`
 
-The whole public surface: 9 functions, 1 macro, 4 boards, 7 structs and 3 enums. One board at a
-time, as it is the board the program runs on.
+The boards, `sr_esp32_board_display_create()` and the functions for the panel are built:
+`platforms/esp32/lib/sr_esp32_board/sr_esp32_board.h` has their declarations. What is left:
 
 ```c
-#pragma once
-
-#include <stdbool.h>
-#include <stdint.h>
-#include "sr_backbuffer.h"
-#include "sr_esp32.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The most touches sr_esp32_board_read_touch() gives at once. */
 #define SR_ESP32_BOARD_TOUCHES_MAX 6
-
-/** A board's drivers: its panel, touch controller, buttons, motion sensor and power. Internal. */
-typedef struct sr_esp32_board_drivers_t sr_esp32_board_drivers_t;
 
 /** A board's buttons: bits of what sr_esp32_board_read_buttons() returns. */
 typedef enum
@@ -195,87 +181,14 @@ typedef enum
     SR_ESP32_BUTTON_2 = 1 << 1      ///< The second.
 } sr_esp32_button_t;
 
-/** A board: what a program may want to know of it. Use one of those declared below. */
-typedef struct
-{
-    const char* name;                           ///< Its name.
-    uint16_t width;                             ///< Its panel's width at sr_display_rotation_0, in pixels.
-    uint16_t height;                            ///< Its height.
-    uint8_t safe_inset;                         ///< How far in from every edge to keep content, out from under the rounded corners, in pixels.
-    uint32_t buttons;                           ///< The buttons it has: sr_esp32_button_t bits.
-    int8_t te_pin;                              ///< The GPIO that rises as each refresh of the panel ends, or -1 if it isn't wired.
-    const sr_esp32_board_drivers_t* drivers;    ///< Internal.
-} sr_esp32_board_t;
+// At the end of sr_esp32_board_t:
+    uint32_t buttons;       ///< The buttons it has: sr_esp32_button_t bits.
 
-/** LilyGO's T-Display-S3: 170x320, two buttons. */
-extern const sr_esp32_board_t sr_esp32_board_t_display_s3;
-/** LilyGO's T-Display-S3-AMOLED without touch: 240x536, two buttons (one on V2). */
-extern const sr_esp32_board_t sr_esp32_board_t_display_s3_amoled;
-/** LilyGO's T-Display-S3-AMOLED with touch: 240x536, one button and a touch key. */
-extern const sr_esp32_board_t sr_esp32_board_t_display_s3_amoled_touch;
-/** Waveshare's ESP32-S3-Touch-AMOLED-1.8, V1 and V2: 368x448, touch, motion, one button. */
-extern const sr_esp32_board_t sr_esp32_board_waveshare_s3_touch_amoled;
+// At the end of sr_esp32_board_args_t:
+    uint16_t motion_rate;   ///< How many motion samples a second to take, or the nearest the sensor has. 0 leaves it off.
 
-/**
- *  sr_esp32_board_display_create()'s last argument and the optional ones after it, given by name.
- *  Those left out are 0.
- */
-typedef struct
-{
-    sr_display_rotation_t rotation; ///< How the panel is turned: the last positional argument. 90 and 270 are landscape on every board.
-    bool rotatable;                 ///< True if sr_esp32_board_set_rotation() will turn it: the memory for its largest shape is then taken at once.
-    uint16_t band_rows;             ///< How many rows are drawn and sent at a time, a multiple of 4. 0 for SR_ESP32_BAND_ROWS.
-    bool one_core;                  ///< True to start no worker thread.
-    uint16_t motion_rate;           ///< How many motion samples a second to take, or the nearest the sensor has. 0 leaves it off.
-    sr_allocator_t allocator;       ///< For the display and its recording. 0 for sr_esp32_allocator().
-} sr_esp32_board_args_t;
-
-/**
- *  Starts a board: its panel, touch controller, buttons and power reading, and its motion sensor if
- *  asked. Call it once, from the task that will draw. Every other function here is for that task
- *  alone and needs the board started.
- *
- *  The board's I2C devices share one bus, on I2C_NUM_0, through ESP-IDF's i2c_master driver. The
- *  program can't use ESP-IDF's older I2C driver as well.
- *  @param board    the board. Only the drivers of boards that the program names are linked.
- *  @param args     the rotation and the optional arguments (sr_esp32_board_args_t).
- *  @return the display, or NULL if the panel can't be started or there isn't the memory, having
- *  logged which. A touch controller or sensor that doesn't answer is logged, then reads as absent.
- */
-sr_display_t* sr_esp32_board_display_create_with_args(const sr_esp32_board_t* board, sr_esp32_board_args_t args);
-
-/**
- *  Starts a board: sr_esp32_board_display_create_with_args() with the rotation last, then any
- *  optional arguments by name.
- *  @code
- *  sr_esp32_board_display_create(&sr_esp32_board_t_display_s3, sr_display_rotation_90);
- *  @endcode
- */
-#define sr_esp32_board_display_create(board, ...) \
-    sr_esp32_board_display_create_with_args(board, SR_ARGS(sr_esp32_board_args_t){ .rotation = __VA_ARGS__ })
-
-/**
- *  Turns the display between frames. 90 and 270 exchange its backbuffer's width and height.
- *  @param display  the board's display.
- *  @param rotation the rotation.
- *  @return false without the memory for the new shape, which leaves the display as it was.
- */
-bool sr_esp32_board_set_rotation(sr_display_t* display, sr_display_rotation_t rotation);
-
-/**
- *  Turns the panel off or on between frames. Off, it draws next to no power: send no frames until
- *  it is on again.
- *  @param display  the board's display.
- *  @param on       true to turn it on.
- */
-void sr_esp32_board_set_panel_on(sr_display_t* display, bool on);
-
-/**
- *  Sets the panel's brightness between frames, while it is on. It lasts while the panel is off.
- *  @param display  the board's display.
- *  @param level    0, the darkest, to 255, or -1 for the panel's default.
- */
-void sr_esp32_board_set_brightness(sr_display_t* display, int32_t level);
+// sr_esp32_board_display_create() also starts the touch controller, buttons and power reading, and
+// the motion sensor if asked. One that doesn't answer is logged, then reads as absent.
 
 /**
  *  Reads the buttons. Call it once a frame and compare with the last call for those just pressed.
@@ -365,16 +278,6 @@ typedef struct
  *  @return false, leaving power alone, if it can't be read.
  */
 bool sr_esp32_board_read_power(sr_esp32_power_t* power);
-
-/**
- *  Returns the board that was started, such as for its safe_inset.
- *  @return the board, or NULL before sr_esp32_board_display_create().
- */
-const sr_esp32_board_t* sr_esp32_board(void);
-
-#ifdef __cplusplus
-}
-#endif
 ```
 
 ### What a board is made of
@@ -385,7 +288,7 @@ pointers to drivers, each a struct of functions, NULL for what the board lacks:
 ```
 struct sr_esp32_board_drivers_t
 {
-    const panel_driver_t* panel;        // built: panel_driver.h
+    const panel_driver_t* panel;        // built, with the struct: sr_esp32_board_internal.h
     const buttons_driver_t* buttons;    // start, read: from GPIOs on today's boards
     const touch_driver_t* touch[2];     // start, read: the first that answers
     const motion_driver_t* motion;
@@ -394,9 +297,9 @@ struct sr_esp32_board_drivers_t
 };
 ```
 
-Naming a board links its drivers and no others. It is private so that it can change: a user with
-other hardware uses `sr_esp32` with drivers of their own. Made public later, it would let them
-describe a board.
+Naming a board links its drivers and no others, as each board is in a file of its own. The struct is
+private so that it can change: a user with other hardware uses `sr_esp32` with drivers of their own.
+Made public later, it would let them describe a board.
 
 Room for boards we don't have, none of it built until we do:
 
@@ -545,8 +448,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
 3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component is
    built, with the portable libraries and the fonts (`tools/check/esp_idf.sh`).
 4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.
-5. **The boards' panels**: each driver is a struct of functions (`panel_driver_t`), and
-   `panel_display.c` makes a display of one. Built. Then `sr_esp32_board_display_create()`.
+5. **The boards' panels**: `sr_esp32_board_display_create()`. Built, with the I2C bus that the
+   Waveshare board's panel and its other devices share.
 6. **The boards' input, motion and power**, and the example.
 
 **Measured before and after steps 1, 2, 5 and 6**, on a board: the perf suite and Ruin Dash on the

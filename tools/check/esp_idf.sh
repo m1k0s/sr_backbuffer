@@ -16,6 +16,9 @@
 #     ESP32-S3 in both pixel formats and for the ESP32-C3
 #   - the package's example, examples/esp_lcd_panel, builds without warnings for the same three. The
 #     emulator has no panel: tools/board.py --esp-idf runs it on a board
+#   - a program links the drivers of the board that it names (sr_esp32_board.h) and no others. The
+#     example names none, so it has none of them, nor ESP-IDF's I2C driver, which checks at start-up
+#     that the program doesn't use the older one
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
 #
@@ -63,17 +66,31 @@ run pack compote component pack --name sr_backbuffer --dest-dir "$out"
 mkdir "$out/sr_backbuffer"
 tar -xf "$out/sr_backbuffer_$version.tgz" -C "$out/sr_backbuffer"
 
-# build NAME PROJECT TARGET FORMAT: builds a project for a chip in a pixel format, without warnings.
+# build NAME PROJECT TARGET FORMAT [OPTION...]: builds a project for a chip in a pixel format,
+# without warnings, with idf.py's options.
 build()
 {
-    local defaults=sdkconfig.defaults
+    local name=$1 project=$2 target=$3 defaults=sdkconfig.defaults
     [ "$4" = RGB565_SWAPPED ] || defaults="$defaults;$PWD/tools/check/esp_idf/sdkconfig.rgb565"
-    run "$1-build" idf.py -C "$2" -D IDF_TARGET="$3" -D SDKCONFIG_DEFAULTS="$defaults" build || return 1
-    if grep -q 'warning:' "$out/$1-build.log"; then
-        grep -A 5 'warning:' "$out/$1-build.log"
-        echo "esp_idf.sh: $1 builds with warnings"
+    shift 4
+    run "$name-build" idf.py -C "$project" -D IDF_TARGET="$target" -D SDKCONFIG_DEFAULTS="$defaults" "$@" build || return 1
+    if grep -q 'warning:' "$out/$name-build.log"; then
+        grep -A 5 'warning:' "$out/$name-build.log"
+        echo "esp_idf.sh: $name builds with warnings"
         return 1
     fi
+}
+
+# drivers NAME PROJECT EXPECTED: checks which of the files with a board, its drivers or ESP-IDF's I2C
+# driver a build has linked, from the list at the top of its map.
+drivers()
+{
+    local map found
+    map=$(echo "$2"/build/*.map)
+    found=$(sed '/^Discarded input sections/,$d' "$map" |
+        grep -oE '^[^ ]*(/libsr_backbuffer\.a\((board|panel|sr_esp32_board)[a-z0-9_]*|/libesp_driver_i2c\.a\(i2c_master)\.' |
+        sed -E 's/.*\(//; s/\.$//' | sort -u | tr '\n' ' ')
+    [ "$found" = "$3" ] || { echo "esp_idf.sh: $1 links \"$found\", not \"$3\""; return 1; }
 }
 
 # example TARGET FORMAT: builds the package's example, in a copy of the package, whose folder needs
@@ -84,7 +101,19 @@ example()
     mkdir "$out/$name"
     cp -R "$out/sr_backbuffer" "$out/$name"
     build "$name" "$out/$name/sr_backbuffer/examples/esp_lcd_panel" "$1" "$2" || return 1
+    drivers "$name" "$out/$name/sr_backbuffer/examples/esp_lcd_panel" "" || return 1
     echo "  ok      $name"
+}
+
+# boards: builds a program for a board without an I2C bus, then for the one with it.
+boards()
+{
+    cp -R tools/check/esp_idf "$out/boards"
+    build boards-lilygo "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_lilygo_t_display_s3 || return 1
+    drivers boards-lilygo "$out/boards" "board_lilygo_t_display_s3 panel_st7789 sr_esp32_board " || return 1
+    build boards-waveshare "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_waveshare_s3_touch_amoled_1_8 || return 1
+    drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 i2c_master panel_sh8601 sr_esp32_board sr_esp32_board_i2c " || return 1
+    echo "  ok      boards"
 }
 
 # check TARGET FORMAT: builds the project, runs it and compares what it draws with a computer's
@@ -108,7 +137,7 @@ check()
 }
 
 # At the same time, as much of a build runs on one core.
-pids=
+boards & pids=$!
 for step in check example; do
     $step esp32s3 RGB565_SWAPPED & pids="$pids $!"
     $step esp32s3 RGB565 & pids="$pids $!"

@@ -17,9 +17,15 @@ describes. A change to the pixels drawn is listed under Changed.
   `sr_esp32_display_create()` makes a display on any panel that `esp_lcd` drives, which draws one band
   of rows while it sends another, and `sr_esp32_run_parallel()` draws 3D on both cores.
   `examples/esp_lcd_panel/` is a project for a T-Display-S3 or an ST7789 on SPI.
+- `sr_esp32_board.h`, a preview, starts a LilyGO T-Display-S3, a LilyGO T-Display-S3-AMOLED (with
+  touch or without) or a Waveshare ESP32-S3-Touch-AMOLED-1.8 and makes a display on its panel:
+  `sr_esp32_board_display_create()`. The display can be turned, dimmed and switched off. Only the
+  drivers of the board that a program names are linked.
 
 ### Changed
 
+- The rows of a board's bands are set with `SR_ESP32_BAND_ROWS`, in place of `LCD_BAND_ROWS`. A whole
+  frame is the panel's longer side or more, such as 1024, not 0.
 - The desktops convert RGB565 frames for the window with NEON or SSE2 instructions, and store large
   ones past the cache. On an M3 Pro, a 2380x1546 frame of the pack viewer takes 0.23 ms to send
   rather than 0.48; on a Ryzen 7 5700G, converting a 3024x1898 one takes 0.67 ms rather than 1.21.
