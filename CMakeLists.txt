@@ -15,12 +15,17 @@ idf_component_register(
         "apps/shared/sr_3d_scene_implementation.c"
         "apps/shared/sr_assets_implementation.c"
         "apps/shared/fonts.c"
+        "platforms/esp32/lib/sr_esp32/sr_esp32_display.c"
+        "platforms/esp32/lib/sr_esp32/sr_esp32_memory.c"
+        "platforms/esp32/lib/sr_esp32/sr_esp32_worker.c"
     INCLUDE_DIRS
         "lib/backbuffer"
         "lib/sr_3d"
         "lib/sr_3d_scene"
         "lib/sr_assets"
         "apps/content/fonts"
+        "platforms/esp32/lib/sr_esp32"
+    REQUIRES esp_lcd
 )
 
 # Public, so that what includes the headers is compiled as the library was: a pixel must be the same

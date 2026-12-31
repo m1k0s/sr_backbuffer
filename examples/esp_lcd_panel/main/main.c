@@ -1,0 +1,79 @@
+// Draws on a panel with sr_backbuffer: a ball that bounces off the edges, and how many frames were
+// drawn in the last second.
+//
+// The number can be higher than the whole frames that the panel's bus could carry, as only the bands
+// of rows that have changed are sent.
+//
+// menuconfig chooses the panel, under Example. For another one, write a file like panel_t_display_s3.c
+// or panel_st7789_spi.c: its panel_start() starts the panel with esp_lcd, and nothing here changes.
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <esp_log.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "sr_backbuffer.h"
+#include "sr_esp32.h"
+#include "noto_sans_regular_8pt_7b.h"
+#include "panel.h"
+
+#define BALL_SIZE 60
+
+// Where something is that moves from 0 to range and back, a pixel every us_per_pixel microseconds.
+static int32_t bounce(int64_t us, int32_t us_per_pixel, int32_t range)
+{
+    const int32_t moved = (int32_t)(us / us_per_pixel % (2 * range));
+    return moved < range ? moved : 2 * range - moved;
+}
+
+static void draw(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, uint32_t frames_per_second)
+{
+    char text[40];
+    const int length = snprintf(text, sizeof(text), "%dx%d, %" PRIu32 " frames a second", backbuffer->width, backbuffer->height, frames_per_second);
+
+    // Each frame draws every pixel, as the last frame's aren't kept.
+    sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
+    sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, BALL_SIZE, BALL_SIZE, sr_pack_pixel(240, 140, 60));
+    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)length, text, 8, 20, 0, 0, &noto_sans_regular_8pt_7b, SR_PIXEL_WHITE);
+}
+
+void app_main(void)
+{
+    const panel_t panel = panel_start();
+    sr_display_t* display = sr_esp32_display_create(panel.io, panel.panel, panel.width, panel.height);
+    if (display == NULL) { return; }    // It has logged why.
+
+    int64_t second = esp_timer_get_time();
+    uint32_t frames = 0;
+    uint32_t frames_per_second = 0;
+    int32_t x = -1;
+    int32_t y = -1;
+    for (;;)
+    {
+        const int64_t now = esp_timer_get_time();
+        if (now - second >= 1000000)
+        {
+            frames_per_second = frames;
+            frames = 0;
+            second = now;
+            ESP_LOGI("example", "%" PRIu32 " frames a second", frames_per_second);
+            // ESP-IDF's idle task must run now and then, or its watchdog complains: a program that
+            // draws all the time may never leave it any.
+            vTaskDelay(1);
+        }
+
+        const int32_t last_x = x;
+        const int32_t last_y = y;
+        x = bounce(now, 5000, panel.width - BALL_SIZE);
+        y = bounce(now, 8000, panel.height - BALL_SIZE);
+        // The panel shows this frame already.
+        if (x == last_x && y == last_y) { continue; }
+
+        sr_display_wait(display);
+        draw(display->backbuffer, x, y, frames_per_second);
+        // The frame can still be being sent when this returns.
+        sr_display_present(display);
+        ++frames;
+    }
+}

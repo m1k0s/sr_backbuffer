@@ -34,7 +34,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DOX = os.path.join(REPO, "lib", "backbuffer", "backbuffer.dox")
 TOOL = "tools/docs/doxygen2md.py"
 # The headers in the order Home and the sidebar list them; any other comes after, A to Z.
-HEADER_ORDER = ["sr_backbuffer.h", "sr_3d.h", "sr_3d_scene.h", "sr_assets.h", "nuklear_backbuffer.h", "app.h", "platform.h"]
+HEADER_ORDER = ["sr_backbuffer.h", "sr_3d.h", "sr_3d_scene.h", "sr_assets.h", "nuklear_backbuffer.h", "sr_esp32.h", "app.h", "platform.h"]
 # The interface between an app and a platform, listed after the libraries under a heading.
 APP_HEADERS = {"app.h", "platform.h"}
 APP_HEADING = "Writing an app"
@@ -47,7 +47,8 @@ APP_INTRODUCTION = ("An app in this repository's `apps/` implements [`app.h`](ap
 GUIDES = ["docs/profiling.md", "docs/live_profiling.md", "docs/scripting.md"]
 GUIDES_HEADING = "Guides"
 # The folders the headers are in.
-HEADER_FOLDERS = ["lib/backbuffer", "lib/sr_3d", "lib/sr_3d_scene", "lib/sr_assets", "lib/nuklear", "platforms/common"]
+HEADER_FOLDERS = ["lib/backbuffer", "lib/sr_3d", "lib/sr_3d_scene", "lib/sr_assets", "lib/nuklear", "platforms/common",
+                  "platforms/esp32/lib/sr_esp32"]
 # The prefixes of the symbols the text links where Doxygen didn't.
 LINKED_PREFIXES = ("sr_", "nk_", "app_", "platform_")
 GITHUB_SOURCE_LINK = "https://github.com/m1k0s/sr_backbuffer/blob/{commit}/{path}#L{line}"

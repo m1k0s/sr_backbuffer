@@ -7,8 +7,8 @@ options). What a change can break:
   public declaration of a header with groups is in one: inside a group's `@{ ... @}`
   (`@defgroup` where it starts, `@addtogroup` where it resumes), or `@ingroup` in its own
   comment. The script fails on a header that mixes grouped and ungrouped declarations. A header
-  without groups (`sr_assets.h`, `nuklear_backbuffer.h`, `app.h`, `platform.h`) is one page.
-  `app.h` and `platform.h` go under Home's "Writing an app" (`APP_HEADERS`).
+  without groups (`sr_assets.h`, `nuklear_backbuffer.h`, `sr_esp32.h`, `app.h`, `platform.h`) is
+  one page. `app.h` and `platform.h` go under Home's "Writing an app" (`APP_HEADERS`).
 - A group's introduction is the text after its `@defgroup` line; its first sentence lists it on
   Home and on its header's page.
 - A guide is a Markdown file in `docs/`, listed in `GUIDES`: its title names its page, so it differs

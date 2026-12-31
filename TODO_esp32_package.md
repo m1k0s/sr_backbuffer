@@ -106,112 +106,10 @@ if (sr_esp32_resources_open("resources", &resources) == ESP_OK)
 The whole public surface: 9 functions, 1 macro, 2 structs and 3 build switches.
 
 ```c
-#pragma once
+// The display, the allocators and the worker are built: platforms/esp32/lib/sr_esp32/sr_esp32.h has
+// their declarations. What is left:
 
-#include <stdbool.h>
-#include <stdint.h>
 #include <esp_err.h>
-#include <esp_lcd_types.h>
-#include "sr_backbuffer.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/** How many rows a band has unless sr_esp32_display_args_t::band_rows says. 64 by default. */
-#ifndef SR_ESP32_BAND_ROWS
-#define SR_ESP32_BAND_ROWS 64
-#endif
-
-/** The worker thread's stack, in bytes, from internal RAM. 8192 by default. Set it for the whole build. */
-#ifndef SR_ESP32_WORKER_STACK
-#define SR_ESP32_WORKER_STACK 8192
-#endif
-
-/** The internal RAM that sr_esp32_allocator() leaves free for ESP-IDF, in bytes. 16384 by default. Set it for the whole build. */
-#ifndef SR_ESP32_INTERNAL_RESERVE
-#define SR_ESP32_INTERNAL_RESERVE 16384
-#endif
-
-/**
- *  sr_esp32_display_create()'s last argument and the optional ones after it, given by name. Those
- *  left out are 0.
- */
-typedef struct
-{
-    uint16_t height;            ///< The panel's height in pixels: the last positional argument.
-    uint16_t band_rows;         ///< How many rows are drawn and sent at a time. 0 for SR_ESP32_BAND_ROWS; height or more for a whole frame.
-    bool one_core;              ///< True to start no worker thread: 3D is then drawn on the calling task alone.
-    sr_allocator_t allocator;   ///< For the display and its recording. 0 for sr_esp32_allocator().
-} sr_esp32_display_args_t;
-
-/**
- *  Creates a display on a panel that esp_lcd drives. The panel must be started and turned on, with
- *  its rotation and gap set, and take pixels in the library's format (SR_PIXEL_RGB565_SWAPPED for
- *  one on SPI or a parallel bus). The display draws in bands from DMA-capable internal RAM and
- *  sends one while it draws the next.
- *
- *  Call it from the task that will draw, on the core that it stays on: the worker thread that
- *  shares 3D work is started on the other one.
- *  @param io       the panel's IO. The display takes over its on_color_trans_done callback.
- *  @param panel    the panel. It and io must stay valid until the display is destroyed, which
- *                  doesn't delete them.
- *  @param width    the panel's width in pixels, as it is turned.
- *  @param args     the height and the optional arguments (sr_esp32_display_args_t).
- *  @return the display, for sr_display_destroy(), or NULL without the memory for it, having logged
- *  what was missing. If only the worker can't be started, it logs that and draws on one core.
- */
-sr_display_t* sr_esp32_display_create_with_args(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t panel, uint16_t width, sr_esp32_display_args_t args);
-
-/**
- *  Creates a display on a panel: sr_esp32_display_create_with_args() with the height last, then any
- *  optional arguments by name.
- *  @code
- *  sr_esp32_display_create(io, panel, 320, 170);
- *  sr_esp32_display_create(io, panel, 320, 170, .band_rows = 32, .one_core = true);
- *  @endcode
- */
-#define sr_esp32_display_create(io, panel, width, ...) \
-    sr_esp32_display_create_with_args(io, panel, width, SR_ARGS(sr_esp32_display_args_t){ .height = __VA_ARGS__ })
-
-/**
- *  Returns the allocator for the libraries' own data: blocks of up to 4 KB come from internal RAM
- *  while that leaves SR_ESP32_INTERNAL_RESERVE free there, and the rest from PSRAM. Without PSRAM,
- *  every block is internal and nothing is held back. Any task can use it. sr_allocator_usage()
- *  tells what it holds.
- *  @return the allocator. Each call returns the same one.
- */
-sr_allocator_t sr_esp32_allocator(void);
-
-/**
- *  Returns the allocator for pixels that are sent to a panel: DMA-capable internal RAM, in blocks
- *  aligned to 16 bytes. Any task can use it. sr_allocator_usage() tells what it holds.
- *  @return the allocator. Each call returns the same one.
- */
-sr_allocator_t sr_esp32_pixel_allocator(void);
-
-/**
- *  Runs jobs on both cores, as an sr_run_parallel_t, and returns once they have all run. A
- *  display's run is this function. If jobs are already running, whether another task's or the one
- *  that calls this, the calling task runs all of the new ones itself. It also does so when there is
- *  no worker thread.
- *  @param job      the job.
- *  @param data     passed to every job.
- *  @param count    how many jobs to run.
- */
-void sr_esp32_run_parallel(sr_job_t job, void* data, uint32_t count);
-
-/**
- *  Returns how many threads sr_esp32_run_parallel() runs jobs on, the calling one included.
- *  @return 2 once a display has started the worker, otherwise 1.
- */
-uint32_t sr_esp32_thread_count(void);
-
-/**
- *  Returns the most of its stack that the worker has used, for choosing SR_ESP32_WORKER_STACK.
- *  @return the bytes used since it started, or 0 if there is no worker.
- */
-uint32_t sr_esp32_worker_stack_used(void);
 
 /** A resource pack mapped from flash: see sr_esp32_resources_open(). Its fields are internal. */
 typedef struct
@@ -247,10 +145,6 @@ const void* sr_esp32_resources_find(const sr_esp32_resources_t* resources, const
  *  @param resources    the pack.
  */
 void sr_esp32_resources_close(sr_esp32_resources_t* resources);
-
-#ifdef __cplusplus
-}
-#endif
 ```
 
 ### How a frame reaches the panel
@@ -557,14 +451,15 @@ apart from the recording, which grows by doubling and is kept. The header says t
 `band_rows = 32` beside Wi-Fi.
 
 **A transfer that fails.** `esp_lcd_panel_draw_bitmap()` can return an error, and then
-`on_color_trans_done` never comes. The display must not wait for it: it logs the first failure and
-carries on. The usual cause on a parallel bus is a `max_transfer_bytes` smaller than a band, which
-the documentation names.
+`on_color_trans_done` never comes. A driver can also hide the error, as the ILI9341's does. So the
+display doesn't wait for a bitmap that failed, waits for no other longer than 2 seconds, logs the
+first failure and carries on. A parallel bus's `max_transfer_bytes` smaller than a band isn't such an
+error: ESP-IDF asserts, or sends garbage where asserts are off, which the documentation says.
 
-**A driver that splits a bitmap.** The display takes one `on_color_trans_done` as the end of a band.
-A registry driver that sends one bitmap as several colour transfers would report the end too early,
-and the band would be drawn over while it is being sent. To check in the drivers people use most
-before the first release. If any do, the display counts transfers in a wrapper of the IO.
+**A driver that splits a bitmap.** The display takes one `on_color_trans_done` as the end of a band,
+and counts no transfers. ESP-IDF's own drivers and the registry's most used ones send a bitmap as one
+colour transfer. The SPI IO splits one larger than the bus's `max_transfer_sz` by itself and reports
+the end once, after the last part.
 
 **Errors in release builds.** `NDEBUG` turns `ESP_ERROR_CHECK` into nothing, so no driver may rely
 on it: each start-up step returns its failure to `..._create`, which logs it and returns NULL.
@@ -645,9 +540,9 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
 
 1. **The worker and the allocators** move from `main_esp32.cpp` to
    `platforms/esp32/lib/sr_esp32/`. Built: the header has their declarations.
-2. **The display on an `esp_lcd` panel**, with its example. The T-Display-S3's own driver then moves
-   onto it: that panel is already sent to through `esp_lcd`, so one of our boards uses this path
-   every day.
+2. **The display on an `esp_lcd` panel**, with its example. Built. The T-Display-S3's own driver
+   then moves onto it: that panel is already sent to through `esp_lcd`, so one of our boards uses
+   this path every day.
 3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component is
    built, with the portable libraries and the fonts (`tools/check/esp_idf.sh`).
 4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.

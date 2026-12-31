@@ -16,6 +16,7 @@
 #   tools/board.py ENV --snap shot.png --flags -DTEST_3D_SCENE=1   a frame of a build, as a PNG
 #   tools/board.py ENV --trace frames.json --app scene_raid   where each frame's time goes, on a timeline
 #   tools/board.py ENV --flags "-DTEST_3D_SCENE=1 -DREPORT_FPS=1" --input "wait 3000; right 5000; left 300"
+#   tools/board.py ENV --esp-idf examples/esp_lcd_panel   an ESP-IDF project, such as the component's examples
 #
 # --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), which replace (-D) or remove (-U)
 # the env's own definitions of the macros they name (platforms/esp32/flags.py), --app the app in
@@ -110,6 +111,12 @@
 # sent is an output line, "board.py: input ...", among the board's, whatever --grep. The read
 # goes on after the script, for --seconds or to --until.
 #
+# --esp-idf FOLDER flashes the working tree's ESP-IDF project in FOLDER, rather than an app, built for
+# the ESP32-S3 in the Docker image that tools/check/esp_idf.sh names (DOCKER_HOST=ssh://HOST for
+# another machine's Docker). Its --flags are settings of menuconfig's, such as
+# "CONFIG_SR_PIXEL_RGB565=y". It takes the options that read lines (--seconds, --grep, --until), not
+# those that need the platform's code, such as --perf, --snap and --input.
+#
 # The board is ENV's ports in platformio_local.ini (hwgrep://SER=<serial>: by serial number, as
 # the ports swap); an env without them is refused, as PlatformIO would guess another board's
 # port, and one whose port matches no USB device is refused before building. The port is opened
@@ -121,7 +128,7 @@
 # /tmp/sr_backbuffer_boards/, where it writes its pid, checkout, arguments and start time. Another
 # run waits for the board, saying who has it, or with --no-wait exits with status 2. The lock goes
 # when its process ends, however it ends.
-import argparse, base64, collections, configparser, json, os, re, shlex, shutil, struct, subprocess, sys, time, zlib
+import argparse, base64, collections, configparser, json, os, re, shlex, shutil, struct, subprocess, sys, tarfile, tempfile, time, zlib
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
@@ -177,6 +184,8 @@ parser = argparse.ArgumentParser(allow_abbrev=False)
 parser.add_argument('env')
 parser.add_argument('--flags', default='', help='extra build flags, e.g. "-DREPORT_STACK=1 -DTEST_3D_SCENE=1"')
 parser.add_argument('--app', help='the app in apps/ to build (SR_APP; the test app by default)')
+parser.add_argument('--esp-idf', metavar='FOLDER', help='flash the ESP-IDF project in this folder, such as '
+                    'examples/esp_lcd_panel, not an app: --flags are then settings of menuconfig\'s')
 parser.add_argument('--rev', help='build this git revision instead of the working tree')
 parser.add_argument('--against', metavar='REV', help='with --perf or --fps, time REV\'s build too and print each '
                     'entry\'s change from it')
@@ -241,6 +250,10 @@ elif args.step is not None:
 timing = args.perf or args.fps
 if args.read and (args.flags or args.app or args.rev):
     parser.error('--read flashes nothing, so takes no --flags, --perf, --fps, --app or --rev')
+if args.esp_idf and (args.app or args.rev or args.read or timing or args.snap or args.trace or args.input or args.pad_function):
+    parser.error('--esp-idf goes with --flags, --keep and the options that read lines: the others need an app of ours')
+if args.esp_idf and not os.path.isfile(os.path.join(repo, args.esp_idf, 'CMakeLists.txt')):
+    parser.error(f'--esp-idf: no ESP-IDF project in {args.esp_idf}')
 against = args.against or args.against_lib
 if against and (not timing or args.snap or args.read):
     parser.error('--against and --against-lib go with --perf or --fps, without --snap or --read')
@@ -472,6 +485,41 @@ def flash(flags, app=None, tree=repo, at='', pads=()):
         build_and_upload(flags, app, tree, at, pads)
 
 
+def flash_esp_idf(project, settings):
+    # Built in Docker, which gets the working tree through a pipe and gives back one image the same way,
+    # so that DOCKER_HOST can name another machine's, as in tools/check/esp_idf.sh. The image's own
+    # entry point would print on stdout too. The component manager needs the tree's folder to have the
+    # component's name.
+    progress(f'flashing {args.env} with {project}' + (f', {settings}' if settings else ''))
+    with open(os.path.join(repo, 'tools', 'check', 'esp_idf.sh'), encoding='utf-8') as file:
+        image = re.search(r'^image=\$\{1:-(.+)\}$', file.read(), re.MULTILINE).group(1)
+    files = subprocess.run(['git', '-C', repo, 'ls-files', '-z', '-co', '--exclude-standard'], check=True,
+                           capture_output=True).stdout.decode().split('\0')
+    build = ('exec 3>&1 1>&2; . "$IDF_PATH/export.sh"; set -e; '
+             f'mkdir /sr_backbuffer; cd /sr_backbuffer; tar -x; cd {shlex.quote(project)}; '
+             f'printf "%s\\n" {shlex.join(shlex.split(settings))} >> sdkconfig.defaults; '
+             'idf.py -D IDF_TARGET=esp32s3 build; idf.py merge-bin -o /image.bin; cat /image.bin >&3')
+    port_found = next(list_ports.grep(port[len('hwgrep://'):])).device if port.startswith('hwgrep://') else port
+    with tempfile.TemporaryDirectory() as folder:
+        with tarfile.open(os.path.join(folder, 'tree.tar'), 'w') as archive:
+            for name in files:
+                if name and os.path.isfile(os.path.join(repo, name)):
+                    archive.add(os.path.join(repo, name), name)
+        for command, output in ((['docker', 'run', '--rm', '-i', '-v', 'sr-ccache-esp-idf:/ccache', '-e', 'CCACHE_DIR=/ccache',
+                                  '--entrypoint', 'bash', image, '-c', build], 'image.bin'),
+                                ([os.path.join(os.path.dirname(pio), 'esptool'), '--chip', 'esp32s3', '--port', port_found,
+                                  'write-flash', '0', os.path.join(folder, 'image.bin')], 'esptool.txt')):
+            with open(os.path.join(folder, 'tree.tar')) as archive, open(os.path.join(folder, output), 'wb') as file:
+                done = subprocess.run(command, stdin=archive, stdout=file, stderr=None if args.verbose else subprocess.PIPE)
+            if done.returncode != 0:
+                printed = done.stderr or b''
+                if output != 'image.bin':
+                    with open(os.path.join(folder, output), 'rb') as file:
+                        printed = file.read() + printed
+                print('\n'.join(printed.decode(errors='replace').splitlines()[-40:]), file=sys.stderr)
+                sys.exit(f'board.py: the build or upload failed for {args.env}')
+
+
 def build_and_upload(flags, app, tree, at, pads):
     # Without flags or app, the normal build: the test app, from the working tree.
     what = ', '.join(filter(None, [app, at, flags, f'{" ".join(pads)} padded' if pads else '']))
@@ -696,7 +744,7 @@ def keep(lines, line):
 
 
 def heading():
-    what = ', '.join(filter(None, [args.app or '', f'at {args.rev}' if args.rev else '',
+    what = ', '.join(filter(None, [args.app or args.esp_idf or '', f'at {args.rev}' if args.rev else '',
                                  f'against {args.against}' if args.against else '',
                                  f'against {args.against_lib}\'s lib/' if args.against_lib else '',
                                  f'built with {flags}' if flags else '',
@@ -931,7 +979,7 @@ flags = '' if args.read else args.flags
 live = args.start is None and not pads and not against and not stepped
 if live:
     heading()
-flashed = not args.read and bool(flags or args.app or args.rev or args.pad_function)
+flashed = not args.read and bool(flags or args.app or args.esp_idf or args.rev or args.pad_function)
 trees = []      # (tree, what flash() says it is at, its functions' pads, runs), REV's first with --against
 runs = []
 try:
@@ -956,7 +1004,9 @@ try:
             for label, pad, padded in ([(pad, pad, steps[0][1] if steps else []) for pad in pads]
                                        or [(label, None, padded) for label, padded in steps] or [(None, None, [])]):
                 missed.update({'bytes': 0, 'started': True, 'pending': '', 'recent': collections.deque(maxlen=5)})
-                if not args.read:
+                if args.esp_idf:
+                    flash_esp_idf(args.esp_idf, flags)
+                elif not args.read:
                     flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree, at, padded)
                 lines, ended, panics = read()
                 runs.append((label, lines))

@@ -40,6 +40,7 @@ the apps run on.
 | **sr_3d_scene.h** | `lib/sr_3d_scene/` | A scene graph: worlds that prefabs are instantiated into, whose nodes are animated and picked, and that are drawn in one call, sorted by layer and distance. Needs `sr_backbuffer.h` and `sr_3d.h`. |
 | **sr_assets.h** | `lib/sr_assets/` | Asset packs: textures, sprites, materials, meshes, animation clips, fonts, prefabs and scenes in one file, read in place. Needs `sr_backbuffer.h`, `sr_3d.h` and `sr_3d_scene.h`. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
+| **sr_esp32.h** | `platforms/esp32/lib/sr_esp32/` | For ESP-IDF projects: a display on any `esp_lcd` panel, a thread on the second core and allocators for each kind of RAM. |
 | **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
 | **Content** | `apps/content/` | Fonts and meshes in the libraries' formats, generated, shared by the apps. An app's own meshes are in its `meshes/`. |
 | **Platforms** | `platforms/` | The window or panel, input and threads behind each app, one folder per platform. |
@@ -167,7 +168,29 @@ dependencies:
 A line under `git` with a release's tag, such as `version: v1.2.0`, keeps the project on that
 release. The first release that has the component is the one after 1.1.0.
 
-Then include the headers and the fonts that you use, such as `sr_3d.h` and
+`sr_esp32_display_create()` makes a display on any panel that you drive with ESP-IDF's `esp_lcd`,
+whether its driver is ESP-IDF's own or comes from the component registry:
+
+```c
+#include "sr_esp32.h"
+
+// The panel's IO and the panel, started with esp_lcd, and its size.
+sr_display_t* display = sr_esp32_display_create(io, panel, 320, 170);
+for (;;)
+{
+    sr_display_wait(display);
+    sr_clear(display->backbuffer, SR_PIXEL_BLACK);
+    sr_fill_circle(display->backbuffer, SR_CLIP_CHECKED_NONE, 100, 60, 50, 50, SR_PIXEL_YELLOW);
+    sr_display_present(display);
+}
+```
+
+It draws a band of rows while it sends the one before, so a frame needn't fit in RAM, and 3D is
+drawn on both cores of a chip that has two. [`examples/esp_lcd_panel/`](examples/esp_lcd_panel) is a
+whole project, for a LilyGO T-Display-S3 or an ST7789 on SPI. The display has been run on the
+ESP32-S3 alone, and it can still change: `sr_esp32.h` is a preview in the first release that has it.
+
+Include the other headers and the fonts that you use, such as `sr_3d.h` and
 `noto_sans_regular_8pt_7b.h`. The component compiles their implementations, so don't define any
 `*_IMPLEMENTATION`. It doesn't have the Nuklear renderer.
 
@@ -187,7 +210,9 @@ idf_build_set_property(COMPILE_DEFINITIONS "SR_DITHER=0" APPEND)
 
 ESP-IDF's own defaults are not the fastest. In `menuconfig`, raise the processor's speed, which is
 160 MHz where an ESP32-S3 can run at 240, and turn off assertions. Drawing 3D meshes adds about
-800 KB to a program, so choose a partition table with more room for it than the default's 1 MB.
+800 KB to a program, so choose a partition table with more room for it than the default's 1 MB. It
+also takes 3 KB of stack or more, so give `app_main()`'s task more than the default's 3.5 KB, such as
+8 KB.
 
 ### Drawing without a screen
 
@@ -287,6 +312,7 @@ apps/
   demo/              the test app, its scenes (tests*.c) and the performance suite (tests_perf.c)
   hello_2d_world/    and the other examples, one app.c each
   */resources/       files an app ships, such as its asset packs (.srpack)
+examples/            ESP-IDF projects that use the component
 platforms/
   common/            app.h and platform.h: the interface between an app and a platform
   desktop/           what macOS, Linux and Windows share

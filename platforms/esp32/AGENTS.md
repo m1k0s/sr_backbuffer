@@ -9,9 +9,9 @@ written for one board's wiring.
 - Code here uses ESP-IDF's APIs, never Arduino's (`Arduino.h`, `Serial`, `Wire`, `millis` and
   the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
 - I2C devices share one bus through `lib/i2c_bus`: an image can't mix I2C drivers.
-- `lib/sr_esp32/` (the worker, the allocators) is for others' ESP-IDF projects too
-  (`TODO_esp32_package.md`): it never includes `app.h`, `platform.h` or a board's driver, nor
-  defines the probe hooks.
+- `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators) is for others'
+  ESP-IDF projects too (`TODO_esp32_package.md`): it never includes `app.h`, `platform.h` or a
+  board's driver, nor defines the probe hooks.
 
 ## Boards
 
@@ -52,6 +52,7 @@ probes and frame rates.
 asking the user to press anything. `-DREPORT_INPUT=1` prints every event the app is given
 (`input: ...`, `report_input.h`), on the desktops too. `--trace frames.json` records the probes
 of a few seconds' frames as a timeline of both cores (`/perf`).
+`--esp-idf examples/esp_lcd_panel` runs an ESP-IDF project instead, built in Docker.
 A run waits while another has the board (`--no-wait`: exit 2), so flash only through `board.py`.
 
 ## Memory
