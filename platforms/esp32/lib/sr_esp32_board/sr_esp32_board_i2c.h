@@ -8,8 +8,8 @@
 extern "C" {
 #endif
 
-// The board's I2C bus, which its touch controller, motion sensor and power chip share (lib/touch,
-// lib/imu, lib/power): ESP-IDF's i2c_master driver, which allows one image no other I2C driver.
+// The board's I2C bus, which its touch controller, motion sensor and power chip share: ESP-IDF's
+// i2c_master driver, which allows one image no other I2C driver.
 // The first device added starts the bus on its pins; every device is then on the same pins.
 // Transfers wait up to 50 ms for a device, and block the calling task until they end.
 

@@ -93,7 +93,10 @@ typedef struct
  *  @note Name the board that the program runs on. Another board's panel usually stays dark, with
  *  nothing logged, as most of these panels are only written to.
  *  @note Waveshare's board is started through its I2C bus, which takes I2C_NUM_0 and ESP-IDF's
- *  i2c_master driver. A program for that board can't use ESP-IDF's older I2C driver as well.
+ *  i2c_master driver. A program for that board or for LilyGO's T-Display-S3-AMOLED with touch, which
+ *  links the same driver, can't use ESP-IDF's older I2C driver as well.
+ *  @note LilyGO's boards link ESP-IDF's adc_oneshot driver, which reads their battery. A program for
+ *  one of them can't use ESP-IDF's older ADC driver (driver/adc.h) as well: it stops at start-up.
  *  @param board    the board. Only the drivers of the boards that a program names are linked.
  *  @param args     the rotation and the optional arguments (sr_esp32_board_args_t).
  *  @return the display, which sr_display_destroy() destroys. NULL, with the reason logged, if the

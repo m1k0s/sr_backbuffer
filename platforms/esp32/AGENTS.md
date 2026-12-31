@@ -1,8 +1,8 @@
 # platforms/esp32
 
-Boards and their drivers are described where they're set up: each env in `platformio.ini`,
-each board's block in `src/config.h`, each driver in `lib/`. A panel's pins are in its driver,
-written for one board's wiring.
+Boards and their drivers are described where they're set up, in `lib/sr_esp32_board/`: each board
+in its `board_*.c`, with the pins and mounting of all but its panel, whose driver is written for one
+board's wiring. `platformio.ini` has the envs, and `src/config.h` names each one's board.
 
 ## ESP-IDF, not Arduino
 
@@ -11,11 +11,13 @@ written for one board's wiring.
 - I2C devices share one bus through `sr_esp32_board_i2c.h`: an image can't mix I2C drivers.
 - `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators) is for others'
   ESP-IDF projects too (`TODO_esp32_package.md`), as is `lib/sr_esp32_board/` (our boards and
-  their displays): neither includes `app.h` or `platform.h`, nor defines the probe hooks, and
+  their drivers): neither includes `app.h` or `platform.h`, nor defines the probe hooks, and
   `sr_esp32` includes nothing of a board's.
-- Every env compiles every board and panel driver, and links those of the board that `config.h`
+- Every env compiles every board and driver, and links those of the board that `config.h`
   names (`BOARD`): a `-DLCD_SPI_CLOCK_HZ` sets it in each driver that has it. Each board stays in
   a file of its own: ESP-IDF's I2C driver, once linked, checks at start-up for the older one.
+  PlatformIO links every driver's object file, so every env has the start-up code of ESP-IDF's I2C and
+  ADC drivers (2.5 KB). The component is an archive, whose programs don't.
 
 ## Boards
 

@@ -4,6 +4,13 @@
 static const sr_esp32_board_drivers_t drivers =
 {
     .panel = &sr_esp32_panel_st7789,
+    .buttons = &sr_esp32_buttons_gpio,
+    .power = &sr_esp32_power_adc,
+    .wiring =
+    {
+        .button_pins = { 0, 14 },   // BOOT and the key beside it.
+        .battery_adc_pin = 4,
+    },
 };
 
 const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3 =

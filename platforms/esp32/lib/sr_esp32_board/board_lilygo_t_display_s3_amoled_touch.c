@@ -4,6 +4,18 @@
 static const sr_esp32_board_drivers_t drivers =
 {
     .panel = &sr_esp32_panel_rm67162,
+    .buttons = &sr_esp32_buttons_gpio,
+    .touch = { &sr_esp32_touch_cst816 },
+    .power = &sr_esp32_power_adc,
+    .wiring =
+    {
+        .button_pins = { 0, -1 },   // BOOT.
+        .i2c_sda = 3,
+        .i2c_scl = 2,
+        .touch_interrupt_pin = 21,
+        .touch_rotation = sr_display_rotation_90,   // Landscape, with the touch key's circle on the right.
+        .battery_adc_pin = 4,
+    },
 };
 
 const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3_amoled_touch =

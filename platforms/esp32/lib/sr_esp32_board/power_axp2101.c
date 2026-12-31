@@ -1,4 +1,5 @@
-#if defined(POWER_AXP2101)
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
 
 // X-Powers' AXP2101 (on the ESP32-S3-Touch-AMOLED-1.8), as its datasheet and Lewis He's
 // XPowersLib (in Waveshare's examples) read it: whether USB power and a battery are there,
@@ -6,7 +7,6 @@
 // the chip's fuel gauge. Three I2C reads a call.
 
 #include "sr_esp32_board_i2c.h"
-#include "power.h"
 
 #define POWER_ADDRESS           0x34
 #define POWER_I2C_HZ            400000
@@ -20,58 +20,61 @@
 #define POWER_REG_BATTERY_MV    0x34    // 2 bytes: the voltage in mV: 5 bits of the first, then 8
 #define POWER_REG_PERCENT       0xA4    // the fuel gauge's charge, 0 to 100
 
-static bool power_ready = false;
-static i2c_master_dev_handle_t power_device = NULL;
+static i2c_master_dev_handle_t power_device;
 
 // Sets a register's bit, leaving the others as they are.
-static bool power_set_bit(uint8_t reg, uint32_t bit)
+static bool axp2101_set_bit(uint8_t reg, uint32_t bit)
 {
     uint8_t value;
     return sr_esp32_board_i2c_read(power_device, reg, &value, 1) && sr_esp32_board_i2c_write(power_device, reg, (uint8_t)(value | (1u << bit)));
 }
 
-bool power_init(int32_t sda, int32_t scl)
+static bool axp2101_start(const board_wiring_t* wiring)
 {
     uint8_t id;
-    power_ready = sr_esp32_board_i2c_add(sda, scl, POWER_ADDRESS, POWER_I2C_HZ, &power_device)
+    return sr_esp32_board_i2c_add(wiring->i2c_sda, wiring->i2c_scl, POWER_ADDRESS, POWER_I2C_HZ, &power_device)
         && sr_esp32_board_i2c_read(power_device, POWER_REG_CHIP_ID, &id, 1) && id == POWER_CHIP_ID
-        && power_set_bit(POWER_REG_ADC_CTRL, 0) && power_set_bit(POWER_REG_GAUGE_CTRL, 3);
-    return power_ready;
+        && axp2101_set_bit(POWER_REG_ADC_CTRL, 0) && axp2101_set_bit(POWER_REG_GAUGE_CTRL, 3);
 }
 
-bool power_read(power_reading_t* reading)
+static bool axp2101_read(sr_esp32_power_t* power)
 {
-    if (!power_ready) { return false; }
     uint8_t status[2];
     if (!sr_esp32_board_i2c_read(power_device, POWER_REG_STATUS1, status, sizeof(status))) { return false; }
     const bool usb = (status[0] & (1u << 5)) != 0;
     const bool battery = (status[0] & (1u << 3)) != 0;
     const uint32_t current = (status[1] >> 5) & 3u;
-    int32_t percent = -1;
-    uint32_t mv = 0;
+    int8_t percent = -1;
+    uint16_t mv = 0;
     if (battery)
     {
         uint8_t data[2];
         if (!sr_esp32_board_i2c_read(power_device, POWER_REG_PERCENT, data, 1)) { return false; }
-        percent = data[0] <= 100 ? data[0] : -1;
+        percent = data[0] <= 100 ? (int8_t)data[0] : -1;
         if (!sr_esp32_board_i2c_read(power_device, POWER_REG_BATTERY_MV, data, 2)) { return false; }
-        mv = ((uint32_t)(data[0] & 0x1F) << 8) | data[1];
+        mv = (uint16_t)(((data[0] & 0x1F) << 8) | data[1]);
     }
     if (battery && current == 1)
     {
-        reading->source = POWER_SOURCE_CHARGING;
+        power->source = SR_ESP32_POWER_CHARGING;
     }
     else if (usb)
     {
-        reading->source = POWER_SOURCE_EXTERNAL;
+        power->source = SR_ESP32_POWER_EXTERNAL;
     }
     else
     {
-        reading->source = battery ? POWER_SOURCE_BATTERY : POWER_SOURCE_UNKNOWN;
+        power->source = battery ? SR_ESP32_POWER_BATTERY : SR_ESP32_POWER_UNKNOWN;
     }
-    reading->percent = percent;
-    reading->millivolts = mv;
+    power->battery_percent = percent;
+    power->battery_millivolts = mv;
     return true;
 }
+
+const power_driver_t sr_esp32_power_axp2101 =
+{
+    .start = &axp2101_start,
+    .read = &axp2101_read,
+};
 
 #endif

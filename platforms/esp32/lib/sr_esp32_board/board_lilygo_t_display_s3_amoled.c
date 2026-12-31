@@ -4,6 +4,15 @@
 static const sr_esp32_board_drivers_t drivers =
 {
     .panel = &sr_esp32_panel_rm67162,
+    .buttons = &sr_esp32_buttons_gpio,
+    .power = &sr_esp32_power_adc,
+    .wiring =
+    {
+        // BOOT and, on V1, the key beside it. V2 has RST there and nothing on GPIO 21, which its
+        // pull-up keeps high: no second button.
+        .button_pins = { 0, 21 },
+        .battery_adc_pin = 4,
+    },
 };
 
 const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3_amoled =
