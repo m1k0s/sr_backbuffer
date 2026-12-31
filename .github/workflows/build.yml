@@ -8,8 +8,9 @@
 # the test app with every REPORT_* switch (snapshots and reports, off otherwise) once on each
 # platform; the regression tests (every scene's frames against the golden hashes, asserts on: on
 # Linux, under the sanitizers too, and with both Windows compilers); the ESP32 build's pixel loops
-# (codegen.py); no Arduino API in the sources (arduino.sh, in the Linux job); and the headers alone,
-# as C99 and C++20 (standalone.sh, there too). Coverage runs on master alone. It runs on the local
+# (codegen.py); the ESP-IDF component, in a project of its own (esp_idf.sh); no Arduino API in the
+# sources (arduino.sh, in the Linux job); and the headers alone, as C99 and C++20 (standalone.sh,
+# there too). Coverage runs on master alone. It runs on the local
 # Gitea (tools/ci), whose runners take the same labels, every job on every push: that is what
 # sessions verify with (tools/ci.py). A push to master there
 # runs no job of these if it changes nothing they read (tools/ci_inputs.py: notes, most tools and
@@ -363,6 +364,16 @@ jobs:
           if errorlevel 1 (echo no ccache on this runner) else (ccache --show-log-stats)
           exit /b 0
         shell: cmd
+
+  # In ESP-IDF's own image, which the script starts. It isn't this job's container, as that needs
+  # node for the checkout on the local CI, and the image has none.
+  esp_idf:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && (github.event_name != 'push' || github.server_url != 'https://github.com') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/check/esp_idf.sh
 
   esp32:
     needs: tested

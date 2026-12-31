@@ -9,9 +9,12 @@
 #                              apps in release (build.sh on macOS and Linux),
 #                              the Unity package's libraries,
 #                              every ESP32 env, codegen.py and the hello apps on one env
-#                              (when PlatformIO is installed), and the API wiki's pages
-#                              (tools/docs/doxygen2md.py, when Doxygen is installed)
-#   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
+#                              (when PlatformIO is installed), the ESP-IDF component
+#                              (tools/check/esp_idf.sh, when ESP-IDF is on PATH or Docker is
+#                              running), and the API wiki's pages (tools/docs/doxygen2md.py, when
+#                              Doxygen is installed)
+#   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM; the
+#                              ESP-IDF component with debian's Docker
 #
 # On Windows, tools\verify.bat does the same on that machine.
 #
@@ -146,6 +149,15 @@ if [ -n "$pio" ]; then
     steps="$steps esp32"
 else
     echo "  skipped esp32 (no PlatformIO)"
+fi
+if $remote; then
+    step esp_idf env DOCKER_HOST="ssh://$linux" tools/check/esp_idf.sh
+    steps="$steps esp_idf"
+elif command -v idf.py > /dev/null || docker info > /dev/null 2>&1; then
+    step esp_idf tools/check/esp_idf.sh
+    steps="$steps esp_idf"
+else
+    echo "  skipped esp_idf (no ESP-IDF, nor Docker running)"
 fi
 if command -v doxygen > /dev/null; then
     step docs python3 -I tools/docs/doxygen2md.py build/wiki
