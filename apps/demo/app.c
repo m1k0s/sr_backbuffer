@@ -131,8 +131,7 @@
 #endif
 // 0: a backbuffer that holds the whole frame; otherwise a banded display, drawn and sent in
 // bands of this many rows, as on a board whose frame doesn't fit in internal RAM, so that
-// record and replay run off the board (desktop: a board's driver picks its own,
-// LCD_BAND_ROWS).
+// record and replay run off the board (desktop: a board has its own, SR_ESP32_BAND_ROWS).
 #ifndef DISPLAY_BAND_ROWS
 #define DISPLAY_BAND_ROWS 0
 #endif

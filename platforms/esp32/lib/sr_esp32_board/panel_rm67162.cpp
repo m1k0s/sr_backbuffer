@@ -1,4 +1,5 @@
-#if defined(ESP_PLATFORM)
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
 
 // Based on LilyGO's RM67162 driver (rm67162.cpp in the examples of
 // https://github.com/Xinyuan-LilyGO/T-Display-S3-AMOLED), MIT License,
@@ -12,7 +13,6 @@
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include "panel_driver.h"
 
 #ifndef LCD_SPI_CLOCK_HZ
 #define LCD_SPI_CLOCK_HZ       75000000
@@ -36,7 +36,6 @@
 
 // The panel's power on V2.0 boards (the green LED on V1.0).
 #define LCD_POWER           38
-#define LCD_TE              9
 
 #define LCD_MADCTL          0x36
 #define LCD_MAD_RGB         0x00
@@ -126,7 +125,7 @@ static esp_err_t rm67162_reset(void)
         { 0x73, { 0x25 }, 1 }, // OVSS -4.0 V
         { 0xfe, { 0x00 }, 1 }, // Page 0
         // { 0x44, { 0x01, 0x66 }, 2 }, // Set_Tear_Scanline
-        { 0x35, { 0x00 }, 1 }, // TE ON, at the vertical blank alone (te_pin)
+        { 0x35, { 0x00 }, 1 }, // TE ON, at the vertical blank alone (sr_esp32_board_t::te_pin)
         // { 0x34, { 0x00 }, 1 }, // TE OFF
         { 0x3a, { 0x55 }, 1 }, // Interface Pixel Format 16bit/pixel
         // { 0x3a, { 0x66 }, 1 }, // Interface Pixel Format 18bit/pixel
@@ -333,9 +332,6 @@ static void rm67162_set_brightness(int32_t level)
 }
 
 const panel_driver_t sr_esp32_panel_rm67162 = {
-    .width = LCD_WIDTH,
-    .height = LCD_HEIGHT,
-    .te_pin = LCD_TE,
     .start = &rm67162_start,
     .turn = &rm67162_turn,
     .create_display = NULL,

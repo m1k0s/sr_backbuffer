@@ -122,18 +122,7 @@ sr_display_t* sr_esp32_display_create_with_args(esp_lcd_panel_io_handle_t io, es
         return NULL;
     }
 
-    if (!args.one_core)
-    {
-        if (!sr_esp32_start_worker())
-        {
-            ESP_LOGW(TAG, "no internal RAM for the worker thread's stack: 3D is drawn on one core");
-        }
-        if (sr_esp32_thread_count() > 1)
-        {
-            display->run = &sr_esp32_run_parallel;
-            display->run_threads = sr_esp32_thread_count();
-        }
-    }
+    if (!args.one_core) { sr_esp32_display_use_worker(display); }
     return display;
 }
 

@@ -1,4 +1,5 @@
-#if defined(ESP_PLATFORM)
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
 
 #include <assert.h>
 #include <stdbool.h>
@@ -17,7 +18,6 @@
 #include <esp_rom_sys.h>
 
 #include "sr_esp32_board_i2c.h"
-#include "panel_driver.h"
 
 // The ESP32-S3-Touch-AMOLED-1.8's QSPI AMOLED controllers: the SH8601 on the original board
 // (FT3168 touch) and the CO5300 on the V2 board (CST820 touch). The two take the same
@@ -757,9 +757,6 @@ static esp_err_t sh8601_start(bool landscape)
 }
 
 const panel_driver_t sr_esp32_panel_sh8601 = {
-    .width = LCD_WIDTH,
-    .height = LCD_HEIGHT,
-    .te_pin = -1,   // Waveshare's boards don't wire the TE signal that sh8601_start turns on.
     .start = &sh8601_start,
     .turn = &sh8601_turn,
     .create_display = NULL,

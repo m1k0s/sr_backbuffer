@@ -1,39 +1,34 @@
 #pragma once
 
 // The board an env builds for, which platformio.ini names in its build_flags
-// (-DBOARD_T_DISPLAY_S3, ...): its panel's driver, buttons, safe area, and the wiring of its
-// touch controller, motion sensor and battery. An env can override any of them in its build_flags
-// (-DPIN_BUTTON_2=..., -DPANEL_SAFE_INSET=...). The panel's own pins (its bus, reset, power,
-// backlight) are in its driver (lib/sr_esp32_board/panel_driver.h), which is written for one
-// board's wiring, and the touch controller is picked by the env's TOUCH_* (lib/touch), the
-// motion sensor by IMU_* (lib/imu) and the battery's reading by POWER_* (lib/power). A board
-// that comes with either of two touch controllers takes both drivers (lib/touch).
+// (-DBOARD_T_DISPLAY_S3, ...): BOARD, which has its panel (sr_esp32_board.h), its buttons, and
+// the wiring of its touch controller, motion sensor and battery. An env can override any of the
+// wiring in its build_flags (-DPIN_BUTTON_2=...). The touch controller is picked by the env's
+// TOUCH_* (lib/touch), the motion sensor by IMU_* (lib/imu) and the battery's reading by POWER_*
+// (lib/power). A board that comes with either of two touch controllers takes both drivers
+// (lib/touch).
 #if defined(BOARD_T_DISPLAY_S3)
 // LilyGO T-Display-S3: BOOT, and the key beside it.
-#define BOARD_PANEL_DRIVER        sr_esp32_panel_st7789
+#define BOARD                     sr_esp32_board_lilygo_t_display_s3
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        14
-// Its IPS panel's corners are rounded too, if less than the AMOLED panels'.
-#define BOARD_PANEL_SAFE_INSET    16
 // The battery, through a 1:2 divider.
 #define BOARD_POWER_ADC_PIN       4
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED)
 // LilyGO T-Display-S3-AMOLED without touch: BOOT and, on V1.0, the key beside it. V2.0 has RST
 // there and no key on GPIO 21, which its pull-up keeps released: no second button.
-#define BOARD_PANEL_DRIVER        sr_esp32_panel_rm67162
+#define BOARD                     sr_esp32_board_lilygo_t_display_s3_amoled
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        21
-#define BOARD_PANEL_SAFE_INSET    16
 #define BOARD_POWER_ADC_PIN       4
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED_TOUCH)
 // LilyGO T-Display-S3-AMOLED's touch version: BOOT. GPIO 21 is the CST816T's interrupt, and
 // the circle printed below the screen is a key the CST816T reports (main_esp32.cpp sends it
 // as the second button, APP_KEY_BUTTON_1 + 1). The CST816T's coordinates are the panel's at
 // 90 degrees (landscape, with the circle on the right).
-#define BOARD_PANEL_DRIVER        sr_esp32_panel_rm67162
+#define BOARD                     sr_esp32_board_lilygo_t_display_s3_amoled_touch
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        -1
-#define BOARD_PANEL_SAFE_INSET    16
 #define BOARD_TOUCH_SDA           3
 #define BOARD_TOUCH_SCL           2
 #define BOARD_TOUCH_IRQ           21
@@ -45,10 +40,9 @@
 // GPIO. The touch controller (V1's FT3168, V2's CST820) shares the I2C bus with the AXP2101,
 // the TCA9554 I/O expander and the RTC; its coordinates are taken to be the panel's at 0
 // degrees (portrait). The panel's driver finds out which revision it is.
-#define BOARD_PANEL_DRIVER        sr_esp32_panel_sh8601
+#define BOARD                     sr_esp32_board_waveshare_s3_touch_amoled_1_8
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        -1
-#define BOARD_PANEL_SAFE_INSET    16
 #define BOARD_TOUCH_SDA           15
 #define BOARD_TOUCH_SCL           14
 #define BOARD_TOUCH_IRQ           21
@@ -67,11 +61,6 @@
 #error "Name the board in the build_flags of the env (-DBOARD_T_DISPLAY_S3, ...)"
 #endif
 
-// The panel's driver, a panel_driver_t: only the one named here is linked.
-#ifndef PANEL_DRIVER
-#define PANEL_DRIVER              BOARD_PANEL_DRIVER
-#endif
-
 // The buttons (main_esp32.cpp sends them as APP_KEY_BUTTON_1 and _2): pressed is low; -1
 // for none.
 #ifndef PIN_BUTTON_1
@@ -79,12 +68,6 @@
 #endif
 #ifndef PIN_BUTTON_2
 #define PIN_BUTTON_2              BOARD_PIN_BUTTON_2
-#endif
-
-// The safe area (platform_screen): how far in from each edge of the panel an app's content
-// should keep, in pixels, to stay out from under its rounded corners.
-#ifndef PANEL_SAFE_INSET
-#define PANEL_SAFE_INSET          BOARD_PANEL_SAFE_INSET
 #endif
 
 // The touch controller's wiring, for an env with a TOUCH_* driver: its I2C bus, its interrupt

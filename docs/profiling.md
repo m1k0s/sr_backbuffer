@@ -387,7 +387,7 @@ The tables below describe the main ones. To list every probe, run `git grep SR_P
 
 Which of these you see depends on how the display is set up. The boards draw in bands by default, so
 their traces contain `band_draw` and `band_send`. The desktops draw whole frames by default, so they
-have `send` instead. You only see `wait` on a board, in an app built with `-DLCD_BAND_ROWS=0`.
+have `send` instead. You only see `wait` on a board, in an app built with `-DSR_ESP32_BAND_ROWS=1024`.
 
 ### 3D
 

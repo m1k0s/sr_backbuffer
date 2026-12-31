@@ -13,10 +13,8 @@
 #include <freertos/task.h>
 #include <heap_memory_layout.h>
 #include <soc/rtc.h>
-#include "panel_display.h"
-#include "panel_driver.h"
 #include "sr_esp32.h"
-#include "sr_esp32_internal.h"
+#include "sr_esp32_board.h"
 #include "app.h"
 #include "platform.h"
 #include "config.h"
@@ -34,7 +32,7 @@
 /* The ESP32 platform layer for an app (app.h; apps/demo/app.c is the test app), on ESP-IDF's
  * APIs alone: esp32_start starts it and esp32_frame runs a frame, called by Arduino's setup and
  * loop under PlatformIO's Arduino framework, or by app_main on plain ESP-IDF. The display is the
- * board's panel (PANEL_DRIVER), which takes only the app's rotation, orientation, whether it turns
+ * board's (BOARD), which takes only the app's rotation, orientation, whether it turns
  * and its allocator from its configuration. With the app's vsync, each frame waits for its time,
  * VSYNC_FPS a second (refresh_wait). Input is the board's buttons and, with a TOUCH_* driver
  * (lib/touch), its touch screen; with an IMU_* driver (lib/imu), its motion sensor is read in
@@ -137,7 +135,7 @@
 
 // With the app's vsync, how many frames a second a board draws at most, from 1 to
 // PANEL_REFRESH_HZ: 30 halves the core's work at the panel's full rate. Where the panel's TE
-// signal is wired (panel_driver_t::te_pin), a frame starts on every PANEL_REFRESH_HZ /
+// signal is wired (sr_esp32_board_t::te_pin), a frame starts on every PANEL_REFRESH_HZ /
 // VSYNC_FPS'th refresh, so at the panel's own rate divided; elsewhere a timer gives VSYNC_FPS. It
 // can also be set from the build flags (-DVSYNC_FPS=60). 0 turns vsync off whatever the app asks
 // for, to time its frames (tools/board.py ENV --fps, which builds with it).
@@ -338,10 +336,10 @@ void platform_screen(platform_screen_t* screen)
 {
     assert(screen != NULL);
     screen->scale = 1.0f;
-    screen->inset_left = PANEL_SAFE_INSET;
-    screen->inset_top = PANEL_SAFE_INSET;
-    screen->inset_right = PANEL_SAFE_INSET;
-    screen->inset_bottom = PANEL_SAFE_INSET;
+    screen->inset_left = BOARD.safe_inset;
+    screen->inset_top = BOARD.safe_inset;
+    screen->inset_right = BOARD.safe_inset;
+    screen->inset_bottom = BOARD.safe_inset;
     screen->rotation = panel_display != NULL ? panel_display->rotation : sr_display_rotation_0;
 }
 
@@ -350,7 +348,7 @@ bool platform_set_rotation(sr_display_rotation_t rotation)
     assert(panel_display != NULL);
     const uint16_t width = panel_display->backbuffer->width;
     const uint16_t height = panel_display->backbuffer->height;
-    if (!sr_esp32_panel_display_set_rotation(panel_display, rotation))
+    if (!sr_esp32_board_set_rotation(panel_display, rotation))
     {
         return false;
     }
@@ -788,7 +786,8 @@ bool platform_power(platform_power_t* power)
 #endif
 
 #if REPORT_MEMORY
-// Internal DMA capable RAM before the display took any, and after it (esp32_start).
+// Internal DMA capable RAM before the display took any, and after it and the worker thread's stack
+// (esp32_start).
 static size_t memory_before_display_free = 0;
 static size_t memory_before_display_largest = 0;
 static size_t memory_after_display_free = 0;
@@ -1362,7 +1361,7 @@ static void poll_commands(void)
 
 #if VSYNC_FPS > 0
 // With the app's vsync, given when a frame is due (VSYNC_FPS): by the panel's TE signal's
-// interrupt where the board wires it (panel_driver_t::te_pin), otherwise by a timer. NULL without
+// interrupt where the board wires it (sr_esp32_board_t::te_pin), otherwise by a timer. NULL without
 // vsync. A binary semaphore holds one frame at most, so a frame that took longer than its time
 // starts the next at once, as the desktops do, rather than waiting for another.
 static SemaphoreHandle_t refresh_semaphore = NULL;
@@ -1394,7 +1393,7 @@ static void refresh_start(void)
         platform_log("vsync: no semaphore, so frames are drawn as fast as they can be\n");
         return;
     }
-    const int32_t te_pin = PANEL_DRIVER.te_pin;
+    const int32_t te_pin = BOARD.te_pin;
     if (te_pin >= 0 && pin_interrupt(te_pin, false, GPIO_INTR_POSEDGE, &refresh_interrupt))
     {
         return;
@@ -1432,7 +1431,7 @@ static void refresh_wait(void)
 static sr_display_rotation_t start_rotation(const app_config_t* config)
 {
     const bool exchanged = config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270;
-    const bool landscape = exchanged != (PANEL_DRIVER.width > PANEL_DRIVER.height);
+    const bool landscape = exchanged != (BOARD.width > BOARD.height);
     const bool other = config->orientation == APP_ORIENTATION_PORTRAIT ? landscape
         : config->orientation == APP_ORIENTATION_LANDSCAPE ? !landscape
         : false;
@@ -1456,7 +1455,7 @@ static void esp32_start(void)
     config.rotation = sr_display_rotation_0;
     config.orientation = APP_ORIENTATION_ANY;
     config.rotatable = false;
-    config.band_rows = 0;               // LCD_BAND_ROWS
+    config.band_rows = 0;               // SR_ESP32_BAND_ROWS
     config.pixel_size = 1;
     config.resize = APP_RESIZE_FIXED;
     config.vsync = true;
@@ -1474,7 +1473,8 @@ static void esp32_start(void)
     memory_before_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_before_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
-    sr_display_t* display = sr_esp32_panel_display_create(&PANEL_DRIVER, start_rotation(&config), config.rotatable, config.allocator);
+    // 3D drawn into it shares its work between the cores.
+    sr_display_t* display = sr_esp32_board_display_create(&BOARD, start_rotation(&config), .rotatable = config.rotatable, .allocator = config.allocator);
     while (display == NULL)
     {
         // For whoever opens the port after the log said why.
@@ -1490,14 +1490,10 @@ static void esp32_start(void)
     memory_after_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_after_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
-    // Straight after the display's pixels, while there is internal RAM for its stack.
-    if (!sr_esp32_start_worker())
+    if (platform_thread_count() < 2)
     {
         platform_log("platform_run_parallel: couldn't start the worker task, so jobs run on one core\n");
     }
-    // 3D drawn into the display shares its work between the cores.
-    display->run = &platform_run_parallel;
-    display->run_threads = platform_thread_count();
 #if HAS_TOUCH
     // After the display, whose pixels need the largest block of internal RAM there
     // is, and before a CST816 has been left untouched long enough to fall asleep.
@@ -1634,7 +1630,7 @@ static void idle_check(void)
     app_event_t event;
     event.type = APP_EVENT_SUSPENDED;
     esp32_event(&event);
-    sr_esp32_panel_display_set_on(panel_display, false);
+    sr_esp32_board_set_panel_on(panel_display, false);
     idle_state = idle_dark;
     // After the panel's last transfer; waking sets it back before the panel's first.
     idle_awake_cpu_mhz = cpu_mhz();
@@ -1654,7 +1650,7 @@ static bool idle_wake(void)
     {
         if (pressed == NULL) { return false; }
         cpu_set_mhz(idle_awake_cpu_mhz);
-        sr_esp32_panel_display_set_on(panel_display, true);
+        sr_esp32_board_set_panel_on(panel_display, true);
         idle_state = idle_waking;
         char line[64];
         snprintf(line, sizeof(line), "idle: %s pressed, the panel is on\n", pressed);
@@ -1750,7 +1746,7 @@ static void esp32_frame(void)
     // The panel is on here.
     if (brightness_changed)
     {
-        sr_esp32_panel_display_set_brightness(panel_display, brightness_level);
+        sr_esp32_board_set_brightness(panel_display, brightness_level);
         brightness_changed = false;
     }
 #if CLOCK_STEP_MS > 0

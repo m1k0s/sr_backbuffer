@@ -26,7 +26,12 @@
 extern "C" {
 #endif
 
-/** How many rows a display's bands have unless sr_esp32_display_args_t::band_rows says. 64 by default. Set it for the whole build. */
+// 64 rows: a band is sent while the next is drawn, and an unchanged band is neither drawn nor sent,
+// so it pays even where a whole frame fits in internal RAM. On the T-Display-S3-AMOLED the test scene
+// ran at 113 rather than 85 fps and a still UI at 412 rather than 125, against 28 rather than 30 for
+// the full-screen 3D scene, which draws more than it sends. 32 rows only did better for a still UI;
+// 112 left too few bands to share between the cores.
+/** How many rows a display's bands have unless its band_rows argument says. 64 by default. Set it for the whole build. */
 #ifndef SR_ESP32_BAND_ROWS
 #define SR_ESP32_BAND_ROWS 64
 #endif

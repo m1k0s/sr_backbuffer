@@ -1,3 +1,6 @@
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
+
 #include <esp_log.h>
 #include "sr_esp32_board_i2c.h"
 
@@ -65,3 +68,5 @@ bool sr_esp32_board_i2c_read(i2c_master_dev_handle_t device, uint8_t reg, uint8_
 {
     return i2c_master_transmit_receive(device, &reg, 1, data, length, I2C_BUS_TIMEOUT_MS) == ESP_OK;
 }
+
+#endif
