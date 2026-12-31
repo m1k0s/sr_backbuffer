@@ -1,15 +1,16 @@
 #pragma once
 
 // The board an env builds for, which platformio.ini names in its build_flags
-// (-DBOARD_T_DISPLAY_S3, ...): its buttons, safe area, and the wiring of its touch controller,
-// motion sensor and battery. An env can override any of them in its build_flags
+// (-DBOARD_T_DISPLAY_S3, ...): its panel's driver, buttons, safe area, and the wiring of its
+// touch controller, motion sensor and battery. An env can override any of them in its build_flags
 // (-DPIN_BUTTON_2=..., -DPANEL_SAFE_INSET=...). The panel's own pins (its bus, reset, power,
-// backlight) are in its driver (lib/lcd), which is written for one board's wiring, and the
-// touch controller is picked by the env's TOUCH_* (lib/touch), the motion sensor by IMU_*
-// (lib/imu) and the battery's reading by POWER_* (lib/power). A board that comes with either
-// of two touch controllers takes both drivers (lib/touch).
+// backlight) are in its driver (lib/sr_esp32_board/panel_driver.h), which is written for one
+// board's wiring, and the touch controller is picked by the env's TOUCH_* (lib/touch), the
+// motion sensor by IMU_* (lib/imu) and the battery's reading by POWER_* (lib/power). A board
+// that comes with either of two touch controllers takes both drivers (lib/touch).
 #if defined(BOARD_T_DISPLAY_S3)
 // LilyGO T-Display-S3: BOOT, and the key beside it.
+#define BOARD_PANEL_DRIVER        sr_esp32_panel_st7789
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        14
 // Its IPS panel's corners are rounded too, if less than the AMOLED panels'.
@@ -19,6 +20,7 @@
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED)
 // LilyGO T-Display-S3-AMOLED without touch: BOOT and, on V1.0, the key beside it. V2.0 has RST
 // there and no key on GPIO 21, which its pull-up keeps released: no second button.
+#define BOARD_PANEL_DRIVER        sr_esp32_panel_rm67162
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        21
 #define BOARD_PANEL_SAFE_INSET    16
@@ -28,6 +30,7 @@
 // the circle printed below the screen is a key the CST816T reports (main_esp32.cpp sends it
 // as the second button, APP_KEY_BUTTON_1 + 1). The CST816T's coordinates are the panel's at
 // 90 degrees (landscape, with the circle on the right).
+#define BOARD_PANEL_DRIVER        sr_esp32_panel_rm67162
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        -1
 #define BOARD_PANEL_SAFE_INSET    16
@@ -41,7 +44,8 @@
 // controller's interrupt, and the board's PWR button goes to its AXP2101 rather than to a
 // GPIO. The touch controller (V1's FT3168, V2's CST820) shares the I2C bus with the AXP2101,
 // the TCA9554 I/O expander and the RTC; its coordinates are taken to be the panel's at 0
-// degrees (portrait).
+// degrees (portrait). The panel's driver finds out which revision it is.
+#define BOARD_PANEL_DRIVER        sr_esp32_panel_sh8601
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        -1
 #define BOARD_PANEL_SAFE_INSET    16
@@ -61,6 +65,11 @@
 #define BOARD_POWER_SCL           14
 #else
 #error "Name the board in the build_flags of the env (-DBOARD_T_DISPLAY_S3, ...)"
+#endif
+
+// The panel's driver, a panel_driver_t: only the one named here is linked.
+#ifndef PANEL_DRIVER
+#define PANEL_DRIVER              BOARD_PANEL_DRIVER
 #endif
 
 // The buttons (main_esp32.cpp sends them as APP_KEY_BUTTON_1 and _2): pressed is low; -1

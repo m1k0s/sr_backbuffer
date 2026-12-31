@@ -20,7 +20,7 @@ don't carry themselves are at the end.
 | [Mini Arena](#meshes), its soldier among it | `apps/scene_raid/resources/raid.srpack`, `apps/pack_viewer/resources/arena.srpack` | CC0 1.0 | nothing |
 | [Mini Forest](#meshes), the archer among it | `apps/ruin_dash/resources/ruin_dash.srpack`, `apps/ruin_dash/make_pack_reference/*.h` | CC0 1.0 | nothing |
 | [Utah Teapot](#meshes) | `apps/content/meshes/utah_teapot.h` | the University of Utah's terms | its name and origin, in its credits |
-| [LilyGO's panel code](#esp32-drivers-and-boards) | `platforms/esp32/lib/lcd/lcd_st7789.cpp`, `lcd_rm67162.cpp` | MIT | LilyGO's notice, [below](#mit-licence) |
+| [LilyGO's panel code](#esp32-drivers-and-boards) | `platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp`, `panel_rm67162.cpp` | MIT | LilyGO's notice, [below](#mit-licence) |
 | [SensorLib](#esp32-drivers-and-boards) | `platforms/esp32/lib/touch/touch_cst816.cpp` | MIT | its notice, [below](#mit-licence) |
 | [LilyGO's board definition](#esp32-drivers-and-boards) | `platforms/esp32/boards/*.json` | MIT | nothing: build files, not in the firmware |
 
@@ -81,10 +81,10 @@ ones that can be remade.
 
 These are in the ESP32 platform layer, not the library. Each source file names what it is based on.
 
-- `platforms/esp32/lib/lcd/lcd_st7789.cpp`: the ST7789's initialisation is LilyGO's, from the
+- `platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp`: the ST7789's initialisation is LilyGO's, from the
   lv_demos example of [T-Display-S3](https://github.com/Xinyuan-LilyGO/T-Display-S3),
   Copyright (c) 2022 Xinyuan-LilyGO, MIT.
-- `platforms/esp32/lib/lcd/lcd_rm67162.cpp`: based on LilyGO's RM67162 driver (`rm67162.cpp` in
+- `platforms/esp32/lib/sr_esp32_board/panel_rm67162.cpp`: based on LilyGO's RM67162 driver (`rm67162.cpp` in
   the examples of [T-Display-S3-AMOLED](https://github.com/Xinyuan-LilyGO/T-Display-S3-AMOLED)),
   Copyright (c) 2023 Xinyuan-LilyGO, MIT.
 - `platforms/esp32/lib/touch/touch_cst816.cpp`: reads the CST816's registers as
@@ -96,7 +96,7 @@ These are in the ESP32 platform layer, not the library. Each source file names w
   `lilygo-t-display-s3-amoled.json` and `waveshare-esp32-s3-touch-amoled.json` are copies of it
   with their name and URL changed, and the Waveshare one's vendor.
 
-`lcd_sh8601.cpp` and the other drivers are this repository's own.
+`panel_sh8601.cpp` and the other drivers are this repository's own.
 
 ## MIT licence
 
