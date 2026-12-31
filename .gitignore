@@ -39,3 +39,9 @@ unity_exporter/package/Runtime/Plugins/
 unity_exporter/package/Runtime/Plugins.meta
 unity_exporter/package/Runtime/Source/sr_unity_source.h
 unity_exporter/package/Runtime/Source/sr_unity_source.h.meta
+
+# ESP-IDF projects: settings, and what the component manager downloads
+/examples/*/sdkconfig
+/examples/*/sdkconfig.old
+/examples/*/dependencies.lock
+/examples/*/managed_components/

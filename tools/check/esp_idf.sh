@@ -5,7 +5,7 @@
 #   tools/check/esp_idf.sh [IMAGE]
 #
 # It runs in ESP-IDF's Docker image, espressif/idf:v5.5.5 unless IMAGE names another: 5 GB to
-# download, once, then two minutes the first time and 20 seconds after that. DOCKER_HOST can name
+# download, once, then three minutes the first time and 25 seconds after that. DOCKER_HOST can name
 # another machine's Docker (ssh://HOST), as nothing here is mounted. Where idf.py is on PATH, as
 # after ESP-IDF's export.sh, it needs no Docker.
 #
@@ -14,6 +14,8 @@
 #   - the component manager's package, which holds the files that idf_component.yml names, is all
 #     that a project needs: one that uses the libraries and a font builds without warnings, for the
 #     ESP32-S3 in both pixel formats and for the ESP32-C3
+#   - the package's example, examples/esp_lcd_panel, builds without warnings for the same three. The
+#     emulator has no panel: tools/board.py --esp-idf runs it on a board
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
 #
@@ -61,19 +63,38 @@ run pack compote component pack --name sr_backbuffer --dest-dir "$out"
 mkdir "$out/sr_backbuffer"
 tar -xf "$out/sr_backbuffer_$version.tgz" -C "$out/sr_backbuffer"
 
-# check TARGET FORMAT [SDKCONFIG]: builds the project for a chip, with the settings in SDKCONFIG
-# too, runs it and compares what it draws with a computer's pixels in FORMAT.
-check()
+# build NAME PROJECT TARGET FORMAT: builds a project for a chip in a pixel format, without warnings.
+build()
 {
-    local name=$1-$2 defaults=sdkconfig.defaults${3:+;$3} expected found
-    cp -R tools/check/esp_idf "$out/$name"
-    cp tools/check/standalone.c "$out/$name/main"
-    run "$name-build" idf.py -C "$out/$name" -D IDF_TARGET="$1" -D SDKCONFIG_DEFAULTS="$defaults" build || return 1
-    if grep -q 'warning:' "$out/$name-build.log"; then
-        grep -A 5 'warning:' "$out/$name-build.log"
-        echo "esp_idf.sh: $name builds with warnings"
+    local defaults=sdkconfig.defaults
+    [ "$4" = RGB565_SWAPPED ] || defaults="$defaults;$PWD/tools/check/esp_idf/sdkconfig.rgb565"
+    run "$1-build" idf.py -C "$2" -D IDF_TARGET="$3" -D SDKCONFIG_DEFAULTS="$defaults" build || return 1
+    if grep -q 'warning:' "$out/$1-build.log"; then
+        grep -A 5 'warning:' "$out/$1-build.log"
+        echo "esp_idf.sh: $1 builds with warnings"
         return 1
     fi
+}
+
+# example TARGET FORMAT: builds the package's example, in a copy of the package, whose folder needs
+# the component's name.
+example()
+{
+    local name=esp_lcd_panel-$1-$2
+    mkdir "$out/$name"
+    cp -R "$out/sr_backbuffer" "$out/$name"
+    build "$name" "$out/$name/sr_backbuffer/examples/esp_lcd_panel" "$1" "$2" || return 1
+    echo "  ok      $name"
+}
+
+# check TARGET FORMAT: builds the project, runs it and compares what it draws with a computer's
+# pixels in the same format.
+check()
+{
+    local name=$1-$2 expected found
+    cp -R tools/check/esp_idf "$out/$name"
+    cp tools/check/standalone.c "$out/$name/main"
+    build "$name" "$out/$name" "$1" "$2" || return 1
 
     gcc -w -DSR_PIXEL_"$2" -Ilib/backbuffer -Ilib/sr_3d -Ilib/sr_3d_scene -Ilib/sr_assets \
         tools/check/standalone.c tools/check/standalone_libraries.c -o "$out/$name-computer" || return 1
@@ -88,12 +109,14 @@ check()
 
 # At the same time, as much of a build runs on one core.
 pids=
-check esp32s3 RGB565_SWAPPED & pids="$pids $!"
-check esp32s3 RGB565 sdkconfig.rgb565 & pids="$pids $!"
-check esp32c3 RGB565_SWAPPED & pids="$pids $!"
+for step in check example; do
+    $step esp32s3 RGB565_SWAPPED & pids="$pids $!"
+    $step esp32s3 RGB565 & pids="$pids $!"
+    $step esp32c3 RGB565_SWAPPED & pids="$pids $!"
+done
 failed=0
 for pid in $pids; do
     wait "$pid" || failed=1
 done
 [ $failed = 0 ] || { echo "esp_idf.sh: failed" >&2; exit 1; }
-echo "esp_idf.sh: the component builds and draws as it should"
+echo "esp_idf.sh: the component and its example build, and it draws as it should"

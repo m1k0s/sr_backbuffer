@@ -18,7 +18,7 @@ build it and use those hashes:
 | `codegen.py` | Checks the ESP32 build's pixel loops against `codegen.txt` (any platform, after `pio run`). |
 | `check_trace.py` | Checks a file that an app's `--trace` wrote (`docs/profiling.md`): that the probes nest on every thread and the counters add up. |
 | `standalone.sh` | Checks that the headers, copied out of the repository, build as C99 and as C++20 with clang and GCC and draw the same pixels, and that a header refuses another release's `sr_backbuffer.h` (macOS, Linux). |
-| `esp_idf.sh` | Checks that the ESP-IDF component builds in a project (`esp_idf/`) in both of its pixel formats, for an ESP32-S3 and an ESP32-C3, and that the project, run in ESP-IDF's emulator, draws the same pixels as a computer (macOS, Linux; with Docker or ESP-IDF). |
+| `esp_idf.sh` | Checks that the ESP-IDF component builds in a project (`esp_idf/`) in both of its pixel formats, for an ESP32-S3 and an ESP32-C3, and that the project, run in ESP-IDF's emulator, draws the same pixels as a computer. Builds the component's example (`examples/`) for the same (macOS, Linux; with Docker or ESP-IDF). |
 | `arduino.sh` | Checks that no code uses Arduino's APIs, so the ESP32 platform builds on plain ESP-IDF (macOS, Linux). |
 
 Each builds the driver in several configurations (`configurations.txt`): the pixel formats,

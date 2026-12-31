@@ -1,0 +1,20 @@
+menu "Example"
+
+    choice EXAMPLE_PANEL
+        prompt "Panel"
+        default EXAMPLE_PANEL_T_DISPLAY_S3 if IDF_TARGET_ESP32S3
+        default EXAMPLE_PANEL_ST7789_SPI
+        help
+            Which panel the program is built for. Each has a file of its own in main/, which starts it.
+
+        config EXAMPLE_PANEL_T_DISPLAY_S3
+            bool "LilyGO T-Display-S3: an ST7789 on a parallel bus, 320x170"
+            depends on IDF_TARGET_ESP32S3
+
+        config EXAMPLE_PANEL_ST7789_SPI
+            bool "An ST7789 on SPI, 240x320"
+            help
+                Set its pins at the top of main/panel_st7789_spi.c.
+    endchoice
+
+endmenu

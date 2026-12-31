@@ -1,0 +1,5 @@
+dependencies:
+  # This repository. In a project of your own, name its URL instead of the path:
+  #   git: https://github.com/m1k0s/sr_backbuffer.git
+  sr_backbuffer:
+    path: ../../..

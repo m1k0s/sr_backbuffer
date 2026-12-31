@@ -30,7 +30,8 @@ same shared code behind a thin platform layer:
   app's own meshes are in its `meshes/`. Single headers, included by bare name.
 - `apps/shared/`: the library's and fonts' implementation files, which the ESP-IDF component and
   (through `sources.txt`) every app but `hello_*` build: one path, for ccache.
-- `CMakeLists.txt`, `Kconfig`, `idf_component.yml`: the ESP-IDF component.
+- `CMakeLists.txt`, `Kconfig`, `idf_component.yml`: the ESP-IDF component; `examples/`: projects
+  that use it.
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `hello_platform/`, `orbit_camera/`,
@@ -49,7 +50,7 @@ same shared code behind a thin platform layer:
   images and the README's; `issue_numbers.json` and `commit_map.txt`
   (commit hashes from before the history rewrite to today's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c` the
-  examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
+  examples'; `regression.sh` (`.bat`) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite run; `standalone.sh`
   builds the headers alone, in C and C++, `esp_idf.sh` the ESP-IDF component; `codegen.py` checks
   the ESP32 build's pixel loops against `codegen.txt`, `check_trace.py` a `--trace`.
@@ -78,7 +79,7 @@ same shared code behind a thin platform layer:
 
 ## Build and run
 
-Every desktop builds and runs the same way (release by default; `app` is a folder in `apps/`,
+Every desktop builds and runs alike (release by default; `app` is a folder in `apps/`,
 the test app by default, either before the other; `-j N` or `SR_JOBS` the compiles at once;
 `-h` the usage and the apps; flags such as `-DTEST_NUKLEAR=1` go to the compiler, and a pixel
 format among them replaces the default), into `platforms/<name>/build/<configuration>/`:
