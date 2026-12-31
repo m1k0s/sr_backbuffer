@@ -1,4 +1,5 @@
-#if defined(TOUCH_CST816)
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
 
 // Hynitron's CST816 family (the CST816T on the T-Display-S3-AMOLED's touch version, the CST820
 // on the ESP32-S3-Touch-AMOLED-1.8 V2): one finger. Registers as LilyGO's SensorLib reads them
@@ -9,7 +10,7 @@
 // one finger or the other, or somewhere neither is, lifting them again now and then (up to
 // 250 ms apart in a log of it), and while they keep still, none. So from a report of two
 // fingers until it has reported none for TOUCH_QUIET_MS (read every frame meanwhile),
-// touch_read returns TOUCH_TOO_MANY: the touch is cancelled, and the next starts when one
+// a read returns TOUCH_TOO_MANY: the touch is cancelled, and the next starts when one
 // finger is left or touches again. Two fingers held still for longer than that and then
 // moved can still be reported as one.
 //
@@ -30,7 +31,6 @@
 
 #include <esp_timer.h>
 #include "sr_esp32_board_i2c.h"
-#include "touch.h"
 
 #define TOUCH_ADDRESS       0x15
 #define TOUCH_I2C_HZ        400000
@@ -57,18 +57,18 @@ static uint8_t s_last_gesture = 0;
 // A read has found a finger since the last new gesture (not 0, none) found with none.
 static bool s_gesture_claimed = false;
 
-static i2c_master_dev_handle_t touch_device = NULL;
+static i2c_master_dev_handle_t touch_device;
 
-bool touch_cst816_init(int32_t sda, int32_t scl)
+static bool cst816_start(const board_wiring_t* wiring)
 {
-    return sr_esp32_board_i2c_add(sda, scl, TOUCH_ADDRESS, TOUCH_I2C_HZ, &touch_device);
+    return sr_esp32_board_i2c_add(wiring->i2c_sda, wiring->i2c_scl, TOUCH_ADDRESS, TOUCH_I2C_HZ, &touch_device);
 }
 
-int32_t touch_cst816_read(touch_point_t* points, bool* key)
+static int32_t cst816_read(touch_point_t* points, bool* key)
 {
     *key = false;
     uint8_t data[TOUCH_READ_LENGTH];
-    if (touch_device == NULL || !sr_esp32_board_i2c_read(touch_device, TOUCH_REG_STATUS, data, sizeof(data)))
+    if (!sr_esp32_board_i2c_read(touch_device, TOUCH_REG_STATUS, data, sizeof(data)))
     {
         return -1;
     }
@@ -119,5 +119,11 @@ int32_t touch_cst816_read(touch_point_t* points, bool* key)
     points[0].lifted = missed_tap;
     return 1;
 }
+
+const touch_driver_t sr_esp32_touch_cst816 =
+{
+    .start = &cst816_start,
+    .read = &cst816_read,
+};
 
 #endif

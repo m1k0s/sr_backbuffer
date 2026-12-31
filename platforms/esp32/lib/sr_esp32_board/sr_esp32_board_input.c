@@ -5,6 +5,8 @@
 
 #include <assert.h>
 #include <stddef.h>
+#include <driver/gpio.h>
+#include <esp_attr.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 
@@ -14,6 +16,223 @@ static const sr_esp32_board_drivers_t* board_drivers(void)
 {
     assert(sr_esp32_board() != NULL);
     return sr_esp32_board()->drivers;
+}
+
+// The buttons.
+
+static const buttons_driver_t* s_buttons;   // NULL until started
+
+void sr_esp32_board_start_buttons(void)
+{
+    const sr_esp32_board_drivers_t* drivers = board_drivers();
+    if (drivers->buttons == NULL) { return; }
+    if (!drivers->buttons->start(&drivers->wiring))
+    {
+        ESP_LOGE(TAG, "the buttons can't be read");
+        return;
+    }
+    s_buttons = drivers->buttons;
+}
+
+uint32_t sr_esp32_board_read_buttons(void)
+{
+    return s_buttons != NULL ? s_buttons->read() : 0;
+}
+
+// The touch screen.
+
+// A finger, by the controller's number for it.
+typedef struct
+{
+    bool down;
+    uint32_t finger;    // the number that a program knows it by
+    int32_t x, y;       // where it was last, in the backbuffer
+} touch_finger_t;
+
+static const touch_driver_t* s_touch;       // the one whose controller answered, or NULL
+static volatile bool s_touch_interrupt;     // the controller has something to report
+static touch_finger_t s_touch_fingers[TOUCH_POINTS_MAX];
+static uint32_t s_touch_fingers_used;       // a bit for each number that a finger has
+static bool s_touch_key;                    // the key was held at the last read that said
+static bool s_touch_too_many;               // the last read that worked was TOUCH_TOO_MANY
+static uint32_t s_touch_answered_ms;        // when a read last worked
+
+// What was held is let go once no read has worked for this long. A CST816 that has gone to sleep
+// doesn't answer, so nothing touches it, though no read may have seen the finger lift.
+#define TOUCH_LOST_MS       1000
+
+static void IRAM_ATTR touch_isr(void* argument)
+{
+    SR_UNUSED(argument);
+    s_touch_interrupt = true;
+}
+
+// Has the controller's interrupt, which pulls its pin low, set s_touch_interrupt.
+static esp_err_t touch_start_interrupt(int32_t pin)
+{
+    gpio_config_t config = { 0 };
+    config.pin_bit_mask = 1ull << pin;
+    config.mode = GPIO_MODE_INPUT;
+    config.pull_up_en = GPIO_PULLUP_ENABLE;
+    config.intr_type = GPIO_INTR_NEGEDGE;
+    esp_err_t error = gpio_config(&config);
+    if (error != ESP_OK) { return error; }
+    // The program may have installed the service already.
+    error = gpio_install_isr_service(0);
+    if (error != ESP_OK && error != ESP_ERR_INVALID_STATE) { return error; }
+    return gpio_isr_handler_add((gpio_num_t)pin, &touch_isr, NULL);
+}
+
+void sr_esp32_board_start_touch(void)
+{
+    const sr_esp32_board_drivers_t* drivers = board_drivers();
+    if (drivers->touch[0] == NULL) { return; }
+    for (uint32_t i = 0; i < sizeof(drivers->touch) / sizeof(drivers->touch[0]) && s_touch == NULL; ++i)
+    {
+        const touch_driver_t* driver = drivers->touch[i];
+        if (driver != NULL && driver->start(&drivers->wiring)) { s_touch = driver; }
+    }
+    if (s_touch == NULL)
+    {
+        ESP_LOGE(TAG, "the touch controller doesn't answer");
+        return;
+    }
+    const esp_err_t error = touch_start_interrupt(drivers->wiring.touch_interrupt_pin);
+    if (error != ESP_OK)
+    {
+        ESP_LOGE(TAG, "no interrupt from the touch controller, so no touches (%s)", esp_err_to_name(error));
+    }
+}
+
+static void touch_add(sr_esp32_board_touch_t* touch, sr_esp32_touch_type_t type, const touch_finger_t* finger)
+{
+    assert(touch->count < SR_ESP32_BOARD_TOUCHES_MAX);
+    sr_esp32_touch_t* added = &touch->touches[touch->count++];
+    added->type = type;
+    added->finger = finger->finger;
+    added->x = finger->x;
+    added->y = finger->y;
+}
+
+// A finger is no longer down, for the reason that type gives: its number is free.
+static void touch_release(sr_esp32_board_touch_t* touch, sr_esp32_touch_type_t type, touch_finger_t* finger)
+{
+    finger->down = false;
+    s_touch_fingers_used &= ~(1u << finger->finger);
+    touch_add(touch, type, finger);
+}
+
+// A point in the controller's coordinates (the backbuffer's when the display is turned as the
+// wiring's touch_rotation says) in the backbuffer's, within it.
+static void touch_position(const touch_point_t* point, int32_t* x, int32_t* y)
+{
+    const sr_display_t* display = sr_esp32_board_display();
+    const int32_t width = display->backbuffer->width;
+    const int32_t height = display->backbuffer->height;
+    const uint32_t turn = ((uint32_t)display->rotation + 360u - (uint32_t)board_drivers()->wiring.touch_rotation) % 360u;
+    const bool exchanged = turn == 90 || turn == 270;
+    const int32_t touch_width = exchanged ? height : width;
+    const int32_t touch_height = exchanged ? width : height;
+    const int32_t tx = point->x < touch_width ? point->x : touch_width - 1;
+    const int32_t ty = point->y < touch_height ? point->y : touch_height - 1;
+    switch (turn)
+    {
+    case 90: *x = ty; *y = touch_width - 1 - tx; break;
+    case 180: *x = touch_width - 1 - tx; *y = touch_height - 1 - ty; break;
+    case 270: *x = touch_height - 1 - ty; *y = tx; break;
+    default: *x = tx; *y = ty; break;
+    }
+}
+
+// The fingers that were down are lost, and cancelled rather than lifted, so that the program doesn't
+// act on them.
+static void touch_cancel_all(sr_esp32_board_touch_t* touch)
+{
+    for (uint32_t id = 0; id < TOUCH_POINTS_MAX; ++id)
+    {
+        if (s_touch_fingers[id].down) { touch_release(touch, SR_ESP32_TOUCH_CANCEL, &s_touch_fingers[id]); }
+    }
+}
+
+// Asks the controller what is on the screen and adds what changed since it was last asked.
+static void touch_update(sr_esp32_board_touch_t* touch)
+{
+    touch_point_t points[TOUCH_POINTS_MAX];
+    bool key;
+    const int32_t count = s_touch->read(points, &key);
+    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (count < 0 && count != TOUCH_TOO_MANY)
+    {
+        // Asleep, or a failed read: what was held still is, for a while.
+        if (now_ms - s_touch_answered_ms >= TOUCH_LOST_MS)
+        {
+            touch_cancel_all(touch);
+            s_touch_key = false;
+            s_touch_too_many = false;
+        }
+        return;
+    }
+    s_touch_answered_ms = now_ms;
+    s_touch_too_many = count == TOUCH_TOO_MANY;
+    if (count == TOUCH_TOO_MANY)
+    {
+        touch_cancel_all(touch);
+        return;
+    }
+    s_touch_key = key;
+
+    bool seen[TOUCH_POINTS_MAX] = { false };
+    for (int32_t i = 0; i < count; ++i)
+    {
+        seen[points[i].id] = true;
+    }
+    for (uint32_t id = 0; id < TOUCH_POINTS_MAX; ++id)
+    {
+        if (s_touch_fingers[id].down && !seen[id]) { touch_release(touch, SR_ESP32_TOUCH_UP, &s_touch_fingers[id]); }
+    }
+    for (int32_t i = 0; i < count; ++i)
+    {
+        int32_t x;
+        int32_t y;
+        touch_position(&points[i], &x, &y);
+        touch_finger_t* finger = &s_touch_fingers[points[i].id];
+        const bool moved = x != finger->x || y != finger->y;
+        finger->x = x;
+        finger->y = y;
+        if (!finger->down)
+        {
+            finger->down = true;
+            finger->finger = 0;
+            while ((s_touch_fingers_used & (1u << finger->finger)) != 0) { ++finger->finger; }
+            s_touch_fingers_used |= 1u << finger->finger;
+            touch_add(touch, SR_ESP32_TOUCH_DOWN, finger);
+        }
+        else if (moved)
+        {
+            touch_add(touch, SR_ESP32_TOUCH_MOVE, finger);
+        }
+        // A tap between two reads: down above and up here.
+        if (points[i].lifted) { touch_release(touch, SR_ESP32_TOUCH_UP, finger); }
+    }
+}
+
+static bool touch_held(void)
+{
+    return s_touch_key || s_touch_too_many || s_touch_fingers_used != 0;
+}
+
+void sr_esp32_board_read_touch(sr_esp32_board_touch_t* touch)
+{
+    assert(touch != NULL);
+    touch->count = 0;
+    if (s_touch != NULL && sr_esp32_board_display() != NULL && (s_touch_interrupt || touch_held()))
+    {
+        // Before the read: an interrupt during it is for the next one.
+        s_touch_interrupt = false;
+        touch_update(touch);
+    }
+    touch->key = s_touch_key;
+    touch->held = touch_held();
 }
 
 // The motion sensor.

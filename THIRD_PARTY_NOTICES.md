@@ -21,7 +21,7 @@ don't carry themselves are at the end.
 | [Mini Forest](#meshes), the archer among it | `apps/ruin_dash/resources/ruin_dash.srpack`, `apps/ruin_dash/make_pack_reference/*.h` | CC0 1.0 | nothing |
 | [Utah Teapot](#meshes) | `apps/content/meshes/utah_teapot.h` | the University of Utah's terms | its name and origin, in its credits |
 | [LilyGO's panel code](#esp32-drivers-and-boards) | `platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp`, `panel_rm67162.cpp` | MIT | LilyGO's notice, [below](#mit-licence) |
-| [SensorLib](#esp32-drivers-and-boards) | `platforms/esp32/lib/touch/touch_cst816.cpp` | MIT | its notice, [below](#mit-licence) |
+| [SensorLib](#esp32-drivers-and-boards) | `platforms/esp32/lib/sr_esp32_board/touch_cst816.c` | MIT | its notice, [below](#mit-licence) |
 | [LilyGO's board definition](#esp32-drivers-and-boards) | `platforms/esp32/boards/*.json` | MIT | nothing: build files, not in the firmware |
 
 ## Nuklear
@@ -87,7 +87,7 @@ These are in the ESP32 platform layer, not the library. Each source file names w
 - `platforms/esp32/lib/sr_esp32_board/panel_rm67162.cpp`: based on LilyGO's RM67162 driver (`rm67162.cpp` in
   the examples of [T-Display-S3-AMOLED](https://github.com/Xinyuan-LilyGO/T-Display-S3-AMOLED)),
   Copyright (c) 2023 Xinyuan-LilyGO, MIT.
-- `platforms/esp32/lib/touch/touch_cst816.cpp`: reads the CST816's registers as
+- `platforms/esp32/lib/sr_esp32_board/touch_cst816.c`: reads the CST816's registers as
   [SensorLib](https://github.com/lewisxhe/SensorLib)'s `TouchDrvCST816.cpp` does, Copyright (c)
   2023 lewis he, MIT.
 - `platforms/esp32/boards/lilygo-t-display-s3.json`: LilyGO's board definition

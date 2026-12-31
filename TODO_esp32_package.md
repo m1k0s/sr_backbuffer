@@ -168,11 +168,16 @@ a `send` of their own on ESP-IDF's SPI driver, as the SH8601's landscape needs c
 ## The API: `sr_esp32_board.h`
 
 The boards, `sr_esp32_board_display_create()` and the functions for the panel are built:
-`platforms/esp32/lib/sr_esp32_board/sr_esp32_board.h` has their declarations. What is left:
+`platforms/esp32/lib/sr_esp32_board/sr_esp32_board.h` has their declarations. What is left is to make
+the readings public, which `sr_esp32_board_input.h` there has for our platform alone, and to start them
+with the display:
 
 ```c
-/** The most touches sr_esp32_board_read_touch() gives at once. */
-#define SR_ESP32_BOARD_TOUCHES_MAX 6
+/** The most fingers that are down at once: a finger's number is below this. */
+#define SR_ESP32_BOARD_FINGERS_MAX 2
+
+/** The most touches sr_esp32_board_read_touch() gives at once: each finger goes down and is lifted. */
+#define SR_ESP32_BOARD_TOUCHES_MAX (2 * SR_ESP32_BOARD_FINGERS_MAX)
 
 /** A board's buttons: bits of what sr_esp32_board_read_buttons() returns. */
 typedef enum
@@ -220,6 +225,7 @@ typedef struct
     uint32_t count;                                         ///< How many touches follow.
     sr_esp32_touch_t touches[SR_ESP32_BOARD_TOUCHES_MAX];   ///< The touches, in order. A quick tap is a down and an up in one read.
     bool key;                                               ///< Whether the touch key is held: the circle below the T-Display-S3-AMOLED's screen. False on boards without one.
+    bool held;                                              ///< Whether the screen or the key is touched, even by more fingers than the controller can place, which are in no touch.
 } sr_esp32_board_touch_t;
 
 /**
@@ -288,12 +294,12 @@ pointers to drivers, each a struct of functions, NULL for what the board lacks:
 ```
 struct sr_esp32_board_drivers_t
 {
-    const panel_driver_t* panel;        // built, with the struct: sr_esp32_board_internal.h
+    const panel_driver_t* panel;
     const buttons_driver_t* buttons;    // start, read: from GPIOs on today's boards
     const touch_driver_t* touch[2];     // start, read: the first that answers
     const motion_driver_t* motion;
     const power_driver_t* power;
-    // and the wiring: pins and how the touch controller and sensor are mounted
+    board_wiring_t wiring;              // pins and how the touch controller and sensor are mounted
 };
 ```
 
@@ -414,8 +420,8 @@ platforms/esp32/                                the script that packs a Platform
 
 - **The modules are in `platforms/esp32/lib/`**, not `lib/`, which is for the portable libraries:
   `tools/board.py --against-lib` swaps all of `lib/` for a revision's, and `tools/precommit.sh` runs
-  the desktops' checks when it changes. The drivers there today all move into `sr_esp32_board`, so
-  the folder ends up with the two modules alone. Neither includes `app.h` or `platform.h`.
+  the desktops' checks when it changes. The folder has the two modules alone, and neither includes
+  `app.h` or `platform.h`.
 - **The component is at the root** because the component manager copies only a component's own
   folder. ESP-IDF reads `project_include.cmake` there by itself, before any component's
   `CMakeLists.txt`, so a project can call the function without including anything.
@@ -450,7 +456,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
 4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.
 5. **The boards' panels**: `sr_esp32_board_display_create()`. Built, with the I2C bus that the
    Waveshare board's panel and its other devices share.
-6. **The boards' input, motion and power**, and the example.
+6. **The boards' input, motion and power**, and the example. The drivers are built, and our platform
+   reads them through `sr_esp32_board_input.h`, which is private.
 
 **Measured before and after steps 1, 2, 5 and 6**, on a board: the perf suite and Ruin Dash on the
 T-Display-S3-AMOLED-touch, Ruin Dash on the Waveshare V2 and, for step 2, the T-Display-S3 too. No

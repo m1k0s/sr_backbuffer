@@ -139,7 +139,7 @@ Deliberate, and set per platform, never in shared code:
 | Pixel format | `SR_PIXEL_RGB565` (`build.sh`, `build.bat`, unless the flags pick one) | per env |
 | Nuklear examples in `demo()` | all (`INCLUDE_ALL`) | `INCLUDE_CALCULATOR`, `INCLUDE_CALCULATOR_COMPACT` |
 | Display size, border | `DISPLAY_*` in `app.c` or the build flags | the panel's; border widened to `safe_inset` (16) |
-| Buttons, touch | arrow keys and space; no touch | per board in `platforms/esp32/src/config.h` |
+| Buttons, touch | arrow keys and space; no touch | per board in `platforms/esp32/lib/sr_esp32_board/board_*.c` |
 
 Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, `<windows.h>`,
 `<Arduino.h>`): platform code goes behind `platform.h`.

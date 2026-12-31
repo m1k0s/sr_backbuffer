@@ -1,76 +1,15 @@
 #pragma once
 
-// The board an env builds for, which platformio.ini names in its build_flags
-// (-DBOARD_T_DISPLAY_S3, ...): BOARD, which has its panel, motion sensor and power
-// (sr_esp32_board.h), its buttons, and the wiring of its touch controller. An env can override any
-// of the wiring in its build_flags (-DPIN_BUTTON_2=...). The touch controller is picked by the env's
-// TOUCH_* (lib/touch). A board that comes with either of two takes both drivers.
+// BOARD, the board an env builds for (sr_esp32_board.h), which platformio.ini names in the env's
+// build_flags (-DBOARD_T_DISPLAY_S3, ...).
 #if defined(BOARD_T_DISPLAY_S3)
-// LilyGO T-Display-S3: BOOT, and the key beside it.
 #define BOARD                     sr_esp32_board_lilygo_t_display_s3
-#define BOARD_PIN_BUTTON_1        0
-#define BOARD_PIN_BUTTON_2        14
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED)
-// LilyGO T-Display-S3-AMOLED without touch: BOOT and, on V1.0, the key beside it. V2.0 has RST
-// there and no key on GPIO 21, which its pull-up keeps released: no second button.
 #define BOARD                     sr_esp32_board_lilygo_t_display_s3_amoled
-#define BOARD_PIN_BUTTON_1        0
-#define BOARD_PIN_BUTTON_2        21
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED_TOUCH)
-// LilyGO T-Display-S3-AMOLED's touch version: BOOT. GPIO 21 is the CST816T's interrupt, and
-// the circle printed below the screen is a key the CST816T reports (main_esp32.cpp sends it
-// as the second button, APP_KEY_BUTTON_1 + 1). The CST816T's coordinates are the panel's at
-// 90 degrees (landscape, with the circle on the right).
 #define BOARD                     sr_esp32_board_lilygo_t_display_s3_amoled_touch
-#define BOARD_PIN_BUTTON_1        0
-#define BOARD_PIN_BUTTON_2        -1
-#define BOARD_TOUCH_SDA           3
-#define BOARD_TOUCH_SCL           2
-#define BOARD_TOUCH_IRQ           21
-#define BOARD_TOUCH_ROTATION      90
 #elif defined(BOARD_WAVESHARE_S3_TOUCH_AMOLED)
-// Waveshare ESP32-S3-Touch-AMOLED-1.8 (both revisions): BOOT. GPIO 21 is the touch
-// controller's interrupt, and the board's PWR button goes to its AXP2101 rather than to a
-// GPIO. The touch controller (V1's FT3168, V2's CST820) shares the I2C bus with the AXP2101,
-// the TCA9554 I/O expander and the RTC; its coordinates are taken to be the panel's at 0
-// degrees (portrait). The panel's driver finds out which revision it is.
 #define BOARD                     sr_esp32_board_waveshare_s3_touch_amoled_1_8
-#define BOARD_PIN_BUTTON_1        0
-#define BOARD_PIN_BUTTON_2        -1
-#define BOARD_TOUCH_SDA           15
-#define BOARD_TOUCH_SCL           14
-#define BOARD_TOUCH_IRQ           21
-#define BOARD_TOUCH_ROTATION      0
 #else
 #error "Name the board in the build_flags of the env (-DBOARD_T_DISPLAY_S3, ...)"
-#endif
-
-// The buttons (main_esp32.cpp sends them as APP_KEY_BUTTON_1 and _2): pressed is low; -1
-// for none.
-#ifndef PIN_BUTTON_1
-#define PIN_BUTTON_1              BOARD_PIN_BUTTON_1
-#endif
-#ifndef PIN_BUTTON_2
-#define PIN_BUTTON_2              BOARD_PIN_BUTTON_2
-#endif
-
-// The touch controller's wiring, for an env with a TOUCH_* driver: its I2C bus, its interrupt
-// (low when it has something to report), and the display rotation at which its coordinates
-// are the backbuffer's.
-#if defined(TOUCH_CST816) || defined(TOUCH_FT3X68)
-#define HAS_TOUCH                 1
-#ifndef TOUCH_SDA
-#define TOUCH_SDA                 BOARD_TOUCH_SDA
-#endif
-#ifndef TOUCH_SCL
-#define TOUCH_SCL                 BOARD_TOUCH_SCL
-#endif
-#ifndef TOUCH_IRQ
-#define TOUCH_IRQ                 BOARD_TOUCH_IRQ
-#endif
-#ifndef TOUCH_ROTATION
-#define TOUCH_ROTATION            BOARD_TOUCH_ROTATION
-#endif
-#else
-#define HAS_TOUCH                 0
 #endif

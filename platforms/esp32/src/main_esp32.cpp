@@ -20,17 +20,14 @@
 #include "platform.h"
 #include "config.h"
 #include "files_esp32.h"
-#if HAS_TOUCH
-#include "touch.h"
-#endif
 
 /* The ESP32 platform layer for an app (app.h; apps/demo/app.c is the test app), on ESP-IDF's
  * APIs alone: esp32_start starts it and esp32_frame runs a frame, called by Arduino's setup and
  * loop under PlatformIO's Arduino framework, or by app_main on plain ESP-IDF. The display is the
  * board's (BOARD), which takes only the app's rotation, orientation, whether it turns
  * and its allocator from its configuration. With the app's vsync, each frame waits for its time,
- * VSYNC_FPS a second (refresh_wait). Input is the board's buttons and, with a TOUCH_* driver
- * (lib/touch), its touch screen. Files are files_esp32.cpp's. */
+ * VSYNC_FPS a second (refresh_wait). Input is the board's buttons and touch screen, where it has
+ * one (sr_esp32_board_input.h). Files are files_esp32.cpp's. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
 // serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
@@ -224,29 +221,6 @@ void platform_log(const char* text)
     serial_write(text, (uint32_t)strlen(text), 0);
 }
 
-// Makes a pin an input, pulled up or not, interrupting at edge (GPIO_INTR_DISABLE for none):
-// false if it can't.
-static bool pin_input(int32_t pin, bool pull_up, gpio_int_type_t edge)
-{
-    gpio_config_t config = {};
-    config.pin_bit_mask = 1ull << pin;
-    config.mode = GPIO_MODE_INPUT;
-    config.pull_up_en = pull_up ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
-    config.intr_type = edge;
-    return gpio_config(&config) == ESP_OK;
-}
-
-// Calls handler at edge on pin, an input pulled up or not, from the GPIO driver's interrupt
-// service: false if it can't.
-static bool pin_interrupt(int32_t pin, bool pull_up, gpio_int_type_t edge, gpio_isr_t handler)
-{
-    if (!pin_input(pin, pull_up, edge)) { return false; }
-    // The service is installed once, by the first pin: later installs fail harmlessly.
-    const esp_err_t installed = gpio_install_isr_service(0);
-    if (installed != ESP_OK && installed != ESP_ERR_INVALID_STATE) { return false; }
-    return gpio_isr_handler_add((gpio_num_t)pin, handler, NULL) == ESP_OK;
-}
-
 uint32_t platform_thread_count(void)
 {
     return sr_esp32_thread_count();
@@ -421,67 +395,51 @@ extern "C" void IRAM_ATTR __wrap_rom_config_data_cache_mode(uint32_t size, uint8
 SOC_RESERVE_MEMORY_REGION(0x3FCF0000, 0x3FCF8000, data_cache);
 #endif
 
-#if HAS_TOUCH
-// The touch controller. Its interrupt says it has something to report; it's read before a
-// frame (as the buttons are) after one, and while anything is down, as a controller needn't
-// interrupt when the last finger goes up, or while a finger keeps still.
-static bool touch_ready = false;
-static volatile bool touch_interrupt = false;
-static bool touch_key = false;                  // its key (the CST816's circle) is down
-static uint32_t touch_fingers_used = 0;         // a bit per app finger that's down
-static bool touch_too_many = false;             // the last read was TOUCH_TOO_MANY
-typedef struct
-{
-    bool down;
-    uint32_t finger;                            // the app's number for it
-    int32_t x, y;                               // where it was last, in backbuffer pixels
-} touch_finger_t;
-static touch_finger_t touch_fingers[TOUCH_MAX_POINTS];  // by the controller's number for the finger
+// The buttons and the touch key that the app was last told are down.
+static uint32_t buttons_down = 0;       // sr_esp32_button_t bits
+static bool touch_key = false;
 
-static void IRAM_ATTR touch_isr(void* argument)
+static void button_event(uint32_t button, bool down)
 {
-    SR_UNUSED(argument);
-    touch_interrupt = true;
+    app_event_t event;
+    event.key.type = down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
+    event.key.key = (app_key_t)(APP_KEY_BUTTON_1 + button);
+    event.key.repeat = false;
+    input_event(&event);
 }
 
-static void touch_setup(void)
+// The buttons, as key events when they change.
+static void poll_buttons(void)
 {
-    touch_ready = touch_init(TOUCH_SDA, TOUCH_SCL);
-    if (!touch_ready)
+    const uint32_t now = sr_esp32_board_read_buttons();
+    const uint32_t changed = now ^ buttons_down;
+    buttons_down = now;
+    for (uint32_t i = 0; changed >> i != 0; ++i)
     {
-        platform_log("touch: the controller didn't answer\n");
-        return;
-    }
-    if (!pin_interrupt(TOUCH_IRQ, true, GPIO_INTR_NEGEDGE, &touch_isr))
-    {
-        // Read only while something is down, which nothing then is.
-        platform_log("touch: no interrupt from the controller, so no touches\n");
+        if (((changed >> i) & 1) != 0) { button_event(i, ((now >> i) & 1) != 0); }
     }
 }
 
-// A point in the controller's coordinates (the backbuffer's at TOUCH_ROTATION) in the
-// backbuffer's, within it.
-static void touch_position(const touch_point_t* point, int32_t* x, int32_t* y)
+// The app's fingers that are down, a bit for each: the touch screen's and the host's (command_touch).
+static uint32_t touch_fingers_used = 0;
+// The app's number for each of the screen's, which is the board's unless the host has it.
+static uint32_t touch_fingers[SR_ESP32_BOARD_FINGERS_MAX];
+
+// The screen's and the host's one always have numbers.
+static_assert(SR_ESP32_BOARD_FINGERS_MAX + 1 <= APP_TOUCH_COUNT, "more fingers than the app takes");
+
+// Takes the lowest number that is free for a finger that goes down.
+static uint32_t touch_take_finger(void)
 {
-    const int32_t width = panel_display->backbuffer->width;
-    const int32_t height = panel_display->backbuffer->height;
-    const uint32_t turn = ((uint32_t)panel_display->rotation + 360u - TOUCH_ROTATION) % 360u;
-    const bool exchanged = turn == 90 || turn == 270;
-    const int32_t touch_width = exchanged ? height : width;
-    const int32_t touch_height = exchanged ? width : height;
-    const int32_t tx = point->x < touch_width ? point->x : touch_width - 1;
-    const int32_t ty = point->y < touch_height ? point->y : touch_height - 1;
-    switch (turn)
-    {
-    case 90: *x = ty; *y = touch_width - 1 - tx; break;
-    case 180: *x = touch_width - 1 - tx; *y = touch_height - 1 - ty; break;
-    case 270: *x = touch_height - 1 - ty; *y = tx; break;
-    default: *x = tx; *y = ty; break;
-    }
+    uint32_t finger = 0;
+    while ((touch_fingers_used & (1u << finger)) != 0) { ++finger; }
+    touch_fingers_used |= 1u << finger;
+    return finger;
 }
 
 static void touch_event(app_event_type_t type, uint32_t finger, int32_t x, int32_t y)
 {
+    if (type == APP_EVENT_TOUCH_UP || type == APP_EVENT_TOUCH_CANCEL) { touch_fingers_used &= ~(1u << finger); }
     app_event_t event;
     event.touch.type = type;
     event.touch.finger = finger;
@@ -490,99 +448,30 @@ static void touch_event(app_event_type_t type, uint32_t finger, int32_t x, int32
     input_event(&event);
 }
 
-// The touch screen, as touch events when fingers go down, move or go up, and its key as
-// the second button (APP_KEY_BUTTON_1 + 1).
+// The touch screen, as touch events, after its key as the second button's.
 static void poll_touch(void)
 {
-    if (!touch_ready || (!touch_interrupt && !touch_key && touch_fingers_used == 0 && !touch_too_many))
+    static const app_event_type_t types[] =
     {
-        return;
+        APP_EVENT_TOUCH_DOWN,   // SR_ESP32_TOUCH_DOWN
+        APP_EVENT_TOUCH_MOVE,   // SR_ESP32_TOUCH_MOVE
+        APP_EVENT_TOUCH_UP,     // SR_ESP32_TOUCH_UP
+        APP_EVENT_TOUCH_CANCEL  // SR_ESP32_TOUCH_CANCEL
+    };
+    sr_esp32_board_touch_t read;
+    sr_esp32_board_read_touch(&read);
+    if (read.key != touch_key)
+    {
+        touch_key = read.key;
+        button_event(1, read.key);
     }
-    touch_interrupt = false;
-    touch_point_t points[TOUCH_MAX_POINTS];
-    bool key;
-    const int32_t count = touch_read(points, &key);
-    // Read every frame until it has placed the fingers again, as the controller needn't
-    // interrupt while they keep still.
-    touch_too_many = count == TOUCH_TOO_MANY;
-    if (count == TOUCH_TOO_MANY)
+    for (uint32_t i = 0; i < read.count; ++i)
     {
-        // More fingers than the controller can place: the ones down are lost, and cancelled
-        // rather than lifted, so that the app doesn't act on them.
-        for (uint32_t id = 0; id < TOUCH_MAX_POINTS; ++id)
-        {
-            if (touch_fingers[id].down)
-            {
-                touch_fingers[id].down = false;
-                touch_fingers_used &= ~(1u << touch_fingers[id].finger);
-                touch_event(APP_EVENT_TOUCH_CANCEL, touch_fingers[id].finger, touch_fingers[id].x, touch_fingers[id].y);
-            }
-        }
-        return;
-    }
-    if (count < 0)
-    {
-        // Asleep, or a failed read: try again next frame if anything is down.
-        return;
-    }
-
-    if (key != touch_key)
-    {
-        touch_key = key;
-        app_event_t event;
-        event.key.type = key ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
-        event.key.key = (app_key_t)(APP_KEY_BUTTON_1 + 1);
-        event.key.repeat = false;
-        input_event(&event);
-    }
-
-    bool seen[TOUCH_MAX_POINTS] = { false };
-    for (int32_t i = 0; i < count; ++i)
-    {
-        seen[points[i].id] = true;
-    }
-    for (uint32_t id = 0; id < TOUCH_MAX_POINTS; ++id)
-    {
-        if (touch_fingers[id].down && !seen[id])
-        {
-            touch_fingers[id].down = false;
-            touch_fingers_used &= ~(1u << touch_fingers[id].finger);
-            touch_event(APP_EVENT_TOUCH_UP, touch_fingers[id].finger, touch_fingers[id].x, touch_fingers[id].y);
-        }
-    }
-    for (int32_t i = 0; i < count; ++i)
-    {
-        int32_t x;
-        int32_t y;
-        touch_position(&points[i], &x, &y);
-        touch_finger_t* touched = &touch_fingers[points[i].id];
-        if (!touched->down)
-        {
-            uint32_t finger = 0;
-            while ((touch_fingers_used & (1u << finger)) != 0) { ++finger; }
-            touch_fingers_used |= 1u << finger;
-            touched->down = true;
-            touched->finger = finger;
-            touched->x = x;
-            touched->y = y;
-            touch_event(APP_EVENT_TOUCH_DOWN, finger, x, y);
-        }
-        else if (x != touched->x || y != touched->y)
-        {
-            touched->x = x;
-            touched->y = y;
-            touch_event(APP_EVENT_TOUCH_MOVE, touched->finger, x, y);
-        }
-        if (points[i].lifted)
-        {
-            // A tap between two reads: down above and up here, in the same frame.
-            touched->down = false;
-            touch_fingers_used &= ~(1u << touched->finger);
-            touch_event(APP_EVENT_TOUCH_UP, touched->finger, x, y);
-        }
+        const sr_esp32_touch_t* touch = &read.touches[i];
+        if (touch->type == SR_ESP32_TOUCH_DOWN) { touch_fingers[touch->finger] = touch_take_finger(); }
+        touch_event(types[touch->type], touch_fingers[touch->finger], touch->x, touch->y);
     }
 }
-#endif
 
 bool platform_motion(platform_motion_t* motion)
 {
@@ -1129,29 +1018,8 @@ static bool command_touch(const char* line)
     // A finger that is up can't move or go up again, nor one that is down touch again.
     if ((type == APP_EVENT_TOUCH_DOWN) == down) { return true; }
     down = type != APP_EVENT_TOUCH_UP;
-#if HAS_TOUCH
-    uint32_t* used = &touch_fingers_used;
-#else
-    uint32_t none = 0;
-    uint32_t* used = &none;
-#endif
-    if (type == APP_EVENT_TOUCH_DOWN)
-    {
-        finger = 0;
-        while ((*used & (1u << finger)) != 0) { ++finger; }
-        if (finger >= APP_TOUCH_COUNT) { down = false; return true; }
-        *used |= 1u << finger;
-    }
-    else if (type == APP_EVENT_TOUCH_UP)
-    {
-        *used &= ~(1u << finger);
-    }
-    app_event_t event;
-    event.touch.type = type;
-    event.touch.finger = finger;
-    event.touch.x = x;
-    event.touch.y = y;
-    input_event(&event);
+    if (type == APP_EVENT_TOUCH_DOWN) { finger = touch_take_finger(); }
+    touch_event(type, finger, x, y);
     return true;
 }
 
@@ -1211,6 +1079,20 @@ static void IRAM_ATTR refresh_interrupt(void* argument)
     if (woken == pdTRUE) { portYIELD_FROM_ISR(); }
 }
 
+// Calls refresh_interrupt as pin, the panel's TE signal, rises: false if it can't.
+static bool refresh_start_interrupt(int32_t pin)
+{
+    gpio_config_t config = {};
+    config.pin_bit_mask = 1ull << pin;
+    config.mode = GPIO_MODE_INPUT;
+    config.intr_type = GPIO_INTR_POSEDGE;
+    if (gpio_config(&config) != ESP_OK) { return false; }
+    // The touch controller's pin may have installed the service already.
+    const esp_err_t installed = gpio_install_isr_service(0);
+    if (installed != ESP_OK && installed != ESP_ERR_INVALID_STATE) { return false; }
+    return gpio_isr_handler_add((gpio_num_t)pin, &refresh_interrupt, NULL) == ESP_OK;
+}
+
 static void refresh_timer(void* argument)
 {
     SR_UNUSED(argument);
@@ -1227,7 +1109,7 @@ static void refresh_start(void)
         return;
     }
     const int32_t te_pin = BOARD.te_pin;
-    if (te_pin >= 0 && pin_interrupt(te_pin, false, GPIO_INTR_POSEDGE, &refresh_interrupt))
+    if (te_pin >= 0 && refresh_start_interrupt(te_pin))
     {
         return;
     }
@@ -1274,8 +1156,6 @@ static sr_display_rotation_t start_rotation(const app_config_t* config)
 static void esp32_start(void)
 {
     loop_task = xTaskGetCurrentTaskHandle();
-    if (PIN_BUTTON_1 >= 0) { pin_input(PIN_BUTTON_1, true, GPIO_INTR_DISABLE); }
-    if (PIN_BUTTON_2 >= 0) { pin_input(PIN_BUTTON_2, true, GPIO_INTR_DISABLE); }
 
     // For platform_log. Add a delay to catch the first lines.
     serial_start();
@@ -1327,11 +1207,9 @@ static void esp32_start(void)
     {
         platform_log("platform_run_parallel: couldn't start the worker task, so jobs run on one core\n");
     }
-#if HAS_TOUCH
-    // After the display, whose pixels need the largest block of internal RAM there
-    // is, and before a CST816 has been left untouched long enough to fall asleep.
-    touch_setup();
-#endif
+    sr_esp32_board_start_buttons();
+    // Before a CST816 has been left untouched long enough to fall asleep.
+    sr_esp32_board_start_touch();
     sr_esp32_board_start_motion(config.motion_rate);
     sr_esp32_board_start_power();
     files_setup();
@@ -1339,29 +1217,6 @@ static void esp32_start(void)
     if (config.vsync) { refresh_start(); }
 #endif
     app_init(display);
-}
-
-// The buttons' pins (APP_KEY_BUTTON_1 on), and which of them the app was last told are down.
-static const int8_t button_pins[] = { PIN_BUTTON_1, PIN_BUTTON_2 };
-static bool button_down[sizeof(button_pins)];
-
-// The buttons, as key events when they change: pressed is low.
-static void poll_buttons(void)
-{
-    for (uint32_t i = 0; i < sizeof(button_pins); ++i)
-    {
-        if (button_pins[i] < 0) { continue; }
-        const bool now = gpio_get_level((gpio_num_t)button_pins[i]) == 0;
-        if (now != button_down[i])
-        {
-            button_down[i] = now;
-            app_event_t event;
-            event.key.type = now ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
-            event.key.key = (app_key_t)(APP_KEY_BUTTON_1 + i);
-            event.key.repeat = false;
-            input_event(&event);
-        }
-    }
 }
 
 #if IDLE_SECONDS > 0
@@ -1400,45 +1255,23 @@ static bool cpu_set_mhz(uint32_t mhz)
 // Whether the app was last told a button, a finger or the touch key is down.
 static bool idle_input_down(void)
 {
-    for (uint32_t i = 0; i < sizeof(button_down); ++i)
-    {
-        if (button_down[i]) { return true; }
-    }
-#if HAS_TOUCH
-    if (touch_key || touch_fingers_used != 0) { return true; }
-#endif
-    return false;
+    return buttons_down != 0 || touch_key || touch_fingers_used != 0;
 }
 
 // What is pressed now, a button or the touch screen, read without telling the app: its name,
 // for the log, or NULL if nothing is.
 static const char* idle_input_pressed(void)
 {
-    static const char* const button_names[] = { "button 1", "button 2" };
-    for (uint32_t i = 0; i < sizeof(button_pins); ++i)
+    const uint32_t buttons = sr_esp32_board_read_buttons();
+    if (buttons != 0) { return (buttons & SR_ESP32_BUTTON_1) != 0 ? "button 1" : "button 2"; }
+    sr_esp32_board_touch_t touch;
+    sr_esp32_board_read_touch(&touch);
+    if (touch.held) { return "the touch screen"; }
+    // A tap between two reads wakes the board, though nothing is held any more.
+    for (uint32_t i = 0; i < touch.count; ++i)
     {
-        if (button_pins[i] >= 0 && gpio_get_level((gpio_num_t)button_pins[i]) == 0) { return button_names[i]; }
+        if (touch.touches[i].type == SR_ESP32_TOUCH_DOWN) { return "the touch screen"; }
     }
-#if HAS_TOUCH
-    // Read while it interrupts and while anything is held: a controller needn't interrupt when
-    // the last finger goes up.
-    static bool touch_held = false;
-    if (touch_ready && (touch_interrupt || touch_held))
-    {
-        touch_interrupt = false;
-        touch_point_t points[TOUCH_MAX_POINTS];
-        bool key;
-        const int32_t count = touch_read(points, &key);
-        // A failed read, or a CST816 asleep, has nothing held. A lifted point, a tap the
-        // controller saw, woke the board but isn't held.
-        touch_held = key || count == TOUCH_TOO_MANY;
-        for (int32_t i = 0; i < count; ++i)
-        {
-            if (!points[i].lifted) { touch_held = true; }
-        }
-        if (touch_held || count > 0) { return "the touch screen"; }
-    }
-#endif
     return NULL;
 }
 
@@ -1568,9 +1401,7 @@ static void esp32_frame(void)
 #endif
     {
         poll_buttons();
-#if HAS_TOUCH
         poll_touch();
-#endif
     }
     // The panel is on here.
     if (brightness_changed)
