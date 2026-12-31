@@ -1,5 +1,8 @@
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
+
 #include <esp_log.h>
-#include "i2c_bus.h"
+#include "sr_esp32_board_i2c.h"
 
 // As the Arduino core's Wire library set the bus up and timed its transfers out, which the
 // drivers were written against.
@@ -37,14 +40,14 @@ static bool i2c_bus_start(int32_t sda, int32_t scl)
     return sda == i2c_bus_sda && scl == i2c_bus_scl;
 }
 
-bool i2c_bus_probe(int32_t sda, int32_t scl, uint8_t address)
+bool sr_esp32_board_i2c_probe(int32_t sda, int32_t scl, uint8_t address)
 {
     return i2c_bus_start(sda, scl) && i2c_master_probe(i2c_bus, address, I2C_BUS_TIMEOUT_MS) == ESP_OK;
 }
 
-bool i2c_bus_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_master_dev_handle_t* device)
+bool sr_esp32_board_i2c_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_master_dev_handle_t* device)
 {
-    if (!i2c_bus_probe(sda, scl, address))
+    if (!sr_esp32_board_i2c_probe(sda, scl, address))
     {
         return false;
     }
@@ -55,13 +58,15 @@ bool i2c_bus_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_mas
     return i2c_master_bus_add_device(i2c_bus, &config, device) == ESP_OK;
 }
 
-bool i2c_bus_write(i2c_master_dev_handle_t device, uint8_t reg, uint8_t value)
+bool sr_esp32_board_i2c_write(i2c_master_dev_handle_t device, uint8_t reg, uint8_t value)
 {
     const uint8_t data[2] = { reg, value };
     return i2c_master_transmit(device, data, sizeof(data), I2C_BUS_TIMEOUT_MS) == ESP_OK;
 }
 
-bool i2c_bus_read(i2c_master_dev_handle_t device, uint8_t reg, uint8_t* data, uint32_t length)
+bool sr_esp32_board_i2c_read(i2c_master_dev_handle_t device, uint8_t reg, uint8_t* data, uint32_t length)
 {
     return i2c_master_transmit_receive(device, &reg, 1, data, length, I2C_BUS_TIMEOUT_MS) == ESP_OK;
 }
+
+#endif

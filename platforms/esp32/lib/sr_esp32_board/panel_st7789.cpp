@@ -1,4 +1,5 @@
-#if defined(ESP_PLATFORM)
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
 
 #include <assert.h>
 #include <stdbool.h>
@@ -15,7 +16,6 @@
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
 
-#include "panel_driver.h"
 #include "sr_esp32.h"
 
 // The LilyGO T-Display-S3's 1.9" 170x320 IPS panel: an ST7789 on an 8-bit parallel (Intel
@@ -150,8 +150,8 @@ static esp_err_t st7789_turn(sr_display_rotation_t rotation)
 
 static sr_display_t *st7789_create_display(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t allocator)
 {
-    // One core: the platform starts the worker thread, whichever panel it has.
-    return sr_esp32_display_create(s_io, s_panel, width, height, .band_rows = band_rows != 0 ? band_rows : height, .one_core = true, .allocator = allocator);
+    // One core: sr_esp32_board.c starts the worker thread, whichever panel it has.
+    return sr_esp32_display_create(s_io, s_panel, width, height, .band_rows = band_rows, .one_core = true, .allocator = allocator);
 }
 
 static void st7789_set_on(bool on)
@@ -277,9 +277,6 @@ static esp_err_t st7789_start(bool landscape)
 }
 
 const panel_driver_t sr_esp32_panel_st7789 = {
-    .width = LCD_WIDTH,
-    .height = LCD_HEIGHT,
-    .te_pin = -1,   // LilyGO's T-Display-S3 doesn't wire the panel's TE.
     .start = &st7789_start,
     .turn = &st7789_turn,
     .create_display = &st7789_create_display,

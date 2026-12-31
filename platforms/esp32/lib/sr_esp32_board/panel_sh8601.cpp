@@ -1,4 +1,5 @@
-#if defined(ESP_PLATFORM)
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
 
 #include <assert.h>
 #include <stdbool.h>
@@ -16,8 +17,7 @@
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 
-#include "i2c_bus.h"
-#include "panel_driver.h"
+#include "sr_esp32_board_i2c.h"
 
 // The ESP32-S3-Touch-AMOLED-1.8's QSPI AMOLED controllers: the SH8601 on the original board
 // (FT3168 touch) and the CO5300 on the V2 board (CST820 touch). The two take the same
@@ -143,8 +143,9 @@ static uint32_t s_window_next_row = UINT32_MAX;
 
 static void sh8601_wait(void);
 
+// Through s_spi, or the device for column windows before its SCT mode is on, whose CS is its own.
 // Returns a failure having logged it.
-static esp_err_t sh8601_send_command(uint8_t command, const uint8_t *data, size_t length)
+static esp_err_t sh8601_send_command_through(spi_device_handle_t device, uint8_t command, const uint8_t *data, size_t length)
 {
     // A polling transaction can't go while queued ones are still being sent.
     sh8601_wait();
@@ -164,13 +165,18 @@ static esp_err_t sh8601_send_command(uint8_t command, const uint8_t *data, size_
     }
 
     gpio_set_level(LCD_CS_GPIO, 0);
-    const esp_err_t error = spi_device_polling_transmit(s_spi, &transaction.base);
+    const esp_err_t error = spi_device_polling_transmit(device, &transaction.base);
     gpio_set_level(LCD_CS_GPIO, 1);
     if (error != ESP_OK)
     {
         ESP_LOGE(TAG, "command 0x%02x wasn't sent (%s)", command, esp_err_to_name(error));
     }
     return error;
+}
+
+static esp_err_t sh8601_send_command(uint8_t command, const uint8_t *data, size_t length)
+{
+    return sh8601_send_command_through(s_spi, command, data, length);
 }
 
 // CS as a GPIO, high: sh8601_send_command and sh8601_send_rows drive it themselves, to keep
@@ -212,11 +218,11 @@ static bool sh8601_find_co5300(void)
 {
     for (uint32_t waited_ms = 0; waited_ms < LCD_PROBE_MS; waited_ms += LCD_PROBE_INTERVAL_MS)
     {
-        if (i2c_bus_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_FT3168_ADDRESS))
+        if (sr_esp32_board_i2c_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_FT3168_ADDRESS))
         {
             return false;
         }
-        if (i2c_bus_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_CST820_ADDRESS))
+        if (sr_esp32_board_i2c_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_CST820_ADDRESS))
         {
             return true;
         }
@@ -338,13 +344,6 @@ static bool sh8601_reserve_landscape(void)
 static esp_err_t sh8601_columns_begin(void)
 {
     assert(s_sct_spi == NULL);
-    // Every window takes all the rows.
-    esp_err_t error = sh8601_send_address(0x2B, 0, LCD_HEIGHT - 1);
-    if (error != ESP_OK)
-    {
-        return error;
-    }
-
     // CS goes to this device: the hardware raises it between segments.
     spi_device_interface_config_t device_config = {};
     device_config.command_bits = 8;
@@ -354,22 +353,28 @@ static esp_err_t sh8601_columns_begin(void)
     device_config.spics_io_num = LCD_CS_GPIO;
     device_config.flags = SPI_DEVICE_HALFDUPLEX;
     device_config.queue_size = LCD_SCT_BATCHES;
-    error = spi_bus_add_device(LCD_SPI_HOST, &device_config, &s_sct_spi);
+    spi_device_handle_t device;
+    esp_err_t error = spi_bus_add_device(LCD_SPI_HOST, &device_config, &device);
     if (error == ESP_OK)
     {
-        error = spi_bus_multi_trans_mode_enable(s_sct_spi, true);
+        // Every window takes all the rows. Sent through this device, so that ESP-IDF knows that the
+        // bus has its clock: turning SCT mode on sets the clock without noting whose it is, and with
+        // no window sent before sh8601_columns_end, s_spi then went on at this one's.
+        static const uint8_t rows[] = { 0, 0, (LCD_HEIGHT - 1) >> 8, (LCD_HEIGHT - 1) & 0xFF };
+        error = sh8601_send_command_through(device, 0x2B, rows, sizeof(rows));
+        if (error == ESP_OK) { error = spi_bus_multi_trans_mode_enable(device, true); }
         if (error != ESP_OK)
         {
-            spi_bus_remove_device(s_sct_spi);
+            spi_bus_remove_device(device);
         }
     }
     if (error != ESP_OK)
     {
         ESP_LOGE(TAG, "no column windows (%s)", esp_err_to_name(error));
-        s_sct_spi = NULL;
         sh8601_cs_as_gpio();
         return error;
     }
+    s_sct_spi = device;
     for (uint32_t b = 0; b < LCD_SCT_BATCHES; ++b)
     {
         s_sct_batches[b].count = 0;
@@ -752,9 +757,6 @@ static esp_err_t sh8601_start(bool landscape)
 }
 
 const panel_driver_t sr_esp32_panel_sh8601 = {
-    .width = LCD_WIDTH,
-    .height = LCD_HEIGHT,
-    .te_pin = -1,   // Waveshare's boards don't wire the TE signal that sh8601_start turns on.
     .start = &sh8601_start,
     .turn = &sh8601_turn,
     .create_display = NULL,

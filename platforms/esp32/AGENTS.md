@@ -8,13 +8,14 @@ written for one board's wiring.
 
 - Code here uses ESP-IDF's APIs, never Arduino's (`Arduino.h`, `Serial`, `Wire`, `millis` and
   the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
-- I2C devices share one bus through `lib/i2c_bus`: an image can't mix I2C drivers.
+- I2C devices share one bus through `sr_esp32_board_i2c.h`: an image can't mix I2C drivers.
 - `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators) is for others'
-  ESP-IDF projects too (`TODO_esp32_package.md`), as `lib/sr_esp32_board/` (our boards' panels,
-  each a `panel_driver_t`) will be: neither includes `app.h` or `platform.h`, nor defines the
-  probe hooks, and `sr_esp32` includes nothing of a board's.
-- Every env compiles every panel driver, and links the one that `config.h` names: a
-  `-DLCD_SPI_CLOCK_HZ` sets it in each driver that has it.
+  ESP-IDF projects too (`TODO_esp32_package.md`), as is `lib/sr_esp32_board/` (our boards and
+  their displays): neither includes `app.h` or `platform.h`, nor defines the probe hooks, and
+  `sr_esp32` includes nothing of a board's.
+- Every env compiles every board and panel driver, and links those of the board that `config.h`
+  names (`BOARD`): a `-DLCD_SPI_CLOCK_HZ` sets it in each driver that has it. Each board stays in
+  a file of its own: ESP-IDF's I2C driver, once linked, checks at start-up for the older one.
 
 ## Boards
 
@@ -60,11 +61,10 @@ A run waits while another has the board (`--no-wait`: exit 2), so flash only thr
 
 ## Memory
 
-Every board is banded (`LCD_BAND_ROWS` in `platformio.ini` says why). `malloc`s up to 4 KB go
+Every board is banded (`SR_ESP32_BAND_ROWS` in `sr_esp32.h` says why). `malloc`s up to 4 KB go
 to internal RAM first, so it fills whatever the build: compare the largest block before the
-display (`-DREPORT_MEMORY=1`). A whole frame (`LCD_BAND_ROWS=0` through `--flags`, which
-override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257,280 bytes,
-13 KB left).
+display (`-DREPORT_MEMORY=1`). A whole frame (`--flags -DSR_ESP32_BAND_ROWS=1024`) nearly fills
+the T-Display-S3-AMOLED's internal RAM (257,280 bytes, 13 KB left).
 
 - The platform's allocator (`sr_esp32_allocator`) leaves `SR_ESP32_INTERNAL_RESERVE` free for
   ESP-IDF and the drivers; apps use it rather than `malloc`.
@@ -78,7 +78,7 @@ override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257
   byte: keep the set to about 5 KB and check `.iram0.text` (`xtensa-esp32s3-elf-size -A` on
   `firmware.elf`) before flashing. 13 KB more crashed the board before USB came up (to
   reflash, hold BOOT and press RST).
-- The worker's stack is taken straight after the display's pixels (`sr_esp32_start_worker`).
+- The worker's stack is taken straight after the display's pixels (`sr_esp32_display_use_worker`).
 
 ## Files
 

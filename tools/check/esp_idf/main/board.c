@@ -1,0 +1,22 @@
+// A user's ESP-IDF program for one of our boards (BOARD), for tools/check/esp_idf.sh, which checks
+// what is linked into it. It isn't run, as the emulator has no panel.
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "sr_esp32_board.h"
+
+void app_main(void)
+{
+    sr_display_t* display = sr_esp32_board_display_create(&BOARD, sr_display_rotation_90, .rotatable = true);
+    if (display == NULL) { return; }
+    sr_esp32_board_set_brightness(display, 128);
+    const int16_t inset = sr_esp32_board()->safe_inset;
+    for (int32_t frame = 0; ; ++frame)
+    {
+        if (frame % 60 == 0) { sr_esp32_board_set_rotation(display, frame % 120 == 0 ? sr_display_rotation_0 : sr_display_rotation_90); }
+        sr_display_wait(display);
+        sr_clear(display->backbuffer, SR_PIXEL_BLACK);
+        sr_fill_rect(display->backbuffer, SR_CLIP_CHECKED_NONE, inset, inset, 32, 32, SR_PIXEL_YELLOW);
+        sr_display_present(display);
+        vTaskDelay(1);
+    }
+}

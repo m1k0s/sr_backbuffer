@@ -15,19 +15,19 @@ extern "C" {
 
 // Whether a device answers at address on the bus on sda and scl, starting the bus if it isn't
 // yet: false also if the bus can't be started or is on other pins.
-bool i2c_bus_probe(int32_t sda, int32_t scl, uint8_t address);
+bool sr_esp32_board_i2c_probe(int32_t sda, int32_t scl, uint8_t address);
 
 // Adds the device at address, clocked at hz, to the bus on sda and scl, starting the bus if it
 // isn't yet, into *device: false if the bus can't be started, is on other pins, or nothing
 // answers at address.
-bool i2c_bus_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_master_dev_handle_t* device);
+bool sr_esp32_board_i2c_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_master_dev_handle_t* device);
 
 // Writes value to the device's register reg: false if it doesn't answer.
-bool i2c_bus_write(i2c_master_dev_handle_t device, uint8_t reg, uint8_t value);
+bool sr_esp32_board_i2c_write(i2c_master_dev_handle_t device, uint8_t reg, uint8_t value);
 
 // Reads length bytes from the device's registers from reg on (reg written, then read after a
 // repeated start): false if it doesn't answer.
-bool i2c_bus_read(i2c_master_dev_handle_t device, uint8_t reg, uint8_t* data, uint32_t length);
+bool sr_esp32_board_i2c_read(i2c_master_dev_handle_t device, uint8_t reg, uint8_t* data, uint32_t length);
 
 #ifdef __cplusplus
 }

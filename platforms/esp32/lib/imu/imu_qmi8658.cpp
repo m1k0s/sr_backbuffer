@@ -9,7 +9,7 @@
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include "i2c_bus.h"
+#include "sr_esp32_board_i2c.h"
 #include "imu.h"
 
 // 0x6B with SA0 low, 0x6A with it high: imu_init tries both.
@@ -59,12 +59,12 @@ static int64_t imu_started_us = 0;
 
 static bool imu_write(uint8_t reg, uint8_t value)
 {
-    return i2c_bus_write(imu_device, reg, value);
+    return sr_esp32_board_i2c_write(imu_device, reg, value);
 }
 
 static bool imu_read_bytes(uint8_t reg, uint8_t* data, uint32_t length)
 {
-    return i2c_bus_read(imu_device, reg, data, length);
+    return sr_esp32_board_i2c_read(imu_device, reg, data, length);
 }
 
 // Waits for STATUSINT's bit 7 to be done (or not): false if it never is.
@@ -107,7 +107,7 @@ static bool imu_reset(void)
 bool imu_init(int32_t sda, int32_t scl, uint32_t rate_hz, uint32_t* actual_hz)
 {
     // At whichever address answers: SA0 is wired one way or the other.
-    if (!i2c_bus_add(sda, scl, IMU_ADDRESS, IMU_I2C_HZ, &imu_device) && !i2c_bus_add(sda, scl, IMU_ADDRESS_OTHER, IMU_I2C_HZ, &imu_device))
+    if (!sr_esp32_board_i2c_add(sda, scl, IMU_ADDRESS, IMU_I2C_HZ, &imu_device) && !sr_esp32_board_i2c_add(sda, scl, IMU_ADDRESS_OTHER, IMU_I2C_HZ, &imu_device))
     {
         return false;
     }

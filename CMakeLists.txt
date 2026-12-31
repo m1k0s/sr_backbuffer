@@ -18,6 +18,15 @@ idf_component_register(
         "platforms/esp32/lib/sr_esp32/sr_esp32_display.c"
         "platforms/esp32/lib/sr_esp32/sr_esp32_memory.c"
         "platforms/esp32/lib/sr_esp32/sr_esp32_worker.c"
+        "platforms/esp32/lib/sr_esp32_board/board_lilygo_t_display_s3.c"
+        "platforms/esp32/lib/sr_esp32_board/board_lilygo_t_display_s3_amoled.c"
+        "platforms/esp32/lib/sr_esp32_board/board_lilygo_t_display_s3_amoled_touch.c"
+        "platforms/esp32/lib/sr_esp32_board/board_waveshare_s3_touch_amoled_1_8.c"
+        "platforms/esp32/lib/sr_esp32_board/panel_rm67162.cpp"
+        "platforms/esp32/lib/sr_esp32_board/panel_sh8601.cpp"
+        "platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp"
+        "platforms/esp32/lib/sr_esp32_board/sr_esp32_board.c"
+        "platforms/esp32/lib/sr_esp32_board/sr_esp32_board_i2c.c"
     INCLUDE_DIRS
         "lib/backbuffer"
         "lib/sr_3d"
@@ -25,7 +34,9 @@ idf_component_register(
         "lib/sr_assets"
         "apps/content/fonts"
         "platforms/esp32/lib/sr_esp32"
+        "platforms/esp32/lib/sr_esp32_board"
     REQUIRES esp_lcd
+    PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi
 )
 
 # Public, so that what includes the headers is compiled as the library was: a pixel must be the same

@@ -939,7 +939,8 @@ INPUT                  = . \
                          ../sr_assets \
                          ../nuklear \
                          ../../platforms/common \
-                         ../../platforms/esp32/lib/sr_esp32
+                         ../../platforms/esp32/lib/sr_esp32 \
+                         ../../platforms/esp32/lib/sr_esp32_board
 
 # This tag can be used to specify the character encoding of the source files
 # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
@@ -995,7 +996,9 @@ RECURSIVE              = NO
 # run.
 
 EXCLUDE                = ../../platforms/common/report_input.h \
-                         ../../platforms/esp32/lib/sr_esp32/sr_esp32_internal.h
+                         ../../platforms/esp32/lib/sr_esp32/sr_esp32_internal.h \
+                         ../../platforms/esp32/lib/sr_esp32_board/sr_esp32_board_i2c.h \
+                         ../../platforms/esp32/lib/sr_esp32_board/sr_esp32_board_internal.h
 
 # The EXCLUDE_SYMLINKS tag can be used to select whether or not files or
 # directories that are symbolic links (a Unix file system feature) are excluded

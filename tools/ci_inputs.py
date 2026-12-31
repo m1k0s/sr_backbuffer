@@ -47,7 +47,7 @@ FREE_COMMENTS = re.compile(r'^(lib|apps|external|platforms/(common|macos|posix)|
                            r'(/.*)?\.[chm]$')
 
 # What the docs job makes its pages from (tools/docs/doxygen2md.py).
-DOCS = re.compile(r'^((lib|platforms/(common|esp32/lib/sr_esp32))/.*\.(h|dox)|docs/.*\.md|LICENSE|tools/docs/doxygen2md\.py)$')
+DOCS = re.compile(r'^((lib|platforms/(common|esp32/lib/sr_esp32(_board)?))/.*\.(h|dox)|docs/.*\.md|LICENSE|tools/docs/doxygen2md\.py)$')
 
 # A comment, or a string or character constant, in which // and /* start none.
 TOKEN = re.compile(rb'//(?:\\\r?\n|[^\n])*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.DOTALL)

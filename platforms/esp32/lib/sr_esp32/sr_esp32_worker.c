@@ -1,6 +1,7 @@
 // The worker thread of sr_esp32.h. Empty for another platform, whose build may take in the folder.
 #if defined(ESP_PLATFORM)
 
+#include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -46,7 +47,8 @@ static void pool_worker(void* data)
     }
 }
 
-bool sr_esp32_start_worker(void)
+// Returns false without the memory: it can be tried again. True if there is nothing to start.
+static bool pool_start(void)
 {
     if (portNUM_PROCESSORS < 2 || pool.worker != NULL) { return true; }
     if (pool.start == NULL) { pool.start = xSemaphoreCreateBinary(); }
@@ -55,6 +57,19 @@ bool sr_esp32_start_worker(void)
     // The deepest jobs (the 3D scene's and the perf suite's) use about 3.3 KB of the stack.
     const BaseType_t core = xPortGetCoreID() == 0 ? 1 : 0;
     return xTaskCreatePinnedToCore(&pool_worker, "sr_worker", SR_ESP32_WORKER_STACK, NULL, uxTaskPriorityGet(NULL), &pool.worker, core) == pdPASS;
+}
+
+void sr_esp32_display_use_worker(sr_display_t* display)
+{
+    if (!pool_start())
+    {
+        ESP_LOGW("sr_esp32", "no internal RAM for the worker thread's stack: 3D is drawn on one core");
+    }
+    if (pool.worker != NULL)
+    {
+        display->run = &sr_esp32_run_parallel;
+        display->run_threads = sr_esp32_thread_count();
+    }
 }
 
 uint32_t sr_esp32_thread_count(void)

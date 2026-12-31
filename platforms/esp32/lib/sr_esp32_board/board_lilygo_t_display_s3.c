@@ -1,0 +1,19 @@
+#include "sr_esp32_board_internal.h"
+#if SR_ESP32_BOARD_BUILT
+
+static const sr_esp32_board_drivers_t drivers =
+{
+    .panel = &sr_esp32_panel_st7789,
+};
+
+const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3 =
+{
+    .name = "LilyGO T-Display-S3",
+    .width = 170,
+    .height = 320,
+    .safe_inset = 16,  // Its IPS panel's corners are rounded too, if less than the AMOLED panels'.
+    .te_pin = -1,
+    .drivers = &drivers,
+};
+
+#endif

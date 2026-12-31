@@ -3,7 +3,7 @@
 # replaces the env's NAME and -UNAME removes it. Without this, -D of a macro the env defines
 # fails as a redefinition, and -U can't help, as PlatformIO puts it before every -D.
 #
-#   PLATFORMIO_BUILD_FLAGS="-DLCD_BAND_ROWS=0" pio run -e T-Display-S3-AMOLED-touch
+#   PLATFORMIO_BUILD_FLAGS="-DDATA_CACHE_KB=32" pio run -e T-Display-S3-AMOLED-touch
 
 import os
 import re

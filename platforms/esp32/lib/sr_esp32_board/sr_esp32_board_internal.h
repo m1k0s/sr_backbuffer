@@ -1,28 +1,42 @@
 #pragma once
 
+// What the boards of sr_esp32_board.h are made of, which its users don't see.
+
+// 1 where the boards can be built: for the chip that they have, in the pixel format that their
+// panels take. The files here are empty anywhere else, as a package compiles all of them for a
+// program that may use sr_esp32.h alone.
+#if defined(ESP_PLATFORM)
+#include <sdkconfig.h>
+#endif
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(SR_PIXEL_RGB565) && !defined(SR_PIXEL_XRGB8888)
+#define SR_ESP32_BOARD_BUILT 1
+#else
+#define SR_ESP32_BOARD_BUILT 0
+#endif
+
+#if SR_ESP32_BOARD_BUILT
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <esp_err.h>
 #include "sr_backbuffer.h"
+#include "sr_esp32_board.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// A board's panel, which panel_display.c makes a display of. Each driver is written for one board's
+// A board's panel, which sr_esp32_board.c makes a display of. Each driver is written for one board's
 // wiring and keeps its own state, as a board has one panel. Call its functions from one task, the
 // one that draws. Those that send the panel commands (all but create_display, send and wait) are for
 // between frames, and wait for what is being sent.
 typedef struct
 {
-    uint16_t width;     // At sr_display_rotation_0, in pixels. 90 and 270 exchange it with the height.
-    uint16_t height;
-    int8_t te_pin;      // The GPIO that the panel's TE (tearing effect) signal reaches, which rises at the start of each refresh's vertical blank once the panel has started, or -1 if the board doesn't wire it.
-
     // Starts the panel, showing nothing in particular, at sr_display_rotation_0 and its default
-    // brightness. If it was started before, turns it on again. landscape is whether it will be
-    // turned by 90 or 270 degrees: the memory that takes is then allocated now, and kept. Returns
-    // the first failure, having logged which step it was. What was started by then is left so.
+    // brightness. If it was started before, turns it on again, at the brightness it had. landscape
+    // is whether it will be turned by 90 or 270 degrees: the memory that takes is then allocated
+    // now, and kept. Returns the first failure, having logged which step it was. What was started by
+    // then is left so.
     esp_err_t (*start)(bool landscape);
 
     // Turns the panel's picture. Returns a failure having logged it, or ESP_ERR_NO_MEM without the
@@ -30,9 +44,9 @@ typedef struct
     esp_err_t (*turn)(sr_display_rotation_t rotation);
 
     // Creates the display of a panel that esp_lcd drives, once it has started, with
-    // sr_esp32_display_create, which does the sending and the waiting: send and wait are NULL.
-    // band_rows is 0 for a whole frame. Returns NULL having logged why. NULL for a driver with a
-    // send and a wait of its own, so that only the boards that use sr_esp32's display link it.
+    // sr_esp32_display_create, which does the sending and the waiting: send and wait are NULL. It
+    // leaves the worker thread to sr_esp32_board.c. Returns NULL having logged why. NULL for a driver
+    // with a send and a wait of its own, so that only the boards that use sr_esp32's display link it.
     sr_display_t* (*create_display)(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t allocator);
 
     // Starts sending w x h pixels, rows back to back, to x, y of the picture as it is turned, once
@@ -58,6 +72,17 @@ extern const panel_driver_t sr_esp32_panel_rm67162; // LilyGO's T-Display-S3-AMO
 extern const panel_driver_t sr_esp32_panel_sh8601;  // Waveshare's ESP32-S3-Touch-AMOLED-1.8: V1's SH8601 and V2's CO5300.
 extern const panel_driver_t sr_esp32_panel_st7789;  // LilyGO's T-Display-S3.
 
+// A board's drivers. Each board is in a file of its own (board_*.c), so that a program links the
+// drivers of the boards that it names alone. The linker drops the code of a driver that nothing
+// calls, but not ESP-IDF's I2C driver, once anything it links refers to it: that one has a check at
+// start-up that stops a program which uses ESP-IDF's older I2C driver.
+struct sr_esp32_board_drivers_t
+{
+    const panel_driver_t* panel;
+};
+
 #ifdef __cplusplus
 }
+#endif
+
 #endif

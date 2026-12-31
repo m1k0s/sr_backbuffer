@@ -28,7 +28,7 @@
 # as it comes (with --from or --pads, all at the end); a panic's lines are always printed, at
 # the end. --perf builds with -DTEST_PERF=1 and reads from "perf: begin" to
 # "perf: end", for 600 s at most. --pads builds the perf suite with each -DPLACEMENT_PAD=N
-# (panel_display.c), which moves the code in flash, and gives a line an entry: its median (and
+# (sr_esp32_board.c), which moves the code in flash, and gives a line an entry: its median (and
 # its record and replay parts'), range, spread and the time at each placement; other lines are
 # the first run's, then any of a later run's that differ, marked with its pad. A change that moves an entry by less than its spread
 # is placement, not the change: compare a branch and --rev master this way. Exit status 1 if --until didn't come in time, the board
@@ -272,7 +272,7 @@ if args.pads:
     except ValueError:
         parser.error(f'--pads takes byte counts separated by commas, not {args.pads}')
     if any(pad < 0 or pad % 4 for pad in pads) or len(set(pads)) != len(pads):
-        parser.error('--pads are distinct multiples of 4 (panel_display.c)')
+        parser.error('--pads are distinct multiples of 4 (sr_esp32_board.c)')
 if args.pad_function_against and not against:
     parser.error('--pad-function-against goes with --against or --against-lib')
 if args.pad_function and args.read:
