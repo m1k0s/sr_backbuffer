@@ -9,6 +9,9 @@ written for one board's wiring.
 - Code here uses ESP-IDF's APIs, never Arduino's (`Arduino.h`, `Serial`, `Wire`, `millis` and
   the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
 - I2C devices share one bus through `lib/i2c_bus`: an image can't mix I2C drivers.
+- `lib/sr_esp32/` (the worker, the allocators) is for others' ESP-IDF projects too
+  (`TODO_esp32_package.md`): it never includes `app.h`, `platform.h` or a board's driver, nor
+  defines the probe hooks.
 
 ## Boards
 
@@ -59,8 +62,8 @@ display (`-DREPORT_MEMORY=1`). A whole frame (`LCD_BAND_ROWS=0` through `--flags
 override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257,280 bytes,
 13 KB left).
 
-- The platform's allocator (`default_allocate`) leaves `INTERNAL_RAM_RESERVE` free for ESP-IDF
-  and the drivers; apps use it rather than `malloc`.
+- The platform's allocator (`sr_esp32_allocator`) leaves `SR_ESP32_INTERNAL_RESERVE` free for
+  ESP-IDF and the drivers; apps use it rather than `malloc`.
 - The data cache is 64 KB, not the prebuilt libraries' 32 (`DATA_CACHE_KB` in `main_esp32.cpp`,
   through a linker wrap that `data_cache.py` adds and checks), so the heap has 32 KB less.
 - `NDEBUG` (`platformio.ini`) makes `assert` and `ESP_ERROR_CHECK` do nothing: handle run-time
@@ -71,8 +74,7 @@ override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257
   byte: keep the set to about 5 KB and check `.iram0.text` (`xtensa-esp32s3-elf-size -A` on
   `firmware.elf`) before flashing. 13 KB more crashed the board before USB came up (to
   reflash, hold BOOT and press RST).
-- The thread pool's stack is taken in `esp32_start()` straight after the display
-  (`main_esp32.cpp`).
+- The worker's stack is taken straight after the display's pixels (`sr_esp32_start_worker`).
 
 ## Files
 
