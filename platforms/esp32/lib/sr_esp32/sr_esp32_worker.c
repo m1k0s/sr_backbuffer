@@ -62,7 +62,9 @@ uint32_t sr_esp32_thread_count(void)
     return pool.worker != NULL ? 2 : 1;
 }
 
-void sr_esp32_run_parallel(sr_job_t job, void* data, uint32_t count)
+// In IRAM: a frame runs jobs only a few times, so the instruction cache has lost this code by the
+// next, and reading it from flash again would take about 17 us a run.
+SR_HOT void sr_esp32_run_parallel(sr_job_t job, void* data, uint32_t count)
 {
     // Another task's jobs, or the one this is called from, have the pool. Not waited for, as a job
     // would wait for itself. A compare-exchange, as the allocators': GCC calls ESP-IDF's function
