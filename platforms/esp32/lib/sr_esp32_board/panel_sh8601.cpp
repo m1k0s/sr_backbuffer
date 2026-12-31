@@ -133,6 +133,8 @@ static uint32_t s_sct_filling = 0;
 static bool s_sct_failing = false;
 static spi_transaction_ext_t s_transfers[LCD_MAX_TRANSFERS];
 static uint32_t s_transfers_pending = 0;
+// The last rows couldn't all be queued: logged once until they are.
+static bool s_transfers_failing = false;
 // The window sh8601_set_window last sent, and the row after the last one it was asked for:
 // where the panel writes next. LCD_HEIGHT or more when no window continues there.
 static uint32_t s_window_first_column;
@@ -524,11 +526,14 @@ static void sh8601_set_window(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2
 
 // Queues every transaction at once, sent by DMA straight from data (which must be DMA
 // capable, and already in the panel's byte order: SR_PIXEL_RGB565_SWAPPED), one after another
-// from the SPI driver's interrupt; CS stays low until sh8601_wait has them all back.
+// from the SPI driver's interrupt; CS stays low until sh8601_wait has them all back. Pixels that
+// can't be queued are dropped, and the panel keeps what it had there: sh8601_wait would wait for
+// them for ever.
 static void sh8601_send_rows(const sr_pixel_t *data, uint32_t len)
 {
     gpio_set_level(LCD_CS_GPIO, 0);
     bool first_transfer = true;
+    esp_err_t error = ESP_OK;
     while (len > 0)
     {
         const uint32_t pixel_count = len > LCD_MAX_PIXELS_PER_TRANSFER
@@ -554,11 +559,29 @@ static void sh8601_send_rows(const sr_pixel_t *data, uint32_t len)
         }
         transaction->base.tx_buffer = data;
         transaction->base.length = pixel_count * 16;
-        ESP_ERROR_CHECK(spi_device_queue_trans(s_spi, &transaction->base, portMAX_DELAY));
+        error = spi_device_queue_trans(s_spi, &transaction->base, portMAX_DELAY);
+        if (error != ESP_OK)
+        {
+            break;
+        }
         ++s_transfers_pending;
 
         data += pixel_count;
         len -= pixel_count;
+    }
+    if (error != ESP_OK)
+    {
+        if (!s_transfers_failing)
+        {
+            ESP_LOGE(TAG, "rows not sent (%s)", esp_err_to_name(error));
+        }
+        // The panel didn't get to the row after them.
+        s_window_next_row = UINT32_MAX;
+    }
+    s_transfers_failing = error != ESP_OK;
+    if (s_transfers_pending == 0)
+    {
+        gpio_set_level(LCD_CS_GPIO, 1);
     }
 }
 

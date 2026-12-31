@@ -78,6 +78,8 @@ static bool s_started;
 // Given by the LCD peripheral's interrupt as each transfer of st7789_send ends.
 static SemaphoreHandle_t s_transfer_done;
 static uint32_t s_transfers_pending = 0;
+// The last pixels couldn't be queued: logged once until they are.
+static bool s_transfers_failing = false;
 // Set by st7789_turn: whether the panel's columns run along y (and so does the gap).
 static bool s_exchanged;
 
@@ -199,15 +201,24 @@ static void st7789_set_window(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2
 // Sends the pixels with the memory write command (0x2C) as one DMA transfer straight from
 // where they are, which must be DMA capable and already in the panel's byte order
 // (SR_PIXEL_RGB565_SWAPPED: the bus sends bytes in memory order and the panel takes the high one
-// first).
+// first). Pixels that can't be queued are dropped, and the panel keeps what it had there:
+// st7789_wait would wait for them for ever.
 static void st7789_send(sr_pixel_t *pixels, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
     st7789_wait();
     st7789_set_window(x, y, x + w - 1, y + h - 1);
     const uint32_t bytes = (uint32_t)w * h * sizeof(sr_pixel_t);
     assert(bytes <= LCD_MAX_TRANSFER_BYTES);
-    ESP_ERROR_CHECK(esp_lcd_panel_io_tx_color(s_io, 0x2C, pixels, bytes));
-    ++s_transfers_pending;
+    const esp_err_t error = esp_lcd_panel_io_tx_color(s_io, 0x2C, pixels, bytes);
+    if (error == ESP_OK)
+    {
+        ++s_transfers_pending;
+    }
+    else if (!s_transfers_failing)
+    {
+        ESP_LOGE(TAG, "pixels not sent (%s)", esp_err_to_name(error));
+    }
+    s_transfers_failing = error != ESP_OK;
 }
 
 static void st7789_wait(void)

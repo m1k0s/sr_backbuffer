@@ -61,6 +61,8 @@ static bool started;
 #define LCD_MAX_TRANSFERS 16
 static spi_transaction_ext_t transfers[LCD_MAX_TRANSFERS];
 static uint32_t transfers_pending = 0;
+// The last pixels couldn't all be queued: logged once until they are.
+static bool transfers_failing = false;
 
 static void rm67162_wait(void);
 
@@ -234,6 +236,8 @@ static void rm67162_set_window(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y
     }
 }
 
+// Pixels that can't be queued are dropped, and the panel keeps what it had there: rm67162_wait
+// would wait for them for ever.
 static void rm67162_send(sr_pixel_t *pixels, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
     rm67162_wait();
@@ -245,6 +249,7 @@ static void rm67162_send(sr_pixel_t *pixels, uint16_t x, uint16_t y, uint16_t w,
     // Queue every transaction at once: the SPI driver sends them one after another from
     // its interrupt, and CS stays low until rm67162_wait has them all back.
     bool first_send = true;
+    esp_err_t error = ESP_OK;
     while (len > 0)
     {
         size_t chunk_size = len;
@@ -274,11 +279,24 @@ static void rm67162_send(sr_pixel_t *pixels, uint16_t x, uint16_t y, uint16_t w,
         t->base.tx_buffer = data;
         t->base.length = chunk_size * 16;
 
-        ESP_ERROR_CHECK(spi_device_queue_trans(spi, &t->base, portMAX_DELAY));
+        error = spi_device_queue_trans(spi, &t->base, portMAX_DELAY);
+        if (error != ESP_OK)
+        {
+            break;
+        }
         ++transfers_pending;
 
         data += chunk_size;
         len -= chunk_size;
+    }
+    if (error != ESP_OK && !transfers_failing)
+    {
+        ESP_LOGE(TAG, "pixels not sent (%s)", esp_err_to_name(error));
+    }
+    transfers_failing = error != ESP_OK;
+    if (transfers_pending == 0)
+    {
+        gpio_set_level((gpio_num_t)LCD_CS, 1);
     }
 }
 
