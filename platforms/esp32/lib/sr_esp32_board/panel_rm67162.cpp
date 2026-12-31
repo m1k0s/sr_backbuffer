@@ -338,6 +338,7 @@ const panel_driver_t sr_esp32_panel_rm67162 = {
     .te_pin = LCD_TE,
     .start = &rm67162_start,
     .turn = &rm67162_turn,
+    .create_display = NULL,
     .send = &rm67162_send,
     .wait = &rm67162_wait,
     .set_on = &rm67162_set_on,

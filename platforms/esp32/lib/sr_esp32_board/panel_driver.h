@@ -11,8 +11,8 @@ extern "C" {
 
 // A board's panel, which panel_display.c makes a display of. Each driver is written for one board's
 // wiring and keeps its own state, as a board has one panel. Call its functions from one task, the
-// one that draws. Those that send the panel commands (all but send and wait) are for between frames,
-// and wait for what is being sent.
+// one that draws. Those that send the panel commands (all but create_display, send and wait) are for
+// between frames, and wait for what is being sent.
 typedef struct
 {
     uint16_t width;     // At sr_display_rotation_0, in pixels. 90 and 270 exchange it with the height.
@@ -28,6 +28,12 @@ typedef struct
     // Turns the panel's picture. Returns a failure having logged it, or ESP_ERR_NO_MEM without the
     // memory for landscape if start wasn't told of it: turn the panel back, as it may be part way.
     esp_err_t (*turn)(sr_display_rotation_t rotation);
+
+    // Creates the display of a panel that esp_lcd drives, once it has started, with
+    // sr_esp32_display_create, which does the sending and the waiting: send and wait are NULL.
+    // band_rows is 0 for a whole frame. Returns NULL having logged why. NULL for a driver with a
+    // send and a wait of its own, so that only the boards that use sr_esp32's display link it.
+    sr_display_t* (*create_display)(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t allocator);
 
     // Starts sending w x h pixels, rows back to back, to x, y of the picture as it is turned, once
     // what was sent before has been. Returns while they are being sent by DMA from where they are,

@@ -9,18 +9,20 @@
 #include <esp_err.h>
 #include <esp_lcd_io_i80.h>
 #include <esp_lcd_panel_io.h>
+#include <esp_lcd_panel_ops.h>
+#include <esp_lcd_panel_st7789.h>
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
-#include <freertos/task.h>
 
 #include "panel_driver.h"
+#include "sr_esp32.h"
 
 // The LilyGO T-Display-S3's 1.9" 170x320 IPS panel: an ST7789 on an 8-bit parallel (Intel
 // 8080) bus, sent to through the ESP32-S3's LCD peripheral (ESP-IDF's esp_lcd I80 panel IO,
-// which sends by DMA). The initialisation is LilyGO's (the lv_demos example in
-// https://github.com/Xinyuan-LilyGO/T-Display-S3, MIT License, Copyright (c) 2022
+// which sends by DMA). ESP-IDF's own ST7789 driver, on that IO, turns the picture and takes the
+// display's bitmaps (sr_esp32_display_create). The initialisation is LilyGO's (the lv_demos
+// example in https://github.com/Xinyuan-LilyGO/T-Display-S3, MIT License, Copyright (c) 2022
 // Xinyuan-LilyGO), for the newer of the board's two panels, which the older takes too.
 
 // The panel's write clock. esp_lcd divides 80 MHz (the 160 MHz source, halved) by a whole
@@ -59,11 +61,6 @@
 #define LCD_DATA6_GPIO GPIO_NUM_47
 #define LCD_DATA7_GPIO GPIO_NUM_48
 
-#define LCD_MADCTL 0x36
-#define LCD_MAD_MY 0x80
-#define LCD_MAD_MX 0x40
-#define LCD_MAD_MV 0x20
-
 typedef struct
 {
     uint8_t command;
@@ -73,46 +70,19 @@ typedef struct
 
 static const char TAG[] = "panel_st7789";
 static esp_lcd_panel_io_handle_t s_io;
+static esp_lcd_panel_handle_t s_panel;
 // Set by st7789_start once the panel is on, though it can be asleep since.
 static bool s_started;
-// Given by the LCD peripheral's interrupt as each transfer of st7789_send ends.
-static SemaphoreHandle_t s_transfer_done;
-static uint32_t s_transfers_pending = 0;
-// The last pixels couldn't be queued: logged once until they are.
-static bool s_transfers_failing = false;
-// Set by st7789_turn: whether the panel's columns run along y (and so does the gap).
-static bool s_exchanged;
 
-static void st7789_wait(void);
-
-static bool st7789_transfer_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *)
-{
-    BaseType_t woken = pdFALSE;
-    xSemaphoreGiveFromISR(s_transfer_done, &woken);
-    return woken == pdTRUE;
-}
-
-// Returns a failure having logged it.
+// Sends a command once the pixels being sent have been. Returns a failure having logged it.
 static esp_err_t st7789_send_command(uint8_t command, const uint8_t *data, size_t length)
 {
-    // The panel IO waits for queued transfers before it sends a command, but st7789_wait has
-    // to see them end.
-    st7789_wait();
     const esp_err_t error = esp_lcd_panel_io_tx_param(s_io, command, length > 0 ? data : NULL, length);
     if (error != ESP_OK)
     {
         ESP_LOGE(TAG, "command 0x%02x wasn't sent (%s)", command, esp_err_to_name(error));
     }
     return error;
-}
-
-static void st7789_send_address(uint8_t command, uint16_t start, uint16_t end)
-{
-    const uint8_t data[] = {
-        (uint8_t)(start >> 8), (uint8_t)start,
-        (uint8_t)(end >> 8), (uint8_t)end,
-    };
-    st7789_send_command(command, data, sizeof(data));
 }
 
 static esp_err_t st7789_output(gpio_num_t gpio, uint32_t level)
@@ -170,63 +140,18 @@ static void st7789_backlight(uint32_t level)
 
 static esp_err_t st7789_turn(sr_display_rotation_t rotation)
 {
-    uint8_t madctl = 0;
-    switch (rotation)
-    {
-    case sr_display_rotation_90:
-        madctl = LCD_MAD_MX | LCD_MAD_MV;
-        break;
-    case sr_display_rotation_180:
-        madctl = LCD_MAD_MX | LCD_MAD_MY;
-        break;
-    case sr_display_rotation_270:
-        madctl = LCD_MAD_MY | LCD_MAD_MV;
-        break;
-    default:
-        break;
-    }
-    s_exchanged = (madctl & LCD_MAD_MV) != 0;
-    return st7789_send_command(LCD_MADCTL, &madctl, 1);
+    const bool exchanged = rotation == sr_display_rotation_90 || rotation == sr_display_rotation_270;
+    const bool mirror_x = rotation == sr_display_rotation_90 || rotation == sr_display_rotation_180;
+    const bool mirror_y = rotation == sr_display_rotation_180 || rotation == sr_display_rotation_270;
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_swap_xy(s_panel, exchanged), TAG, "the panel's rows and columns can't be exchanged");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, mirror_x, mirror_y), TAG, "the panel can't be mirrored");
+    return esp_lcd_panel_set_gap(s_panel, exchanged ? 0 : LCD_GAP, exchanged ? LCD_GAP : 0);
 }
 
-// Sets the window (inclusive) the next pixels go to.
-static void st7789_set_window(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
+static sr_display_t *st7789_create_display(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t allocator)
 {
-    const uint16_t x_gap = s_exchanged ? 0 : LCD_GAP;
-    const uint16_t y_gap = s_exchanged ? LCD_GAP : 0;
-    st7789_send_address(0x2A, x1 + x_gap, x2 + x_gap);
-    st7789_send_address(0x2B, y1 + y_gap, y2 + y_gap);
-}
-
-// Sends the pixels with the memory write command (0x2C) as one DMA transfer straight from
-// where they are, which must be DMA capable and already in the panel's byte order
-// (SR_PIXEL_RGB565_SWAPPED: the bus sends bytes in memory order and the panel takes the high one
-// first). Pixels that can't be queued are dropped, and the panel keeps what it had there:
-// st7789_wait would wait for them for ever.
-static void st7789_send(sr_pixel_t *pixels, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
-{
-    st7789_wait();
-    st7789_set_window(x, y, x + w - 1, y + h - 1);
-    const uint32_t bytes = (uint32_t)w * h * sizeof(sr_pixel_t);
-    assert(bytes <= LCD_MAX_TRANSFER_BYTES);
-    const esp_err_t error = esp_lcd_panel_io_tx_color(s_io, 0x2C, pixels, bytes);
-    if (error == ESP_OK)
-    {
-        ++s_transfers_pending;
-    }
-    else if (!s_transfers_failing)
-    {
-        ESP_LOGE(TAG, "pixels not sent (%s)", esp_err_to_name(error));
-    }
-    s_transfers_failing = error != ESP_OK;
-}
-
-static void st7789_wait(void)
-{
-    for (; s_transfers_pending > 0; --s_transfers_pending)
-    {
-        xSemaphoreTake(s_transfer_done, portMAX_DELAY);
-    }
+    // One core: the platform starts the worker thread, whichever panel it has.
+    return sr_esp32_display_create(s_io, s_panel, width, height, .band_rows = band_rows != 0 ? band_rows : height, .one_core = true, .allocator = allocator);
 }
 
 static void st7789_set_on(bool on)
@@ -269,9 +194,6 @@ static esp_err_t st7789_start(bool landscape)
     ESP_RETURN_ON_ERROR(st7789_output(LCD_RD_GPIO, 1), TAG, "the panel's RD can't be an output");
     ESP_RETURN_ON_ERROR(st7789_output(LCD_BACKLIGHT_GPIO, 0), TAG, "the backlight's pin can't be an output");
 
-    s_transfer_done = xSemaphoreCreateCounting(1, 0);
-    ESP_RETURN_ON_FALSE(s_transfer_done != NULL, ESP_ERR_NO_MEM, TAG, "no memory for a semaphore");
-
     esp_lcd_i80_bus_handle_t bus = NULL;
     const esp_lcd_i80_bus_config_t bus_config = {
         .dc_gpio_num = LCD_DC_GPIO,
@@ -290,7 +212,7 @@ static esp_err_t st7789_start(bool landscape)
         .cs_gpio_num = LCD_CS_GPIO,
         .pclk_hz = LCD_PCLK_HZ,
         .trans_queue_depth = 1,
-        .on_color_trans_done = &st7789_transfer_done,
+        .on_color_trans_done = NULL,    // The display's (sr_esp32_display_create).
         .user_ctx = NULL,
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
@@ -302,6 +224,18 @@ static esp_err_t st7789_start(bool landscape)
         },
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i80(bus, &io_config, &s_io), TAG, "the parallel bus can't take the panel");
+
+    // The panel is reset and initialised below rather than by ESP-IDF's driver, which waits less
+    // after the reset than the datasheet asks and doesn't send LilyGO's settings.
+    const esp_lcd_panel_dev_config_t panel_config = {
+        .reset_gpio_num = -1,
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+        .data_endian = LCD_RGB_DATA_ENDIAN_BIG,
+        .bits_per_pixel = 16,
+        .flags = { .reset_active_high = 0 },
+        .vendor_config = NULL,
+    };
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7789(s_io, &panel_config, &s_panel), TAG, "no memory for the panel");
 
     ESP_RETURN_ON_ERROR(st7789_output(LCD_RES_GPIO, 0), TAG, "the panel can't be reset");
     esp_rom_delay_us(10000);
@@ -348,8 +282,9 @@ const panel_driver_t sr_esp32_panel_st7789 = {
     .te_pin = -1,   // LilyGO's T-Display-S3 doesn't wire the panel's TE.
     .start = &st7789_start,
     .turn = &st7789_turn,
-    .send = &st7789_send,
-    .wait = &st7789_wait,
+    .create_display = &st7789_create_display,
+    .send = NULL,
+    .wait = NULL,
     .set_on = &st7789_set_on,
     .set_brightness = &st7789_set_brightness,
 };

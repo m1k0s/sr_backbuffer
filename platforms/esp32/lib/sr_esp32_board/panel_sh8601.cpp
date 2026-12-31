@@ -757,6 +757,7 @@ const panel_driver_t sr_esp32_panel_sh8601 = {
     .te_pin = -1,   // Waveshare's boards don't wire the TE signal that sh8601_start turns on.
     .start = &sh8601_start,
     .turn = &sh8601_turn,
+    .create_display = NULL,
     .send = &sh8601_send,
     .wait = &sh8601_wait,
     .set_on = &sh8601_set_on,

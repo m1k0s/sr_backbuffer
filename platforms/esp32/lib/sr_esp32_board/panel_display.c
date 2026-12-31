@@ -49,16 +49,24 @@ static SR_NOINLINE void placement_pad(void)
 
 static const char TAG[] = "panel_display";
 
-// The display's panel, its own data (sr_display_t::data).
+// The display there is, as a board has one panel, that panel's driver, and what frees the display's
+// own data (sr_display_t::data), which is sr_esp32's for a panel that esp_lcd drives.
+static sr_display_t* s_display;
+static const panel_driver_t* s_panel;
+static sr_display_destroy_t s_destroy;
+
 static const panel_driver_t* panel_of(const sr_display_t* display)
 {
-    assert(display != NULL && display->data.ptr != NULL);
-    return (const panel_driver_t*)display->data.ptr;
+    assert(display != NULL && display == s_display);
+    SR_UNUSED(display);
+    return s_panel;
 }
 
 static void panel_display_destroy(sr_display_t* display)
 {
     panel_of(display)->set_on(false);
+    if (s_destroy != NULL) { s_destroy(display); }
+    s_display = NULL;
 }
 
 // Sends whole rows (the frame, or a band of it). Returns while they are still being sent,
@@ -108,15 +116,31 @@ sr_display_t* sr_esp32_panel_display_create(const panel_driver_t* panel, sr_disp
     // what they had, and on a Waveshare board two band pixmaps of twice a portrait band's don't
     // fit beside the two they replace.
     const uint16_t largest = width > height ? width : height;
-    sr_display_t* display = sr_display_create(rotatable ? largest : width, rotatable ? largest : height, LCD_BAND_ROWS, sr_esp32_pixel_allocator(), &panel_display_destroy, &panel_display_send, &panel_display_wait, allocator);
+    const uint16_t created_width = rotatable ? largest : width;
+    const uint16_t created_height = rotatable ? largest : height;
+    sr_display_t* display;
+    if (panel->create_display != NULL)
+    {
+        display = panel->create_display(created_width, created_height, LCD_BAND_ROWS, allocator);
+    }
+    else
+    {
+        display = sr_display_create(created_width, created_height, LCD_BAND_ROWS, sr_esp32_pixel_allocator(), NULL, &panel_display_send, &panel_display_wait, allocator);
+        if (display == NULL)
+        {
+            ESP_LOGE(TAG, "no memory for a %ux%u display: internal RAM for DMA has %u bytes free, %u in one block", (unsigned)width, (unsigned)height,
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        }
+    }
     if (display == NULL)
     {
-        ESP_LOGE(TAG, "no memory for a %ux%u display: internal RAM for DMA has %u bytes free, %u in one block", (unsigned)width, (unsigned)height,
-            (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
         panel->set_on(false);
         return NULL;
     }
-    display->data.ptr = (void*)panel;
+    s_display = display;
+    s_panel = panel;
+    s_destroy = display->destroy;
+    display->destroy = &panel_display_destroy;
     if ((rotatable && !sr_display_resize(display, width, height)) || panel->turn(rotation) != ESP_OK)
     {
         ESP_LOGE(TAG, "the display can't be turned by %u degrees", (unsigned)rotation);

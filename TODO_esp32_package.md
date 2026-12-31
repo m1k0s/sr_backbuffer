@@ -540,9 +540,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
 
 1. **The worker and the allocators** move from `main_esp32.cpp` to
    `platforms/esp32/lib/sr_esp32/`. Built: the header has their declarations.
-2. **The display on an `esp_lcd` panel**, with its example. Built. The T-Display-S3's own driver
-   then moves onto it: that panel is already sent to through `esp_lcd`, so one of our boards uses
-   this path every day.
+2. **The display on an `esp_lcd` panel**, with its example. Built. The T-Display-S3's panel goes
+   through it, so that one of our boards uses this path every day.
 3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component is
    built, with the portable libraries and the fonts (`tools/check/esp_idf.sh`).
 4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.
