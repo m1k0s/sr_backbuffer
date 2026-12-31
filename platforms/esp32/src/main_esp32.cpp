@@ -15,6 +15,7 @@
 #include <soc/rtc.h>
 #include "sr_esp32.h"
 #include "sr_esp32_board.h"
+#include "sr_esp32_board_input.h"
 #include "app.h"
 #include "platform.h"
 #include "config.h"
@@ -25,9 +26,6 @@
 #if HAS_IMU
 #include "imu.h"
 #endif
-#if HAS_POWER
-#include "power.h"
-#endif
 
 /* The ESP32 platform layer for an app (app.h; apps/demo/app.c is the test app), on ESP-IDF's
  * APIs alone: esp32_start starts it and esp32_frame runs a frame, called by Arduino's setup and
@@ -36,8 +34,7 @@
  * and its allocator from its configuration. With the app's vsync, each frame waits for its time,
  * VSYNC_FPS a second (refresh_wait). Input is the board's buttons and, with a TOUCH_* driver
  * (lib/touch), its touch screen; with an IMU_* driver (lib/imu), its motion sensor is read in
- * platform_motion, and with a POWER_* driver (lib/power), its battery in platform_power. Files
- * are files_esp32.cpp's. */
+ * platform_motion. Its power is read in platform_power. Files are files_esp32.cpp's. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
 // serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
@@ -732,58 +729,23 @@ bool platform_motion(platform_motion_t* motion)
 }
 #endif
 
-#if HAS_POWER
-// The battery, read in platform_power at most every POWER_READ_MS, on the loop task, which
-// reads the touch controller on the same I2C bus.
-#define POWER_READ_MS       1000
-static bool power_ready = false;
-static bool power_read_once = false;    // power_last holds a reading
-static uint32_t power_read_ms = 0;      // when it was last read, even if that failed
-static power_reading_t power_last;
-
-static void power_setup(void)
-{
-#if defined(POWER_ADC)
-    power_ready = power_init(POWER_ADC_PIN);
-#else
-    power_ready = power_init(POWER_SDA, POWER_SCL);
-#endif
-    if (!power_ready)
-    {
-        platform_log("power: the battery can't be read\n");
-    }
-}
-
 bool platform_power(platform_power_t* power)
 {
     assert(power != NULL);
-    if (!power_ready) { return false; }
-    if (!power_read_once || platform_millis() - power_read_ms >= POWER_READ_MS)
-    {
-        power_read_ms = platform_millis();
-        power_read_once = power_read(&power_last) || power_read_once;
-    }
-    if (!power_read_once) { return false; }
+    sr_esp32_power_t reading;
+    if (!sr_esp32_board_read_power(&reading)) { return false; }
     static const platform_power_source_t sources[] =
     {
-        PLATFORM_POWER_UNKNOWN,     // POWER_SOURCE_UNKNOWN
-        PLATFORM_POWER_BATTERY,     // POWER_SOURCE_BATTERY
-        PLATFORM_POWER_CHARGING,    // POWER_SOURCE_CHARGING
-        PLATFORM_POWER_EXTERNAL     // POWER_SOURCE_EXTERNAL
+        PLATFORM_POWER_UNKNOWN,     // SR_ESP32_POWER_UNKNOWN
+        PLATFORM_POWER_BATTERY,     // SR_ESP32_POWER_BATTERY
+        PLATFORM_POWER_CHARGING,    // SR_ESP32_POWER_CHARGING
+        PLATFORM_POWER_EXTERNAL     // SR_ESP32_POWER_EXTERNAL
     };
-    power->source = sources[power_last.source];
-    power->battery_percent = (int8_t)power_last.percent;
-    power->battery_millivolts = (uint16_t)(power_last.millivolts <= UINT16_MAX ? power_last.millivolts : 0);
+    power->source = sources[reading.source];
+    power->battery_percent = reading.battery_percent;
+    power->battery_millivolts = reading.battery_millivolts;
     return true;
 }
-#else
-bool platform_power(platform_power_t* power)
-{
-    assert(power != NULL);
-    SR_UNUSED(power);
-    return false;
-}
-#endif
 
 #if REPORT_MEMORY
 // Internal DMA capable RAM before the display took any, and after it and the worker thread's stack
@@ -1502,9 +1464,7 @@ static void esp32_start(void)
 #if HAS_IMU
     imu_setup(config.motion_rate);
 #endif
-#if HAS_POWER
-    power_setup();
-#endif
+    sr_esp32_board_start_power();
     files_setup();
 #if VSYNC_FPS > 0
     if (config.vsync) { refresh_start(); }

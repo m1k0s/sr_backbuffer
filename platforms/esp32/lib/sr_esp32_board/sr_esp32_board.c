@@ -231,4 +231,9 @@ const sr_esp32_board_t* sr_esp32_board(void)
     return s_board;
 }
 
+const sr_display_t* sr_esp32_board_display(void)
+{
+    return s_display;
+}
+
 #endif

@@ -25,8 +25,11 @@ idf_component_register(
         "platforms/esp32/lib/sr_esp32_board/panel_rm67162.cpp"
         "platforms/esp32/lib/sr_esp32_board/panel_sh8601.cpp"
         "platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp"
+        "platforms/esp32/lib/sr_esp32_board/power_adc.c"
+        "platforms/esp32/lib/sr_esp32_board/power_axp2101.c"
         "platforms/esp32/lib/sr_esp32_board/sr_esp32_board.c"
         "platforms/esp32/lib/sr_esp32_board/sr_esp32_board_i2c.c"
+        "platforms/esp32/lib/sr_esp32_board/sr_esp32_board_input.c"
     INCLUDE_DIRS
         "lib/backbuffer"
         "lib/sr_3d"
@@ -36,7 +39,7 @@ idf_component_register(
         "platforms/esp32/lib/sr_esp32"
         "platforms/esp32/lib/sr_esp32_board"
     REQUIRES esp_lcd
-    PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi
+    PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_i2c esp_driver_spi esp_timer
 )
 
 # Public, so that what includes the headers is compiled as the library was: a pixel must be the same

@@ -17,8 +17,8 @@
 #   - the package's example, examples/esp_lcd_panel, builds without warnings for the same three. The
 #     emulator has no panel: tools/board.py --esp-idf runs it on a board
 #   - a program links the drivers of the board that it names (sr_esp32_board.h) and no others. The
-#     example names none, so it has none of them, nor ESP-IDF's I2C driver, which checks at start-up
-#     that the program doesn't use the older one
+#     example names none, so it has none of them, nor ESP-IDF's I2C and ADC drivers, which check at
+#     start-up that the program doesn't use the older ones
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
 #
@@ -82,13 +82,13 @@ build()
 }
 
 # drivers NAME PROJECT EXPECTED: checks which of the files with a board, its drivers or ESP-IDF's I2C
-# driver a build has linked, from the list at the top of its map.
+# and ADC drivers a build has linked, from the list at the top of its map.
 drivers()
 {
     local map found
     map=$(echo "$2"/build/*.map)
     found=$(sed '/^Discarded input sections/,$d' "$map" |
-        grep -oE '^[^ ]*(/libsr_backbuffer\.a\((board|panel|sr_esp32_board)[a-z0-9_]*|/libesp_driver_i2c\.a\(i2c_master)\.' |
+        grep -oE '^[^ ]*(/libsr_backbuffer\.a\((board|panel|power|sr_esp32_board)[a-z0-9_]*|/libesp_driver_i2c\.a\(i2c_master|/libesp_adc\.a\(adc_oneshot)\.' |
         sed -E 's/.*\(//; s/\.$//' | sort -u | tr '\n' ' ')
     [ "$found" = "$3" ] || { echo "esp_idf.sh: $1 links \"$found\", not \"$3\""; return 1; }
 }
@@ -110,9 +110,9 @@ boards()
 {
     cp -R tools/check/esp_idf "$out/boards"
     build boards-lilygo "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_lilygo_t_display_s3 || return 1
-    drivers boards-lilygo "$out/boards" "board_lilygo_t_display_s3 panel_st7789 sr_esp32_board " || return 1
+    drivers boards-lilygo "$out/boards" "adc_oneshot board_lilygo_t_display_s3 panel_st7789 power_adc sr_esp32_board " || return 1
     build boards-waveshare "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_waveshare_s3_touch_amoled_1_8 || return 1
-    drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 i2c_master panel_sh8601 sr_esp32_board sr_esp32_board_i2c " || return 1
+    drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 i2c_master panel_sh8601 power_axp2101 sr_esp32_board sr_esp32_board_i2c " || return 1
     echo "  ok      boards"
 }
 

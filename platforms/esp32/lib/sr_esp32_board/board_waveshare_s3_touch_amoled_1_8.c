@@ -4,6 +4,12 @@
 static const sr_esp32_board_drivers_t drivers =
 {
     .panel = &sr_esp32_panel_sh8601,
+    .power = &sr_esp32_power_axp2101,
+    .wiring =
+    {
+        .i2c_sda = 15,
+        .i2c_scl = 14,
+    },
 };
 
 const sr_esp32_board_t sr_esp32_board_waveshare_s3_touch_amoled_1_8 =

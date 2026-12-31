@@ -21,6 +21,7 @@
 #include <esp_err.h>
 #include "sr_backbuffer.h"
 #include "sr_esp32_board.h"
+#include "sr_esp32_board_input.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -72,14 +73,43 @@ extern const panel_driver_t sr_esp32_panel_rm67162; // LilyGO's T-Display-S3-AMO
 extern const panel_driver_t sr_esp32_panel_sh8601;  // Waveshare's ESP32-S3-Touch-AMOLED-1.8: V1's SH8601 and V2's CO5300.
 extern const panel_driver_t sr_esp32_panel_st7789;  // LilyGO's T-Display-S3.
 
+// How a board wires what the drivers below read. A board sets what its drivers take and no more.
+typedef struct
+{
+    int8_t i2c_sda;         // the I2C bus, which all of a board's I2C devices share
+    int8_t i2c_scl;
+    int8_t battery_adc_pin; // the GPIO that reads the battery through a 1:2 divider
+} board_wiring_t;
+
+// What reads a board's power. Its functions are called from the task that draws, read only once
+// start has returned true.
+typedef struct
+{
+    // Starts it. Returns false if it doesn't answer.
+    bool (*start)(const board_wiring_t* wiring);
+
+    // Reads the power now, which takes up to a millisecond. Returns false, leaving power alone, if
+    // it can't be read.
+    bool (*read)(sr_esp32_power_t* power);
+} power_driver_t;
+
+extern const power_driver_t sr_esp32_power_adc;     // A battery's voltage on an ADC pin.
+extern const power_driver_t sr_esp32_power_axp2101; // X-Powers' AXP2101 on the I2C bus.
+
 // A board's drivers. Each board is in a file of its own (board_*.c), so that a program links the
 // drivers of the boards that it names alone. The linker drops the code of a driver that nothing
-// calls, but not ESP-IDF's I2C driver, once anything it links refers to it: that one has a check at
-// start-up that stops a program which uses ESP-IDF's older I2C driver.
+// calls, but not ESP-IDF's I2C and ADC drivers, once anything it links refers to them: a check at
+// start-up stops a program which uses ESP-IDF's older driver of the same kind as well.
+// A driver is NULL where the board lacks what it reads.
 struct sr_esp32_board_drivers_t
 {
     const panel_driver_t* panel;
+    const power_driver_t* power;
+    board_wiring_t wiring;
 };
+
+// The display of the board that was started (sr_esp32_board()), or NULL when it has none.
+const sr_display_t* sr_esp32_board_display(void);
 
 #ifdef __cplusplus
 }

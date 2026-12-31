@@ -4,6 +4,11 @@
 static const sr_esp32_board_drivers_t drivers =
 {
     .panel = &sr_esp32_panel_rm67162,
+    .power = &sr_esp32_power_adc,
+    .wiring =
+    {
+        .battery_adc_pin = 4,
+    },
 };
 
 const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3_amoled =
