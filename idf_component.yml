@@ -36,3 +36,5 @@ files:
     - lib/sr_assets/*.h
     - apps/shared/*.c
     - apps/content/fonts/*
+    - platforms/esp32/lib/sr_esp32/*
+    - examples/**/*

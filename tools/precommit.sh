@@ -143,7 +143,7 @@ if touches '^(\.github|tools/ci/check_workflows\.py)'; then
     step workflows python3 -I tools/ci/check_workflows.py
 fi
 gone=$(git diff --no-renames --diff-filter=D --name-only "$base")
-if [ -n "$gone" ] || touches '^(lib|platforms/common)/.*\.(h|dox)$|^docs/.*\.md$|^LICENSE$|^tools/docs/doxygen2md\.py$'; then
+if [ -n "$gone" ] || touches '^(lib|platforms/(common|esp32/lib/sr_esp32))/.*\.(h|dox)$|^docs/.*\.md$|^LICENSE$|^tools/docs/doxygen2md\.py$'; then
     if command -v doxygen > /dev/null; then
         step docs python3 -I tools/docs/doxygen2md.py build/precommit/wiki
     else

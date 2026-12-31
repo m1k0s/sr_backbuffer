@@ -9,9 +9,9 @@ written for one board's wiring.
 - Code here uses ESP-IDF's APIs, never Arduino's (`Arduino.h`, `Serial`, `Wire`, `millis` and
   the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
 - I2C devices share one bus through `lib/i2c_bus`: an image can't mix I2C drivers.
-- `lib/sr_esp32/` (the worker, the allocators) is for others' ESP-IDF projects too
-  (`TODO_esp32_package.md`): it never includes `app.h`, `platform.h` or a board's driver, nor
-  defines the probe hooks.
+- `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators) is for others'
+  ESP-IDF projects too (`TODO_esp32_package.md`): it never includes `app.h`, `platform.h` or a
+  board's driver, nor defines the probe hooks.
 
 ## Boards
 

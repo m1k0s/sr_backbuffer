@@ -1,12 +1,21 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
+#include <esp_lcd_types.h>
 #include "sr_backbuffer.h"
+
+#if defined(SR_PIXEL_XRGB8888)
+#error "sr_esp32.h needs 16-bit pixels, as panels do: build with SR_PIXEL_RGB565_SWAPPED or SR_PIXEL_RGB565"
+#endif
 
 /**
  *  @file sr_esp32.h
- *  Describes what an ESP32 program needs around sr_backbuffer.h, on ESP-IDF's APIs alone.
+ *  Describes what an ESP32 program needs around sr_backbuffer.h, on ESP-IDF's APIs alone. It has
+ *  been run on the ESP32-S3 and is built for the ESP32-C3 too.
  *
+ *  - **A display:** sr_esp32_display_create() makes one on any panel that ESP-IDF's esp_lcd drives
+ *    through an IO, such as one on SPI, QSPI or a parallel bus.
  *  - **Memory:** sr_esp32_allocator() for the libraries' own data and sr_esp32_pixel_allocator()
  *    for pixels that are sent to a panel.
  *  - **The second core:** sr_esp32_run_parallel() runs jobs on both cores.
@@ -15,6 +24,11 @@
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+/** How many rows a display's bands have unless sr_esp32_display_args_t::band_rows says. 64 by default. Set it for the whole build. */
+#ifndef SR_ESP32_BAND_ROWS
+#define SR_ESP32_BAND_ROWS 64
 #endif
 
 /** The worker thread's stack, in bytes, from internal RAM. 8192 by default. Set it for the whole build. */
@@ -26,6 +40,75 @@ extern "C" {
 #ifndef SR_ESP32_INTERNAL_RESERVE
 #define SR_ESP32_INTERNAL_RESERVE 16384
 #endif
+
+/**
+ *  The last argument of sr_esp32_display_create() and the optional ones after it, which are given
+ *  by name. An argument that is left out is 0.
+ */
+typedef struct
+{
+    uint16_t height;            ///< The panel's height in pixels, as it is turned: the last positional argument.
+    uint16_t band_rows;         ///< How many rows are drawn and sent at a time. 0 for SR_ESP32_BAND_ROWS; height or more for a whole frame.
+    bool one_core;              ///< True to start no worker thread: 3D is then drawn on the calling task alone.
+    sr_allocator_t allocator;   ///< The allocator for the display and its recording. 0 for sr_esp32_allocator().
+} sr_esp32_display_args_t;
+
+/**
+ *  Creates a display on a panel that esp_lcd drives, whether the panel's driver is ESP-IDF's own or
+ *  comes from the component registry. sr_display_present() then sends each frame to the panel with
+ *  esp_lcd_panel_draw_bitmap().
+ *
+ *  Start the panel first: reset it, initialise it and set its rotation and its gap. Let any bitmap
+ *  that was sent to it finish. Then call this function from the task that will draw, which must
+ *  stay on one core: the worker thread, which shares the work of drawing 3D, starts on the other
+ *  one. Destroying a display leaves the worker running, for the next display.
+ *
+ *  The display takes two bands of width * band_rows pixels from sr_esp32_pixel_allocator(), 80 KB
+ *  at 320x170. A program that uses Wi-Fi as well may need band_rows = 32 to leave enough internal
+ *  RAM.
+ *
+ *  What the panel and its bus need:
+ *  - **The transfer size:** a parallel bus's max_transfer_bytes must be at least a band's bytes,
+ *    width * band_rows * sizeof(sr_pixel_t). ESP-IDF stops the program with an assertion if it is
+ *    less, or sends garbage if assertions are turned off. An SPI bus's max_transfer_sz should be as
+ *    large: with less, each band is sent in several parts, and drawing may have to wait for them.
+ *  - **The pixels:** the panel must take 16-bit colour pixels, so a monochrome one such as the
+ *    SSD1306 can't be used. With SR_PIXEL_RGB565_SWAPPED, the default, the high byte of each pixel
+ *    is sent first, as most panels expect. With SR_PIXEL_RGB565, the bus or the panel must swap the
+ *    bytes, as a parallel bus does if its IO's swap_color_bytes is set. A panel that shows the
+ *    right shapes in the wrong colours may be getting the bytes in the wrong order.
+ *  - **Even rows:** some panels only take bitmaps that start on an even row. Keep band_rows even.
+ *  - **Skipped bands:** the driver of the AXS15231B on QSPI can't say which row a bitmap starts at.
+ *    Call sr_display_invalidate() before each sr_display_present(), so that no band is skipped.
+ *
+ *  If a bitmap can't be sent, or its end isn't reported within 2 seconds, the display logs the
+ *  first one and carries on with the next band.
+ *
+ *  A program that draws without a pause should call vTaskDelay(1) about once a second. Otherwise
+ *  ESP-IDF's idle task may never run, and its watchdog logs an error every 5 seconds.
+ *  @param io       the panel's IO. The display takes over its on_color_trans_done callback. RGB and
+ *                  MIPI-DSI panels have no such IO, so they aren't supported.
+ *  @param panel    the panel. The panel and its IO must stay valid until the display is destroyed,
+ *                  which doesn't delete them. Send commands to the panel between frames, from the
+ *                  task that draws, but no bitmaps.
+ *  @param width    the panel's width in pixels, as it is turned.
+ *  @param args     the height and the optional arguments (sr_esp32_display_args_t).
+ *  @return the display, which sr_display_destroy() destroys. NULL if there isn't enough memory for
+ *  it, or if the IO can't report the end of a transfer: the reason is logged. If only the worker
+ *  thread can't be started, that is logged and the display draws 3D on one core.
+ */
+sr_display_t* sr_esp32_display_create_with_args(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t panel, uint16_t width, sr_esp32_display_args_t args);
+
+/**
+ *  Creates a display on a panel by calling sr_esp32_display_create_with_args(). The height is the
+ *  last positional argument, and any optional arguments follow it by name.
+ *  @code
+ *  sr_esp32_display_create(io, panel, 320, 170);
+ *  sr_esp32_display_create(io, panel, 320, 170, .band_rows = 32, .one_core = true);
+ *  @endcode
+ */
+#define sr_esp32_display_create(io, panel, width, ...) \
+    sr_esp32_display_create_with_args(io, panel, width, SR_ARGS(sr_esp32_display_args_t){ .height = __VA_ARGS__ })
 
 /**
  *  Returns the allocator for the libraries' own data: blocks of up to 4 KB come from internal RAM
@@ -44,9 +127,10 @@ sr_allocator_t sr_esp32_allocator(void);
 sr_allocator_t sr_esp32_pixel_allocator(void);
 
 /**
- *  Runs jobs on both cores, as an sr_run_parallel_t, and returns once they have all run. If jobs
- *  are already running, whether another task's or the one that calls this, the calling task runs
- *  all of the new ones itself. It also does so when there is no worker thread.
+ *  Runs jobs on both cores, as an sr_run_parallel_t, and returns once they have all run. It is the
+ *  run function of a display that sr_esp32_display_create() made with a worker thread. If jobs are
+ *  already running, whether another task's or the one that calls this, the calling task runs all of
+ *  the new ones itself. It also does so when there is no worker thread.
  *  @param job      the job.
  *  @param data     passed to every job.
  *  @param count    how many jobs to run.
@@ -55,7 +139,7 @@ void sr_esp32_run_parallel(sr_job_t job, void* data, uint32_t count);
 
 /**
  *  Returns how many threads sr_esp32_run_parallel() runs jobs on, the calling one included.
- *  @return 2 once the worker thread has started, otherwise 1.
+ *  @return 2 once a display has started the worker thread, otherwise 1.
  */
 uint32_t sr_esp32_thread_count(void);
 
