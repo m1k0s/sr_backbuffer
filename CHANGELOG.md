@@ -34,6 +34,8 @@ describes. A change to the pixels drawn is listed under Changed.
 
 - On a Waveshare ESP32-S3-Touch-AMOLED-1.8 V1, turning the display to landscape and back with no frame
   between no longer leaves portrait frames sent at half the speed.
+- On a Waveshare ESP32-S3-Touch-AMOLED-1.8, the first readings that `platform_motion()` gives are no
+  longer several g and hundreds of degrees a second when the app takes over 100 ms to ask for them.
 
 ## [1.1.0] - 2026-12-30
 

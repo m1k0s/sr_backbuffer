@@ -53,9 +53,10 @@
 
 static i2c_master_dev_handle_t imu_device;
 // How long the samples after the sensors start are dropped, as they settle (the gyroscope
-// takes up to 60 ms to turn on), and when they started.
+// takes up to 60 ms to turn on), when they started and when the FIFO was last emptied.
 #define IMU_SETTLE_MS       100
 static int64_t imu_started_us;
+static int64_t imu_emptied_us;
 
 static bool qmi8658_write(uint8_t reg, uint8_t value)
 {
@@ -136,6 +137,7 @@ static bool qmi8658_start(const board_wiring_t* wiring, uint32_t rate, uint32_t*
         && qmi8658_write(IMU_REG_FIFO_CTRL, IMU_FIFO_CTRL)
         && qmi8658_write(IMU_REG_CTRL7, 0x03);
     imu_started_us = esp_timer_get_time();
+    imu_emptied_us = imu_started_us;
     return started;
 }
 
@@ -166,7 +168,10 @@ static int32_t qmi8658_read(int32_t acceleration[3], int32_t rotation_rate[3])
     }
     // Out of read mode, so that new samples go into the FIFO again.
     if (!qmi8658_write(IMU_REG_FIFO_CTRL, IMU_FIFO_CTRL) || !read) { return -1; }
-    if (esp_timer_get_time() - imu_started_us < IMU_SETTLE_MS * 1000) { return 0; }
+    // The samples are from since the FIFO was last emptied, however late this read is.
+    const int64_t since_us = imu_emptied_us;
+    imu_emptied_us = esp_timer_get_time();
+    if (since_us - imu_started_us < IMU_SETTLE_MS * 1000) { return 0; }
     for (uint32_t axis = 0; axis < 3; ++axis)
     {
         acceleration[axis] += sum_acceleration[axis];
