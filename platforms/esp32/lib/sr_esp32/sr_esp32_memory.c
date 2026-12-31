@@ -72,7 +72,7 @@ static bool data_usage(sr_handle_t data, sr_allocator_usage_t* usage)
 static void* pixel_allocate(sr_handle_t data, size_t size)
 {
     SR_UNUSED(data);
-    // Aligned for the ESP32-S3's vector instructions (lcd_display_interleave).
+    // Aligned for the ESP32-S3's vector instructions (sh8601_interleave).
     void* block = heap_caps_aligned_alloc(16, size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (block != NULL) { allocator_bytes_add(&pixel_bytes, block); }
     return block;
