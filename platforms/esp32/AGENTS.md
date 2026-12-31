@@ -10,8 +10,11 @@ written for one board's wiring.
   the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
 - I2C devices share one bus through `lib/i2c_bus`: an image can't mix I2C drivers.
 - `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators) is for others'
-  ESP-IDF projects too (`TODO_esp32_package.md`): it never includes `app.h`, `platform.h` or a
-  board's driver, nor defines the probe hooks.
+  ESP-IDF projects too (`TODO_esp32_package.md`), as `lib/sr_esp32_board/` (our boards' panels,
+  each a `panel_driver_t`) will be: neither includes `app.h` or `platform.h`, nor defines the
+  probe hooks, and `sr_esp32` includes nothing of a board's.
+- Every env compiles every panel driver, and links the one that `config.h` names: a
+  `-DLCD_SPI_CLOCK_HZ` sets it in each driver that has it.
 
 ## Boards
 
@@ -23,10 +26,10 @@ written for one board's wiring.
   (`-V1`, `-V2`, as `.zed/tasks.json` does). Don't pulse the TCA9554 expander's pins as
   Waveshare's Arduino examples do: on V1 it kept the panel dark (as does an X offset of 16).
   Upload resets the board.
-- Their landscape is column windows (`lcd_columns_begin` in `lcd_sh8601.cpp`): the CO5300
+- Their landscape is column windows (`sh8601_columns_begin` in `panel_sh8601.cpp`): the CO5300
   ignores a 1-column window and the SH8601 loses pixels of narrow windows at 80 MHz. A stale or
   partial picture there is the panel, not the drawing: check with a band of solid colours sent
-  from `lcd_display_send`, and something moving beside it to see the board is running.
+  from `sh8601_send`, and something moving beside it to see the board is running.
   Waveshare's examples and notes are in `~/Personal/ESP32-S3-Touch-AMOLED-1.8`, LilyGO's
   T-Display-S3 ones in `~/Personal/T-Display-S3`.
 - Ports: `platformio_local.ini` (gitignored) pins each env to a board as

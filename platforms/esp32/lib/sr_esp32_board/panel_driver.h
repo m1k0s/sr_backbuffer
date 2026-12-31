@@ -1,0 +1,57 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <esp_err.h>
+#include "sr_backbuffer.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// A board's panel, which panel_display.c makes a display of. Each driver is written for one board's
+// wiring and keeps its own state, as a board has one panel. Call its functions from one task, the
+// one that draws. Those that send the panel commands (all but send and wait) are for between frames,
+// and wait for what is being sent.
+typedef struct
+{
+    uint16_t width;     // At sr_display_rotation_0, in pixels. 90 and 270 exchange it with the height.
+    uint16_t height;
+    int8_t te_pin;      // The GPIO that the panel's TE (tearing effect) signal reaches, which rises at the start of each refresh's vertical blank once the panel has started, or -1 if the board doesn't wire it.
+
+    // Starts the panel, showing nothing in particular, at sr_display_rotation_0 and its default
+    // brightness. If it was started before, turns it on again. landscape is whether it will be
+    // turned by 90 or 270 degrees: the memory that takes is then allocated now, and kept. Returns
+    // the first failure, having logged which step it was. What was started by then is left so.
+    esp_err_t (*start)(bool landscape);
+
+    // Turns the panel's picture. Returns a failure having logged it, or ESP_ERR_NO_MEM without the
+    // memory for landscape if start wasn't told of it: turn the panel back, as it may be part way.
+    esp_err_t (*turn)(sr_display_rotation_t rotation);
+
+    // Starts sending w x h pixels, rows back to back, to x, y of the picture as it is turned, once
+    // what was sent before has been. Returns while they are being sent by DMA from where they are,
+    // so they are in DMA-capable memory, in the panel's byte order (SR_PIXEL_RGB565_SWAPPED), and
+    // don't change until wait returns. A driver can write over them (the SH8601's does, in
+    // landscape, where it takes bands of whole rows, a multiple of 4 of them).
+    void (*send)(sr_pixel_t* pixels, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+
+    // Waits until the pixels of the last send have been sent.
+    void (*wait)(void);
+
+    // Turns the picture off and puts the panel to sleep, or wakes it and turns the picture on. It
+    // keeps its rotation and brightness, but not always its pixels.
+    void (*set_on)(bool on);
+
+    // Sets the brightness, from 0 (the darkest: a backlight is off) to 255, or the panel's default
+    // for a negative level. Call it while the panel is on. It lasts while the panel is off.
+    void (*set_brightness)(int32_t level);
+} panel_driver_t;
+
+extern const panel_driver_t sr_esp32_panel_rm67162; // LilyGO's T-Display-S3-AMOLED, with touch or without.
+extern const panel_driver_t sr_esp32_panel_sh8601;  // Waveshare's ESP32-S3-Touch-AMOLED-1.8: V1's SH8601 and V2's CO5300.
+extern const panel_driver_t sr_esp32_panel_st7789;  // LilyGO's T-Display-S3.
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,19 +1,21 @@
-#if defined(LCD_ST7789)
+#if defined(ESP_PLATFORM)
 
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 
 #include <driver/gpio.h>
+#include <esp_check.h>
 #include <esp_err.h>
 #include <esp_lcd_io_i80.h>
 #include <esp_lcd_panel_io.h>
+#include <esp_log.h>
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
-#include "lcd.h"
+#include "panel_driver.h"
 
 // The LilyGO T-Display-S3's 1.9" 170x320 IPS panel: an ST7789 on an 8-bit parallel (Intel
 // 8080) bus, sent to through the ESP32-S3's LCD peripheral (ESP-IDF's esp_lcd I80 panel IO,
@@ -69,39 +71,49 @@ typedef struct
     uint8_t length;
 } lcd_command_t;
 
+static const char TAG[] = "panel_st7789";
 static esp_lcd_panel_io_handle_t s_io;
-static bool s_initialized;
-// Given by the LCD peripheral's interrupt as each transfer of lcd_push_colors_async ends.
+// Set by st7789_start once the panel is on, though it can be asleep since.
+static bool s_started;
+// Given by the LCD peripheral's interrupt as each transfer of st7789_send ends.
 static SemaphoreHandle_t s_transfer_done;
 static uint32_t s_transfers_pending = 0;
-// Set by lcd_set_rotation: whether the panel's columns run along y (and so does the gap).
+// Set by st7789_turn: whether the panel's columns run along y (and so does the gap).
 static bool s_exchanged;
 
-static bool lcd_transfer_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *)
+static void st7789_wait(void);
+
+static bool st7789_transfer_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *)
 {
     BaseType_t woken = pdFALSE;
     xSemaphoreGiveFromISR(s_transfer_done, &woken);
     return woken == pdTRUE;
 }
 
-static void lcd_send_command(uint8_t command, const uint8_t *data, size_t length)
+// Returns a failure having logged it.
+static esp_err_t st7789_send_command(uint8_t command, const uint8_t *data, size_t length)
 {
-    // The panel IO waits for queued transfers before it sends a command, but lcd_wait has
+    // The panel IO waits for queued transfers before it sends a command, but st7789_wait has
     // to see them end.
-    lcd_wait();
-    ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(s_io, command, length > 0 ? data : NULL, length));
+    st7789_wait();
+    const esp_err_t error = esp_lcd_panel_io_tx_param(s_io, command, length > 0 ? data : NULL, length);
+    if (error != ESP_OK)
+    {
+        ESP_LOGE(TAG, "command 0x%02x wasn't sent (%s)", command, esp_err_to_name(error));
+    }
+    return error;
 }
 
-static void lcd_send_address(uint8_t command, uint16_t start, uint16_t end)
+static void st7789_send_address(uint8_t command, uint16_t start, uint16_t end)
 {
     const uint8_t data[] = {
         (uint8_t)(start >> 8), (uint8_t)start,
         (uint8_t)(end >> 8), (uint8_t)end,
     };
-    lcd_send_command(command, data, sizeof(data));
+    st7789_send_command(command, data, sizeof(data));
 }
 
-static void lcd_output(gpio_num_t gpio, uint32_t level)
+static esp_err_t st7789_output(gpio_num_t gpio, uint32_t level)
 {
     const gpio_config_t config = {
         .pin_bit_mask = (uint64_t)1 << gpio,
@@ -110,32 +122,32 @@ static void lcd_output(gpio_num_t gpio, uint32_t level)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    ESP_ERROR_CHECK(gpio_config(&config));
-    ESP_ERROR_CHECK(gpio_set_level(gpio, level));
+    const esp_err_t error = gpio_config(&config);
+    return error != ESP_OK ? error : gpio_set_level(gpio, level);
 }
 
 // The backlight's driver (an AW9364) has 16 levels, which pulses on its pin step through: on,
 // it starts at the brightest (16), and each low pulse (0.5 to 500 us) steps it one dimmer, from
 // 1 back to 16. Low for over 2.5 ms turns it off. As LilyGO's factory example sets it.
 #define LCD_BACKLIGHT_LEVELS 16
-// The level lcd_set_brightness asked for, 0 for off, which lcd_wake turns the backlight on at.
+// The level st7789_set_brightness asked for, 0 for off, which st7789_set_on turns the backlight on at.
 static uint32_t s_backlight_level = LCD_BACKLIGHT_LEVELS;
 // The level the backlight is at now, 0 while it is off.
 static uint32_t s_backlight_now = 0;
 
 // Turns the backlight to a level, 0 for off.
-static void lcd_backlight(uint32_t level)
+static void st7789_backlight(uint32_t level)
 {
     if (level == 0)
     {
-        ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 0));
+        gpio_set_level(LCD_BACKLIGHT_GPIO, 0);
         esp_rom_delay_us(3000);
         s_backlight_now = 0;
         return;
     }
     if (s_backlight_now == 0)
     {
-        ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 1));
+        gpio_set_level(LCD_BACKLIGHT_GPIO, 1);
         esp_rom_delay_us(30);
         s_backlight_now = LCD_BACKLIGHT_LEVELS;
     }
@@ -154,20 +166,100 @@ static void lcd_backlight(uint32_t level)
     s_backlight_now = level;
 }
 
-void lcd_init(void)
+static esp_err_t st7789_turn(sr_display_rotation_t rotation)
 {
-    if (s_initialized)
+    uint8_t madctl = 0;
+    switch (rotation)
     {
+    case sr_display_rotation_90:
+        madctl = LCD_MAD_MX | LCD_MAD_MV;
+        break;
+    case sr_display_rotation_180:
+        madctl = LCD_MAD_MX | LCD_MAD_MY;
+        break;
+    case sr_display_rotation_270:
+        madctl = LCD_MAD_MY | LCD_MAD_MV;
+        break;
+    default:
+        break;
+    }
+    s_exchanged = (madctl & LCD_MAD_MV) != 0;
+    return st7789_send_command(LCD_MADCTL, &madctl, 1);
+}
+
+// Sets the window (inclusive) the next pixels go to.
+static void st7789_set_window(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
+{
+    const uint16_t x_gap = s_exchanged ? 0 : LCD_GAP;
+    const uint16_t y_gap = s_exchanged ? LCD_GAP : 0;
+    st7789_send_address(0x2A, x1 + x_gap, x2 + x_gap);
+    st7789_send_address(0x2B, y1 + y_gap, y2 + y_gap);
+}
+
+// Sends the pixels with the memory write command (0x2C) as one DMA transfer straight from
+// where they are, which must be DMA capable and already in the panel's byte order
+// (SR_PIXEL_RGB565_SWAPPED: the bus sends bytes in memory order and the panel takes the high one
+// first).
+static void st7789_send(sr_pixel_t *pixels, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
+{
+    st7789_wait();
+    st7789_set_window(x, y, x + w - 1, y + h - 1);
+    const uint32_t bytes = (uint32_t)w * h * sizeof(sr_pixel_t);
+    assert(bytes <= LCD_MAX_TRANSFER_BYTES);
+    ESP_ERROR_CHECK(esp_lcd_panel_io_tx_color(s_io, 0x2C, pixels, bytes));
+    ++s_transfers_pending;
+}
+
+static void st7789_wait(void)
+{
+    for (; s_transfers_pending > 0; --s_transfers_pending)
+    {
+        xSemaphoreTake(s_transfer_done, portMAX_DELAY);
+    }
+}
+
+static void st7789_set_on(bool on)
+{
+    if (!on)
+    {
+        st7789_send_command(0x28, NULL, 0); // Display off
+        st7789_send_command(0x10, NULL, 0); // Sleep in
+        esp_rom_delay_us(120000);
+        st7789_backlight(0);
         return;
+    }
+    st7789_send_command(0x11, NULL, 0); // Sleep out
+    esp_rom_delay_us(120000);
+    st7789_send_command(0x29, NULL, 0); // Display on
+    st7789_backlight(s_backlight_level);
+}
+
+// 1 to 255 spread over the backlight's levels 1 to 16.
+static void st7789_set_brightness(int32_t level)
+{
+    assert(level <= 255);
+    s_backlight_level = level < 0 ? LCD_BACKLIGHT_LEVELS
+        : level == 0 ? 0
+        : 1 + (uint32_t)(level - 1) * (LCD_BACKLIGHT_LEVELS - 1) / 254;
+    st7789_backlight(s_backlight_level);
+}
+
+static esp_err_t st7789_start(bool landscape)
+{
+    SR_UNUSED(landscape);
+    if (s_started)
+    {
+        st7789_set_on(true);
+        return ESP_OK;
     }
 
     // The panel's power (needed on battery) and read strobe (idle high: only written to).
-    lcd_output(LCD_POWER_GPIO, 1);
-    lcd_output(LCD_RD_GPIO, 1);
-    lcd_output(LCD_BACKLIGHT_GPIO, 0);
+    ESP_RETURN_ON_ERROR(st7789_output(LCD_POWER_GPIO, 1), TAG, "the panel's power can't be turned on");
+    ESP_RETURN_ON_ERROR(st7789_output(LCD_RD_GPIO, 1), TAG, "the panel's RD can't be an output");
+    ESP_RETURN_ON_ERROR(st7789_output(LCD_BACKLIGHT_GPIO, 0), TAG, "the backlight's pin can't be an output");
 
     s_transfer_done = xSemaphoreCreateCounting(1, 0);
-    assert(s_transfer_done != NULL);
+    ESP_RETURN_ON_FALSE(s_transfer_done != NULL, ESP_ERR_NO_MEM, TAG, "no memory for a semaphore");
 
     esp_lcd_i80_bus_handle_t bus = NULL;
     const esp_lcd_i80_bus_config_t bus_config = {
@@ -181,13 +273,13 @@ void lcd_init(void)
         .bus_width = 8,
         .max_transfer_bytes = LCD_MAX_TRANSFER_BYTES,
     };
-    ESP_ERROR_CHECK(esp_lcd_new_i80_bus(&bus_config, &bus));
+    ESP_RETURN_ON_ERROR(esp_lcd_new_i80_bus(&bus_config, &bus), TAG, "the parallel bus can't be started");
 
     const esp_lcd_panel_io_i80_config_t io_config = {
         .cs_gpio_num = LCD_CS_GPIO,
         .pclk_hz = LCD_PCLK_HZ,
         .trans_queue_depth = 1,
-        .on_color_trans_done = &lcd_transfer_done,
+        .on_color_trans_done = &st7789_transfer_done,
         .user_ctx = NULL,
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
@@ -198,11 +290,11 @@ void lcd_init(void)
             .dc_data_level = 1,
         },
     };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_i80(bus, &io_config, &s_io));
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i80(bus, &io_config, &s_io), TAG, "the parallel bus can't take the panel");
 
-    lcd_output(LCD_RES_GPIO, 0);
+    ESP_RETURN_ON_ERROR(st7789_output(LCD_RES_GPIO, 0), TAG, "the panel can't be reset");
     esp_rom_delay_us(10000);
-    ESP_ERROR_CHECK(gpio_set_level(LCD_RES_GPIO, 1));
+    gpio_set_level(LCD_RES_GPIO, 1);
     esp_rom_delay_us(120000);
 
     static const lcd_command_t st7789_init[] = {
@@ -222,152 +314,33 @@ void lcd_init(void)
         { 0x21, { 0 }, 0 }, // Display inversion on: the IPS panel shows inverted colours
     };
 
-    lcd_send_command(0x11, NULL, 0); // Sleep out
+    esp_err_t error = st7789_send_command(0x11, NULL, 0); // Sleep out
     esp_rom_delay_us(120000);
-    for (uint32_t i = 0; i < sizeof(st7789_init) / sizeof(st7789_init[0]); i++)
+    for (uint32_t i = 0; error == ESP_OK && i < sizeof(st7789_init) / sizeof(st7789_init[0]); i++)
     {
-        lcd_send_command(st7789_init[i].command, st7789_init[i].data, st7789_init[i].length);
+        error = st7789_send_command(st7789_init[i].command, st7789_init[i].data, st7789_init[i].length);
     }
-
-    s_initialized = true;
-    lcd_set_rotation(LCD_ROTATION_0, NULL, NULL);
-    lcd_send_command(0x29, NULL, 0); // Display on
-    lcd_backlight(s_backlight_level);
-}
-
-lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
-{
-    uint8_t madctl = 0;
-    switch (r & 3)
+    if (error == ESP_OK) { error = st7789_turn(sr_display_rotation_0); }
+    if (error == ESP_OK) { error = st7789_send_command(0x29, NULL, 0); } // Display on
+    if (error != ESP_OK)
     {
-    case LCD_ROTATION_90:
-        madctl = LCD_MAD_MX | LCD_MAD_MV;
-        break;
-    case LCD_ROTATION_180:
-        madctl = LCD_MAD_MX | LCD_MAD_MY;
-        break;
-    case LCD_ROTATION_270:
-        madctl = LCD_MAD_MY | LCD_MAD_MV;
-        break;
-    default:
-        break;
+        return error;
     }
-    s_exchanged = (madctl & LCD_MAD_MV) != 0;
-    lcd_send_command(LCD_MADCTL, &madctl, 1);
-
-    if (width != NULL)
-    {
-        *width = s_exchanged ? LCD_HEIGHT : LCD_WIDTH;
-    }
-    if (height != NULL)
-    {
-        *height = s_exchanged ? LCD_WIDTH : LCD_HEIGHT;
-    }
-    return (lcd_rotation_t)(r & 3);
+    st7789_backlight(s_backlight_level);
+    s_started = true;
+    return ESP_OK;
 }
 
-void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
-{
-    const uint16_t x_gap = s_exchanged ? 0 : LCD_GAP;
-    const uint16_t y_gap = s_exchanged ? LCD_GAP : 0;
-    lcd_send_address(0x2A, x1 + x_gap, x2 + x_gap);
-    lcd_send_address(0x2B, y1 + y_gap, y2 + y_gap);
-}
-
-// Sends the pixels with the memory write command (0x2C) as one DMA transfer straight from
-// data, which must be DMA capable and already in the panel's byte order (SR_PIXEL_RGB565_SWAPPED:
-// the bus sends bytes in memory order and the panel takes the high one first).
-void lcd_push_colors_async(uint16_t *data, uint32_t len)
-{
-    lcd_wait();
-    if (data == NULL || len == 0)
-    {
-        return;
-    }
-    assert(len * 2 <= LCD_MAX_TRANSFER_BYTES);
-    ESP_ERROR_CHECK(esp_lcd_panel_io_tx_color(s_io, 0x2C, data, len * 2));
-    ++s_transfers_pending;
-}
-
-void lcd_push_colors(uint16_t *data, uint32_t len)
-{
-    lcd_push_colors_async(data, len);
-    lcd_wait();
-}
-
-int32_t lcd_te_pin(void)
-{
-    // LilyGO's T-Display-S3 doesn't wire the panel's TE.
-    return -1;
-}
-
-void lcd_wait(void)
-{
-    for (; s_transfers_pending > 0; --s_transfers_pending)
-    {
-        xSemaphoreTake(s_transfer_done, portMAX_DELAY);
-    }
-}
-
-void lcd_sleep(void)
-{
-    if (!s_initialized)
-    {
-        return;
-    }
-
-    lcd_send_command(0x28, NULL, 0); // Display off
-    lcd_send_command(0x10, NULL, 0); // Sleep in
-    esp_rom_delay_us(120000);
-    lcd_backlight(0);
-}
-
-void lcd_wake(void)
-{
-    if (!s_initialized)
-    {
-        return;
-    }
-
-    lcd_send_command(0x11, NULL, 0); // Sleep out
-    esp_rom_delay_us(120000);
-    lcd_send_command(0x29, NULL, 0); // Display on
-    lcd_backlight(s_backlight_level);
-}
-
-// 1 to 255 spread over the backlight's levels 1 to 16.
-void lcd_set_brightness(int32_t level)
-{
-    assert(level <= 255);
-    s_backlight_level = level < 0 ? LCD_BACKLIGHT_LEVELS
-        : level == 0 ? 0
-        : 1 + (uint32_t)(level - 1) * (LCD_BACKLIGHT_LEVELS - 1) / 254;
-    if (s_initialized)
-    {
-        lcd_backlight(s_backlight_level);
-    }
-}
-
-// The panel exchanges rows and columns (lcd_set_rotation gives every rotation): no column
-// windows.
-uint16_t lcd_column_window_width(void)
-{
-    return 0;
-}
-
-void lcd_columns_begin(void)
-{
-    assert(false);
-}
-
-void lcd_columns_end(void)
-{
-    assert(false);
-}
-
-void lcd_columns_push(uint16_t, const uint16_t *)
-{
-    assert(false);
-}
+const panel_driver_t sr_esp32_panel_st7789 = {
+    .width = LCD_WIDTH,
+    .height = LCD_HEIGHT,
+    .te_pin = -1,   // LilyGO's T-Display-S3 doesn't wire the panel's TE.
+    .start = &st7789_start,
+    .turn = &st7789_turn,
+    .send = &st7789_send,
+    .wait = &st7789_wait,
+    .set_on = &st7789_set_on,
+    .set_brightness = &st7789_set_brightness,
+};
 
 #endif

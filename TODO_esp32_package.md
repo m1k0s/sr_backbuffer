@@ -385,7 +385,7 @@ pointers to drivers, each a struct of functions, NULL for what the board lacks:
 ```
 struct sr_esp32_board_drivers_t
 {
-    const panel_driver_t* panel;        // start, turn, send, wait, sleep, brightness
+    const panel_driver_t* panel;        // built: panel_driver.h
     const buttons_driver_t* buttons;    // start, read: from GPIOs on today's boards
     const touch_driver_t* touch[2];     // start, read: the first that answers
     const motion_driver_t* motion;
@@ -546,8 +546,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
 3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component is
    built, with the portable libraries and the fonts (`tools/check/esp_idf.sh`).
 4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.
-5. **The boards' panels**: each driver becomes a struct of functions in place of `lcd_*` functions
-   chosen by `-DLCD_*`. Then `sr_esp32_board_display_create()`.
+5. **The boards' panels**: each driver is a struct of functions (`panel_driver_t`), and
+   `panel_display.c` makes a display of one. Built. Then `sr_esp32_board_display_create()`.
 6. **The boards' input, motion and power**, and the example.
 
 **Measured before and after steps 1, 2, 5 and 6**, on a board: the perf suite and Ruin Dash on the

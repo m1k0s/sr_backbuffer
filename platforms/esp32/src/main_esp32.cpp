@@ -13,8 +13,8 @@
 #include <freertos/task.h>
 #include <heap_memory_layout.h>
 #include <soc/rtc.h>
-#include "lcd_display.h"
-#include "lcd.h"
+#include "panel_display.h"
+#include "panel_driver.h"
 #include "sr_esp32.h"
 #include "sr_esp32_internal.h"
 #include "app.h"
@@ -34,8 +34,8 @@
 /* The ESP32 platform layer for an app (app.h; apps/demo/app.c is the test app), on ESP-IDF's
  * APIs alone: esp32_start starts it and esp32_frame runs a frame, called by Arduino's setup and
  * loop under PlatformIO's Arduino framework, or by app_main on plain ESP-IDF. The display is the
- * board's panel (lcd_display_create), which takes only the app's rotation, whether it turns and
- * its allocator from its configuration. With the app's vsync, each frame waits for its time,
+ * board's panel (PANEL_DRIVER), which takes only the app's rotation, orientation, whether it turns
+ * and its allocator from its configuration. With the app's vsync, each frame waits for its time,
  * VSYNC_FPS a second (refresh_wait). Input is the board's buttons and, with a TOUCH_* driver
  * (lib/touch), its touch screen; with an IMU_* driver (lib/imu), its motion sensor is read in
  * platform_motion, and with a POWER_* driver (lib/power), its battery in platform_power. Files
@@ -137,10 +137,10 @@
 
 // With the app's vsync, how many frames a second a board draws at most, from 1 to
 // PANEL_REFRESH_HZ: 30 halves the core's work at the panel's full rate. Where the panel's TE
-// signal is wired (lcd_te_pin), a frame starts on every PANEL_REFRESH_HZ / VSYNC_FPS'th
-// refresh, so at the panel's own rate divided; elsewhere a timer gives VSYNC_FPS. It can also
-// be set from the build flags (-DVSYNC_FPS=60). 0 turns vsync off whatever the app asks for, to
-// time its frames (tools/board.py ENV --fps, which builds with it).
+// signal is wired (panel_driver_t::te_pin), a frame starts on every PANEL_REFRESH_HZ /
+// VSYNC_FPS'th refresh, so at the panel's own rate divided; elsewhere a timer gives VSYNC_FPS. It
+// can also be set from the build flags (-DVSYNC_FPS=60). 0 turns vsync off whatever the app asks
+// for, to time its frames (tools/board.py ENV --fps, which builds with it).
 #ifndef VSYNC_FPS
 #define VSYNC_FPS 30
 #endif
@@ -350,7 +350,7 @@ bool platform_set_rotation(sr_display_rotation_t rotation)
     assert(panel_display != NULL);
     const uint16_t width = panel_display->backbuffer->width;
     const uint16_t height = panel_display->backbuffer->height;
-    if (!lcd_display_set_rotation(panel_display, rotation))
+    if (!sr_esp32_panel_display_set_rotation(panel_display, rotation))
     {
         return false;
     }
@@ -958,7 +958,7 @@ static void snapshot_write(const sr_display_t* display, const sr_pixel_t* pixels
 }
 
 // The panel display's send, which also sends a requested frame to the host: first, as it can
-// change a band's pixels (lcd_display_send_columns).
+// change a band's pixels (panel_driver_t::send).
 static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     snapshot_write(display, pixels, pitch, x, y, w, h);
@@ -1362,9 +1362,9 @@ static void poll_commands(void)
 
 #if VSYNC_FPS > 0
 // With the app's vsync, given when a frame is due (VSYNC_FPS): by the panel's TE signal's
-// interrupt where the board wires it (lcd_te_pin), otherwise by a timer. NULL without vsync. A
-// binary semaphore holds one frame at most, so a frame that took longer than its time starts
-// the next at once, as the desktops do, rather than waiting for another.
+// interrupt where the board wires it (panel_driver_t::te_pin), otherwise by a timer. NULL without
+// vsync. A binary semaphore holds one frame at most, so a frame that took longer than its time
+// starts the next at once, as the desktops do, rather than waiting for another.
 static SemaphoreHandle_t refresh_semaphore = NULL;
 
 static void IRAM_ATTR refresh_interrupt(void* argument)
@@ -1385,7 +1385,7 @@ static void refresh_timer(void* argument)
     xSemaphoreGive(refresh_semaphore);
 }
 
-// Starts giving refresh_semaphore, after the panel's lcd_init. Without it, frames go unpaced.
+// Starts giving refresh_semaphore, once the panel has started. Without it, frames go unpaced.
 static void refresh_start(void)
 {
     refresh_semaphore = xSemaphoreCreateBinary();
@@ -1394,7 +1394,7 @@ static void refresh_start(void)
         platform_log("vsync: no semaphore, so frames are drawn as fast as they can be\n");
         return;
     }
-    const int32_t te_pin = lcd_te_pin();
+    const int32_t te_pin = PANEL_DRIVER.te_pin;
     if (te_pin >= 0 && pin_interrupt(te_pin, false, GPIO_INTR_POSEDGE, &refresh_interrupt))
     {
         return;
@@ -1426,6 +1426,18 @@ static void refresh_wait(void)
     }
 }
 #endif
+
+// The rotation an app starts at: the one it asks for, or 90 degrees further where that gives the
+// panel the other shape than its orientation.
+static sr_display_rotation_t start_rotation(const app_config_t* config)
+{
+    const bool exchanged = config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270;
+    const bool landscape = exchanged != (PANEL_DRIVER.width > PANEL_DRIVER.height);
+    const bool other = config->orientation == APP_ORIENTATION_PORTRAIT ? landscape
+        : config->orientation == APP_ORIENTATION_LANDSCAPE ? !landscape
+        : false;
+    return other ? (sr_display_rotation_t)(((uint32_t)config->rotation + 90) % 360) : config->rotation;
+}
 
 static void esp32_start(void)
 {
@@ -1462,8 +1474,13 @@ static void esp32_start(void)
     memory_before_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_before_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
-    sr_display_t* display = lcd_display_create(config.rotation, config.orientation, config.rotatable, config.allocator);
-    assert(display != NULL);
+    sr_display_t* display = sr_esp32_panel_display_create(&PANEL_DRIVER, start_rotation(&config), config.rotatable, config.allocator);
+    while (display == NULL)
+    {
+        // For whoever opens the port after the log said why.
+        platform_log("display: none, so the app can't run (the log at the start says why)\n");
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
     panel_display = display;
 #if REPORT_SNAPSHOT
     snapshot.send = display->send;
@@ -1617,7 +1634,7 @@ static void idle_check(void)
     app_event_t event;
     event.type = APP_EVENT_SUSPENDED;
     esp32_event(&event);
-    lcd_display_set_power(panel_display, false);
+    sr_esp32_panel_display_set_on(panel_display, false);
     idle_state = idle_dark;
     // After the panel's last transfer; waking sets it back before the panel's first.
     idle_awake_cpu_mhz = cpu_mhz();
@@ -1637,7 +1654,7 @@ static bool idle_wake(void)
     {
         if (pressed == NULL) { return false; }
         cpu_set_mhz(idle_awake_cpu_mhz);
-        lcd_display_set_power(panel_display, true);
+        sr_esp32_panel_display_set_on(panel_display, true);
         idle_state = idle_waking;
         char line[64];
         snprintf(line, sizeof(line), "idle: %s pressed, the panel is on\n", pressed);
@@ -1733,7 +1750,7 @@ static void esp32_frame(void)
     // The panel is on here.
     if (brightness_changed)
     {
-        lcd_display_set_brightness(panel_display, brightness_level);
+        sr_esp32_panel_display_set_brightness(panel_display, brightness_level);
         brightness_changed = false;
     }
 #if CLOCK_STEP_MS > 0

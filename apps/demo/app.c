@@ -93,7 +93,7 @@
 // The display's rotation in degrees (0, 90, 180 or 270; see sr_display_rotation_t). 270 is
 // landscape on the T-Display-S3-AMOLED; 0 or 180 turn it to portrait (240x536), e.g. to give
 // the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). On the Waveshare boards 270
-// is landscape (448x368) too, slower than portrait (lib/lcd_display).
+// is landscape (448x368) too, slower than portrait (panel_sh8601.cpp).
 #ifndef DISPLAY_ROTATION
 #define DISPLAY_ROTATION 270
 #endif
