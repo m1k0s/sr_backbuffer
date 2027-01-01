@@ -1,6 +1,6 @@
 // A user's ESP-IDF program, for tools/check/esp_idf.sh, which reads what it prints: it draws text
-// in a font of the component's and runs standalone.c, which draws the rest and prints its pixels'
-// hash.
+// in a font of the component's, checks resource packs (resources.c) and runs standalone.c, which
+// draws the rest and prints its pixels' hash.
 #include <stdio.h>
 #include <esp_system.h>
 #include "sr_backbuffer.h"
@@ -8,6 +8,7 @@
 
 enum { WIDTH = 32, HEIGHT = 16 };
 
+int resources_failures(void);
 int standalone_main(void);
 
 static int text_pixels(void)
@@ -32,6 +33,7 @@ static int text_pixels(void)
 void app_main(void)
 {
     printf("text: %d pixels\n", text_pixels());
+    printf("resources: %d\n", resources_failures());
     printf("standalone: %d\n", standalone_main());
     fflush(stdout);
     esp_restart();      // The emulator then ends.

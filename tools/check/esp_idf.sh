@@ -22,6 +22,8 @@
 #     check at start-up that the program doesn't use the older ones
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
+#   - there, a resource pack that tools/pack_resources.py made is read from flash, and damaged ones
+#     are refused (esp_idf/main/resources.c)
 #
 # v5.5.5 is the ESP-IDF of the Arduino core that platformio.ini pins: change them together.
 set -e
@@ -66,6 +68,13 @@ grep -q "^version: \"$version\"\$" idf_component.yml || { echo "esp_idf.sh: idf_
 run pack compote component pack --name sr_backbuffer --dest-dir "$out"
 mkdir "$out/sr_backbuffer"
 tar -xf "$out/sr_backbuffer_$version.tgz" -C "$out/sr_backbuffer"
+
+# The pack that esp_idf/main/resources.c reads, which knows these files.
+mkdir -p "$out/resources/folder"
+printf 'hello' > "$out/resources/folder/hello.txt"
+printf '0123456789abcdefXYZ' > "$out/resources/digits.bin"
+: > "$out/resources/empty.txt"
+run resources python3 tools/pack_resources.py "$out/resources" "$out/check.pack"
 
 # build NAME PROJECT TARGET FORMAT [OPTION...]: builds a project for a chip in a pixel format,
 # without warnings, with idf.py's options.
@@ -138,16 +147,17 @@ check()
     local name=$1-$2 expected found
     cp -R tools/check/esp_idf "$out/$name"
     cp tools/check/standalone.c "$out/$name/main"
+    cp "$out/check.pack" "$out/$name/main"
     build "$name" "$out/$name" "$1" "$2" || return 1
 
     gcc -w -DSR_PIXEL_"$2" -Ilib/backbuffer -Ilib/sr_3d -Ilib/sr_3d_scene -Ilib/sr_assets \
         tools/check/standalone.c tools/check/standalone_libraries.c -o "$out/$name-computer" || return 1
     expected=$("$out/$name-computer") || return 1
     run "$name-run" timeout 120 idf.py -C "$out/$name" qemu --qemu-extra-args=-no-reboot || return 1
-    found=$(tr -d '\r' < "$out/$name-run.log" | grep -E '^([0-9a-f]{8}|text: [1-9][0-9]* pixels|standalone: 0)$' | tr '\n' ' ')
+    found=$(tr -d '\r' < "$out/$name-run.log" | grep -E '^([0-9a-f]{8}|text: [1-9][0-9]* pixels|(resources|standalone): 0)$' | tr '\n' ' ')
     case $found in
-        "text: "*" pixels $expected standalone: 0 ") echo "  ok      $name: $found" ;;
-        *) tail -n 40 "$out/$name-run.log"; echo "esp_idf.sh: $name printed \"$found\", not a text and $expected"; return 1 ;;
+        "text: "*" pixels resources: 0 $expected standalone: 0 ") echo "  ok      $name: $found" ;;
+        *) tail -n 40 "$out/$name-run.log"; echo "esp_idf.sh: $name printed \"$found\", not a text, resources: 0 and $expected"; return 1 ;;
     esac
 }
 

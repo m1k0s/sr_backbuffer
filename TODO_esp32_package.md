@@ -103,49 +103,7 @@ if (sr_esp32_resources_open("resources", &resources) == ESP_OK)
 
 ## The API: `sr_esp32.h`
 
-The whole public surface: 9 functions, 1 macro, 2 structs and 3 build switches.
-
-```c
-// The display, the allocators and the worker are built: platforms/esp32/lib/sr_esp32/sr_esp32.h has
-// their declarations. What is left:
-
-#include <esp_err.h>
-
-/** A resource pack mapped from flash: see sr_esp32_resources_open(). Its fields are internal. */
-typedef struct
-{
-    const uint8_t* pack;
-    uint32_t count;
-    uint32_t size;
-    uint32_t map;
-} sr_esp32_resources_t;
-
-/**
- *  Maps the resource pack in a partition, so that its files are read in place. It takes address
- *  space, which PSRAM shares, but no RAM. Open a pack once and keep it open.
- *  @param partition_label  the partition's label in the partition table.
- *  @param[out] resources   the pack. On failure it has no files, and closing it does nothing.
- *  @return ESP_OK; ESP_ERR_NOT_FOUND if there is no such partition or it holds no pack;
- *  ESP_ERR_INVALID_VERSION if the pack is of another version; ESP_ERR_INVALID_SIZE if it is damaged;
- *  or what esp_partition_mmap() returned.
- */
-esp_err_t sr_esp32_resources_open(const char* partition_label, sr_esp32_resources_t* resources);
-
-/**
- *  Finds a file in a pack by a binary search.
- *  @param resources    the pack.
- *  @param name         the file's path from the packed folder, with / between folders.
- *  @param[out] size    its size in bytes, or 0 if there is no such file.
- *  @return its bytes, 16-byte aligned, valid until the pack is closed. NULL if there is no such file.
- */
-const void* sr_esp32_resources_find(const sr_esp32_resources_t* resources, const char* name, uint32_t* size);
-
-/**
- *  Unmaps a pack. The bytes of its files can't be read afterwards. Closing it again does nothing.
- *  @param resources    the pack.
- */
-void sr_esp32_resources_close(sr_esp32_resources_t* resources);
-```
+Built: `platforms/esp32/lib/sr_esp32/sr_esp32.h` has its declarations.
 
 ### How a frame reaches the panel
 
@@ -336,7 +294,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
    through it, so that one of our boards uses this path every day.
 3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component
    (`tools/check/esp_idf.sh`) and the PlatformIO package (`tools/check/package.py`) are built.
-4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.
+4. **Resources**: the pack's half of `files_esp32.cpp`, which is built, the CMake function and the
+   example.
 5. **The boards' panels**: `sr_esp32_board_display_create()`. Built, with the I2C bus that the
    Waveshare board's panel and its other devices share.
 6. **The boards' input, motion and power**, and the example. Built.

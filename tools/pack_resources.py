@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Packs an app's resources/ folder into one file, which a board maps from its resources
-partition and reads in place (platforms/esp32/src/files_esp32.cpp):
+partition and reads in place (platforms/esp32/lib/sr_esp32/sr_esp32_resources.c):
 
     tools/pack_resources.py apps/hello_platform/resources resources.bin [--max BYTES]
 
