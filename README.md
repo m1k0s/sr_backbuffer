@@ -269,10 +269,11 @@ Set the headers' other switches in `build_flags` too, as a `#define` in your own
 the library's files. The library is always compiled with `-O2`.
 
 The headers are then used as in an ESP-IDF project, from `setup()` and `loop()` or from an
-`app_main()` of your own. In your own, call Arduino's `initArduino()` first if the program needs PSRAM,
-which isn't in the heap before that. The package compiles the implementations, so don't define any
-`*_IMPLEMENTATION`. It doesn't have the Nuklear renderer. Both projects in [`examples/`](examples) have
-a `platformio.ini`.
+`app_main()` of your own. If the program needs PSRAM, use `setup()` and `loop()`, in a C++ file: Arduino
+adds it to the heap before it calls them. With your own `app_main()` it isn't in the heap, and calling
+Arduino's `initArduino()` there doesn't link. The package compiles the implementations, so don't define
+any `*_IMPLEMENTATION`. It doesn't have the Nuklear renderer. Both projects in
+[`examples/`](examples) have a `platformio.ini`.
 
 With `framework = espidf`, use PlatformIO 6.1: 6.2 fails to build any ESP-IDF project on the platform
 above, with `No module named 'SCons.Tool.FortranCommon'`.
