@@ -89,8 +89,13 @@ typedef struct
  *  - **Skipped bands:** the driver of the AXS15231B on QSPI can't say which row a bitmap starts at.
  *    Call sr_display_invalidate() before each sr_display_present(), so that no band is skipped.
  *
- *  If a bitmap can't be sent, or its end isn't reported within 2 seconds, the display logs the
- *  first one and carries on with the next band.
+ *  If a bitmap can't be sent, the display carries on with the next band. Some panel drivers don't
+ *  report that a bitmap wasn't sent, so the display waits at most 2 seconds for a bitmap's end and
+ *  then carries on as well. Only the first of these failures is logged.
+ *
+ *  A transfer that starts and never ends hangs the program all the same. ESP-IDF's IOs wait for it,
+ *  with no time limit, before they send the next bitmap or any other command to the panel, and
+ *  before they are deleted. The program has to restart the chip to recover.
  *
  *  A program that draws without a pause should call vTaskDelay(1) about once a second. Otherwise
  *  ESP-IDF's idle task may never run, and its watchdog logs an error every 5 seconds.
