@@ -1,6 +1,8 @@
-# ESP-IDF's "Single factory app (large)", with a partition that resources.c writes packs to.
+# ESP-IDF's "Single factory app (large)", with a partition for the pack that is flashed with the program
+# and one that resources.c writes damaged packs to.
 # Name,   Type, SubType,  Offset,   Size
 nvs,      data, nvs,      0x9000,   0x6000
 phy_init, data, phy,      0xf000,   0x1000
 factory,  app,  factory,  0x10000,  1500K
-packs,    data, 0x40,     ,         64K
+flashed,  data, 0x40,     ,         64K
+damaged,  data, 0x40,     ,         64K

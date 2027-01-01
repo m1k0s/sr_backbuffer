@@ -211,9 +211,15 @@ ESP32-S3 with a window for the panel. `idf.py qemu --graphics` builds the projec
 once ESP-IDF's `idf_tools.py install qemu-xtensa` has installed the emulator.
 
 `sr_esp32_resources_open()` opens a pack of files in a flash partition, and
-`sr_esp32_resources_find()` gives a file's bytes, which are read in place and take no RAM. Make the
-pack from a folder with this repository's `tools/pack_resources.py`, and write it to a data partition
-of your partition table with ESP-IDF's `parttool.py`.
+`sr_esp32_resources_find()` gives a file's bytes, which are read in place and take no RAM. To make the
+pack from a folder and flash it with the program, name a data partition of your partition table and the
+folder in your component's `CMakeLists.txt`, after `idf_component_register()`:
+
+```cmake
+sr_backbuffer_create_resources_image(resources ../resources)
+```
+
+[`examples/resources/`](examples/resources) is a whole project, which draws a mesh from a file.
 
 Both headers have been run on the ESP32-S3 alone, and they can still change: they are a preview in the
 first release that has them.
@@ -272,11 +278,20 @@ release that is a PlatformIO library is the one after 1.1.0.
 Set the headers' other switches in `build_flags` too, as a `#define` in your own code doesn't reach
 the library's files. The library is always compiled with `-O2`.
 
+For a pack of files that `sr_esp32_resources_open()` opens, name a data partition of your partition table
+and a folder in the project. Every upload then writes the pack if it has changed:
+
+```ini
+board_build.partitions = partitions.csv
+custom_sr_backbuffer_resources = resources resources
+```
+
 The headers are then used as in an ESP-IDF project, from `setup()` and `loop()` or from an
-`app_main()` of your own. In your own, call Arduino's `initArduino()` first if the program needs PSRAM,
-which isn't in the heap before that. The package compiles the implementations, so don't define any
-`*_IMPLEMENTATION`. It doesn't have the Nuklear renderer. Both projects in [`examples/`](examples) have
-a `platformio.ini`.
+`app_main()` of your own. If the program needs PSRAM, use `setup()` and `loop()`, in a C++ file: Arduino
+adds it to the heap before it calls them. With your own `app_main()` it isn't in the heap, and calling
+Arduino's `initArduino()` there doesn't link. The package compiles the implementations, so don't define
+any `*_IMPLEMENTATION`. It doesn't have the Nuklear renderer. The projects in [`examples/`](examples)
+each have a `platformio.ini`.
 
 With `framework = espidf`, use PlatformIO 6.1: 6.2 fails to build any ESP-IDF project on the platform
 above, with `No module named 'SCons.Tool.FortranCommon'`.

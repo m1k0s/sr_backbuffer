@@ -5,7 +5,7 @@
 #   tools/check/esp_idf.sh [IMAGE]
 #
 # It runs in ESP-IDF's Docker image, espressif/idf:v5.5.5 unless IMAGE names another: 5 GB to
-# download, once, then three minutes the first time and 25 seconds after that. DOCKER_HOST can name
+# download, once, then three minutes the first time and 40 seconds after that. DOCKER_HOST can name
 # another machine's Docker (ssh://HOST), as nothing here is mounted. Where idf.py is on PATH, as
 # after ESP-IDF's export.sh, it needs no Docker.
 #
@@ -14,16 +14,17 @@
 #   - the component manager's package, which holds the files that idf_component.yml names, is all
 #     that a project needs: one that uses the libraries and a font builds without warnings, for the
 #     ESP32-S3 in both pixel formats and for the ESP32-C3
-#   - the package's examples build without warnings: examples/esp_lcd_panel for the same three, and
-#     examples/board_touch for its two boards. The emulator has neither's panel: tools/board.py
-#     --esp-idf runs them on a board
+#   - the package's examples build without warnings: examples/esp_lcd_panel for the same three,
+#     examples/board_touch for its two boards and examples/resources. The emulator has none of
+#     their panels: tools/board.py --esp-idf runs them on a board
 #   - a program links the drivers of the board that it names (sr_esp32_board.h) and no others. The
 #     first example names none, so it has none of them, nor ESP-IDF's I2C and ADC drivers, which
 #     check at start-up that the program doesn't use the older ones
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
-#   - there, a resource pack that tools/pack_resources.py made is read from flash, and damaged ones
-#     are refused (esp_idf/main/resources.c)
+#   - there, the resource pack that sr_backbuffer_create_resources_image() (project_include.cmake)
+#     flashed is read, and damaged ones are refused (esp_idf/main/resources.c)
+#   - a changed file is in the next build's pack, and a build fails where that function says so
 #
 # v5.5.5 is the ESP-IDF of the Arduino core that platformio.ini pins: change them together.
 set -e
@@ -71,12 +72,11 @@ run pack compote component pack --name sr_backbuffer --dest-dir "$out"
 mkdir "$out/sr_backbuffer"
 tar -xf "$out/sr_backbuffer_$version.tgz" -C "$out/sr_backbuffer"
 
-# The pack that esp_idf/main/resources.c reads, which knows these files.
+# The files that the project packs, which esp_idf/main/resources.c knows.
 mkdir -p "$out/resources/folder"
 printf 'hello' > "$out/resources/folder/hello.txt"
 printf '0123456789abcdefXYZ' > "$out/resources/digits.bin"
 : > "$out/resources/empty.txt"
-run resources python3 tools/pack_resources.py "$out/resources" "$out/check.pack"
 
 # build NAME PROJECT TARGET FORMAT [OPTION...]: builds a project for a chip in a pixel format,
 # without warnings, with idf.py's options.
@@ -131,6 +131,46 @@ touch_example()
     echo "  ok      board_touch"
 }
 
+# refused NAME PROJECT ERROR: checks that a build fails with an error.
+refused()
+{
+    ! idf.py -C "$2" build > "$out/$1.log" 2>&1 < /dev/null && tr -s ' \n' ' ' < "$out/$1.log" | grep -qF "$3" && return
+    tail -n 15 "$out/$1.log"
+    echo "esp_idf.sh: $1: the build passed, or didn't say \"$3\""
+    return 1
+}
+
+# resources_example: builds the example with a resource pack, then with a file changed, and with each
+# mistake that fails its build.
+resources_example()
+{
+    local project=$out/resources_example/sr_backbuffer/examples/resources
+    mkdir "$out/resources_example"
+    cp -R "$out/sr_backbuffer" "$out/resources_example"
+    build resources_example "$project" esp32s3 RGB565_SWAPPED || return 1
+    drivers resources_example "$project" "adc_oneshot board_lilygo_t_display_s3_amoled_touch buttons_gpio i2c_master panel_rm67162 power_adc sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input touch_cst816 " || return 1
+
+    echo 'Another caption' > "$project/resources/caption.txt"
+    run resources_example-changed idf.py -C "$project" build || return 1
+    # The program has the partition's name, so it is resources.bin.
+    if ! grep -q 'Another caption' "$project/build/resources.pack" ||
+        [ "$(grep -cE '^(0x10000 resources.bin|0x310000 resources.pack)$' "$project/build/flash_args")" != 2 ]; then
+        cat "$project/build/flash_args"
+        echo "esp_idf.sh: resources_example: idf.py flash doesn't write the program and the changed file"
+        return 1
+    fi
+
+    head -c 1048576 /dev/zero > "$project/resources/large.bin"
+    refused resources_example-large "$project" "more than the 1048576 the partition holds" || return 1
+    rm "$project/resources/large.bin"
+    sed -i.old 's/^resources,/others,   /' "$project/partitions.csv"
+    refused resources_example-partition "$project" "the partition table has no partition resources" || return 1
+    mv "$project/partitions.csv.old" "$project/partitions.csv"
+    mv "$project/resources" "$project/moved"
+    refused resources_example-folder "$project" "there is no folder" || return 1
+    echo "  ok      resources_example"
+}
+
 # boards: builds a program for a board without an I2C bus, then for the one with it, then for QEMU.
 boards()
 {
@@ -151,7 +191,7 @@ check()
     local name=$1-$2 expected found
     cp -R tools/check/esp_idf "$out/$name"
     cp tools/check/standalone.c "$out/$name/main"
-    cp "$out/check.pack" "$out/$name/main"
+    cp -R "$out/resources" "$out/$name"
     build "$name" "$out/$name" "$1" "$2" || return 1
 
     gcc -w -DSR_PIXEL_"$2" -Ilib/backbuffer -Ilib/sr_3d -Ilib/sr_3d_scene -Ilib/sr_assets \
@@ -170,6 +210,7 @@ check()
 # At the same time, as much of a build runs on one core.
 boards & pids=$!
 touch_example & pids="$pids $!"
+resources_example & pids="$pids $!"
 for step in check example; do
     $step esp32s3 RGB565_SWAPPED & pids="$pids $!"
     $step esp32s3 RGB565 & pids="$pids $!"

@@ -24,6 +24,7 @@ files:
     - "**/*"
   include:
     - CMakeLists.txt
+    - project_include.cmake
     - Kconfig
     - idf_component.yml
     - LICENSE
@@ -38,4 +39,5 @@ files:
     - apps/content/fonts/*
     - platforms/esp32/lib/sr_esp32/*
     - platforms/esp32/lib/sr_esp32_board/*
+    - tools/pack_resources.py
     - examples/**/*

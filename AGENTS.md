@@ -30,8 +30,8 @@ same shared code behind a thin platform layer:
   app's own meshes are in its `meshes/`. Single headers, included by bare name.
 - `apps/shared/`: the library's and fonts' implementation files, which the ESP-IDF component and
   (through `sources.txt`) every app but `hello_*` build: one path, for ccache.
-- `CMakeLists.txt`, `Kconfig`, `idf_component.yml`: the ESP-IDF component; `library.json`: the
-  PlatformIO package; `examples/`: projects that use them.
+- `CMakeLists.txt`, `project_include.cmake`, `Kconfig`, `idf_component.yml`: the ESP-IDF
+  component; `library.json`: the PlatformIO package; `examples/`: projects using them.
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `hello_platform/`, `orbit_camera/`,

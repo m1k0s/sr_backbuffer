@@ -170,8 +170,19 @@ typedef struct
 
 /**
  *  Opens the resource pack in a flash partition, so that its files can be read in place. A pack
- *  holds the files of a folder, and tools/pack_resources.py makes one. Write it at the start of a
- *  data partition of any subtype.
+ *  holds the files of a folder. The build makes the pack and flashes it with the program once the
+ *  project names a data partition, of any subtype, and the folder. In ESP-IDF, the CMakeLists.txt
+ *  of a component names them, after idf_component_register():
+ *  @code
+ *  sr_backbuffer_create_resources_image(resources ../resources)
+ *  @endcode
+ *  In PlatformIO, platformio.ini names them, with one pack on each line:
+ *  @code
+ *  custom_sr_backbuffer_resources = resources resources
+ *  @endcode
+ *  The pack has every file in the folder and in the folders inside it, apart from those whose names
+ *  start with a dot. It also has manifest.txt, which lists the files' names, one on each line. The
+ *  folder can't have a manifest.txt of its own.
  *
  *  The pack's bytes take no RAM. They take address space, in pages of 64 KB, which PSRAM shares.
  *  Opening a pack checks every file's name and place in it, so open it once and keep it open. The

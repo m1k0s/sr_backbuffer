@@ -22,9 +22,15 @@
       "name": "board_touch",
       "base": "examples/board_touch/main",
       "files": ["main.c"]
+    },
+    {
+      "name": "resources",
+      "base": "examples/resources/main",
+      "files": ["main.c", "arduino.cpp", "teapot_assets.h"]
     }
   ],
   "build": {
+    "extraScript": "platforms/esp32/package_resources.py",
     "srcDir": ".",
     "includeDir": "lib/backbuffer",
     "srcFilter": [
@@ -63,11 +69,16 @@
       "apps/content/fonts/*",
       "platforms/esp32/lib/sr_esp32/*",
       "platforms/esp32/lib/sr_esp32_board/*",
+      "platforms/esp32/package_resources.py",
+      "platforms/esp32/resources_image.py",
+      "tools/pack_resources.py",
       "examples/*/README.md",
       "examples/*/platformio.ini",
       "examples/*/CMakeLists.txt",
       "examples/*/sdkconfig.defaults*",
-      "examples/*/main/*"
+      "examples/*/partitions.csv",
+      "examples/*/main/*",
+      "examples/*/resources/*"
     ]
   }
 }
