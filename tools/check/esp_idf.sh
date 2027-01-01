@@ -19,7 +19,9 @@
 #     their panels: tools/board.py --esp-idf runs them on a board
 #   - a program links the drivers of the board that it names (sr_esp32_board.h) and no others. The
 #     first example names none, so it has none of them, nor ESP-IDF's I2C and ADC drivers, which
-#     check at start-up that the program doesn't use the older ones
+#     check at start-up that the program doesn't use the older ones. The serial port's are linked only
+#     if the program starts it, as esp_idf/main/board.c does, and the examples don't: nor do they have
+#     ESP-IDF's ring buffer, whose code is in internal RAM
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
 #   - there, the resource pack that sr_backbuffer_create_resources_image() (project_include.cmake)
@@ -93,14 +95,14 @@ build()
     fi
 }
 
-# drivers NAME PROJECT EXPECTED: checks which of the files with a board, its drivers or ESP-IDF's I2C
-# and ADC drivers a build has linked, from the list at the top of its map.
+# drivers NAME PROJECT EXPECTED: checks which of the files with a board, its drivers, ESP-IDF's I2C and
+# ADC drivers or its ring buffer a build has linked, from the list at the top of its map.
 drivers()
 {
     local map found
     map=$(echo "$2"/build/*.map)
     found=$(sed '/^Discarded input sections/,$d' "$map" |
-        grep -oE '^[^ ]*(/libsr_backbuffer\.a\((board|buttons|motion|panel|power|sr_esp32_board|touch)[a-z0-9_]*|/libesp_driver_i2c\.a\(i2c_master|/libesp_adc\.a\(adc_oneshot)\.' |
+        grep -oE '^[^ ]*(/libsr_backbuffer\.a\((board|buttons|motion|panel|power|serial|sr_esp32_board|touch)[a-z0-9_]*|/libesp_driver_i2c\.a\(i2c_master|/libesp_adc\.a\(adc_oneshot|/libesp_ringbuf\.a\(ringbuf)\.' |
         sed -E 's/.*\(//; s/\.$//' | sort -u | tr '\n' ' ')
     [ "$found" = "$3" ] || { echo "esp_idf.sh: $1 links \"$found\", not \"$3\""; return 1; }
 }
@@ -176,11 +178,11 @@ boards()
 {
     cp -R tools/check/esp_idf "$out/boards"
     build boards-lilygo "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_lilygo_t_display_s3 || return 1
-    drivers boards-lilygo "$out/boards" "adc_oneshot board_lilygo_t_display_s3 buttons_gpio panel_st7789 power_adc sr_esp32_board sr_esp32_board_input " || return 1
+    drivers boards-lilygo "$out/boards" "adc_oneshot board_lilygo_t_display_s3 buttons_gpio panel_st7789 power_adc ringbuf serial_uart serial_usb sr_esp32_board sr_esp32_board_input sr_esp32_board_serial " || return 1
     build boards-waveshare "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_waveshare_s3_touch_amoled_1_8 || return 1
-    drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 buttons_gpio i2c_master motion_qmi8658 panel_sh8601 power_axp2101 sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input touch_cst816 touch_ft3x68 " || return 1
+    drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 buttons_gpio i2c_master motion_qmi8658 panel_sh8601 power_axp2101 ringbuf serial_uart serial_usb sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input sr_esp32_board_serial touch_cst816 touch_ft3x68 " || return 1
     build boards-qemu "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_qemu || return 1
-    drivers boards-qemu "$out/boards" "board_qemu panel_qemu sr_esp32_board sr_esp32_board_input " || return 1
+    drivers boards-qemu "$out/boards" "board_qemu panel_qemu ringbuf serial_uart serial_usb sr_esp32_board sr_esp32_board_input sr_esp32_board_serial " || return 1
     echo "  ok      boards"
 }
 

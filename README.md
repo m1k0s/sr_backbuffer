@@ -202,7 +202,9 @@ sr_display_t* display = sr_esp32_board_display_create(&sr_esp32_board_lilygo_t_d
 
 The display can then be turned, dimmed and switched off. `sr_esp32_board_read_buttons()`,
 `sr_esp32_board_read_touch()`, `sr_esp32_board_read_motion()` and `sr_esp32_board_read_power()` read
-what else the board has. Only the drivers of the board that you name are linked.
+what else the board has. `sr_esp32_board_start_serial()` starts the serial port that the board is
+flashed through, for bytes to and from a computer. Only the drivers of the board that you name are
+linked.
 [`examples/board_touch/`](examples/board_touch) is a whole project, which draws where the screen is
 touched.
 

@@ -6,6 +6,7 @@
 
 void app_main(void)
 {
+    sr_esp32_board_start_serial(&BOARD);
     sr_display_t* display = sr_esp32_board_display_create(&BOARD, sr_display_rotation_90, .rotatable = true, .motion_rate = 100);
     if (display == NULL) { return; }
     sr_esp32_board_set_brightness(display, 128);
@@ -23,6 +24,9 @@ void app_main(void)
         sr_esp32_power_t power;
         const bool read = sr_esp32_board_read_motion(&motion) && sr_esp32_board_read_power(&power);
         if (read || touch.held || sr_esp32_board_read_buttons() != 0) { sr_esp32_board_set_brightness(display, 255); }
+        uint8_t bytes[16];
+        const uint32_t count = sr_esp32_board_read_serial(bytes, sizeof(bytes));
+        sr_esp32_board_write_serial(bytes, count, 100);
         vTaskDelay(1);
     }
 }
