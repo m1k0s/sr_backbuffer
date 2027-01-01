@@ -129,3 +129,34 @@ No restart. `ccache -C` empties the cache.
 - To upgrade, stop it, replace `ActRunner.app/Contents/MacOS/act_runner` (downloaded and checked
   as above), sign the bundle again and start it. The new signature may make macOS ask about
   Local Network again.
+
+## Moving to a new Mac
+
+The runner is registered afresh, never copied: two Macs with one `.runner` share an identity. The
+old Mac's goes first, as both would take `macos-latest` jobs. Jobs go by the label, so the new
+runner can have any name.
+
+1. In Gitea, **Actions → backup → ⋯ → Disable Workflow**: it would fail until the new Mac reaches
+   debian, or refill the old one with three dumps of 35 GB.
+2. On the old Mac, stop the runner for good, then delete it in **Settings → Actions → Runners**:
+
+   ```bash
+   launchctl bootout gui/$(id -u)/com.gitea.act_runner
+   ```
+
+   ```bash
+   rm ~/Library/LaunchAgents/com.gitea.act_runner.plist
+   ```
+
+3. Give the new Mac an SSH key of its own, and add its public half to Gitea (**Settings → SSH / GPG
+   Keys**, which `tools/ci.py` pushes with) and to debian's `~/.ssh/authorized_keys` (which
+   `backup.yml` copies the dumps with).
+4. On the new Mac, follow this page from the `/etc/hosts` line in "Two macOS obstacles" to step 4.
+   Node.js comes from MacPorts too.
+5. Make a new API token for `tools/ci.py` and put it in the new Mac's keychain
+   ([2_first_setup.md](2_first_setup.md), step 5). It isn't the runner's registration token, and
+   copying files doesn't bring the keychain.
+6. Run `tools/ci.py`: the macOS job should pass, with the new runner's name beside it.
+7. Log in to GitHub with `gh auth login`, which `backup.yml` exports the issues with, then enable
+   the workflow again and run it once by hand.
+8. Delete the old Mac's API token and its SSH key, in Gitea and on debian.
