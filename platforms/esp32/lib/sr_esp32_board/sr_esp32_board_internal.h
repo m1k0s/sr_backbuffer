@@ -21,7 +21,6 @@
 #include <esp_err.h>
 #include "sr_backbuffer.h"
 #include "sr_esp32_board.h"
-#include "sr_esp32_board_input.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,7 +84,8 @@ typedef struct
     int8_t battery_adc_pin;     // the GPIO that reads the battery through a 1:2 divider
 } board_wiring_t;
 
-// The drivers below are called from the task that draws, read only once start has returned true.
+// The drivers below are called from the task that draws: start once, and read only if it returned
+// true.
 
 // A board's buttons.
 typedef struct
@@ -185,6 +185,10 @@ struct sr_esp32_board_drivers_t
 
 // The display of the board that was started (sr_esp32_board()), or NULL when it has none.
 const sr_display_t* sr_esp32_board_display(void);
+
+// Starts the board's buttons and touch screen, and its motion sensor unless motion_rate is 0. Called
+// whenever a display has been created, it starts each once. Power starts at its first read.
+void sr_esp32_board_start_input(uint16_t motion_rate);
 
 #ifdef __cplusplus
 }

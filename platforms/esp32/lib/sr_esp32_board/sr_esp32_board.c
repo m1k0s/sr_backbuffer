@@ -173,6 +173,7 @@ sr_display_t* sr_esp32_board_display_create_with_args(const sr_esp32_board_t* bo
     }
     display->rotation = args.rotation;
     if (!args.one_core) { sr_esp32_display_use_worker(display); }
+    sr_esp32_board_start_input(args.motion_rate);
     return display;
 }
 

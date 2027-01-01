@@ -15,7 +15,6 @@
 #include <soc/rtc.h>
 #include "sr_esp32.h"
 #include "sr_esp32_board.h"
-#include "sr_esp32_board_input.h"
 #include "app.h"
 #include "platform.h"
 #include "config.h"
@@ -27,7 +26,7 @@
  * board's (BOARD), which takes only the app's rotation, orientation, whether it turns
  * and its allocator from its configuration. With the app's vsync, each frame waits for its time,
  * VSYNC_FPS a second (refresh_wait). Input is the board's buttons and touch screen, where it has
- * one (sr_esp32_board_input.h). Files are files_esp32.cpp's. */
+ * one (sr_esp32_board.h). Files are files_esp32.cpp's. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
 // serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
@@ -1187,7 +1186,7 @@ static void esp32_start(void)
     memory_before_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
     // 3D drawn into it shares its work between the cores.
-    sr_display_t* display = sr_esp32_board_display_create(&BOARD, start_rotation(&config), .rotatable = config.rotatable, .allocator = config.allocator);
+    sr_display_t* display = sr_esp32_board_display_create(&BOARD, start_rotation(&config), .rotatable = config.rotatable, .allocator = config.allocator, .motion_rate = config.motion_rate);
     while (display == NULL)
     {
         // For whoever opens the port after the log said why.
@@ -1207,11 +1206,6 @@ static void esp32_start(void)
     {
         platform_log("platform_run_parallel: couldn't start the worker task, so jobs run on one core\n");
     }
-    sr_esp32_board_start_buttons();
-    // Before a CST816 has been left untouched long enough to fall asleep.
-    sr_esp32_board_start_touch();
-    sr_esp32_board_start_motion(config.motion_rate);
-    sr_esp32_board_start_power();
     files_setup();
 #if VSYNC_FPS > 0
     if (config.vsync) { refresh_start(); }

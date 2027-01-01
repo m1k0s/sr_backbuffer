@@ -19,8 +19,11 @@ describes. A change to the pixels drawn is listed under Changed.
   `examples/esp_lcd_panel/` is a project for a T-Display-S3 or an ST7789 on SPI.
 - `sr_esp32_board.h`, a preview, starts a LilyGO T-Display-S3, a LilyGO T-Display-S3-AMOLED (with
   touch or without) or a Waveshare ESP32-S3-Touch-AMOLED-1.8 and makes a display on its panel:
-  `sr_esp32_board_display_create()`. The display can be turned, dimmed and switched off. Only the
-  drivers of the board that a program names are linked.
+  `sr_esp32_board_display_create()`. The display can be turned, dimmed and switched off.
+  `sr_esp32_board_read_buttons()`, `sr_esp32_board_read_touch()`, `sr_esp32_board_read_motion()` and
+  `sr_esp32_board_read_power()` read what else the board has. Only the drivers of the board that a
+  program names are linked. `examples/board_touch/` is a project that draws where the screen is
+  touched.
 
 ### Changed
 

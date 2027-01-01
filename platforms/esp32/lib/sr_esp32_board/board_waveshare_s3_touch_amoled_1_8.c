@@ -28,6 +28,7 @@ const sr_esp32_board_t sr_esp32_board_waveshare_s3_touch_amoled_1_8 =
     .safe_inset = 16,
     .te_pin = -1,   // Neither version wires the TE signal that the panel's driver turns on.
     .drivers = &drivers,
+    .buttons = SR_ESP32_BUTTON_1,
 };
 
 #endif

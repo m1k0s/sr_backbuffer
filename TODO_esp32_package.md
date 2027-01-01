@@ -167,124 +167,7 @@ a `send` of their own on ESP-IDF's SPI driver, as the SH8601's landscape needs c
 
 ## The API: `sr_esp32_board.h`
 
-The boards, `sr_esp32_board_display_create()` and the functions for the panel are built:
-`platforms/esp32/lib/sr_esp32_board/sr_esp32_board.h` has their declarations. What is left is to make
-the readings public, which `sr_esp32_board_input.h` there has for our platform alone, and to start them
-with the display:
-
-```c
-/** The most fingers that are down at once: a finger's number is below this. */
-#define SR_ESP32_BOARD_FINGERS_MAX 2
-
-/** The most touches sr_esp32_board_read_touch() gives at once: each finger goes down and is lifted. */
-#define SR_ESP32_BOARD_TOUCHES_MAX (2 * SR_ESP32_BOARD_FINGERS_MAX)
-
-/** A board's buttons: bits of what sr_esp32_board_read_buttons() returns. */
-typedef enum
-{
-    SR_ESP32_BUTTON_1 = 1 << 0,     ///< The first: BOOT on every board so far.
-    SR_ESP32_BUTTON_2 = 1 << 1      ///< The second.
-} sr_esp32_button_t;
-
-// At the end of sr_esp32_board_t:
-    uint32_t buttons;       ///< The buttons it has: sr_esp32_button_t bits.
-
-// At the end of sr_esp32_board_args_t:
-    uint16_t motion_rate;   ///< How many motion samples a second to take, or the nearest the sensor has. 0 leaves it off.
-
-// sr_esp32_board_display_create() also starts the touch controller, buttons and power reading, and
-// the motion sensor if asked. One that doesn't answer is logged, then reads as absent.
-
-/**
- *  Reads the buttons. Call it once a frame and compare with the last call for those just pressed.
- *  @return the buttons held now: sr_esp32_button_t bits.
- */
-uint32_t sr_esp32_board_read_buttons(void);
-
-/** What a finger did. */
-typedef enum
-{
-    SR_ESP32_TOUCH_DOWN,    ///< It touched the screen.
-    SR_ESP32_TOUCH_MOVE,    ///< It moved.
-    SR_ESP32_TOUCH_UP,      ///< It was lifted.
-    SR_ESP32_TOUCH_CANCEL   ///< The controller lost it: ignore what it was doing.
-} sr_esp32_touch_type_t;
-
-/** Something a finger did, where it did it. */
-typedef struct
-{
-    sr_esp32_touch_type_t type; ///< What it did.
-    uint32_t finger;            ///< Which finger: the lowest number free when it went down, kept until it is lifted.
-    int32_t x;                  ///< The column in the backbuffer, however the display is turned.
-    int32_t y;                  ///< The row.
-} sr_esp32_touch_t;
-
-/** What fingers did since the last read, as sr_esp32_board_read_touch() gives it. */
-typedef struct
-{
-    uint32_t count;                                         ///< How many touches follow.
-    sr_esp32_touch_t touches[SR_ESP32_BOARD_TOUCHES_MAX];   ///< The touches, in order. A quick tap is a down and an up in one read.
-    bool key;                                               ///< Whether the touch key is held: the circle below the T-Display-S3-AMOLED's screen. False on boards without one.
-    bool held;                                              ///< Whether the screen or the key is touched, even by more fingers than the controller can place, which are in no touch.
-} sr_esp32_board_touch_t;
-
-/**
- *  Reads the touch screen. Call it once a frame: it asks the controller only when there can be
- *  something new.
- *  @param[out] touch   what fingers did since the last call. Nothing on a board without touch.
- */
-void sr_esp32_board_read_touch(sr_esp32_board_touch_t* touch);
-
-/** A vector along the backbuffer's axes: x right, y down and z into the screen. */
-typedef struct
-{
-    sr_fixed_t x;   ///< Positive to the right.
-    sr_fixed_t y;   ///< Positive down.
-    sr_fixed_t z;   ///< Positive away from the viewer.
-} sr_esp32_axes_t;
-
-/** The motion sensor's readings, as sr_esp32_board_read_motion() gives them. */
-typedef struct
-{
-    sr_esp32_axes_t acceleration;   ///< In g. At rest it points down: 0, 1, 0 for a screen held upright.
-    sr_esp32_axes_t rotation_rate;  ///< In degrees a second, positive clockwise looking along each axis.
-    uint64_t micros;                ///< When the newest sample was taken, on esp_timer_get_time()'s clock.
-    uint32_t sample_count;          ///< How many samples the readings are the mean of. 0 if there are none new: the readings are then the last ones.
-} sr_esp32_motion_t;
-
-/**
- *  Reads the mean of the motion samples since the last call, turned with the display. The
- *  gyroscope's bias is learnt while the board keeps still for a second, then taken out.
- *  @param[out] motion  the readings.
- *  @return false, leaving motion alone, if the board has no sensor or motion_rate was 0.
- */
-bool sr_esp32_board_read_motion(sr_esp32_motion_t* motion);
-
-/** Where a board's power comes from. */
-typedef enum
-{
-    SR_ESP32_POWER_UNKNOWN,     ///< The board can't tell.
-    SR_ESP32_POWER_BATTERY,     ///< Its battery.
-    SR_ESP32_POWER_CHARGING,    ///< External power, which is charging the battery.
-    SR_ESP32_POWER_EXTERNAL     ///< External power, without a battery that is charging.
-} sr_esp32_power_source_t;
-
-/** A board's power, as sr_esp32_board_read_power() gives it. */
-typedef struct
-{
-    sr_esp32_power_source_t source; ///< Where it comes from.
-    int8_t battery_percent;         ///< The battery's charge, 0 to 100, or -1 if the board can't tell.
-    uint16_t battery_millivolts;    ///< Its voltage, or 0 if it isn't read.
-} sr_esp32_power_t;
-
-/**
- *  Reads the board's power. The hardware is read once a second at most: calls between give the last
- *  reading.
- *  @param[out] power   the power.
- *  @return false, leaving power alone, if it can't be read.
- */
-bool sr_esp32_board_read_power(sr_esp32_power_t* power);
-```
+Built: `platforms/esp32/lib/sr_esp32_board/sr_esp32_board.h` has its declarations.
 
 ### What a board is made of
 
@@ -456,8 +339,7 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
 4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function and the example.
 5. **The boards' panels**: `sr_esp32_board_display_create()`. Built, with the I2C bus that the
    Waveshare board's panel and its other devices share.
-6. **The boards' input, motion and power**, and the example. The drivers are built, and our platform
-   reads them through `sr_esp32_board_input.h`, which is private.
+6. **The boards' input, motion and power**, and the example. Built.
 
 **Measured before and after steps 1, 2, 5 and 6**, on a board: the perf suite and Ruin Dash on the
 T-Display-S3-AMOLED-touch, Ruin Dash on the Waveshare V2 and, for step 2, the T-Display-S3 too. No
