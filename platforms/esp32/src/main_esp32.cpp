@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <driver/gpio.h>
+#include <driver/uart.h>
 #include <driver/usb_serial_jtag.h>
 #include <esp_attr.h>
 #include <esp_heap_caps.h>
@@ -193,8 +194,31 @@ uint32_t platform_micros(void)
     return (uint32_t)platform_micros64();
 }
 
-// Whether the USB Serial/JTAG driver is installed (serial_start).
+// Whether the serial port's driver is installed (serial_start).
 static bool serial_ready = false;
+
+#if defined(BOARD_QEMU)
+// UART0 in place of the USB Serial/JTAG port, which QEMU emulates but, in its release of November 2026,
+// connects to nothing.
+static void serial_start(void)
+{
+    serial_ready = uart_driver_install(UART_NUM_0, SERIAL_RX_BUFFER, SERIAL_TX_BUFFER, 0, NULL, 0) == ESP_OK;
+}
+
+// As below, but that it waits for as long as it takes if it waits at all, as the UART's driver does.
+static bool serial_write(const char* text, uint32_t length, TickType_t wait)
+{
+    if (!serial_ready || length == 0) { return serial_ready; }
+    size_t room = 0;
+    if (wait == 0 && (uart_get_tx_buffer_free_size(UART_NUM_0, &room) != ESP_OK || room < length)) { return false; }
+    return uart_write_bytes(UART_NUM_0, text, length) == (int)length;
+}
+
+static bool serial_read(uint8_t* c)
+{
+    return serial_ready && uart_read_bytes(UART_NUM_0, c, 1, 0) == 1;
+}
+#else
 
 // Installs the USB Serial/JTAG port's driver, for platform_log and the host's commands.
 static void serial_start(void)
@@ -212,6 +236,13 @@ static bool serial_write(const char* text, uint32_t length, TickType_t wait)
     if (!serial_ready || length == 0) { return serial_ready; }
     return usb_serial_jtag_write_bytes(text, length, wait) == (int)length;
 }
+
+// Reads the next byte that the host sent: false if there is none.
+static bool serial_read(uint8_t* c)
+{
+    return serial_ready && usb_serial_jtag_read_bytes(c, 1, 0) == 1;
+}
+#endif
 
 // Dropped rather than waited for when the port's buffer is full: a host that isn't reading
 // would stall every line.
@@ -1031,7 +1062,7 @@ static void poll_commands(void)
     static char line[32];
     static uint32_t length = 0;
     uint8_t c;
-    while (serial_ready && usb_serial_jtag_read_bytes(&c, 1, 0) == 1)
+    while (serial_read(&c))
     {
         if (c != '\n' && c != '\r')
         {

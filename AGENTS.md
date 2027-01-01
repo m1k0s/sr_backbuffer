@@ -12,7 +12,7 @@ backend that renders through it, and a test app that runs on four platforms, all
 same shared code behind a thin platform layer:
 
 - **ESP32-S3** (primary): PlatformIO and Arduino, for small SPI, QSPI and parallel
-  panels. Hence `PROGMEM`, 565 pixels and fixed point everywhere.
+  panels. Hence `PROGMEM`, 565 pixels and fixed point.
 - **macOS** (AppKit), **Linux** (Xlib) and **Windows** (Win32 and GDI): harnesses for
   developing the library.
 
@@ -61,7 +61,7 @@ same shared code behind a thin platform layer:
 - `tools/build/`: `build.c`, the program every desktop's `build.sh` (`build.bat`) runs. Notes:
   `tools/build/AGENTS.md`.
 - `tools/board.py`: builds, flashes and reads a board (`pad_function.py`: its assembler shim,
-  `pio_lock.py`: its lock on `.pio`).
+  `pio_lock.py`: its lock on `.pio`, `qemu.py`: its emulator).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `.claude/skills/`: procedures loaded when used: `/start`, `/sync`, `/land`, `/perf`, `/retro`.
@@ -86,7 +86,7 @@ the test app by default, either before the other; `-j N` or `SR_JOBS` the compil
 format among them replaces the default), into `platforms/<name>/build/<configuration>/`:
 
 ```bash
-platforms/macos/build.sh [debug|release] [app] [flags]     # tools/build/build.c does the work
+platforms/macos/build.sh [debug|release] [app] [flags]     # tools/build/build.c
 platforms/macos/run.sh [debug|release] [app] [flags]       # build (always) + open the app
 platforms/linux/build.sh [debug|release] [app] [flags]     # on Linux; run.sh builds and runs
 platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl for cl); run.bat

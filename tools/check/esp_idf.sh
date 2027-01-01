@@ -15,8 +15,8 @@
 #     that a project needs: one that uses the libraries and a font builds without warnings, for the
 #     ESP32-S3 in both pixel formats and for the ESP32-C3
 #   - the package's examples build without warnings: examples/esp_lcd_panel for the same three,
-#     examples/board_touch for its two boards, and examples/resources. The emulator has no panel:
-#     tools/board.py --esp-idf runs them on a board
+#     examples/board_touch for its two boards and examples/resources. The emulator has none of
+#     their panels: tools/board.py --esp-idf runs them on a board
 #   - a program links the drivers of the board that it names (sr_esp32_board.h) and no others. The
 #     first example names none, so it has none of them, nor ESP-IDF's I2C and ADC drivers, which
 #     check at start-up that the program doesn't use the older ones
@@ -171,7 +171,7 @@ resources_example()
     echo "  ok      resources_example"
 }
 
-# boards: builds a program for a board without an I2C bus, then for the one with it.
+# boards: builds a program for a board without an I2C bus, then for the one with it, then for QEMU.
 boards()
 {
     cp -R tools/check/esp_idf "$out/boards"
@@ -179,6 +179,8 @@ boards()
     drivers boards-lilygo "$out/boards" "adc_oneshot board_lilygo_t_display_s3 buttons_gpio panel_st7789 power_adc sr_esp32_board sr_esp32_board_input " || return 1
     build boards-waveshare "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_waveshare_s3_touch_amoled_1_8 || return 1
     drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 buttons_gpio i2c_master motion_qmi8658 panel_sh8601 power_axp2101 sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input touch_cst816 touch_ft3x68 " || return 1
+    build boards-qemu "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_qemu || return 1
+    drivers boards-qemu "$out/boards" "board_qemu panel_qemu sr_esp32_board sr_esp32_board_input " || return 1
     echo "  ok      boards"
 }
 

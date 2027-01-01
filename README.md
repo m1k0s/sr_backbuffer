@@ -206,6 +206,10 @@ what else the board has. Only the drivers of the board that you name are linked.
 [`examples/board_touch/`](examples/board_touch) is a whole project, which draws where the screen is
 touched.
 
+To run a program without a board, name `sr_esp32_board_qemu`, which is Espressif's emulator of the
+ESP32-S3 with a window for the panel. `idf.py qemu --graphics` builds the project and runs it there,
+once ESP-IDF's `idf_tools.py install qemu-xtensa` has installed the emulator.
+
 `sr_esp32_resources_open()` opens a pack of files in a flash partition, and
 `sr_esp32_resources_find()` gives a file's bytes, which are read in place and take no RAM. To make the
 pack from a folder and flash it with the program, name a data partition of your partition table and the
