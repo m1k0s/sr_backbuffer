@@ -1,5 +1,5 @@
 // A user's ESP-IDF program for one of our boards (BOARD), for tools/check/esp_idf.sh, which checks
-// what is linked into it. It isn't run, as the emulator has no panel.
+// what is linked into it and doesn't run it.
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "sr_esp32_board.h"
