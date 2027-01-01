@@ -191,15 +191,6 @@ typedef struct
 extern const serial_driver_t sr_esp32_serial_uart;  // UART0.
 extern const serial_driver_t sr_esp32_serial_usb;   // The ESP32-S3's USB Serial/JTAG port.
 
-// Which serial port a board is flashed through. It is a value and not a driver, which every program
-// that names the board would link: 4 KB of internal RAM for the code of ESP-IDF's ring buffer alone.
-// sr_esp32_board_serial.c has the drivers, which a program that starts the port links, both of them.
-typedef enum
-{
-    serial_port_usb,
-    serial_port_uart
-} serial_port_t;
-
 // A board's drivers. Each board is in a file of its own (board_*.c), so that a program links the
 // drivers of the boards that it names alone. The linker drops the code of a driver that nothing
 // calls, but not ESP-IDF's I2C and ADC drivers, once anything it links refers to them: a check at
@@ -212,7 +203,12 @@ struct sr_esp32_board_drivers_t
     const touch_driver_t* touch[2];     // for a board that comes with either of two: the first that answers is used
     const motion_driver_t* motion;
     const power_driver_t* power;
-    serial_port_t serial_port;
+
+    // The serial port that the board is flashed through, or NULL for the USB Serial/JTAG port.
+    // sr_esp32_board_serial.c names that one's driver instead, so that only a program that starts the
+    // port links it: ESP-IDF's ring buffer, which both ports' drivers use, is 4 KB of internal RAM.
+    const serial_driver_t* serial;
+
     board_wiring_t wiring;
 };
 

@@ -140,7 +140,7 @@ struct sr_esp32_board_drivers_t
     const touch_driver_t* touch[2];     // start, read: the first that answers
     const motion_driver_t* motion;
     const power_driver_t* power;
-    serial_port_t serial_port;          // a value, as a driver would be linked by every program
+    const serial_driver_t* serial;      // NULL for the USB port, linked only if the program starts it
     board_wiring_t wiring;              // pins and how the touch controller and sensor are mounted
 };
 ```

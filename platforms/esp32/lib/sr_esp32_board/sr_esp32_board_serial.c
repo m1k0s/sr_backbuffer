@@ -15,7 +15,7 @@ bool sr_esp32_board_start_serial(const sr_esp32_board_t* board)
 {
     assert(board != NULL);
     if (s_serial != NULL) { return true; }
-    const serial_driver_t* serial = board->drivers->serial_port == serial_port_uart ? &sr_esp32_serial_uart : &sr_esp32_serial_usb;
+    const serial_driver_t* serial = board->drivers->serial != NULL ? board->drivers->serial : &sr_esp32_serial_usb;
     const esp_err_t error = serial->start();
     if (error != ESP_OK)
     {

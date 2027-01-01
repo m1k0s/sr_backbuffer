@@ -317,8 +317,9 @@ bool sr_esp32_board_read_power(sr_esp32_power_t* power);
  *  ESP-IDF's driver for the port or use Arduino's Serial on it. What printf() and ESP-IDF's log print
  *  can still go to the same port, in the middle of what the program writes.
  *
- *  The port's buffers take about 1.3 KB of internal RAM, or 4.3 KB in QEMU. Only a program that calls
- *  this function links ESP-IDF's drivers for the port, whose code takes another 4 KB of internal RAM.
+ *  The port's buffers take about 1.3 KB of internal RAM, or 4.3 KB in QEMU. On a board, only a program
+ *  that calls this function links ESP-IDF's driver for the port, whose code takes another 4 KB of
+ *  internal RAM.
  *  @param board    the board that the program runs on.
  *  @return false, with the reason logged, if the port can't be started, such as when the program has
  *  installed ESP-IDF's driver for it.
