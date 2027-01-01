@@ -41,7 +41,7 @@ the apps run on.
 | **sr_assets.h** | `lib/sr_assets/` | Asset packs: textures, sprites, materials, meshes, animation clips, fonts, prefabs and scenes in one file, read in place. Needs `sr_backbuffer.h`, `sr_3d.h` and `sr_3d_scene.h`. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
 | **sr_esp32.h** | `platforms/esp32/lib/sr_esp32/` | For ESP-IDF projects: a display on any `esp_lcd` panel, a thread on the second core and allocators for each kind of RAM. |
-| **sr_esp32_board.h** | `platforms/esp32/lib/sr_esp32_board/` | For ESP-IDF projects: starts one of the boards below that our apps run on, with a display on its panel. |
+| **sr_esp32_board.h** | `platforms/esp32/lib/sr_esp32_board/` | For ESP-IDF projects: starts one of the boards below that our apps run on, with a display on its panel, and reads its buttons, touch screen, motion sensor and power. |
 | **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
 | **Content** | `apps/content/` | Fonts and meshes in the libraries' formats, generated, shared by the apps. An app's own meshes are in its `meshes/`. |
 | **Platforms** | `platforms/` | The window or panel, input and threads behind each app, one folder per platform. |
@@ -199,8 +199,9 @@ ESP32-S3-Touch-AMOLED-1.8, `sr_esp32_board_display_create()` starts the panel as
 sr_display_t* display = sr_esp32_board_display_create(&sr_esp32_board_lilygo_t_display_s3_amoled, sr_display_rotation_90);
 ```
 
-The display can then be turned, dimmed and switched off. Only the drivers of the board that you name
-are linked. Its touch screen, buttons and sensors aren't in the component yet.
+The display can then be turned, dimmed and switched off. `sr_esp32_board_read_buttons()`,
+`sr_esp32_board_read_touch()`, `sr_esp32_board_read_motion()` and `sr_esp32_board_read_power()` read
+what else the board has. Only the drivers of the board that you name are linked.
 
 Both headers have been run on the ESP32-S3 alone, and they can still change: they are a preview in the
 first release that has them.

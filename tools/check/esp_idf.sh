@@ -17,8 +17,8 @@
 #   - the package's example, examples/esp_lcd_panel, builds without warnings for the same three. The
 #     emulator has no panel: tools/board.py --esp-idf runs it on a board
 #   - a program links the drivers of the board that it names (sr_esp32_board.h) and no others. The
-#     example names none, so it has none of them, nor ESP-IDF's I2C and ADC drivers, which check at
-#     start-up that the program doesn't use the older ones
+#     example names none, so it has none of them, nor ESP-IDF's I2C and ADC drivers, which
+#     check at start-up that the program doesn't use the older ones
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
 #
@@ -93,8 +93,8 @@ drivers()
     [ "$found" = "$3" ] || { echo "esp_idf.sh: $1 links \"$found\", not \"$3\""; return 1; }
 }
 
-# example TARGET FORMAT: builds the package's example, in a copy of the package, whose folder needs
-# the component's name.
+# example TARGET FORMAT: builds the example for any panel, in a copy of the package, whose folder
+# needs the component's name.
 example()
 {
     local name=esp_lcd_panel-$1-$2
@@ -110,9 +110,9 @@ boards()
 {
     cp -R tools/check/esp_idf "$out/boards"
     build boards-lilygo "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_lilygo_t_display_s3 || return 1
-    drivers boards-lilygo "$out/boards" "adc_oneshot board_lilygo_t_display_s3 buttons_gpio panel_st7789 power_adc sr_esp32_board " || return 1
+    drivers boards-lilygo "$out/boards" "adc_oneshot board_lilygo_t_display_s3 buttons_gpio panel_st7789 power_adc sr_esp32_board sr_esp32_board_input " || return 1
     build boards-waveshare "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_waveshare_s3_touch_amoled_1_8 || return 1
-    drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 buttons_gpio i2c_master motion_qmi8658 panel_sh8601 power_axp2101 sr_esp32_board sr_esp32_board_i2c touch_cst816 touch_ft3x68 " || return 1
+    drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 buttons_gpio i2c_master motion_qmi8658 panel_sh8601 power_axp2101 sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input touch_cst816 touch_ft3x68 " || return 1
     echo "  ok      boards"
 }
 

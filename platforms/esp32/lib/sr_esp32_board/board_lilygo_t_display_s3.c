@@ -21,6 +21,7 @@ const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3 =
     .safe_inset = 16,  // Its IPS panel's corners are rounded too, if less than the AMOLED panels'.
     .te_pin = -1,
     .drivers = &drivers,
+    .buttons = SR_ESP32_BUTTON_1 | SR_ESP32_BUTTON_2,
 };
 
 #endif

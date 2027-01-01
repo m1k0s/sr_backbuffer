@@ -26,6 +26,7 @@ const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3_amoled_touch =
     .safe_inset = 16,
     .te_pin = 9,
     .drivers = &drivers,
+    .buttons = SR_ESP32_BUTTON_1,
 };
 
 #endif

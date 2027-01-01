@@ -998,7 +998,6 @@ RECURSIVE              = NO
 EXCLUDE                = ../../platforms/common/report_input.h \
                          ../../platforms/esp32/lib/sr_esp32/sr_esp32_internal.h \
                          ../../platforms/esp32/lib/sr_esp32_board/sr_esp32_board_i2c.h \
-                         ../../platforms/esp32/lib/sr_esp32_board/sr_esp32_board_input.h \
                          ../../platforms/esp32/lib/sr_esp32_board/sr_esp32_board_internal.h
 
 # The EXCLUDE_SYMLINKS tag can be used to select whether or not files or

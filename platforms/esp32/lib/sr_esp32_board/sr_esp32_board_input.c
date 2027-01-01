@@ -1,5 +1,5 @@
-// What a board has besides its panel (sr_esp32_board_input.h): what its drivers read, made into what
-// a program uses.
+// What a board has besides its panel (sr_esp32_board.h): what its drivers read, made into what a
+// program uses.
 #include "sr_esp32_board_internal.h"
 #if SR_ESP32_BOARD_BUILT
 
@@ -22,7 +22,7 @@ static const sr_esp32_board_drivers_t* board_drivers(void)
 
 static const buttons_driver_t* s_buttons;   // NULL until started
 
-void sr_esp32_board_start_buttons(void)
+static void start_buttons(void)
 {
     const sr_esp32_board_drivers_t* drivers = board_drivers();
     if (drivers->buttons == NULL) { return; }
@@ -83,7 +83,7 @@ static esp_err_t touch_start_interrupt(int32_t pin)
     return gpio_isr_handler_add((gpio_num_t)pin, &touch_isr, NULL);
 }
 
-void sr_esp32_board_start_touch(void)
+static void start_touch(void)
 {
     const sr_esp32_board_drivers_t* drivers = board_drivers();
     if (drivers->touch[0] == NULL) { return; }
@@ -331,10 +331,17 @@ static void motion_axes(const int32_t sum[3], int32_t count, int32_t per, bool n
     axes->z = (sr_fixed_t)((int64_t)v[2] * SR_FIXED_1 / scale);
 }
 
-void sr_esp32_board_start_motion(uint32_t rate)
+static void start_motion(uint16_t rate)
 {
+    static uint16_t started_rate = 0;   // the one it was first asked for, even if it didn't answer
     const sr_esp32_board_drivers_t* drivers = board_drivers();
     if (rate == 0 || drivers->motion == NULL) { return; }
+    if (started_rate != 0)
+    {
+        if (rate != started_rate) { ESP_LOGW(TAG, "the motion sensor was started before: it keeps the rate nearest to %u", (unsigned)started_rate); }
+        return;
+    }
+    started_rate = rate;
     uint32_t actual;
     if (!drivers->motion->start(&drivers->wiring, rate, &actual))
     {
@@ -376,13 +383,18 @@ static bool s_power_known;              // s_power_last holds a reading
 static uint32_t s_power_read_ms;        // when it was last read, even if that failed
 static sr_esp32_power_t s_power_last;
 
-void sr_esp32_board_start_power(void)
+// Starts what reads the power at its first read, as the ADC's driver takes a whole unit, which a
+// program that never reads the power may want.
+static void start_power(void)
 {
+    static bool started = false;
+    if (started || sr_esp32_board() == NULL) { return; }
+    started = true;
     const sr_esp32_board_drivers_t* drivers = board_drivers();
     if (drivers->power == NULL) { return; }
     if (!drivers->power->start(&drivers->wiring))
     {
-        ESP_LOGE(TAG, "the battery can't be read");
+        ESP_LOGE(TAG, "the power can't be read");
         return;
     }
     s_power = drivers->power;
@@ -391,6 +403,7 @@ void sr_esp32_board_start_power(void)
 bool sr_esp32_board_read_power(sr_esp32_power_t* power)
 {
     assert(power != NULL);
+    start_power();
     if (s_power == NULL) { return false; }
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
     if (!s_power_known || now_ms - s_power_read_ms >= POWER_READ_MS)
@@ -401,6 +414,19 @@ bool sr_esp32_board_read_power(sr_esp32_power_t* power)
     if (!s_power_known) { return false; }
     *power = s_power_last;
     return true;
+}
+
+void sr_esp32_board_start_input(uint16_t motion_rate)
+{
+    static bool started = false;
+    if (!started)
+    {
+        started = true;
+        start_buttons();
+        // Before a CST816 has been left untouched long enough to fall asleep.
+        start_touch();
+    }
+    start_motion(motion_rate);
 }
 
 #endif

@@ -6,7 +6,7 @@
 
 void app_main(void)
 {
-    sr_display_t* display = sr_esp32_board_display_create(&BOARD, sr_display_rotation_90, .rotatable = true);
+    sr_display_t* display = sr_esp32_board_display_create(&BOARD, sr_display_rotation_90, .rotatable = true, .motion_rate = 100);
     if (display == NULL) { return; }
     sr_esp32_board_set_brightness(display, 128);
     const int16_t inset = sr_esp32_board()->safe_inset;
@@ -17,6 +17,12 @@ void app_main(void)
         sr_clear(display->backbuffer, SR_PIXEL_BLACK);
         sr_fill_rect(display->backbuffer, SR_CLIP_CHECKED_NONE, inset, inset, 32, 32, SR_PIXEL_YELLOW);
         sr_display_present(display);
+        sr_esp32_board_touch_t touch;
+        sr_esp32_board_read_touch(&touch);
+        sr_esp32_motion_t motion;
+        sr_esp32_power_t power;
+        const bool read = sr_esp32_board_read_motion(&motion) && sr_esp32_board_read_power(&power);
+        if (read || touch.held || sr_esp32_board_read_buttons() != 0) { sr_esp32_board_set_brightness(display, 255); }
         vTaskDelay(1);
     }
 }

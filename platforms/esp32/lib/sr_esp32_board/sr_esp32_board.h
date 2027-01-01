@@ -12,9 +12,9 @@
 
 /**
  *  @file sr_esp32_board.h
- *  Starts one of the boards that this library supports and makes a display on its panel, on
- *  ESP-IDF's APIs alone. For another board, start its panel with ESP-IDF's esp_lcd and use
- *  sr_esp32.h.
+ *  Starts one of the boards that this library supports, makes a display on its panel and reads its
+ *  buttons, touch screen, motion sensor and power, on ESP-IDF's APIs alone. For another board, start
+ *  its panel with ESP-IDF's esp_lcd and use sr_esp32.h.
  *
  *  - **The boards:** #sr_esp32_board_lilygo_t_display_s3,
  *    #sr_esp32_board_lilygo_t_display_s3_amoled, #sr_esp32_board_lilygo_t_display_s3_amoled_touch
@@ -23,6 +23,10 @@
  *  - **The display:** sr_esp32_board_display_create() starts the board and makes its display.
  *  - **The panel:** sr_esp32_board_set_rotation(), sr_esp32_board_set_panel_on() and
  *    sr_esp32_board_set_brightness().
+ *  - **Input:** sr_esp32_board_read_buttons(), sr_esp32_board_read_touch() and
+ *    sr_esp32_board_read_motion(). What a board lacks, or what didn't answer when it was started,
+ *    reads as nothing.
+ *  - **Power:** sr_esp32_board_read_power().
  *
  *  A program runs on one board and has one display on it. Call every function here from the task
  *  that draws.
@@ -44,12 +48,17 @@ typedef struct
     uint8_t safe_inset;                         ///< How far in from every edge to keep content, out from under the panel's rounded corners, in pixels.
     int8_t te_pin;                              ///< The GPIO that rises as each refresh of the panel ends, or -1 if the board doesn't wire that signal.
     const sr_esp32_board_drivers_t* drivers;    ///< Internal.
+    uint32_t buttons;                           ///< The buttons that the board has, as #sr_esp32_button_t bits.
 } sr_esp32_board_t;
 
 /** LilyGO's T-Display-S3: a 170x320 IPS panel. */
 extern const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3;
 
-/** LilyGO's T-Display-S3-AMOLED without touch, V1 and V2: a 240x536 panel. */
+/**
+ *  LilyGO's T-Display-S3-AMOLED without touch, V1 and V2: a 240x536 panel. The library can't tell
+ *  the two apart, so sr_esp32_board_t::buttons has both buttons. V2's second button is a reset
+ *  button, which restarts the board: #SR_ESP32_BUTTON_2 is never held there.
+ */
 extern const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3_amoled;
 
 /** LilyGO's T-Display-S3-AMOLED with touch: a 240x536 panel. */
@@ -69,6 +78,7 @@ typedef struct
     uint16_t band_rows;             ///< How many rows are drawn and sent at a time, a multiple of 4. 0 for SR_ESP32_BAND_ROWS; the panel's longer side or more for a whole frame.
     bool one_core;                  ///< True to start no worker thread: 3D is then drawn on the calling task alone.
     sr_allocator_t allocator;       ///< The allocator for the display and its recording. 0 for sr_esp32_allocator().
+    uint16_t motion_rate;           ///< How many samples a second the motion sensor takes, or the nearest rate that it has. 0 leaves it off.
 } sr_esp32_board_args_t;
 
 /**
@@ -88,13 +98,21 @@ typedef struct
  *  Destroying the display turns the panel off. The same board can then be started again, and has
  *  the brightness that it had.
  *
+ *  The board's buttons and touch screen are started too, and its motion sensor if motion_rate isn't
+ *  0. If one of them doesn't answer, that is logged and the display is still created. Each is started
+ *  once and stays on when the display is destroyed. The motion sensor keeps the first rate that it
+ *  was given.
+ *
  *  A program that draws without a pause should call vTaskDelay(1) about once a second. Otherwise
  *  ESP-IDF's idle task may never run, and its watchdog logs an error every 5 seconds.
  *  @note Name the board that the program runs on. Another board's panel usually stays dark, with
  *  nothing logged, as most of these panels are only written to.
- *  @note Waveshare's board is started through its I2C bus, which takes I2C_NUM_0 and ESP-IDF's
- *  i2c_master driver. A program for that board or for LilyGO's T-Display-S3-AMOLED with touch, which
- *  links the same driver, can't use ESP-IDF's older I2C driver as well.
+ *  @note On Waveshare's board and on LilyGO's T-Display-S3-AMOLED with touch, the board's I2C bus
+ *  takes I2C_NUM_0 and ESP-IDF's i2c_master driver, whose own logs are turned off. A program for one
+ *  of them can't use ESP-IDF's older I2C driver as well.
+ *  @note On the same two boards, the touch screen installs ESP-IDF's GPIO interrupt service, unless
+ *  the program has. If the program calls gpio_install_isr_service() later, it returns
+ *  ESP_ERR_INVALID_STATE. That isn't a failure, as the service is there to use.
  *  @note LilyGO's boards link ESP-IDF's adc_oneshot driver, which reads their battery. A program for
  *  one of them can't use ESP-IDF's older ADC driver (driver/adc.h) as well: it stops at start-up.
  *  @param board    the board. Only the drivers of the boards that a program names are linked.
@@ -154,6 +172,127 @@ void sr_esp32_board_set_brightness(sr_display_t* display, int32_t level);
  *  @return the board, or NULL if none has been. It is still returned once its display is destroyed.
  */
 const sr_esp32_board_t* sr_esp32_board(void);
+
+/** A board's buttons: bits of what sr_esp32_board_read_buttons() returns. */
+typedef enum
+{
+    SR_ESP32_BUTTON_1 = 1 << 0, ///< The first button: BOOT on every board so far.
+    SR_ESP32_BUTTON_2 = 1 << 1  ///< The second button.
+} sr_esp32_button_t;
+
+/**
+ *  Reads the board's buttons. Call this function once a frame, and compare what it returns with the
+ *  last call's to find the buttons that were just pressed. A button's contacts can bounce, so calls
+ *  less than about 10 ms apart may see one press as several.
+ *  @return the buttons that are held now, as #sr_esp32_button_t bits. 0 before a display has been
+ *  created.
+ */
+uint32_t sr_esp32_board_read_buttons(void);
+
+/** The most fingers that can be down at once. A finger's number is below this. */
+#define SR_ESP32_BOARD_FINGERS_MAX 2
+
+/** The most touches in one read: each finger goes down and is lifted. */
+#define SR_ESP32_BOARD_TOUCHES_MAX (2 * SR_ESP32_BOARD_FINGERS_MAX)
+
+/** What a finger did. */
+typedef enum
+{
+    SR_ESP32_TOUCH_DOWN,    ///< The finger touched the screen.
+    SR_ESP32_TOUCH_MOVE,    ///< The finger moved.
+    SR_ESP32_TOUCH_UP,      ///< The finger was lifted.
+    SR_ESP32_TOUCH_CANCEL   ///< The controller lost the finger: ignore what it was doing.
+} sr_esp32_touch_type_t;
+
+/** Something that a finger did, and where. */
+typedef struct
+{
+    sr_esp32_touch_type_t type; ///< What the finger did.
+    uint32_t finger;            ///< Which finger it was: the lowest number that was free when it went down, kept until it is lifted or cancelled.
+    int32_t x;                  ///< The column in the backbuffer, however the display is turned.
+    int32_t y;                  ///< The row in the backbuffer.
+} sr_esp32_touch_t;
+
+/** What fingers did since the last read, as sr_esp32_board_read_touch() gives it. */
+typedef struct
+{
+    uint32_t count;                                         ///< How many touches there are.
+    sr_esp32_touch_t touches[SR_ESP32_BOARD_TOUCHES_MAX];   ///< The touches, in order. A quick tap is a down and an up in one read.
+    bool key;                                               ///< Whether the touch key is held: the circle below the screen of the T-Display-S3-AMOLED with touch. False on the other boards.
+    bool held;                                              ///< Whether the screen or the touch key is being touched, even by more fingers than the controller can place, which are in no touch.
+} sr_esp32_board_touch_t;
+
+/**
+ *  Reads the touch screen. Call this function once a frame. It asks the touch controller only when
+ *  there can be something new, which takes less than a millisecond.
+ *
+ *  The controllers of today's boards place one finger. A second finger on a CST816 or CST820 (the
+ *  T-Display-S3-AMOLED's and the Waveshare V2's) cancels the first, and nothing but held is given
+ *  until one finger is left. On the Waveshare V1's FT3168, the touch jumps to the newer finger.
+ *
+ *  The screen can also be read while the panel is off, such as to turn it on at a touch.
+ *  @param[out] touch   what fingers did since the last call. It has no touches on a board without a
+ *                      touch screen, or while there is no display.
+ */
+void sr_esp32_board_read_touch(sr_esp32_board_touch_t* touch);
+
+/** A vector along the backbuffer's axes: x points right, y down and z into the screen. */
+typedef struct
+{
+    sr_fixed_t x;   ///< Positive to the right.
+    sr_fixed_t y;   ///< Positive down.
+    sr_fixed_t z;   ///< Positive away from the viewer.
+} sr_esp32_axes_t;
+
+/** The motion sensor's readings, as sr_esp32_board_read_motion() gives them. */
+typedef struct
+{
+    sr_esp32_axes_t acceleration;   ///< The acceleration in g. At rest it points down: 0, 1, 0 for a screen that is held upright.
+    sr_esp32_axes_t rotation_rate;  ///< The rotation rate in degrees a second, positive clockwise when looking along each axis.
+    uint64_t micros;                ///< When the newest sample was read, on the clock of esp_timer_get_time().
+    uint32_t sample_count;          ///< How many samples the readings are the mean of. 0 if there are no new ones: the readings are then the last ones.
+} sr_esp32_motion_t;
+
+/**
+ *  Reads the mean of the motion sensor's samples since the last call, turned with the display. The
+ *  gyroscope's bias is learnt whenever the board keeps still for a second, then taken out.
+ *
+ *  The sensor keeps its last 16 samples, so a call that comes later than that misses the older ones.
+ *  Reading all 16 takes about 4 ms. For the first 100 ms or so the sensor settles, and sample_count
+ *  is 0 with readings of 0.
+ *  @param[out] motion  the readings.
+ *  @return false, leaving motion alone, if the board has no sensor, if the sensor didn't answer when
+ *  it was started, if sr_esp32_board_args_t::motion_rate was 0 or if there is no display.
+ */
+bool sr_esp32_board_read_motion(sr_esp32_motion_t* motion);
+
+/** Where a board's power comes from. */
+typedef enum
+{
+    SR_ESP32_POWER_UNKNOWN,     ///< The board can't tell. LilyGO's boards can't tell a battery from one that is charging.
+    SR_ESP32_POWER_BATTERY,     ///< The battery.
+    SR_ESP32_POWER_CHARGING,    ///< External power, which is charging the battery.
+    SR_ESP32_POWER_EXTERNAL     ///< External power, without a battery that is charging.
+} sr_esp32_power_source_t;
+
+/** A board's power, as sr_esp32_board_read_power() gives it. */
+typedef struct
+{
+    sr_esp32_power_source_t source; ///< Where the power comes from.
+    int8_t battery_percent;         ///< The battery's charge, from 0 to 100, or -1 if the board can't tell.
+    uint16_t battery_millivolts;    ///< The battery's voltage, or 0 if it can't be read.
+} sr_esp32_power_t;
+
+/**
+ *  Reads the board's power. The hardware is read once a second at most, which takes up to a
+ *  millisecond. Calls in between give the last reading.
+ *
+ *  The first call starts what reads the power. On LilyGO's boards that takes ESP-IDF's ADC unit 1
+ *  (ADC_UNIT_1) for good: a program that reads that unit itself can't call this function as well.
+ *  @param[out] power   the power.
+ *  @return false, leaving power alone, if the power can't be read or no display has been created.
+ */
+bool sr_esp32_board_read_power(sr_esp32_power_t* power);
 
 #ifdef __cplusplus
 }
