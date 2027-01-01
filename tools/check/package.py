@@ -16,6 +16,8 @@
 #   - with --esp32, a new Arduino project with the pixel format that isn't the default builds, as do
 #     the examples, on the platform that the root's platformio.ini pins, without warnings. They link
 #     the drivers of the board that they name and no others
+#   - examples/resources uploads the pack of its files (custom_sr_backbuffer_resources) at its
+#     partition's offset, a changed file with it, and each mistake in that option fails the build
 #
 # The ESP-IDF framework isn't checked: PlatformIO 6.2 can't build any project for it on that platform,
 # which wants the SCons of 6.1 and deletes 6.2's during the build. Everything goes to build/package
@@ -26,6 +28,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(HERE, 'build', 'package')
 LIBRARIES = ('backbuffer', 'sr_3d', 'sr_3d_scene', 'sr_assets')
+sys.path.insert(0, os.path.join(REPO, 'tools'))
+import pack_resources
 
 # A user's sketch, which is built and not run: the panel would be the user's.
 SKETCH = '''#include <Arduino.h>
@@ -60,6 +64,7 @@ void loop()
 '''
 
 # The board files that a program links: none, or its board's.
+DISPLAY_LILYGO = 'board_lilygo_t_display_s3 buttons_gpio panel_st7789 power_adc sr_esp32_board sr_esp32_board_input'
 TOUCH_LILYGO = 'board_lilygo_t_display_s3_amoled_touch buttons_gpio panel_rm67162 power_adc sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input touch_cst816'
 TOUCH_WAVESHARE = 'board_waveshare_s3_touch_amoled_1_8 buttons_gpio motion_qmi8658 panel_sh8601 power_axp2101 sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input touch_cst816 touch_ft3x68'
 
@@ -84,11 +89,12 @@ def write(path, text):
         f.write(text)
 
 
-def run(*command, env=None):
+def run(*command, env=None, error=None):
+    """A command's output. It must fail where error is given, and say that."""
     result = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if result.returncode != 0:
+    if (result.returncode != 0) != (error is not None) or (error or '') not in result.stdout:
         print(result.stdout[-6000:])
-        fail(f"{' '.join(command)} failed")
+        fail(f"{' '.join(command)} " + ('failed' if error is None else f'passed, or didn\'t say "{error}"'))
     return result.stdout
 
 
@@ -152,6 +158,39 @@ def esp32_project(pio, folder, drivers):
         print(f"  ok      {name} {env}: {' bytes of RAM and '.join(used)} of flash")
 
 
+def check_resources(pio, folder):
+    """The resources example's pack, once it has been built: what is in it, and each mistake."""
+    env = 'T-Display-S3-AMOLED-touch'
+    build = (pio, 'run', '-d', folder, '-e', env)
+    files = os.path.join(folder, 'resources')
+    partitions = os.path.join(folder, 'partitions.csv')
+    table = read(partitions)
+
+    def check_pack():
+        # The image of the whole flash, which the platform makes of all that an upload writes.
+        pack = pack_resources.pack(files)
+        with open(os.path.join(folder, '.pio/build', env, 'firmware.factory.bin'), 'rb') as f:
+            f.seek(0x310000)
+            if f.read(len(pack)) != pack:
+                fail("resources: the pack isn't at its partition's offset in firmware.factory.bin")
+
+    check_pack()
+    write(os.path.join(files, 'caption.txt'), 'Another caption\n')
+    settings = dict(os.environ, PLATFORMIO_EXTRA_SCRIPTS=f'pre:{REPO}/platforms/esp32/ccache.py')
+    run(*build, env=settings)
+    check_pack()
+
+    write(os.path.join(files, 'large.bin'), ' ' * 1024 * 1024)
+    run(*build, env=settings, error='more than the 1048576 the partition holds')
+    os.remove(os.path.join(files, 'large.bin'))
+    write(partitions, table.replace('resources, data', 'others,    data'))
+    run(*build, env=settings, error='no partition resources in')
+    write(partitions, table)
+    os.rename(files, files + '_moved')
+    run(*build, env=settings, error='"resources resources" isn\'t a partition\'s label and a folder in')
+    print('  ok      resources: its pack is uploaded, and mistakes fail the build')
+
+
 def esp32_projects(pio, package):
     """One after another, as a build edits a file in the framework's package."""
     platform = re.search(r'^platform = (.+)$', read(REPO, 'platformio.ini'), re.M).group(0)
@@ -161,7 +200,8 @@ def esp32_projects(pio, package):
           f'lib_deps = symlink://{package}\nlib_archive = yes\nbuild_flags = -DSR_PIXEL_RGB565\n')
     write(os.path.join(arduino, 'src/main.cpp'), SKETCH)
     examples = {'esp_lcd_panel': {'T-Display-S3': ''},
-                'board_touch': {'T-Display-S3-AMOLED-touch': TOUCH_LILYGO, 'Waveshare-S3-Touch-AMOLED': TOUCH_WAVESHARE}}
+                'board_touch': {'T-Display-S3-AMOLED-touch': TOUCH_LILYGO, 'Waveshare-S3-Touch-AMOLED': TOUCH_WAVESHARE},
+                'resources': {'T-Display-S3-AMOLED-touch': TOUCH_LILYGO, 'T-Display-S3': DISPLAY_LILYGO}}
     missing = {os.path.basename(path) for path in glob.glob(f'{REPO}/examples/*')} ^ set(examples)
     if missing:
         fail(f"examples/ and the examples here differ: {' '.join(sorted(missing))}")
@@ -171,6 +211,7 @@ def esp32_projects(pio, package):
     esp32_project(pio, arduino, {'arduino': ''})
     for name, drivers in examples.items():
         esp32_project(pio, os.path.join(package, 'examples', name), drivers)
+    check_resources(pio, os.path.join(package, 'examples/resources'))
 
 
 def main():

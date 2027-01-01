@@ -240,7 +240,8 @@ fonts and both modules. The linker leaves out what a program doesn't call.
   build too.
 - `sr_backbuffer_create_resources_image(PARTITION FOLDER)`, a CMake function like ESP-IDF's
   `spiffs_create_partition_image()`: it packs a folder with `tools/pack_resources.py` and flashes it
-  with the program. PlatformIO users get the same from a script that their `platformio.ini` names.
+  with the program. PlatformIO users get the same from an option in their `platformio.ini`,
+  `custom_sr_backbuffer_resources`, which a script that `library.json` names reads.
 - `library.json` for PlatformIO, from the same files. The project's build flags set the pixel format.
 - Both modules are `.c` and `.cpp` files, not single headers: they include ESP-IDF's headers and have
   interrupt handlers. Each file is empty unless `ESP_PLATFORM` is defined, so that a PlatformIO
@@ -256,7 +257,7 @@ examples/                                       the package's examples
 apps/shared/                                    the portable libraries' implementations and the fonts'
 platforms/esp32/lib/sr_esp32/                   any esp_lcd panel, the worker, memory, resources
 platforms/esp32/lib/sr_esp32_board/             our boards and their drivers
-platforms/esp32/                                the script that packs a PlatformIO user's resources
+platforms/esp32/package_resources.py            packs a PlatformIO user's resources
 ```
 
 - **The modules are in `platforms/esp32/lib/`**, not `lib/`, which is for the portable libraries:
@@ -294,8 +295,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
    through it, so that one of our boards uses this path every day.
 3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component
    (`tools/check/esp_idf.sh`) and the PlatformIO package (`tools/check/package.py`) are built.
-4. **Resources**: the pack's half of `files_esp32.cpp`, which is built, the CMake function and the
-   example.
+4. **Resources**: the pack's half of `files_esp32.cpp`, the CMake function, its equal for PlatformIO
+   and the example. Built.
 5. **The boards' panels**: `sr_esp32_board_display_create()`. Built, with the I2C bus that the
    Waveshare board's panel and its other devices share.
 6. **The boards' input, motion and power**, and the example. Built.

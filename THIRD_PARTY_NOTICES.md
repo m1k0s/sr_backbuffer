@@ -19,7 +19,7 @@ don't carry themselves are at the end.
 | [Mini Characters](#meshes) | `apps/content/meshes/character_male_g.h`, `apps/demo/meshes/test_character.h` | CC0 1.0 | nothing |
 | [Mini Arena](#meshes), its soldier among it | `apps/scene_raid/resources/raid.srpack`, `apps/pack_viewer/resources/arena.srpack` | CC0 1.0 | nothing |
 | [Mini Forest](#meshes), the archer among it | `apps/ruin_dash/resources/ruin_dash.srpack`, `apps/ruin_dash/make_pack_reference/*.h` | CC0 1.0 | nothing |
-| [Utah Teapot](#meshes) | `apps/content/meshes/utah_teapot.h` | the University of Utah's terms | its name and origin, in its credits |
+| [Utah Teapot](#meshes) | `apps/content/meshes/utah_teapot.h`, `examples/resources/resources/teapot.srpack` | the University of Utah's terms | its name and origin, in its credits |
 | [LilyGO's panel code](#esp32-drivers-and-boards) | `platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp`, `panel_rm67162.cpp` | MIT | LilyGO's notice, [below](#mit-licence) |
 | [SensorLib](#esp32-drivers-and-boards) | `platforms/esp32/lib/sr_esp32_board/touch_cst816.c` | MIT | its notice, [below](#mit-licence) |
 | [LilyGO's board definition](#esp32-drivers-and-boards) | `platforms/esp32/boards/*.json` | MIT | nothing: build files, not in the firmware |
@@ -70,7 +70,7 @@ ones that can be remade.
 - Every mesh in `apps/scene_raid/resources/raid.srpack` and `apps/pack_viewer/resources/arena.srpack`:
   [Mini Arena](https://kenney.nl/assets/mini-arena) 1.1 by Kenney, CC0 1.0
   (`apps/scene_raid/kenney_mini_arena_license.txt`).
-- `utah_teapot.h`: the Utah Teapot, from the
+- `utah_teapot.h`, and `teapot.srpack` made from it: the Utah Teapot, from the
   [University of Utah](https://graphics.cs.utah.edu/teapot/) (version 1987, Frank Crow, triangle
   mesh resolution 5). Its files are free for any use, commercial use included. Utah asks that the
   model, and anything substantially derived from it, be identified as a Utah Teapot (or Modified

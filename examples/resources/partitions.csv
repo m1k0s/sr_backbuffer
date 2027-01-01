@@ -1,0 +1,10 @@
+# The flash's partitions, for both ESP-IDF (sdkconfig.defaults.esp32s3) and PlatformIO (platformio.ini).
+# resources holds the pack of the files in resources/. Subtype 0x40 is the first one that ESP-IDF
+# leaves to programs. The Arduino framework needs two of the others: PlatformIO writes otadata in every
+# upload, always at 0xe000, and the program logs an error when it starts without a coredump.
+# Name,    Type, SubType, Offset,  Size
+nvs,       data, nvs,     0x9000,  0x5000
+otadata,   data, ota,     0xe000,  0x2000
+app0,      app,  ota_0,   0x10000, 3M
+resources, data, 0x40,    ,        1M
+coredump,  data, coredump, ,       64K

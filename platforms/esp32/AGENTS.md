@@ -85,8 +85,9 @@ the T-Display-S3-AMOLED's internal RAM (257,280 bytes, 13 KB left).
 ## Files
 
 `partitions_16MB.csv` is every board's: an upload writes `resources/` as a pack
-(`resources.py`) when it changed and keeps LittleFS's `files`. A write stalls both cores 13 to
-83 ms.
+(`resources.py`) when it changed and keeps LittleFS's `files`. `package_resources.py` does it for
+the PlatformIO package's users, through the same `resources_image.py`. A write stalls both cores 13
+to 83 ms.
 
 ## Compiler
 

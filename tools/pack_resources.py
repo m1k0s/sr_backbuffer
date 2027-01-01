@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Packs an app's resources/ folder into one file, which a board maps from its resources
+"""Packs a folder, such as an app's resources/, into one file, which a board maps from a flash
 partition and reads in place (platforms/esp32/lib/sr_esp32/sr_esp32_resources.c):
 
-    tools/pack_resources.py apps/hello_platform/resources resources.bin [--max BYTES]
+    tools/pack_resources.py apps/hello_platform/resources resources.pack [--max BYTES]
 
 Every file under the folder, by its path from it with / between folders, but hidden ones (a
 name starting with ".", such as .DS_Store), and manifest.txt, which lists them all, one a line in
@@ -16,6 +16,10 @@ can't list a folder (platform.h). Little-endian, offsets from the pack's start:
     files       each starting at a multiple of ALIGN, so that a struct is read in place
 
 The version changes with the layout. The pack's file is written only when its bytes change.
+
+A project that uses the library doesn't run this by hand: sr_backbuffer_create_resources_image()
+(project_include.cmake) does in an ESP-IDF one, and platforms/esp32/package_resources.py in a
+PlatformIO one.
 """
 
 import argparse
@@ -55,7 +59,7 @@ def pack(folder):
     """The pack of a folder's files and their manifest, as bytes."""
     listed = files(folder)
     if any(name == MANIFEST for name, _ in listed):
-        sys.exit("pack_resources.py: %s/%s is the build's: an app's resources can't have one" % (folder, MANIFEST))
+        sys.exit("pack_resources.py: %s/%s has the name of the list that a pack has of its files: rename it" % (folder, MANIFEST))
     manifest = "".join(name + "\n" for name, _ in listed).encode("utf-8")
     listed = sorted(listed + [(MANIFEST, None)], key=lambda item: item[0].encode("utf-8"))
     names = b""
@@ -105,7 +109,8 @@ if __name__ == "__main__":
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", help="the resources folder (missing: an empty pack)")
     parser.add_argument("out", help="the pack's file")
-    parser.add_argument("--max", type=int, help="fail if the pack is bigger than this")
+    parser.add_argument("--max", type=lambda text: int(text, 0), metavar="BYTES",
+                        help="fail if the pack is bigger than this (0x for hexadecimal, as ESP-IDF gives a partition's size)")
     args = parser.parse_args()
     size = write(args.folder, args.out, args.max)
     print("%s: %u bytes" % (args.out, size))

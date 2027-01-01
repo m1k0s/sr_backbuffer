@@ -13,7 +13,7 @@
 #               codegen.txt) when lib/, apps/demo/, apps/content/, apps/shared/, platforms/esp32/ or
 #               platformio.ini changed; each other app whose folder changed, on that env
 #               (when PlatformIO is installed); then package.py --esp32, when examples/,
-#               platforms/esp32/lib/, library.json or package.py changed
+#               platforms/esp32/lib/, library.json, package.py or a script of the package's changed
 #   package     package.py (the PlatformIO package, in projects for this machine) when lib/,
 #               apps/content/fonts/, apps/shared/ or CMakeLists.txt changed and the esp32 step doesn't
 #               run it (when PlatformIO is installed)
@@ -116,7 +116,7 @@ desktop()
 }
 
 # What package.py builds for the ESP32.
-package_esp32='^(examples|platforms/esp32/lib)/|^library\.json$|^tools/check/package\.py$'
+package_esp32='^(examples|platforms/esp32/lib)/|^library\.json$|^platforms/esp32/(package_resources|resources_image)\.py$|^tools/(check/package|pack_resources)\.py$'
 
 # One build after another: a build edits a file in the framework's package. codegen.py --build
 # first, as it reads the test app's build.

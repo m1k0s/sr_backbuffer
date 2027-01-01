@@ -1,0 +1,8 @@
+# The default is 160 MHz.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# What every board in menuconfig has: 16 MB of flash, and 8 MB of PSRAM, where the depths of the 3D
+# picture go.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
