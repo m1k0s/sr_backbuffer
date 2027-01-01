@@ -157,6 +157,12 @@ runner can have any name.
    ([2_first_setup.md](2_first_setup.md), step 5). It isn't the runner's registration token, and
    copying files doesn't bring the keychain.
 6. Run `tools/ci.py`: the macOS job should pass, with the new runner's name beside it.
-7. Log in to GitHub with `gh auth login`, which `backup.yml` exports the issues with, then enable
-   the workflow again and run it once by hand.
+7. Log in to GitHub, which `backup.yml` exports the issues from, with the `project` scope that
+   `tools/issues.py` needs and without touching git's own login or keys:
+
+   ```bash
+   gh auth login -h github.com -p ssh --skip-ssh-key -w -s project
+   ```
+
+   Then enable the workflow again and run it once by hand.
 8. Delete the old Mac's API token and its SSH key, in Gitea and on debian.
