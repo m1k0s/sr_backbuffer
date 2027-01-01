@@ -140,6 +140,7 @@ struct sr_esp32_board_drivers_t
     const touch_driver_t* touch[2];     // start, read: the first that answers
     const motion_driver_t* motion;
     const power_driver_t* power;
+    serial_port_t serial_port;          // a value, as a driver would be linked by every program
     board_wiring_t wiring;              // pins and how the touch controller and sensor are mounted
 };
 ```
@@ -171,7 +172,8 @@ Room for boards we don't have, none of it built until we do:
 | `platform_motion`, `platform_power` | calls to `sr_esp32_board`, with the fields copied |
 | `platform_file_*` for resources | calls to `sr_esp32_resources_*` |
 | `platform_file_*` for data and cache, `platform_filesystem` | stay, `platform_file_write` with them |
-| `platform_millis` and the other clocks, `platform_log`, `platform_memory` | stay |
+| `platform_log` | a call to `sr_esp32_board_write_serial()` |
+| `platform_millis` and the other clocks, `platform_memory` | stay |
 | `platform_keep_screen_on`, idle, vsync, traces, snapshots, scripted input | stay |
 
 Not packaged because ESP-IDF already has it: time (`esp_timer_get_time()`), logging (`ESP_LOGI`),

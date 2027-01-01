@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <esp_err.h>
+#include <freertos/FreeRTOS.h>
 #include "sr_backbuffer.h"
 #include "sr_esp32_board.h"
 
@@ -169,6 +170,36 @@ typedef struct
 extern const power_driver_t sr_esp32_power_adc;     // A battery's voltage on an ADC pin.
 extern const power_driver_t sr_esp32_power_axp2101; // X-Powers' AXP2101 on the I2C bus.
 
+// The bytes of its serial port that a driver holds until they are sent, and until they are read.
+#define SERIAL_TX_BUFFER    SR_ESP32_BOARD_SERIAL_WRITE_MAX
+#define SERIAL_RX_BUFFER    256
+
+// A serial port. Unlike the other drivers', its write is called from any task.
+typedef struct
+{
+    // Installs ESP-IDF's driver for the port.
+    esp_err_t (*start)(void);
+
+    // Writes byte_count bytes, from 1 to SR_ESP32_BOARD_SERIAL_WRITE_MAX, all or none, waiting up to
+    // wait for room. Returns false if they weren't written.
+    bool (*write)(const void* bytes, uint32_t byte_count, TickType_t wait);
+
+    // Reads up to byte_count_max of the bytes that have come and returns how many it read.
+    uint32_t (*read)(void* bytes, uint32_t byte_count_max);
+} serial_driver_t;
+
+extern const serial_driver_t sr_esp32_serial_uart;  // UART0.
+extern const serial_driver_t sr_esp32_serial_usb;   // The ESP32-S3's USB Serial/JTAG port.
+
+// Which serial port a board is flashed through. It is a value and not a driver, which every program
+// that names the board would link: 4 KB of internal RAM for the code of ESP-IDF's ring buffer alone.
+// sr_esp32_board_serial.c has the drivers, which a program that starts the port links, both of them.
+typedef enum
+{
+    serial_port_usb,
+    serial_port_uart
+} serial_port_t;
+
 // A board's drivers. Each board is in a file of its own (board_*.c), so that a program links the
 // drivers of the boards that it names alone. The linker drops the code of a driver that nothing
 // calls, but not ESP-IDF's I2C and ADC drivers, once anything it links refers to them: a check at
@@ -181,6 +212,7 @@ struct sr_esp32_board_drivers_t
     const touch_driver_t* touch[2];     // for a board that comes with either of two: the first that answers is used
     const motion_driver_t* motion;
     const power_driver_t* power;
+    serial_port_t serial_port;
     board_wiring_t wiring;
 };
 

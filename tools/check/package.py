@@ -151,7 +151,7 @@ def esp32_project(pio, folder, drivers):
         # The files of archives that are linked are at the top of the map.
         linked = read(folder, '.pio/build', env, 'firmware.map').split('Discarded input sections')[0]
         found = ' '.join(sorted(set(re.findall(
-            r'^\S*\.a\(((?:board|buttons|motion|panel|power|sr_esp32_board|touch)_?[a-z0-9_]*)\.c(?:pp)?\.o\)', linked, re.M))))
+            r'^\S*\.a\(((?:board|buttons|motion|panel|power|serial|sr_esp32_board|touch)_?[a-z0-9_]*)\.c(?:pp)?\.o\)', linked, re.M))))
         if found != expected:
             fail(f'{name}, {env}: links "{found}", not "{expected}"')
         used = re.findall(r'^(?:RAM|Flash):.*?(\d+) bytes', output, re.M)

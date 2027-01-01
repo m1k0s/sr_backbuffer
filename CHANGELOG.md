@@ -31,6 +31,9 @@ describes. A change to the pixels drawn is listed under Changed.
   `sr_esp32_board_read_power()` read what else the board has. Only the drivers of the board that a
   program names are linked. `examples/board_touch/` is a project that draws where the screen is
   touched.
+- `sr_esp32_board_start_serial()`, `sr_esp32_board_write_serial()` and `sr_esp32_board_read_serial()`
+  in `sr_esp32_board.h` exchange bytes with a computer through the serial port that the board is
+  flashed through, or through UART0 in QEMU.
 - `sr_esp32_board_qemu` in `sr_esp32_board.h` is Espressif's emulator of the ESP32-S3, whose window is
   the panel, so that a program can be run without a board.
 

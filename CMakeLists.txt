@@ -32,9 +32,12 @@ idf_component_register(
         "platforms/esp32/lib/sr_esp32_board/panel_st7789.cpp"
         "platforms/esp32/lib/sr_esp32_board/power_adc.c"
         "platforms/esp32/lib/sr_esp32_board/power_axp2101.c"
+        "platforms/esp32/lib/sr_esp32_board/serial_uart.c"
+        "platforms/esp32/lib/sr_esp32_board/serial_usb.c"
         "platforms/esp32/lib/sr_esp32_board/sr_esp32_board.c"
         "platforms/esp32/lib/sr_esp32_board/sr_esp32_board_i2c.c"
         "platforms/esp32/lib/sr_esp32_board/sr_esp32_board_input.c"
+        "platforms/esp32/lib/sr_esp32_board/sr_esp32_board_serial.c"
         "platforms/esp32/lib/sr_esp32_board/touch_cst816.c"
         "platforms/esp32/lib/sr_esp32_board/touch_ft3x68.c"
     INCLUDE_DIRS
@@ -46,7 +49,7 @@ idf_component_register(
         "platforms/esp32/lib/sr_esp32"
         "platforms/esp32/lib/sr_esp32_board"
     REQUIRES esp_lcd
-    PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_i2c esp_driver_spi esp_partition esp_timer
+    PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_uart esp_driver_usb_serial_jtag esp_partition esp_timer
 )
 
 # Public, so that what includes the headers is compiled as the library was: a pixel must be the same

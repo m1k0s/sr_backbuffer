@@ -12,9 +12,9 @@
 
 /**
  *  @file sr_esp32_board.h
- *  Starts one of the boards that this library supports, makes a display on its panel and reads its
- *  buttons, touch screen, motion sensor and power, on ESP-IDF's APIs alone. For another board, start
- *  its panel with ESP-IDF's esp_lcd and use sr_esp32.h.
+ *  Starts one of the boards that this library supports, makes a display on its panel, reads its
+ *  buttons, touch screen, motion sensor and power and exchanges bytes with a computer, on ESP-IDF's
+ *  APIs alone. For another board, start its panel with ESP-IDF's esp_lcd and use sr_esp32.h.
  *
  *  - **The boards:** #sr_esp32_board_lilygo_t_display_s3,
  *    #sr_esp32_board_lilygo_t_display_s3_amoled, #sr_esp32_board_lilygo_t_display_s3_amoled_touch
@@ -27,9 +27,11 @@
  *    sr_esp32_board_read_motion(). What a board lacks, or what didn't answer when it was started,
  *    reads as nothing.
  *  - **Power:** sr_esp32_board_read_power().
+ *  - **The serial port:** sr_esp32_board_start_serial(), sr_esp32_board_write_serial() and
+ *    sr_esp32_board_read_serial().
  *
  *  A program runs on one board and has one display on it. Call every function here from the task
- *  that draws.
+ *  that draws, apart from sr_esp32_board_write_serial(), which any task can call.
  */
 
 #ifdef __cplusplus
@@ -302,6 +304,48 @@ typedef struct
  *  @return false, leaving power alone, if the power can't be read or no display has been created.
  */
 bool sr_esp32_board_read_power(sr_esp32_power_t* power);
+
+/** The most bytes that one call of sr_esp32_board_write_serial() can write. */
+#define SR_ESP32_BOARD_SERIAL_WRITE_MAX 1024
+
+/**
+ *  Starts the serial port that a board is flashed through: the ESP32-S3's USB Serial/JTAG port, or
+ *  UART0 in QEMU. This function can be called before the display is created. The port stays started,
+ *  and another call changes nothing.
+ *
+ *  The port is the program's own until this function is called. Afterwards the program can't install
+ *  ESP-IDF's driver for the port or use Arduino's Serial on it. What printf() and ESP-IDF's log print
+ *  can still go to the same port, in the middle of what the program writes.
+ *
+ *  The port's buffers take about 1.3 KB of internal RAM, or 4.3 KB in QEMU. Only a program that calls
+ *  this function links ESP-IDF's drivers for the port, whose code takes another 4 KB of internal RAM.
+ *  @param board    the board that the program runs on.
+ *  @return false, with the reason logged, if the port can't be started, such as when the program has
+ *  installed ESP-IDF's driver for it.
+ */
+bool sr_esp32_board_start_serial(const sr_esp32_board_t* board);
+
+/**
+ *  Writes bytes to the serial port, all of them or none. They are sent after the call returns. Any
+ *  task can call this function, but not an interrupt.
+ *  @param bytes        the bytes, which are copied.
+ *  @param byte_count   how many bytes there are, up to #SR_ESP32_BOARD_SERIAL_WRITE_MAX.
+ *  @param wait_ms      how long to wait for room in the port's buffer, in milliseconds. With 0 the
+ *                      call never waits, so a computer that isn't reading can't stall the program.
+ *  @return false if nothing was written: there was no room in that time, there were too many bytes
+ *  or the port isn't started.
+ */
+bool sr_esp32_board_write_serial(const void* bytes, uint32_t byte_count, uint32_t wait_ms);
+
+/**
+ *  Reads bytes that the computer has sent, without waiting for any. Call this function once a frame,
+ *  until it returns 0: the port holds 256 bytes, and what comes while it is full can be lost.
+ *  @param[out] bytes       the bytes.
+ *  @param byte_count_max   the most bytes to read.
+ *  @return how many bytes were read, which can be fewer than there are. 0 if there are none or the
+ *  port isn't started.
+ */
+uint32_t sr_esp32_board_read_serial(void* bytes, uint32_t byte_count_max);
 
 #ifdef __cplusplus
 }
