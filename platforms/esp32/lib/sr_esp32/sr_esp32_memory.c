@@ -8,6 +8,13 @@
 // own limit, which is 4 KB in the Arduino core's libraries and 16 KB by default in ESP-IDF.
 #define INTERNAL_BLOCK_MAX 4096
 
+// What larger blocks in PSRAM are aligned to, in bytes: the longest line that the ESP32-S3's data
+// cache can have (32 by default). A z-buffer is cleared and drawn in segments of 64 bytes, each of
+// which takes a line more when it starts inside one: 3D sprites on rows of 320 pixels took 12%
+// longer with the depths 16 bytes past a line, or 4. Where texels start made no difference. Apps
+// gain at most 0.4%: this is mostly so that timings don't change with where the heap puts a block.
+#define PSRAM_ALIGNMENT 64
+
 // An allocator's blocks, in bytes, as the heap sizes them: those not yet freed and the most there
 // have been. Atomic, as any task allocates.
 typedef struct
@@ -48,7 +55,11 @@ static void* data_allocate(sr_handle_t data, size_t size)
 {
     SR_UNUSED(data);
     const bool internal = size <= INTERNAL_BLOCK_MAX && heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= size + SR_ESP32_INTERNAL_RESERVE;
-    void* block = heap_caps_malloc_prefer(size, 2, internal ? MALLOC_CAP_INTERNAL | MALLOC_CAP_DEFAULT : MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+    void* block = NULL;
+#if defined(CONFIG_SPIRAM)
+    if (size > INTERNAL_BLOCK_MAX) { block = heap_caps_aligned_alloc(PSRAM_ALIGNMENT, size, MALLOC_CAP_SPIRAM); }
+#endif
+    if (block == NULL) { block = heap_caps_malloc_prefer(size, 2, internal ? MALLOC_CAP_INTERNAL | MALLOC_CAP_DEFAULT : MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
     if (block != NULL) { allocator_bytes_add(&data_bytes, block); }
     return block;
 }

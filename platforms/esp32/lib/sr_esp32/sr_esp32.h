@@ -117,9 +117,10 @@ sr_display_t* sr_esp32_display_create_with_args(esp_lcd_panel_io_handle_t io, es
 
 /**
  *  Returns the allocator for the libraries' own data: blocks of up to 4 KB come from internal RAM
- *  while that leaves SR_ESP32_INTERNAL_RESERVE free there, and the rest from PSRAM. Without PSRAM,
- *  every block is internal and nothing is held back. Any task can use it. sr_allocator_usage()
- *  tells what it holds.
+ *  while that leaves SR_ESP32_INTERNAL_RESERVE free there, and the rest from PSRAM. A PSRAM block
+ *  of more than 4 KB is aligned to 64 bytes, so that it starts on a line of the data cache. Without
+ *  PSRAM, every block is internal and nothing is held back. Any task can use it.
+ *  sr_allocator_usage() tells what it holds.
  *  @return the allocator. Each call returns the same one.
  */
 sr_allocator_t sr_esp32_allocator(void);
