@@ -18,7 +18,9 @@
 static const char TAG[] = "sr_esp32";
 
 // How long to wait for a transfer's end. A driver can hide that a bitmap wasn't sent (esp_lcd_ili9341
-// returns ESP_OK), and then no end comes. A whole 480x320 frame takes 0.25 seconds at 10 MHz.
+// returns ESP_OK), and then no end comes. A whole 480x320 frame takes 0.25 seconds at 10 MHz. It is no
+// help if a transfer starts and never ends: the next bitmap's first command waits for it in ESP-IDF's
+// IO, with portMAX_DELAY. esp_lcd can't be asked which of the two happened.
 #define SENT_TIMEOUT_MS 2000
 
 // A display's own data (sr_display_t::data), in internal RAM, as an interrupt gives the semaphore.

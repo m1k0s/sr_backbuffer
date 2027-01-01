@@ -206,6 +206,12 @@ display doesn't wait for a bitmap that failed, waits for no other longer than 2 
 first failure and carries on. A parallel bus's `max_transfer_bytes` smaller than a band isn't such an
 error: ESP-IDF asserts, or sends garbage where asserts are off, which the documentation says.
 
+**A transfer that never ends.** One that was queued and never ends still hangs the program: ESP-IDF's
+IOs wait for it, with no limit, before the next command and before they are deleted. The
+documentation says so, and the display does nothing about it. It could drop bitmaps after the 2
+seconds until the end comes, but `esp_lcd` can't say whether a bitmap is stuck or was never sent. A
+panel whose driver hides an error, which carries on today, would then freeze.
+
 **A driver that splits a bitmap.** The display takes one `on_color_trans_done` as the end of a band,
 and counts no transfers. ESP-IDF's own drivers and the registry's most used ones send a bitmap as one
 colour transfer. The SPI IO splits one larger than the bus's `max_transfer_sz` by itself and reports
