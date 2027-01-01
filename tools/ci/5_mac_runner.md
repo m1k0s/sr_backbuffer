@@ -165,4 +165,17 @@ runner can have any name.
    ```
 
    Then enable the workflow again and run it once by hand.
-8. Delete the old Mac's API token and its SSH key, in Gitea and on debian.
+8. Put PlatformIO on MacPorts' Python. Its VS Code extension installs a portable Python whose
+   `lzma` needs Homebrew's `xz`, so `tools/precommit.sh` and `tools/board.py` fail with
+   `Library not loaded: /opt/homebrew/opt/xz/lib/liblzma.5.dylib`. MacPorts' Python of the same
+   version (3.11) keeps the packages already installed:
+
+   ```bash
+   sudo port install python311
+   ```
+
+   ```bash
+   cd ~/.platformio/penv/bin && rm python python3 python3.11 && /opt/local/bin/python3.11 -m venv --upgrade --without-pip ~/.platformio/penv
+   ```
+
+9. Delete the old Mac's API token and its SSH key, in Gitea and on debian.
