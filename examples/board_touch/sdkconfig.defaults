@@ -1,0 +1,2 @@
+# The library's settings are in menuconfig, under Component config > sr_backbuffer. The boards' panels
+# take its default pixel format.
