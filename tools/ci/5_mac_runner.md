@@ -178,4 +178,17 @@ runner can have any name.
    cd ~/.platformio/penv/bin && rm python python3 python3.11 && /opt/local/bin/python3.11 -m venv --upgrade --without-pip ~/.platformio/penv
    ```
 
-9. Delete the old Mac's API token and its SSH key, in Gitea and on debian.
+9. Install Docker's command-line client, which `tools/check/esp_idf.sh`, `tools/verify.sh --remote`
+   and `tools/board.py --esp-idf` run. Docker Desktop isn't needed: MacPorts' port is the client
+   alone, and debian's Docker does the work, over the SSH key of step 3:
+
+   ```bash
+   sudo port install docker
+   ```
+
+   ```bash
+   DOCKER_HOST=ssh://debian.local tools/check/esp_idf.sh
+   ```
+
+   `tools/verify.sh --remote` sets `DOCKER_HOST` itself; `tools/board.py --esp-idf` needs it set.
+10. Delete the old Mac's API token and its SSH key, in Gitea and on debian.
