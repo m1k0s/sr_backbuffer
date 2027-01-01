@@ -178,6 +178,16 @@ runner can have any name.
    cd ~/.platformio/penv/bin && rm python python3 python3.11 && /opt/local/bin/python3.11 -m venv --upgrade --without-pip ~/.platformio/penv
    ```
 
+   Then add these to VS Code's user settings, so that the extension uses that Python too if it
+   makes its environment again. It looks only for `python3` and `python`, which MacPorts has in
+   this folder and not in `/opt/local/bin`; without the folder it would take Apple's 3.9, too old
+   for the ESP32 platform:
+
+   ```json
+   "platformio-ide.useBuiltinPython": false,
+   "platformio-ide.customPATH": "/opt/local/Library/Frameworks/Python.framework/Versions/3.11/bin"
+   ```
+
 9. Install Docker's command-line client, which `tools/check/esp_idf.sh`, `tools/verify.sh --remote`
    and `tools/board.py --esp-idf` run. Docker Desktop isn't needed: MacPorts' port is the client
    alone, and debian's Docker does the work, over the SSH key of step 3:
