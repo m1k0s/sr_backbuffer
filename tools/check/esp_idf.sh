@@ -37,9 +37,11 @@ if ! command -v idf.py > /dev/null; then
     command -v docker > /dev/null || { echo "esp_idf.sh: neither idf.py nor Docker here" >&2; exit 1; }
     # The working tree goes in through a pipe, not a mount: in the local CI this runs in a container
     # itself, whose files Docker can't mount. The volume keeps ccache's objects between runs.
+    # A Mac's tar adds each file's extended attributes twice: COPYFILE_DISABLE stops the ._ file
+    # beside it, --no-xattrs the header that Linux's tar warns about.
     git ls-files -z --cached --others --exclude-standard |
         while IFS= read -r -d '' file; do [ ! -f "$file" ] || printf '%s\0' "$file"; done |
-        tar -c --null -T - |
+        COPYFILE_DISABLE=1 tar --no-xattrs -c --null -T - |
         docker run --rm -i -v sr-ccache-esp-idf:/ccache -e CCACHE_DIR=/ccache "$image" \
             bash -c 'mkdir /sr_backbuffer && cd /sr_backbuffer && tar -x && tools/check/esp_idf.sh'
     exit
