@@ -63,8 +63,9 @@ of a few seconds' frames as a timeline of both cores (`/perf`).
 A run waits while another has the board (`--no-wait`: exit 2), so flash only through `board.py`.
 
 `tools/board.py QEMU` runs an app in Espressif's emulator (`tools/qemu.py --install`), in a window
-that takes the terminal's keys; a session adds `--headless`, with `--snap` and `--input`. It shows
-what only the ESP32 build gets wrong, not its speed, nor anything of a board's panel, touch or power.
+that takes keys and the mouse as a finger; a session adds `--headless`, with `--snap` and `--input`.
+It shows what only the ESP32 build gets wrong, not its speed, nor anything of a board's panel, touch
+or power.
 
 ## Memory
 

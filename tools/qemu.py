@@ -7,12 +7,15 @@
 #
 # It needs libraries that the download doesn't have (LIBRARIES).
 #
-# The window takes no input, so the terminal that it was started from does: the arrow keys, space,
-# enter, escape, and 1 to 4 for the boards' buttons, which go to the app as board.py's --input does;
-# q or Ctrl-C quits. A terminal that reports when a key is let go (kitty's keyboard protocol: Ghostty,
-# kitty, WezTerm) holds a key for as long as it is down. In another, a key is held while it repeats,
-# so it is let go for a moment before the repeats begin. On Windows, --input alone.
-import glob, hashlib, os, platform, re, select, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+# The window takes the arrow keys, space, enter, escape and 1 to 4 for the boards' buttons, which go to
+# the app as board.py's --input does. The mouse with its left button down is a finger on a touch screen.
+# While the mouse is over the window, the title says that Ctrl-Alt-G frees it: moving it out does too.
+#
+# The terminal that it was started from takes the same keys (not on Windows) as well as q or Ctrl-C to
+# quit. One that reports when a key is let go (kitty's keyboard protocol: Ghostty, kitty, WezTerm) holds
+# a key for as long as it is down. In another, a key is held while it repeats, so it is let go for a
+# moment before the repeats begin.
+import glob, hashlib, os, platform, re, select, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 try:
     import termios, tty
 except ImportError:
@@ -72,6 +75,8 @@ def environment():
     env = dict(os.environ)
     if sys.platform == 'darwin':
         env.setdefault('DYLD_FALLBACK_LIBRARY_PATH', '/opt/local/lib:/usr/local/lib:/usr/lib')
+    # QEMU asks SDL for the system's shortcuts too, such as Alt-Tab, while the mouse is over its window.
+    env.setdefault('SDL_GRAB_KEYBOARD', '0')
     return env
 
 
@@ -139,14 +144,91 @@ class Keys:
             yield f'key {name} up'
 
 
+class Window:
+    # The window's keys and mouse, as the commands that Keys gives. The chip has no device that QEMU could
+    # give them to, but QEMU traces them all the same, on stderr. The tablet is there for the mouse: with
+    # a device that takes positions, even one that isn't connected to the chip, QEMU gives the mouse's in
+    # the window. Without one, a click would lock the mouse to the window and give its movements alone.
+    arguments = ['-display', 'sdl,show-cursor=on', '-chardev', 'wctablet,id=touch',
+                 '-trace', 'input_event_*', '-trace', 'displaysurface_create*']
+    names = {'up': 'up', 'down': 'down', 'left': 'left', 'right': 'right', 'spc': 'space', 'ret': 'enter',
+             'kp_enter': 'enter', 'esc': 'escape', '1': 'button1', '2': 'button2', '3': 'button3', '4': 'button4'}
+    traced = re.compile(r'input_event_key_qcode .*qcode (?P<key>\w+), down (?P<key_down>\d)'
+                        r'|input_event_btn .*button (?P<button>[\w-]+), down (?P<button_down>\d)'
+                        r'|input_event_abs .*axis (?P<axis>[xy]), value 0x(?P<value>[0-9a-f]+)'
+                        r'|(?P<sync>input_event_sync)'
+                        r'|displaysurface_create.*? (?P<width>\d+)x(?P<height>\d+)'
+                        r'|input_event_|displaysurface_')
+    position_range = 0x7fff     # a position's, from one side of the window to the other
+
+    def __init__(self):
+        self.held = set()
+        self.size = {'x': 1, 'y': 1}        # in the app's pixels, whatever the window is resized to
+        self.position = {'x': 0, 'y': 0}    # the mouse's, as QEMU gives it, one axis at a time
+        self.pressed = False                # the mouse's button
+        self.at = 0, 0                      # the pixel that the mouse was at when QEMU last gave both axes
+        self.touched = None                 # the one that the app was last told of, while the finger is down
+
+    def pixel(self, axis):
+        # Rounded up, as QEMU rounds a position down. It goes past the window's sides in a drag, below 0 too.
+        value = self.position[axis]
+        return min(max(-(-value * self.size[axis] // self.position_range), 0), self.size[axis] - 1)
+
+    def off(self):
+        # Whether a drag has come to a side of the window. That lifts the finger, as sliding off a screen
+        # does: on Linux, QEMU isn't told if the button is let go outside, nor of the click after that.
+        return self.at != self.touched and any(at in (0, self.size[axis] - 1) for at, axis in zip(self.at, 'xy'))
+
+    def moved(self):
+        if self.touched and self.touched != self.at:
+            self.touched = self.at
+            yield f'touch move {self.at[0]} {self.at[1]}'
+
+    def read(self, lines, others):
+        # The commands in lines of what QEMU says. Those that aren't its trace are added to others. Of moves
+        # that come together, only the last: the chip's buffer is 256 bytes, which the app empties once a frame.
+        for line in lines:
+            match = self.traced.match(line)
+            if not match:
+                others.append(line)
+            elif match['key'] in self.names:
+                # It repeats while it is held, and the window losing the focus lets it go.
+                name, down = self.names[match['key']], match['key_down'] == '1'
+                if down != (name in self.held):
+                    (self.held.add if down else self.held.remove)(name)
+                    yield f'key {name} {"down" if down else "up"}'
+            elif match['button'] == 'left':
+                self.pressed = match['button_down'] == '1'
+            elif match['axis']:
+                value = int(match['value'], 16)
+                self.position[match['axis']] = value - (1 << 32) if value >> 31 else value
+            elif match['width']:
+                self.size = {'x': int(match['width']), 'y': int(match['height'])}
+            elif match['sync']:
+                # After the button, if it was pressed or let go, and the position that it was at.
+                self.at = self.pixel('x'), self.pixel('y')
+                if self.pressed and not self.touched:
+                    self.touched = self.at
+                    yield f'touch down {self.at[0]} {self.at[1]}'
+                elif self.touched and (not self.pressed or self.off()):
+                    yield from self.moved()
+                    self.touched = None
+                    self.pressed = False
+                    yield 'touch up'
+        yield from self.moved()
+
+
 class Emulator:
     # An ESP32-S3 running from flash, a file. It reads and writes its serial port as board.py does a
-    # board's, through pyserial, and passes on the terminal's keys as it reads.
+    # board's, through pyserial. It passes on the terminal's keys as it reads, and the window's keys and
+    # mouse from a thread of their own, as Windows can't wait for a pipe and a socket at once.
     in_waiting = 4096       # read takes what there is, up to this
 
     def __init__(self, flash, window, title):
         self.keys = None
-        self.errors = tempfile.TemporaryFile()
+        self.window = Window() if window else None
+        self.errors = []    # the lines that QEMU has said, but for the trace
+        self.writing = threading.Lock()
         with socket.create_server(('127.0.0.1', 0)) as server:
             # A thread for each core: with one for both, a core that waits for the other can wait for its
             # whole turn, and Ruin Dash goes from 225 frames a second to 40. QEMU can crash as a program
@@ -155,9 +237,12 @@ class Emulator:
             self.process = subprocess.Popen(
                 [find(), '-machine', 'esp32s3', '-accel', 'tcg,thread=multi', '-no-reboot', '-name', title,
                  '-m', '8M', '-global', 'driver=ssi_psram,property=is_octal,value=true',
-                 '-drive', f'file={flash.replace(",", ",,")},if=mtd,format=raw', '-display', 'sdl' if window else 'none',
-                 '-monitor', 'none', '-serial', f'tcp:127.0.0.1:{server.getsockname()[1]}'],
-                env=environment(), stdin=subprocess.DEVNULL, stdout=self.errors, stderr=self.errors)
+                 '-drive', f'file={flash.replace(",", ",,")},if=mtd,format=raw',
+                 '-monitor', 'none', '-serial', f'tcp:127.0.0.1:{server.getsockname()[1]}']
+                + (Window.arguments if window else ['-display', 'none']),
+                env=environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.listener = threading.Thread(target=self.listen, daemon=True)
+            self.listener.start()
             server.settimeout(0.1)
             while True:
                 try:
@@ -183,16 +268,32 @@ class Emulator:
             sys.exit(f'{self.said()}\nboard.py: QEMU itself failed, with status {self.process.returncode}')
         return kind is KeyboardInterrupt    # a way to end it, like closing its window
 
+    def listen(self):
+        # Until QEMU ends. It connects its serial port before it opens its window, so there is a port by
+        # the window's first command.
+        pending = b''
+        while data := os.read(self.process.stdout.fileno(), 65536):
+            *lines, pending = (pending + data).split(b'\n')
+            lines = [line.decode('utf-8', 'replace').rstrip('\r') for line in lines]
+            if self.window:
+                for command in self.window.read(lines, self.errors):
+                    self.write(command.encode() + b'\n')
+            else:
+                self.errors += lines
+        self.errors.append(pending.decode('utf-8', 'replace'))
+
     def said(self):
-        self.errors.seek(0)
-        return self.errors.read().decode('utf-8', 'replace').strip()
+        # All of it, once it has ended.
+        self.listener.join()
+        return '\n'.join(self.errors).strip()
 
     def ended(self):
         return self.process.poll() is not None
 
     def write(self, data):
         try:
-            self.port.sendall(data)
+            with self.writing:
+                self.port.sendall(data)
         except OSError:
             pass    # it has just ended
 

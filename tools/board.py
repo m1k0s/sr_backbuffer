@@ -17,7 +17,7 @@
 #   tools/board.py ENV --trace frames.json --app scene_raid   where each frame's time goes, on a timeline
 #   tools/board.py ENV --flags "-DTEST_3D_SCENE=1 -DREPORT_FPS=1" --input "wait 3000; right 5000; left 300"
 #   tools/board.py ENV --esp-idf examples/esp_lcd_panel   an ESP-IDF project, such as the component's examples
-#   tools/board.py QEMU --app ruin_dash          in an emulator's window, with this terminal's keys
+#   tools/board.py QEMU --app ruin_dash          in an emulator's window, which takes keys and the mouse
 #
 # --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), which replace (-D) or remove (-U)
 # the env's own definitions of the macros they name (platforms/esp32/flags.py), --app the app in
@@ -119,10 +119,10 @@
 # those that need the platform's code, such as --perf, --snap and --input.
 #
 # The QEMU env runs in Espressif's emulator of the ESP32-S3 (tools/qemu.py, which installs it and has
-# the keys), in a window, until the window is closed, q is typed here or the run ends as another
-# would (--seconds, --until, --snap). --headless goes without the window, for 30 seconds. It takes the
-# options that build and read, but those that time: it runs at the computer's speed. Its flash is a
-# file in .pio (qemu_upload.py), so the app's files last, and no other build goes back on it.
+# the keys and the mouse), in a window, until the window is closed, q is typed here or the run ends
+# as another would (--seconds, --until, --snap). --headless goes without the window, for 30 seconds. It
+# takes the options that build and read, but those that time: it runs at the computer's speed. Its flash
+# is a file in .pio (qemu_upload.py), so the app's files last, and no other build goes back on it.
 #
 # The board is ENV's ports in platformio_local.ini (hwgrep://SER=<serial>: by serial number, as
 # the ports swap); an env without them is refused, as PlatformIO would guess another board's
