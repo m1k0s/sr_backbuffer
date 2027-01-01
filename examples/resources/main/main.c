@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <esp_err.h>
+#include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -50,7 +51,7 @@ static bool load(void)
     const esp_err_t error = sr_esp32_resources_open("resources", &resources);
     if (error != ESP_OK)
     {
-        printf("the resources partition can't be opened: %s\n", esp_err_to_name(error));
+        ESP_LOGE("example", "the resources partition can't be opened: %s", esp_err_to_name(error));
         return false;
     }
 
@@ -61,7 +62,7 @@ static bool load(void)
     mesh = assets != NULL ? sr_assets_get(assets, SR_ASSETS_TYPE_MESH, TEAPOT_MESH_UTAH_TEAPOT) : NULL;
     if (mesh == NULL)
     {
-        printf("teapot.srpack is missing, or isn't a pack with the teapot\n");
+        ESP_LOGE("example", "teapot.srpack is missing, or isn't a pack with the teapot");
         return false;
     }
 
@@ -79,7 +80,7 @@ static bool start_scene(const sr_display_t* display)
     z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, sr_esp32_allocator());
     if (z_buffer == NULL)
     {
-        printf("there isn't enough memory for the depths\n");
+        ESP_LOGE("example", "there isn't enough memory for the depths");
         return false;
     }
 
@@ -165,7 +166,7 @@ void start_drawing(void)
     // the display's worker thread has the other.
     if (xTaskCreatePinnedToCore(&draw_task, "draw", 8192, NULL, 1, NULL, 1) != pdPASS)
     {
-        printf("there isn't enough memory for the task that draws\n");
+        ESP_LOGE("example", "there isn't enough memory for the task that draws");
     }
 }
 
