@@ -40,7 +40,7 @@ the apps run on.
 | **sr_3d_scene.h** | `lib/sr_3d_scene/` | A scene graph: worlds that prefabs are instantiated into, whose nodes are animated and picked, and that are drawn in one call, sorted by layer and distance. Needs `sr_backbuffer.h` and `sr_3d.h`. |
 | **sr_assets.h** | `lib/sr_assets/` | Asset packs: textures, sprites, materials, meshes, animation clips, fonts, prefabs and scenes in one file, read in place. Needs `sr_backbuffer.h`, `sr_3d.h` and `sr_3d_scene.h`. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
-| **sr_esp32.h** | `platforms/esp32/lib/sr_esp32/` | For ESP-IDF projects: a display on any `esp_lcd` panel, a thread on the second core and allocators for each kind of RAM. |
+| **sr_esp32.h** | `platforms/esp32/lib/sr_esp32/` | For ESP-IDF projects: a display on any `esp_lcd` panel, a thread on the second core, allocators for each kind of RAM and packs of files read in place from flash. |
 | **sr_esp32_board.h** | `platforms/esp32/lib/sr_esp32_board/` | For ESP-IDF projects: starts one of the boards below that our apps run on, with a display on its panel, and reads its buttons, touch screen, motion sensor and power. |
 | **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
 | **Content** | `apps/content/` | Fonts and meshes in the libraries' formats, generated, shared by the apps. An app's own meshes are in its `meshes/`. |
@@ -122,9 +122,10 @@ This is Nuklear's own demo, drawn by `nuklear_backbuffer.h`. Build `demo` with
 
 ## Using the libraries
 
-In an ESP-IDF project, [add the repository as a component](#with-esp-idf). Anywhere else, copy the
-headers you need from `lib/` into your project. Include them the same way everywhere, and in exactly
-one C or C++20 file define the implementation first:
+In an ESP-IDF project, [add the repository as a component](#with-esp-idf), and in a PlatformIO one
+[as a library](#with-platformio). Anywhere else, copy the headers you need from `lib/` into your
+project. Include them the same way everywhere, and in exactly one C or C++20 file define the
+implementation first:
 
 ```c
 #define SR_BACKBUFFER_IMPLEMENTATION
@@ -205,6 +206,15 @@ what else the board has. Only the drivers of the board that you name are linked.
 [`examples/board_touch/`](examples/board_touch) is a whole project, which draws where the screen is
 touched.
 
+To run a program without a board, name `sr_esp32_board_qemu`, which is Espressif's emulator of the
+ESP32-S3 with a window for the panel. `idf.py qemu --graphics` builds the project and runs it there,
+once ESP-IDF's `idf_tools.py install qemu-xtensa` has installed the emulator.
+
+`sr_esp32_resources_open()` opens a pack of files in a flash partition, and
+`sr_esp32_resources_find()` gives a file's bytes, which are read in place and take no RAM. Make the
+pack from a folder with this repository's `tools/pack_resources.py`, and write it to a data partition
+of your partition table with ESP-IDF's `parttool.py`.
+
 Both headers have been run on the ESP32-S3 alone, and they can still change: they are a preview in the
 first release that has them.
 
@@ -231,6 +241,48 @@ ESP-IDF's own defaults are not the fastest. In `menuconfig`, raise the processor
 800 KB to a program, so choose a partition table with more room for it than the default's 1 MB. It
 also takes 3 KB of stack or more, so give `app_main()`'s task more than the default's 3.5 KB, such as
 8 KB.
+
+### With PlatformIO
+
+Add the repository to your env in `platformio.ini`:
+
+```ini
+[env:my_board]
+platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
+board = lilygo-t-display-s3
+framework = arduino
+lib_deps = https://github.com/m1k0s/sr_backbuffer.git
+lib_archive = yes
+build_flags =
+    -DSR_PIXEL_RGB565_SWAPPED
+    -DSR_HOT_SECTION=\".iram1.sr_hot\"
+```
+
+To stay on one release, put its tag after the URL, as in `sr_backbuffer.git#v1.2.0`. The first
+release that is a PlatformIO library is the one after 1.1.0.
+
+- **The platform** must have ESP-IDF 5.5 or later, as pioarduino's above does. The Arduino
+  core of PlatformIO's own `espressif32` has an older one.
+- **`lib_archive = yes`** links only the files that your program uses. Without it, this platform links
+  the drivers of every board in `sr_esp32_board.h`, and ESP-IDF's I2C and ADC drivers with them.
+- **The pixel format** is `SR_PIXEL_RGB565_SWAPPED`, which is also the default, or `SR_PIXEL_RGB565`.
+- **`SR_HOT_SECTION`** is optional. It runs the hot drawing code from internal RAM, which is faster
+  and takes up to 10 KB.
+
+Set the headers' other switches in `build_flags` too, as a `#define` in your own code doesn't reach
+the library's files. The library is always compiled with `-O2`.
+
+The headers are then used as in an ESP-IDF project, from `setup()` and `loop()` or from an
+`app_main()` of your own. In your own, call Arduino's `initArduino()` first if the program needs PSRAM,
+which isn't in the heap before that. The package compiles the implementations, so don't define any
+`*_IMPLEMENTATION`. It doesn't have the Nuklear renderer. Both projects in [`examples/`](examples) have
+a `platformio.ini`.
+
+With `framework = espidf`, use PlatformIO 6.1: 6.2 fails to build any ESP-IDF project on the platform
+above, with `No module named 'SCons.Tool.FortranCommon'`.
+
+A project for a computer (`platform = native`) can use the package as well, without
+`sr_esp32.h` and `sr_esp32_board.h`. There, the pixel format can also be `SR_PIXEL_XRGB8888`.
 
 ### Drawing without a screen
 
@@ -325,12 +377,12 @@ lib/
   nuklear/           nuklear_backbuffer.h and .c
 apps/
   content/           fonts/ and meshes/: generated single headers
-  shared/            the libraries' and fonts' implementation files, which the apps and the ESP-IDF
-                     component build from
+  shared/            the libraries' and fonts' implementation files, which the apps, the ESP-IDF
+                     component and the PlatformIO package build from
   demo/              the test app, its scenes (tests*.c) and the performance suite (tests_perf.c)
   hello_2d_world/    and the other examples, one app.c each
   */resources/       files an app ships, such as its asset packs (.srpack)
-examples/            ESP-IDF projects that use the component
+examples/            projects that use the component or the PlatformIO package
 platforms/
   common/            app.h and platform.h: the interface between an app and a platform
   desktop/           what macOS, Linux and Windows share

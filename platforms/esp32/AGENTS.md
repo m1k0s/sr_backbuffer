@@ -9,15 +9,16 @@ board's wiring. `platformio.ini` has the envs, and `src/config.h` names each one
 - Code here uses ESP-IDF's APIs, never Arduino's (`Arduino.h`, `Serial`, `Wire`, `millis` and
   the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
 - I2C devices share one bus through `sr_esp32_board_i2c.h`: an image can't mix I2C drivers.
-- `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators) is for others'
-  ESP-IDF projects too (`TODO_esp32_package.md`), as is `lib/sr_esp32_board/` (our boards and
-  their drivers): neither includes `app.h` or `platform.h`, nor defines the probe hooks, and
+- `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators, resource packs)
+  is for others' ESP-IDF projects too (`TODO_esp32_package.md`), as is `lib/sr_esp32_board/` (our
+  boards and their drivers): neither includes `app.h` or `platform.h`, nor defines the probe hooks, and
   `sr_esp32` includes nothing of a board's.
 - Every env compiles every board and driver, and links those of the board that `config.h`
   names (`BOARD`): a `-DLCD_SPI_CLOCK_HZ` sets it in each driver that has it. Each board stays in
   a file of its own: ESP-IDF's I2C driver, once linked, checks at start-up for the older one.
-  PlatformIO links every driver's object file, so every env has the start-up code of ESP-IDF's I2C and
-  ADC drivers (2.5 KB). The component is an archive, whose programs don't.
+  PlatformIO links every driver's object file, so every board's env has the start-up code of ESP-IDF's
+  I2C and ADC drivers (2.5 KB). The component is an archive, whose programs don't, and so are the
+  libraries in the QEMU env (`lib_archive`), which hangs with the ADC's.
 
 ## Boards
 
@@ -60,6 +61,10 @@ asking the user to press anything. `-DREPORT_INPUT=1` prints every event the app
 of a few seconds' frames as a timeline of both cores (`/perf`).
 `--esp-idf examples/esp_lcd_panel` runs an ESP-IDF project instead, built in Docker.
 A run waits while another has the board (`--no-wait`: exit 2), so flash only through `board.py`.
+
+`tools/board.py QEMU` runs an app in Espressif's emulator (`tools/qemu.py --install`), in a window
+that takes the terminal's keys; a session adds `--headless`, with `--snap` and `--input`. It shows
+what only the ESP32 build gets wrong, not its speed, nor anything of a board's panel, touch or power.
 
 ## Memory
 

@@ -38,7 +38,7 @@ env.Append(FLASH_EXTRA_IMAGES=[(partition[0], out)])
 # an option of write-flash, after it, where upload_flags (put before the command) can't go; the
 # platform sets UPLOADERFLAGS after this script runs, so it goes in as the upload starts.
 def skip_flashed(target, source, env):
-    flags = list(env["UPLOADERFLAGS"])
+    flags = list(env.get("UPLOADERFLAGS", []))  # none in the QEMU env, whose upload isn't esptool's
     if "write-flash" in flags and "--skip-flashed" not in flags:
         flags.insert(flags.index("write-flash") + 1, "--skip-flashed")
         env.Replace(UPLOADERFLAGS=flags)

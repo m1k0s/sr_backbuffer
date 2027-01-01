@@ -18,8 +18,8 @@
  *
  *  - **The boards:** #sr_esp32_board_lilygo_t_display_s3,
  *    #sr_esp32_board_lilygo_t_display_s3_amoled, #sr_esp32_board_lilygo_t_display_s3_amoled_touch
- *    and #sr_esp32_board_waveshare_s3_touch_amoled_1_8. sr_esp32_board() returns the one that was
- *    started.
+ *    and #sr_esp32_board_waveshare_s3_touch_amoled_1_8. #sr_esp32_board_qemu is Espressif's
+ *    emulator, with a window for its panel. sr_esp32_board() returns the one that was started.
  *  - **The display:** sr_esp32_board_display_create() starts the board and makes its display.
  *  - **The panel:** sr_esp32_board_set_rotation(), sr_esp32_board_set_panel_on() and
  *    sr_esp32_board_set_brightness().
@@ -66,6 +66,15 @@ extern const sr_esp32_board_t sr_esp32_board_lilygo_t_display_s3_amoled_touch;
 
 /** Waveshare's ESP32-S3-Touch-AMOLED-1.8, V1 and V2: a 368x448 panel. */
 extern const sr_esp32_board_t sr_esp32_board_waveshare_s3_touch_amoled_1_8;
+
+/**
+ *  Espressif's QEMU, which emulates an ESP32-S3: a 240x536 window for a panel. It has no buttons,
+ *  touch screen, motion sensor or power to read, and its brightness can't be set. A program for it
+ *  runs only in the emulator.
+ *  @note A PlatformIO project for it needs lib_archive = yes. Otherwise ESP-IDF's ADC driver is
+ *  linked too, and waits for ever at start-up for an ADC that QEMU doesn't have.
+ */
+extern const sr_esp32_board_t sr_esp32_board_qemu;
 
 /**
  *  The last argument of sr_esp32_board_display_create() and the optional ones after it, which are

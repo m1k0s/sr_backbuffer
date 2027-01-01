@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <esp_err.h>
 #include <esp_lcd_types.h>
 #include "sr_backbuffer.h"
 
@@ -20,6 +21,8 @@
  *    for pixels that are sent to a panel.
  *  - **The second core:** sr_esp32_run_parallel() runs jobs on both cores.
  *    sr_esp32_thread_count() and sr_esp32_worker_stack_used() describe the worker thread it uses.
+ *  - **Files in flash:** sr_esp32_resources_open() maps a pack of files, such as meshes, images and
+ *    fonts, and sr_esp32_resources_find() gives a file's bytes, which are read in place.
  */
 
 #ifdef __cplusplus
@@ -117,9 +120,10 @@ sr_display_t* sr_esp32_display_create_with_args(esp_lcd_panel_io_handle_t io, es
 
 /**
  *  Returns the allocator for the libraries' own data: blocks of up to 4 KB come from internal RAM
- *  while that leaves SR_ESP32_INTERNAL_RESERVE free there, and the rest from PSRAM. Without PSRAM,
- *  every block is internal and nothing is held back. Any task can use it. sr_allocator_usage()
- *  tells what it holds.
+ *  while that leaves SR_ESP32_INTERNAL_RESERVE free there, and the rest from PSRAM. A PSRAM block
+ *  of more than 4 KB is aligned to 64 bytes, so that it starts on a line of the data cache. Without
+ *  PSRAM, every block is internal and nothing is held back. Any task can use it.
+ *  sr_allocator_usage() tells what it holds.
  *  @return the allocator. Each call returns the same one.
  */
 sr_allocator_t sr_esp32_allocator(void);
@@ -154,6 +158,61 @@ uint32_t sr_esp32_thread_count(void);
  *  @return the bytes used since it started, or 0 if there is no worker thread.
  */
 uint32_t sr_esp32_worker_stack_used(void);
+
+/** A resource pack mapped from flash: see sr_esp32_resources_open(). Its fields are internal. */
+typedef struct
+{
+    const uint8_t* pack;    ///< The pack's bytes. NULL if no pack is open.
+    uint32_t count;         ///< How many files the pack has.
+    uint32_t size;          ///< The pack's size in bytes.
+    uint32_t map;           ///< ESP-IDF's handle for the mapping.
+} sr_esp32_resources_t;
+
+/**
+ *  Opens the resource pack in a flash partition, so that its files can be read in place. A pack
+ *  holds the files of a folder, and tools/pack_resources.py makes one. Write it at the start of a
+ *  data partition of any subtype.
+ *
+ *  The pack's bytes take no RAM. They take address space, in pages of 64 KB, which PSRAM shares.
+ *  Opening a pack checks every file's name and place in it, so open it once and keep it open. The
+ *  files' contents aren't checked. Don't write to the partition while the pack is open.
+ *  @code
+ *  static sr_esp32_resources_t resources;
+ *  if (sr_esp32_resources_open("resources", &resources) == ESP_OK)
+ *  {
+ *      uint32_t size;
+ *      const void* data = sr_esp32_resources_find(&resources, "forest.srpack", &size);
+ *      if (data != NULL) { forest = sr_assets_load(data, size, sr_esp32_allocator()); }
+ *  }
+ *  @endcode
+ *  @param partition_label  the partition's label in the partition table.
+ *  @param[out] resources   the pack. If it can't be opened, it has no files, and closing it does
+ *                          nothing.
+ *  @return ESP_OK if the pack is open. ESP_ERR_NOT_FOUND if there is no such partition or it holds
+ *  no pack. ESP_ERR_INVALID_VERSION if the pack was made by another version of the tool.
+ *  ESP_ERR_INVALID_SIZE if the pack is damaged. Otherwise, the error with which ESP-IDF failed to
+ *  read or map the partition.
+ */
+esp_err_t sr_esp32_resources_open(const char* partition_label, sr_esp32_resources_t* resources);
+
+/**
+ *  Finds a file in a resource pack. Any task can call it while the pack is open.
+ *  @param resources    the pack.
+ *  @param name         the file's path in the folder that was packed, in UTF-8, with / between
+ *                      folders. Upper and lower case differ.
+ *  @param[out] size    the file's size in bytes, or 0 if there is no such file.
+ *  @return the file's bytes, aligned to 16 bytes and valid until the pack is closed. It isn't NULL
+ *  for an empty file. NULL if there is no such file. No 0 byte follows a text file's bytes.
+ */
+const void* sr_esp32_resources_find(const sr_esp32_resources_t* resources, const char* name, uint32_t* size);
+
+/**
+ *  Closes a resource pack, after which the bytes of its files can't be read. First unload whatever
+ *  reads them in place, such as the assets that sr_assets_load() returned. Closing a pack again
+ *  does nothing.
+ *  @param resources    the pack, which sr_esp32_resources_open() has filled in.
+ */
+void sr_esp32_resources_close(sr_esp32_resources_t* resources);
 
 #ifdef __cplusplus
 }

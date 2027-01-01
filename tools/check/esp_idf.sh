@@ -15,13 +15,15 @@
 #     that a project needs: one that uses the libraries and a font builds without warnings, for the
 #     ESP32-S3 in both pixel formats and for the ESP32-C3
 #   - the package's examples build without warnings: examples/esp_lcd_panel for the same three, and
-#     examples/board_touch for its two boards. The emulator has no panel: tools/board.py --esp-idf
-#     runs them on a board
+#     examples/board_touch for its two boards. The emulator has neither's panel: tools/board.py
+#     --esp-idf runs them on a board
 #   - a program links the drivers of the board that it names (sr_esp32_board.h) and no others. The
 #     first example names none, so it has none of them, nor ESP-IDF's I2C and ADC drivers, which
 #     check at start-up that the program doesn't use the older ones
 #   - the project draws the same pixels as a computer does (standalone.c), in ESP-IDF's emulator, so
 #     the format that menuconfig chose reached both the library and the program
+#   - there, a resource pack that tools/pack_resources.py made is read from flash, and damaged ones
+#     are refused (esp_idf/main/resources.c)
 #
 # v5.5.5 is the ESP-IDF of the Arduino core that platformio.ini pins: change them together.
 set -e
@@ -35,9 +37,11 @@ if ! command -v idf.py > /dev/null; then
     command -v docker > /dev/null || { echo "esp_idf.sh: neither idf.py nor Docker here" >&2; exit 1; }
     # The working tree goes in through a pipe, not a mount: in the local CI this runs in a container
     # itself, whose files Docker can't mount. The volume keeps ccache's objects between runs.
+    # A Mac's tar adds each file's extended attributes twice: COPYFILE_DISABLE stops the ._ file
+    # beside it, --no-xattrs the header that Linux's tar warns about.
     git ls-files -z --cached --others --exclude-standard |
         while IFS= read -r -d '' file; do [ ! -f "$file" ] || printf '%s\0' "$file"; done |
-        tar -c --null -T - |
+        COPYFILE_DISABLE=1 tar --no-xattrs -c --null -T - |
         docker run --rm -i -v sr-ccache-esp-idf:/ccache -e CCACHE_DIR=/ccache "$image" \
             bash -c 'mkdir /sr_backbuffer && cd /sr_backbuffer && tar -x && tools/check/esp_idf.sh'
     exit
@@ -66,6 +70,13 @@ grep -q "^version: \"$version\"\$" idf_component.yml || { echo "esp_idf.sh: idf_
 run pack compote component pack --name sr_backbuffer --dest-dir "$out"
 mkdir "$out/sr_backbuffer"
 tar -xf "$out/sr_backbuffer_$version.tgz" -C "$out/sr_backbuffer"
+
+# The pack that esp_idf/main/resources.c reads, which knows these files.
+mkdir -p "$out/resources/folder"
+printf 'hello' > "$out/resources/folder/hello.txt"
+printf '0123456789abcdefXYZ' > "$out/resources/digits.bin"
+: > "$out/resources/empty.txt"
+run resources python3 tools/pack_resources.py "$out/resources" "$out/check.pack"
 
 # build NAME PROJECT TARGET FORMAT [OPTION...]: builds a project for a chip in a pixel format,
 # without warnings, with idf.py's options.
@@ -120,7 +131,7 @@ touch_example()
     echo "  ok      board_touch"
 }
 
-# boards: builds a program for a board without an I2C bus, then for the one with it.
+# boards: builds a program for a board without an I2C bus, then for the one with it, then for QEMU.
 boards()
 {
     cp -R tools/check/esp_idf "$out/boards"
@@ -128,6 +139,8 @@ boards()
     drivers boards-lilygo "$out/boards" "adc_oneshot board_lilygo_t_display_s3 buttons_gpio panel_st7789 power_adc sr_esp32_board sr_esp32_board_input " || return 1
     build boards-waveshare "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_waveshare_s3_touch_amoled_1_8 || return 1
     drivers boards-waveshare "$out/boards" "board_waveshare_s3_touch_amoled_1_8 buttons_gpio i2c_master motion_qmi8658 panel_sh8601 power_axp2101 sr_esp32_board sr_esp32_board_i2c sr_esp32_board_input touch_cst816 touch_ft3x68 " || return 1
+    build boards-qemu "$out/boards" esp32s3 RGB565_SWAPPED -D SR_CHECK_BOARD=sr_esp32_board_qemu || return 1
+    drivers boards-qemu "$out/boards" "board_qemu panel_qemu sr_esp32_board sr_esp32_board_input " || return 1
     echo "  ok      boards"
 }
 
@@ -138,16 +151,19 @@ check()
     local name=$1-$2 expected found
     cp -R tools/check/esp_idf "$out/$name"
     cp tools/check/standalone.c "$out/$name/main"
+    cp "$out/check.pack" "$out/$name/main"
     build "$name" "$out/$name" "$1" "$2" || return 1
 
     gcc -w -DSR_PIXEL_"$2" -Ilib/backbuffer -Ilib/sr_3d -Ilib/sr_3d_scene -Ilib/sr_assets \
         tools/check/standalone.c tools/check/standalone_libraries.c -o "$out/$name-computer" || return 1
     expected=$("$out/$name-computer") || return 1
-    run "$name-run" timeout 120 idf.py -C "$out/$name" qemu --qemu-extra-args=-no-reboot || return 1
-    found=$(tr -d '\r' < "$out/$name-run.log" | grep -E '^([0-9a-f]{8}|text: [1-9][0-9]* pixels|standalone: 0)$' | tr '\n' ' ')
+    # One thread for both cores: with one each, QEMU itself crashes in a fifth of the runs on a busy
+    # computer, when the program writes to flash. idf.py doesn't say so: the output just stops.
+    run "$name-run" timeout 120 idf.py -C "$out/$name" qemu --qemu-extra-args="-no-reboot -accel tcg,thread=single" || return 1
+    found=$(tr -d '\r' < "$out/$name-run.log" | grep -E '^([0-9a-f]{8}|text: [1-9][0-9]* pixels|(resources|standalone): 0)$' | tr '\n' ' ')
     case $found in
-        "text: "*" pixels $expected standalone: 0 ") echo "  ok      $name: $found" ;;
-        *) tail -n 40 "$out/$name-run.log"; echo "esp_idf.sh: $name printed \"$found\", not a text and $expected"; return 1 ;;
+        "text: "*" pixels resources: 0 $expected standalone: 0 ") echo "  ok      $name: $found" ;;
+        *) tail -n 40 "$out/$name-run.log"; echo "esp_idf.sh: $name printed \"$found\", not a text, resources: 0 and $expected"; return 1 ;;
     esac
 }
 
