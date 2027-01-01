@@ -137,7 +137,7 @@ old Mac's goes first, as both would take `macos-latest` jobs. Jobs go by the lab
 runner can have any name.
 
 1. In Gitea, **Actions → backup → ⋯ → Disable Workflow**: it would fail until the new Mac reaches
-   debian, or refill the old one with three dumps of 35 GB.
+   debian, or copy a dump of 35 GB to the old one.
 2. On the old Mac, stop the runner for good, then delete it in **Settings → Actions → Runners**:
 
    ```bash
