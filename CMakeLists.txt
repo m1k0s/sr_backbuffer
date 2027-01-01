@@ -17,6 +17,7 @@ idf_component_register(
         "apps/shared/fonts.c"
         "platforms/esp32/lib/sr_esp32/sr_esp32_display.c"
         "platforms/esp32/lib/sr_esp32/sr_esp32_memory.c"
+        "platforms/esp32/lib/sr_esp32/sr_esp32_resources.c"
         "platforms/esp32/lib/sr_esp32/sr_esp32_worker.c"
         "platforms/esp32/lib/sr_esp32_board/board_lilygo_t_display_s3.c"
         "platforms/esp32/lib/sr_esp32_board/board_lilygo_t_display_s3_amoled.c"
@@ -43,7 +44,7 @@ idf_component_register(
         "platforms/esp32/lib/sr_esp32"
         "platforms/esp32/lib/sr_esp32_board"
     REQUIRES esp_lcd
-    PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_i2c esp_driver_spi esp_timer
+    PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_i2c esp_driver_spi esp_partition esp_timer
 )
 
 # Public, so that what includes the headers is compiled as the library was: a pixel must be the same

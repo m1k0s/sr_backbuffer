@@ -1,10 +1,9 @@
 // platform_file_open, platform_file_close, platform_file_write and platform_filesystem on a
 // board: see platform.h. Two mechanisms, as a board can't map a file from a file system:
 //
-// - Resources are a pack (tools/pack_resources.py, which gives its layout) in the resources
-//   partition (partitions_16MB.csv), written by every upload. files_setup maps it once, through
-//   the MMU and the flash cache as code and PROGMEM data are read: a resource is read in place
-//   and costs no RAM. Mapping per file would run out of the S3's MMU pages, which PSRAM shares.
+// - Resources are a pack (tools/pack_resources.py) in the resources partition
+//   (partitions_16MB.csv), written by every upload. files_setup opens it once, and a resource is
+//   read in place and costs no RAM (sr_esp32_resources_open).
 // - Data and cache are folders in the files partition, LittleFS, each file read into a block
 //   from the allocator. A board has no backup, so they differ only in name. A write goes to a
 //   file beside it, then LittleFS's rename replaces it atomically.
@@ -21,28 +20,9 @@
 #include <unistd.h>
 #include "platform.h"
 #include "files_esp32.h"
+#include "sr_esp32.h"
 
-// The pack's header and a file's entry, little-endian as the S3 is.
-typedef struct
-{
-    char magic[4];              // "SRPK"
-    uint32_t version;           // PACK_VERSION
-    uint32_t count;             // how many files
-    uint32_t size;              // the pack's size in bytes
-} pack_header_t;
-
-typedef struct
-{
-    uint32_t name;              // its name's offset in the pack: UTF-8 with a 0 after it
-    uint32_t offset;            // its bytes' offset
-    uint32_t size;              // how many bytes
-    uint32_t reserved;          // 0
-} pack_entry_t;
-
-#define PACK_VERSION 1
-
-// The resources partition's subtype and label, and the files partition's label.
-#define RESOURCES_SUBTYPE 0x40
+// The partitions' labels.
 #define RESOURCES_LABEL "resources"
 #define FILES_LABEL "files"
 
@@ -54,12 +34,9 @@ static const char* const files_folders[] = { NULL, FILES_ROOT "/data", FILES_ROO
 // The longest path a file can have, in bytes with its nul.
 #define FILES_PATH_SIZE 256
 
-// The mapped pack (NULL if there is none or it isn't valid), its entries, and the partition's
-// size (0 if there is none).
-static const uint8_t* pack = NULL;
-static const pack_entry_t* pack_entries = NULL;
-static uint32_t pack_count = 0;
-static uint32_t pack_size = 0;
+// The app's resources, without files if there is no pack or it can't be read, and their
+// partition's size (0 if there is none).
+static sr_esp32_resources_t resources;
 static uint32_t resources_size = 0;
 
 // Whether LittleFS is mounted.
@@ -68,70 +45,31 @@ static bool files_mounted = false;
 // How an open file's bytes were got: platform_file_t::kind.
 #define FILES_KIND_EMPTY 0      // an empty file: files_empty, nothing to free
 #define FILES_KIND_READ 1       // read into a block from file->allocator
-#define FILES_KIND_MAPPED 2     // in the mapped pack
+#define FILES_KIND_MAPPED 2     // in resources
 
 // What an empty file's data points to.
 static const uint8_t files_empty = 0;
 
-// Whether the mapped pack's entries and names lie in it, so that lookups needn't check.
-static bool pack_valid(void)
-{
-    for (uint32_t i = 0; i < pack_count; ++i)
-    {
-        const pack_entry_t* entry = &pack_entries[i];
-        if (entry->name >= pack_size || memchr(pack + entry->name, '\0', pack_size - entry->name) == NULL)
-        {
-            return false;
-        }
-        if (entry->offset > pack_size || entry->size > pack_size - entry->offset)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 void files_setup(void)
 {
-    const esp_partition_t* partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)RESOURCES_SUBTYPE, RESOURCES_LABEL);
+    const esp_partition_t* partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, RESOURCES_LABEL);
+    resources_size = partition != NULL ? (uint32_t)partition->size : 0;
+    const esp_err_t error = sr_esp32_resources_open(RESOURCES_LABEL, &resources);
     if (partition == NULL)
     {
         platform_log("files: no resources partition\n");
     }
-    else
+    else if (error == ESP_ERR_NOT_FOUND || error == ESP_ERR_INVALID_VERSION)
     {
-        resources_size = (uint32_t)partition->size;
-        pack_header_t header;
-        if (esp_partition_read(partition, 0, &header, sizeof(header)) != ESP_OK || memcmp(header.magic, "SRPK", 4) != 0 || header.version != PACK_VERSION || header.size > resources_size || header.count > (header.size - sizeof(header)) / sizeof(pack_entry_t))
-        {
-            platform_log("files: no resource pack, or one of another version\n");
-        }
-        else
-        {
-            // Only the pack's pages: the MMU's are few.
-            const void* mapped = NULL;
-            esp_partition_mmap_handle_t handle;
-            if (esp_partition_mmap(partition, 0, header.size, ESP_PARTITION_MMAP_DATA, &mapped, &handle) != ESP_OK)
-            {
-                platform_log("files: couldn't map the resource pack\n");
-            }
-            else
-            {
-                pack = (const uint8_t*)mapped;
-                pack_entries = (const pack_entry_t*)(pack + sizeof(pack_header_t));
-                pack_count = header.count;
-                pack_size = header.size;
-                if (!pack_valid())
-                {
-                    platform_log("files: the resource pack is damaged\n");
-                    esp_partition_munmap(handle);
-                    pack = NULL;
-                    pack_entries = NULL;
-                    pack_count = 0;
-                    pack_size = 0;
-                }
-            }
-        }
+        platform_log("files: no resource pack, or one of another version\n");
+    }
+    else if (error == ESP_ERR_INVALID_SIZE)
+    {
+        platform_log("files: the resource pack is damaged\n");
+    }
+    else if (error != ESP_OK)
+    {
+        platform_log("files: couldn't read or map the resource pack\n");
     }
     // Formatted only if it won't mount: a new board, or another file system there before.
     esp_vfs_littlefs_conf_t config = {};
@@ -188,32 +126,6 @@ static bool files_path(platform_files_t where, const char* name, const char* suf
     return length > 0 && length < FILES_PATH_SIZE;
 }
 
-// A resource's entry, by a binary search of the names, sorted by their bytes as strcmp compares
-// them: NULL if there is none.
-static const pack_entry_t* pack_find(const char* name)
-{
-    uint32_t first = 0;
-    uint32_t last = pack_count;
-    while (first < last)
-    {
-        const uint32_t middle = first + (last - first) / 2;
-        const int order = strcmp((const char*)pack + pack_entries[middle].name, name);
-        if (order == 0)
-        {
-            return &pack_entries[middle];
-        }
-        if (order < 0)
-        {
-            first = middle + 1;
-        }
-        else
-        {
-            last = middle;
-        }
-    }
-    return NULL;
-}
-
 bool platform_file_open(platform_files_t where, const char* name, sr_allocator_t allocator, platform_file_t* file)
 {
     assert(file != NULL);
@@ -224,15 +136,9 @@ bool platform_file_open(platform_files_t where, const char* name, sr_allocator_t
     file->allocator = allocator;
     if (where == PLATFORM_FILES_RESOURCES)
     {
-        const pack_entry_t* entry = pack != NULL ? pack_find(name) : NULL;
-        if (entry == NULL)
-        {
-            return false;
-        }
-        file->data = pack + entry->offset;
-        file->size = entry->size;
+        file->data = sr_esp32_resources_find(&resources, name, &file->size);
         file->kind = FILES_KIND_MAPPED;
-        return true;
+        return file->data != NULL;
     }
     char path[FILES_PATH_SIZE];
     if (!files_path(where, name, "", path))
@@ -328,7 +234,7 @@ bool platform_filesystem(platform_files_t where, platform_filesystem_t* filesyst
             return false;
         }
         filesystem->total = resources_size;
-        filesystem->free = resources_size - pack_size;
+        filesystem->free = resources_size - resources.size;
         filesystem->available = 0;
         return true;
     }
