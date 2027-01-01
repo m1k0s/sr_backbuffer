@@ -153,7 +153,9 @@ check()
     gcc -w -DSR_PIXEL_"$2" -Ilib/backbuffer -Ilib/sr_3d -Ilib/sr_3d_scene -Ilib/sr_assets \
         tools/check/standalone.c tools/check/standalone_libraries.c -o "$out/$name-computer" || return 1
     expected=$("$out/$name-computer") || return 1
-    run "$name-run" timeout 120 idf.py -C "$out/$name" qemu --qemu-extra-args=-no-reboot || return 1
+    # One thread for both cores: with one each, QEMU itself crashes in a fifth of the runs on a busy
+    # computer, when the program writes to flash. idf.py doesn't say so: the output just stops.
+    run "$name-run" timeout 120 idf.py -C "$out/$name" qemu --qemu-extra-args="-no-reboot -accel tcg,thread=single" || return 1
     found=$(tr -d '\r' < "$out/$name-run.log" | grep -E '^([0-9a-f]{8}|text: [1-9][0-9]* pixels|(resources|standalone): 0)$' | tr '\n' ' ')
     case $found in
         "text: "*" pixels resources: 0 $expected standalone: 0 ") echo "  ok      $name: $found" ;;

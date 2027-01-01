@@ -8,8 +8,9 @@
 #                              configuration), the test app in debug and release and the other
 #                              apps in release (build.sh on macOS and Linux),
 #                              the Unity package's libraries,
-#                              every ESP32 env, codegen.py and the hello apps on one env
-#                              (when PlatformIO is installed), the ESP-IDF component
+#                              every ESP32 env, codegen.py, the other apps on one env and the
+#                              PlatformIO package (tools/check/package.py --esp32; when
+#                              PlatformIO is installed), the ESP-IDF component
 #                              (tools/check/esp_idf.sh, when ESP-IDF is on PATH or Docker is
 #                              running), and the API wiki's pages (tools/docs/doxygen2md.py, when
 #                              Doxygen is installed)
@@ -102,7 +103,8 @@ esp32()
         SR_APP=ruin_dash "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=procedural_worlds "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=scene_raid "$pio" run -e T-Display-S3-AMOLED-touch &&
-        SR_APP=power_test "$pio" run -e T-Display-S3-AMOLED-touch
+        SR_APP=power_test "$pio" run -e T-Display-S3-AMOLED-touch &&
+        python3 -I tools/check/package.py --esp32
 }
 
 on_linux()

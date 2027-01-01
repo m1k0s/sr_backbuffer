@@ -241,7 +241,7 @@ fonts and both modules. The linker leaves out what a program doesn't call.
 - `sr_backbuffer_create_resources_image(PARTITION FOLDER)`, a CMake function like ESP-IDF's
   `spiffs_create_partition_image()`: it packs a folder with `tools/pack_resources.py` and flashes it
   with the program. PlatformIO users get the same from a script that their `platformio.ini` names.
-- `library.json` for PlatformIO, from the same files. Its build flags set the pixel format.
+- `library.json` for PlatformIO, from the same files. The project's build flags set the pixel format.
 - Both modules are `.c` and `.cpp` files, not single headers: they include ESP-IDF's headers and have
   interrupt handlers. Each file is empty unless `ESP_PLATFORM` is defined, so that a PlatformIO
   project for a computer still builds.
@@ -292,8 +292,8 @@ Each step lands by itself, with every board working and `platform.h` unchanged.
    `platforms/esp32/lib/sr_esp32/`. Built: the header has their declarations.
 2. **The display on an `esp_lcd` panel**, with its example. Built. The T-Display-S3's panel goes
    through it, so that one of our boards uses this path every day.
-3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component is
-   built, with the portable libraries and the fonts (`tools/check/esp_idf.sh`).
+3. **The packages**, with CI. From here `sr_esp32` can be used by others. The ESP-IDF component
+   (`tools/check/esp_idf.sh`) and the PlatformIO package (`tools/check/package.py`) are built.
 4. **Resources**: the pack's half of `files_esp32.cpp`, which is built, the CMake function and the
    example.
 5. **The boards' panels**: `sr_esp32_board_display_create()`. Built, with the I2C bus that the

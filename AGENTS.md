@@ -13,8 +13,8 @@ same shared code behind a thin platform layer:
 
 - **ESP32-S3** (primary): PlatformIO and Arduino, for small SPI, QSPI and parallel
   panels. Hence `PROGMEM`, 565 pixels and fixed point everywhere.
-- **macOS** (AppKit), **Linux** (Xlib) and **Windows** (Win32 and GDI): desktop harnesses for
-  developing and checking the library.
+- **macOS** (AppKit), **Linux** (Xlib) and **Windows** (Win32 and GDI): harnesses for
+  developing the library.
 
 ## Layout
 
@@ -30,8 +30,8 @@ same shared code behind a thin platform layer:
   app's own meshes are in its `meshes/`. Single headers, included by bare name.
 - `apps/shared/`: the library's and fonts' implementation files, which the ESP-IDF component and
   (through `sources.txt`) every app but `hello_*` build: one path, for ccache.
-- `CMakeLists.txt`, `Kconfig`, `idf_component.yml`: the ESP-IDF component; `examples/`: projects
-  that use it.
+- `CMakeLists.txt`, `Kconfig`, `idf_component.yml`: the ESP-IDF component; `library.json`: the
+  PlatformIO package; `examples/`: projects that use them.
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `hello_platform/`, `orbit_camera/`,
@@ -52,8 +52,9 @@ same shared code behind a thin platform layer:
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c` the
   examples'; `regression.sh` (`.bat`) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite run; `standalone.sh`
-  builds the headers alone, in C and C++, `esp_idf.sh` the ESP-IDF component; `codegen.py` checks
-  the ESP32 build's pixel loops against `codegen.txt`, `check_trace.py` a `--trace`.
+  builds the headers alone, in C and C++, `esp_idf.sh` the component, `package.py` the package;
+  `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`, `check_trace.py` a
+  `--trace`.
 - `tools/docs/`: `doxygen2md.py`, the API wiki's pages from the headers' Doxygen;
   `tools/land_wiki.py` publishes them. `perfetto_picture.py`: a trace's frame as a picture. Notes:
   `tools/docs/AGENTS.md`.
@@ -116,14 +117,14 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   `--script FILE` (`docs/scripting.md`), never a screen capture or a temporary hook in the app. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it
   (`-c H W --cropOffset 1 1` for the top left: `0 0` crops the centre). The Mac has no `timeout`.
 - The Mac's Pythons (Apple's `python3` and MacPorts') have PyYAML: read YAML such as
-  `build.yml` with `python3` and `import yaml`, not Ruby. The repo's tools stay on the standard
-  library, which the runners have.
+  `build.yml` with `python3` and `import yaml`, not Ruby. The repo's tools use the standard
+  library alone.
 - A background command runs unpiped (no `| tail`): its output file shows progress while it
   runs, and a prompt such as Touch ID's; read its end once it finishes.
 - Performance is measured on the ESP32, not the hosts: `/perf` (`.claude/skills/perf/`).
 - Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
   into `platforms/desktop/build_flags.txt`, `platformio.ini`, `compile_flags.txt` and, in `lib/`,
-  `CMakeLists.txt` and `idf_component.yml`. A new app
+  `CMakeLists.txt`, `idf_component.yml` and `library.json`. A new app
   is a folder in `apps/` (`sources.txt` names what it builds from elsewhere; `resources/` holds
   files it ships).
 - `compile_flags.txt` and `.clangd` (root only: a second confuses editors) set up clangd for
