@@ -256,7 +256,7 @@ Add the repository to your env in `platformio.ini`:
 
 ```ini
 [env:my_board]
-platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
+platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.312-1/platform-espressif32.zip
 board = lilygo-t-display-s3
 framework = arduino
 lib_deps = https://github.com/m1k0s/sr_backbuffer.git
@@ -269,8 +269,9 @@ build_flags =
 To stay on one release, put its tag after the URL, as in `sr_backbuffer.git#v1.2.0`. The first
 release that is a PlatformIO library is the one after 1.1.0.
 
-- **The platform** must have ESP-IDF 5.5 or later, as pioarduino's above does. The Arduino
-  core of PlatformIO's own `espressif32` has an older one.
+- **The platform** must have ESP-IDF 5.5 or later, as pioarduino's above does, which needs PlatformIO
+  6.2 or later. The Arduino core of PlatformIO's own `espressif32` has an older one.
+- **The framework** is `arduino` or `espidf`.
 - **`lib_archive = yes`** links only the files that your program uses. Without it, this platform links
   the drivers of every board in `sr_esp32_board.h`, and ESP-IDF's I2C and ADC drivers with them.
 - **The pixel format** is `SR_PIXEL_RGB565_SWAPPED`, which is also the default, or `SR_PIXEL_RGB565`.
@@ -294,9 +295,6 @@ adds it to the heap before it calls them. With your own `app_main()` it isn't in
 Arduino's `initArduino()` there doesn't link. The package compiles the implementations, so don't define
 any `*_IMPLEMENTATION`. It doesn't have the Nuklear renderer. The projects in [`examples/`](examples)
 each have a `platformio.ini`.
-
-With `framework = espidf`, use PlatformIO 6.1: 6.2 fails to build any ESP-IDF project on the platform
-above, with `No module named 'SCons.Tool.FortranCommon'`.
 
 A project for a computer (`platform = native`) can use the package as well, without
 `sr_esp32.h` and `sr_esp32_board.h`. There, the pixel format can also be `SR_PIXEL_XRGB8888`.
