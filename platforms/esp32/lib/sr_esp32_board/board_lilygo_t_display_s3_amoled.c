@@ -6,6 +6,7 @@ static const sr_esp32_board_drivers_t drivers =
     .panel = &sr_esp32_panel_rm67162,
     .buttons = &sr_esp32_buttons_gpio,
     .power = &sr_esp32_power_adc,
+    .serial_port = serial_port_usb,
     .wiring =
     {
         // BOOT and, on V1, the key beside it. V2 has RST there and nothing on GPIO 21, which its

@@ -18,6 +18,9 @@
 static const sr_esp32_board_drivers_t drivers =
 {
     .panel = &sr_esp32_panel_qemu,
+    // QEMU emulates the USB Serial/JTAG port too, but its release of November 2026 connects it to
+    // nothing.
+    .serial_port = serial_port_uart,
 };
 
 const sr_esp32_board_t sr_esp32_board_qemu =

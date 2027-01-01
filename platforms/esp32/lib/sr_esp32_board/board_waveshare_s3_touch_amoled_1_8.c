@@ -9,6 +9,7 @@ static const sr_esp32_board_drivers_t drivers =
     .touch = { &sr_esp32_touch_ft3x68, &sr_esp32_touch_cst816 },
     .motion = &sr_esp32_motion_qmi8658,
     .power = &sr_esp32_power_axp2101,
+    .serial_port = serial_port_usb,
     .wiring =
     {
         .button_pins = { 0, -1 },   // BOOT. The PWR button goes to the AXP2101.
