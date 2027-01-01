@@ -12,7 +12,11 @@
 #   esp32       codegen.py --build (the timed env's build, and its pixel loops against
 #               codegen.txt) when lib/, apps/demo/, apps/content/, apps/shared/, platforms/esp32/ or
 #               platformio.ini changed; each other app whose folder changed, on that env
-#               (when PlatformIO is installed)
+#               (when PlatformIO is installed); then package.py --esp32, when examples/,
+#               platforms/esp32/lib/, library.json or package.py changed
+#   package     package.py (the PlatformIO package, in projects for this machine) when lib/,
+#               apps/content/fonts/, apps/shared/ or CMakeLists.txt changed and the esp32 step doesn't
+#               run it (when PlatformIO is installed)
 #   arduino     arduino.sh (no Arduino API in the sources) when lib/, apps/ or platforms/
 #               changed
 #   standalone  standalone.sh (the headers alone, as C99 and C++20) when lib/ or tools/check/ changed
@@ -111,6 +115,9 @@ desktop()
     done
 }
 
+# What package.py builds for the ESP32.
+package_esp32='^(examples|platforms/esp32/lib)/|^library\.json$|^tools/check/package\.py$'
+
 # One build after another: a build edits a file in the framework's package. codegen.py --build
 # first, as it reads the test app's build.
 esp32()
@@ -121,6 +128,9 @@ esp32()
     for app in $others; do
         SR_APP=$app tools/pio_lock.py "$pio" run -e T-Display-S3-AMOLED-touch || return 1
     done
+    if touches "$package_esp32"; then
+        python3 -I tools/check/package.py --esp32 || return 1
+    fi
 }
 
 [ -z "$apps" ] || step desktop desktop
@@ -156,7 +166,10 @@ fi
 if touches '^(lib|apps|platforms/(common|desktop|posix)|external|tools/check)/'; then
     step regression tools/check/regression.sh macos esp32 examples
 fi
-if touches '^(lib|apps|platforms/esp32)/|^platformio\.ini$'; then
+if [ -n "$pio" ] && ! touches "$package_esp32" && touches '^(lib|apps/content/fonts|apps/shared)/|^CMakeLists\.txt$'; then
+    step package python3 -I tools/check/package.py
+fi
+if touches '^(lib|apps|platforms/esp32)/|^platformio\.ini$' || touches "$package_esp32"; then
     if [ -n "$pio" ]; then
         step esp32 esp32
     else

@@ -8,9 +8,9 @@
 # the test app with every REPORT_* switch (snapshots and reports, off otherwise) once on each
 # platform; the regression tests (every scene's frames against the golden hashes, asserts on: on
 # Linux, under the sanitizers too, and with both Windows compilers); the ESP32 build's pixel loops
-# (codegen.py); the ESP-IDF component, in a project of its own (esp_idf.sh); no Arduino API in the
-# sources (arduino.sh, in the Linux job); and the headers alone, as C99 and C++20 (standalone.sh,
-# there too). Coverage runs on master alone. It runs on the local
+# (codegen.py); the ESP-IDF component and the PlatformIO package, in projects of their own (esp_idf.sh,
+# package.py); no Arduino API in the sources (arduino.sh, in the Linux job); and the headers alone, as
+# C99 and C++20 (standalone.sh, there too). Coverage runs on master alone. It runs on the local
 # Gitea (tools/ci), whose runners take the same labels, every job on every push: that is what
 # sessions verify with (tools/ci.py). A push to master there
 # runs no job of these if it changes nothing they read (tools/ci_inputs.py: notes, most tools and
@@ -411,6 +411,8 @@ jobs:
       - run: SR_APP=scene_raid pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=power_test pio run -e T-Display-S3-AMOLED-touch
       - run: PLATFORMIO_BUILD_FLAGS='-DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DREPORT_TRACE=1 -DCLOCK_STEP_MS=33 -DSR_PROBES=1 -DSR_PROBE_HOOKS=1' pio run -e T-Display-S3-AMOLED-touch
+      # The library as a project's package, and its examples.
+      - run: python3 -I tools/check/package.py --esp32
       # The test app's motion scene, on a board with a motion sensor.
       - run: PLATFORMIO_BUILD_FLAGS='-DTEST_MOTION=1' pio run -e Waveshare-S3-Touch-AMOLED
       - name: ccache's hits

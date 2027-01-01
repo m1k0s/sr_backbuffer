@@ -1,0 +1,73 @@
+{
+  "$schema": "https://raw.githubusercontent.com/platformio/platformio-core/develop/platformio/assets/schema/library.json",
+  "name": "sr_backbuffer",
+  "version": "1.1.0",
+  "description": "A fixed-point software rasteriser for small displays: 2D shapes, text, images and gradients, 3D meshes, a scene graph and asset packs. It draws whole frames or, where a frame doesn't fit in RAM, bands of rows",
+  "keywords": ["graphics", "display", "lcd", "amoled", "tft", "2d", "3d", "rasterizer", "font", "fixed-point"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/m1k0s/sr_backbuffer.git"
+  },
+  "license": "Zlib",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": ["sr_backbuffer.h", "sr_3d.h", "sr_3d_scene.h", "sr_assets.h", "sr_esp32.h", "sr_esp32_board.h"],
+  "examples": [
+    {
+      "name": "esp_lcd_panel",
+      "base": "examples/esp_lcd_panel/main",
+      "files": ["main.c", "panel.h", "panel_t_display_s3.c", "panel_st7789_spi.c"]
+    },
+    {
+      "name": "board_touch",
+      "base": "examples/board_touch/main",
+      "files": ["main.c"]
+    }
+  ],
+  "build": {
+    "srcDir": ".",
+    "includeDir": "lib/backbuffer",
+    "srcFilter": [
+      "-<*>",
+      "+<apps/shared/>",
+      "+<platforms/esp32/lib/sr_esp32/>",
+      "+<platforms/esp32/lib/sr_esp32_board/>"
+    ],
+    "unflags": ["-Os", "-Og"],
+    "flags": [
+      "-O2",
+      "-Ilib/backbuffer",
+      "-Ilib/sr_3d",
+      "-Ilib/sr_3d_scene",
+      "-Ilib/sr_assets",
+      "-Iapps/content/fonts",
+      "-Iplatforms/esp32/lib/sr_esp32",
+      "-Iplatforms/esp32/lib/sr_esp32_board",
+      "-Wno-unused-parameter",
+      "-Wno-missing-field-initializers",
+      "-Wno-implicit-fallthrough"
+    ]
+  },
+  "export": {
+    "include": [
+      "library.json",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md",
+      "README.md",
+      "CHANGELOG.md",
+      "lib/backbuffer/*.h",
+      "lib/sr_3d/*.h",
+      "lib/sr_3d_scene/*.h",
+      "lib/sr_assets/*.h",
+      "apps/shared/*.c",
+      "apps/content/fonts/*",
+      "platforms/esp32/lib/sr_esp32/*",
+      "platforms/esp32/lib/sr_esp32_board/*",
+      "examples/*/README.md",
+      "examples/*/platformio.ini",
+      "examples/*/CMakeLists.txt",
+      "examples/*/sdkconfig.defaults*",
+      "examples/*/main/*"
+    ]
+  }
+}
