@@ -68,6 +68,7 @@ typedef struct
     void (*set_brightness)(int32_t level);
 } panel_driver_t;
 
+extern const panel_driver_t sr_esp32_panel_qemu;    // The window of Espressif's QEMU.
 extern const panel_driver_t sr_esp32_panel_rm67162; // LilyGO's T-Display-S3-AMOLED, with touch or without.
 extern const panel_driver_t sr_esp32_panel_sh8601;  // Waveshare's ESP32-S3-Touch-AMOLED-1.8: V1's SH8601 and V2's CO5300.
 extern const panel_driver_t sr_esp32_panel_st7789;  // LilyGO's T-Display-S3.

@@ -17,6 +17,7 @@
 #   tools/board.py ENV --trace frames.json --app scene_raid   where each frame's time goes, on a timeline
 #   tools/board.py ENV --flags "-DTEST_3D_SCENE=1 -DREPORT_FPS=1" --input "wait 3000; right 5000; left 300"
 #   tools/board.py ENV --esp-idf examples/esp_lcd_panel   an ESP-IDF project, such as the component's examples
+#   tools/board.py QEMU --app ruin_dash          in an emulator's window, with this terminal's keys
 #
 # --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), which replace (-D) or remove (-U)
 # the env's own definitions of the macros they name (platforms/esp32/flags.py), --app the app in
@@ -117,6 +118,12 @@
 # "CONFIG_SR_PIXEL_RGB565=y". It takes the options that read lines (--seconds, --grep, --until), not
 # those that need the platform's code, such as --perf, --snap and --input.
 #
+# The QEMU env runs in Espressif's emulator of the ESP32-S3 (tools/qemu.py, which installs it and has
+# the keys), in a window, until the window is closed, q is typed here or the run ends as another
+# would (--seconds, --until, --snap). --headless goes without the window, for 30 seconds. It takes the
+# options that build and read, but those that time: it runs at the computer's speed. Its flash is a
+# file in .pio (qemu_upload.py), so the app's files last, and no other build goes back on it.
+#
 # The board is ENV's ports in platformio_local.ini (hwgrep://SER=<serial>: by serial number, as
 # the ports swap); an env without them is refused, as PlatformIO would guess another board's
 # port, and one whose port matches no USB device is refused before building. The port is opened
@@ -128,12 +135,12 @@
 # /tmp/sr_backbuffer_boards/, where it writes its pid, checkout, arguments and start time. Another
 # run waits for the board, saying who has it, or with --no-wait exits with status 2. The lock goes
 # when its process ends, however it ends.
-import argparse, base64, collections, configparser, json, os, re, shlex, shutil, struct, subprocess, sys, tarfile, tempfile, time, zlib
+import argparse, base64, collections, configparser, json, math, os, re, shlex, shutil, struct, subprocess, sys, tarfile, tempfile, time, zlib
 
 # Each line as it comes, into a pipe or a file too, for whoever follows the output.
 sys.stdout.reconfigure(line_buffering=True)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pad_function, pio_lock, revision
+import pad_function, pio_lock, qemu, revision
 try:
     import fcntl
 except ImportError:
@@ -219,6 +226,7 @@ parser.add_argument('--trace-after', metavar='SECONDS', type=float, default=2, h
                     "after the board's first line (2)")
 parser.add_argument('--input', metavar='SCRIPT', help='press keys and touch the screen once the board starts, e.g. '
                     '"wait 2000; right 5000; touch 100 120 800", or @FILE to read the steps from FILE (docs/scripting.md)')
+parser.add_argument('--headless', action='store_true', help='with QEMU, no window: reads for 30 seconds, as from a board')
 parser.add_argument('-v', '--verbose', action='store_true', help="PlatformIO's output as it builds and flashes, on stderr")
 parser.add_argument('--args-from-head', action='store_true', help="add the HEAD commit's Board-Args trailer (tools/ci.py)")
 parser.add_argument('--check-args', action='store_true', help='check the arguments and exit, without pyserial (tools/ci.py)')
@@ -231,7 +239,8 @@ if args.perf:
     args.flags = f'-DTEST_PERF=1 {args.flags}'.strip()
     args.start = args.start or 'perf: begin'
     args.until = args.until or 'perf: end'
-seconds = args.seconds or (600 if args.perf else 30)
+emulated = args.env == 'QEMU'
+seconds = args.seconds or (600 if args.perf else math.inf if emulated and not args.headless else 30)
 if args.fps:
     if args.perf or args.snap or args.trace or args.start or args.until or args.grep:
         parser.error('--fps goes without --perf, --snap, --trace, --from, --until and --grep')
@@ -248,6 +257,11 @@ if args.fps:
 elif args.step is not None:
     parser.error('--step goes with --fps')
 timing = args.perf or args.fps
+if emulated and (timing or args.trace or args.esp_idf or args.read or args.keep):
+    parser.error('QEMU goes without --perf, --fps and --trace, as it runs at the computer\'s speed, and without '
+                 '--esp-idf, --read and --keep, which are for a board')
+if args.headless and not emulated:
+    parser.error('--headless goes with QEMU')
 if args.read and (args.flags or args.app or args.rev):
     parser.error('--read flashes nothing, so takes no --flags, --perf, --fps, --app or --rev')
 if args.esp_idf and (args.app or args.rev or args.read or timing or args.snap or args.trace or args.input or args.pad_function):
@@ -364,8 +378,9 @@ ELSEWHERE = (f'.\nA board on debian: tools/ci.py --{"perf" if args.perf else "bo
              f'same arguments')
 ini = configparser.ConfigParser(inline_comment_prefixes=(';',), interpolation=None)
 ini.read(os.path.join(repo, 'platformio_local.ini'))
-port = ini.get(f'env:{args.env}', 'monitor_port', fallback=None)
-if not port or (not args.read and not ini.get(f'env:{args.env}', 'upload_port', fallback=None)):
+# QEMU has no port, but one run at a time has the checkout's flash (claim_board).
+port = f'QEMU in {repo}' if emulated else ini.get(f'env:{args.env}', 'monitor_port', fallback=None)
+if not emulated and (not port or (not args.read and not ini.get(f'env:{args.env}', 'upload_port', fallback=None))):
     # A board set up here may be a variant of the env named (Waveshare-S3-Touch-AMOLED-V2).
     variants = [s[4:] for s in ini.sections() if s.startswith(f'env:{args.env}-') and ini.has_option(s, 'monitor_port')]
     here = f'; set up here: {", ".join(variants)}' if variants else ''
@@ -374,6 +389,9 @@ if not port or (not args.read and not ini.get(f'env:{args.env}', 'upload_port', 
 pio = os.environ.get('PIO') or os.path.expanduser('~/.platformio/penv/bin/pio')
 if not os.path.exists(pio):
     pio = shutil.which('pio') or sys.exit('board.py: no PlatformIO (PIO, ~/.platformio or pio on the PATH)')
+
+if emulated and not qemu.find():
+    sys.exit('board.py: no QEMU: tools/qemu.py --install downloads Espressif\'s')
 
 # A port PlatformIO finds by USB serial number (hwgrep://SER=...) must be plugged in here: fail
 # now rather than after a build.
@@ -756,10 +774,13 @@ def heading():
     print(f'board.py: begin {args.env}' + (f', {what}' if what else ''), flush=True)
 
 
-def read():
+def read(tree):
     # Whole lines only: a read that times out mid-line keeps the part for the next.
     give_up = time.monotonic() + open_seconds
     while True:
+        if emulated:
+            board = qemu.Emulator(os.path.join(tree, '.pio', 'qemu_flash.bin'), not args.headless, args.app or 'demo')
+            break
         try:
             board = serial.serial_for_url(port, 115200, timeout=0.2)
             break
@@ -767,7 +788,8 @@ def read():
             if time.monotonic() > give_up:
                 raise
             time.sleep(0.5)
-    progress(f'reading {args.env} for {seconds:.0f} s at most')
+    progress(f'reading {args.env} ' + ('until its window is closed or q is typed' if seconds == math.inf else
+                                      f'for {seconds:.0f} s at most'))
     deadline = time.monotonic() + seconds
     lines = [] if args.start is None else None
     panics = []
@@ -777,7 +799,7 @@ def read():
     began = None    # when --input's script starts: the board's first line, or 3 s in
     opened = time.monotonic()
     with board:
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not (emulated and board.ended()):
             if capture:
                 capture.poll()
             while schedule and began is not None and time.monotonic() - began >= schedule[0][0]:
@@ -819,9 +841,9 @@ def read():
 def report_missed(lines):
     # Why the output may be empty: a wrong filter, a line without a newline, a quiet board.
     if missed['bytes'] == 0:
-        progress(f'nothing came from the board in {seconds:.0f} s')
+        progress('nothing came from the board' + (f' in {seconds:.0f} s' if seconds < math.inf else ''))
         # Only when the run expected lines: a build without a REPORT_ flag may print nothing.
-        if not args.read and (args.until or args.start or args.grep or args.snap or args.trace):
+        if not args.read and not emulated and (args.until or args.start or args.grep or args.snap or args.trace):
             progress(f'press RST on {args.env}: a board left in download mode after a flash doesn\'t run the new '
                      'build; if it still sends nothing, read longer (--read --seconds 60) to see a panic at boot')
         return
@@ -979,7 +1001,7 @@ flags = '' if args.read else args.flags
 live = args.start is None and not pads and not against and not stepped
 if live:
     heading()
-flashed = not args.read and bool(flags or args.app or args.esp_idf or args.rev or args.pad_function)
+flashed = not args.read and not emulated and bool(flags or args.app or args.esp_idf or args.rev or args.pad_function)
 trees = []      # (tree, what flash() says it is at, its functions' pads, runs), REV's first with --against
 runs = []
 try:
@@ -1008,7 +1030,7 @@ try:
                     flash_esp_idf(args.esp_idf, flags)
                 elif not args.read:
                     flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree, at, padded)
-                lines, ended, panics = read()
+                lines, ended, panics = read(tree)
                 runs.append((label, lines))
                 if args.fps and not panics and not frame_rates(lines):
                     ended = 'without a frame rate'

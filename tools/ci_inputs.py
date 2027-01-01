@@ -35,7 +35,7 @@ UNREAD = re.compile(r'''^(?!apps/[^/]+/resources/)(
     .*\.md
     |(docs|\.claude|\.zed|unity_exporter(?!/native/|/package/Runtime/|/package/package\.json$)|tools/(icons|fonts))/.*
     |LICENSE|compile_flags\.txt|\.(clangd|editorconfig|mailmap)
-    |tools/(board|boards|ci|debian|issues|land|land_wiki|loc|retro)\.py
+    |tools/(board|boards|ci|debian|issues|land|land_wiki|loc|qemu|retro)\.py
     |tools/(precommit\.sh|verify\.sh|verify\.bat)
     |tools/(assets/convert_corpus|docs/perfetto_picture)\.py
     |tools/ci/(?!check_workflows\.py$).*
