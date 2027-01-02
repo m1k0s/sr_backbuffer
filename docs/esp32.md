@@ -189,7 +189,13 @@ python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
 idf.py qemu --graphics
 ```
 
-It shows what the program draws, but not how fast a board would draw it. It has no buttons or touch.
+The window shows what the program draws, but not how fast a board would draw it. In your own
+project, the window's keys and mouse don't reach the program: `sr_esp32_board_read_buttons()` and
+`sr_esp32_board_read_touch()` read nothing there.
+
+The apps in this repository do get them. `tools/board.py QEMU --app ruin_dash` builds a game and
+runs it in the emulator, where the keys are a board's buttons and the mouse, with its left button
+down, is a finger on the screen. `tools/qemu.py --install` installs the emulator for it.
 
 ## Buttons, touch, motion and power
 

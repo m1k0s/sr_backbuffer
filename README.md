@@ -209,9 +209,10 @@ for (uint32_t frame = 1; ; ++frame)
 }
 ```
 
-On LilyGO's T-Display-S3 and T-Display-S3-AMOLED (with touch or without), on Waveshare's
-ESP32-S3-Touch-AMOLED-1.8 and in Espressif's emulator, `sr_esp32_board_display_create()` starts the
-panel as well, and the board's buttons, touch screen, motion sensor and power can be read:
+On LilyGO's T-Display-S3 and T-Display-S3-AMOLED (with touch or without) and on Waveshare's
+ESP32-S3-Touch-AMOLED-1.8, `sr_esp32_board_display_create()` starts the panel as well, and the board's
+buttons, touch screen, motion sensor and power can be read. Without a board, the same call shows the
+display in a window of Espressif's emulator:
 
 ```c
 #include "sr_esp32_board.h"
