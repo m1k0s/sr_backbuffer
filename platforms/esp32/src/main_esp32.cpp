@@ -1418,9 +1418,18 @@ void loop()
 extern "C" void app_main(void)
 {
     esp32_start();
+    uint32_t delayed_ms = board_millis();
     for (;;)
     {
         esp32_frame();
+        // The main task is on core 0 by default, whose idle task ESP-IDF's watchdog expects to run at
+        // least every 5 seconds. An app that never waits would leave it no time. Arduino's loop task
+        // needs no delay, as its watchdog leaves core 1 out.
+        if (board_millis() - delayed_ms >= 1000)
+        {
+            vTaskDelay(1);
+            delayed_ms = board_millis();
+        }
     }
 }
 #endif
