@@ -297,8 +297,10 @@ ESP-IDF's defaults give:
   (`xTaskCreatePinnedToCore()`).
 - **Flash:** about 800 KB more code, so choose a partition table with more room for the program than
   the default's 1 MB.
-- **PSRAM:** a z-buffer is the size of the screen and comes from `sr_esp32_allocator()`, which uses
-  PSRAM for large blocks. Turn PSRAM on in `menuconfig`.
+- **PSRAM:** turn it on in `menuconfig`, under Component config > ESP PSRAM. Although the display
+  draws in bands, a z-buffer covers the whole screen. It takes 2 bytes a pixel, which is 109 KB at
+  320x170 and 330 KB at 368x448. Create it with `sr_esp32_allocator()`, which takes large blocks
+  from PSRAM.
 
 [`examples/resources/`](../examples/resources/README.md) has all three.
 
