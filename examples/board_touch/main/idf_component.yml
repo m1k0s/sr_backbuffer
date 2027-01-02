@@ -1,5 +1,6 @@
 dependencies:
-  # This repository. In a project of your own, name its URL instead of the path:
-  #   git: https://github.com/m1k0s/sr_backbuffer.git
-  sr_backbuffer:
-    path: ../../..
+  # From the component registry, unless the library is at override_path, as it is in its repository. In
+  # a project of your own, leave override_path out.
+  m1k0s/sr_backbuffer:
+    version: "^1.2.0"
+    override_path: ../../..

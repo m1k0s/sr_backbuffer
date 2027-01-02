@@ -14,7 +14,7 @@ reading it from where it is, so keep it with the project, such as in its `Packag
 the libraries of macOS, Windows and Linux, and the source that iOS, Android and Web players are
 built with. To update, add the newer release's file in the same way.
 
-The package has the library's version: 1.1.0 of the package draws with sr_backbuffer 1.1.0 and
+The package has the library's version: 1.2.0 of the package draws with sr_backbuffer 1.2.0 and
 exports packs for it. The C# API is new and may still change in a minor version.
 
 ### From a checkout

@@ -5,7 +5,7 @@
 # From a checkout of a release's tag, by whoever has the registries' accounts:
 #   compote component upload --namespace m1k0s --name sr_backbuffer --commit-sha COMMIT     (--dry-run first)
 #   pio pkg publish --owner m1k0s
-version: "1.1.0"
+version: "1.2.0"
 description: >-
   A fixed-point software rasteriser for small displays: 2D shapes, text, images and gradients, 3D
   meshes, a scene graph and asset packs. It draws whole frames or, where a frame doesn't fit in RAM,

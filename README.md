@@ -26,7 +26,7 @@ particles](docs/screenshots.png)
 ![2D: the landscape and the plain of blocks of Procedural Worlds, Alien March, and antialiased
 circles, ellipses, sectors, arcs and rounded rects](docs/screenshots_2d.png)
 
-The current release is 1.1.0. Its API is stable: see [Versions](#versions).
+The current release is 1.2.0. Its API is stable: see [Versions](#versions).
 
 ## What's here
 

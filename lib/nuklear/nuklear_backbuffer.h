@@ -29,8 +29,8 @@
 
 // Released with one version of sr_backbuffer.h, this one's: a copy from another release may not
 // match it.
-#if SR_BACKBUFFER_VERSION != 0x010100
-#error "nuklear_backbuffer.h needs the sr_backbuffer.h of its own release, 1.1.0"
+#if SR_BACKBUFFER_VERSION != 0x010200
+#error "nuklear_backbuffer.h needs the sr_backbuffer.h of its own release, 1.2.0"
 #endif
 
 /**

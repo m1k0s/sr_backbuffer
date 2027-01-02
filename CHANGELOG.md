@@ -8,6 +8,8 @@ describes. A change to the pixels drawn is listed under Changed.
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-02
+
 ### Added
 
 - An ESP-IDF project can add the library as a component, by this repository's URL. The component
@@ -513,7 +515,8 @@ The first versioned release. Earlier history is in git.
   the same on clang, gcc, clang-cl and cl, with coverage and a check of the ESP32 build's pixel
   loops. A local CI that runs them on every platform, and runs the performance suite on boards.
 
-[Unreleased]: https://github.com/m1k0s/sr_backbuffer/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/m1k0s/sr_backbuffer/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/m1k0s/sr_backbuffer/releases/tag/v1.2.0
 [1.1.0]: https://github.com/m1k0s/sr_backbuffer/releases/tag/v1.1.0
 [1.0.0]: https://github.com/m1k0s/sr_backbuffer/releases/tag/v1.0.0
 [0.9.0]: https://github.com/m1k0s/sr_backbuffer/releases/tag/v0.9.0
