@@ -225,7 +225,7 @@ on it: each start-up step returns its failure to `..._create`, which logs it and
 **The task watchdog.** A program that draws without ever blocking starves the idle task, and
 ESP-IDF's watchdog fires after 5 seconds. On plain ESP-IDF `app_main` runs on core 0, whose idle
 task is watched by default. The documentation says to call `vTaskDelay(1)` about once a second, and
-the examples do. The platform's own `app_main` has the same gap.
+the examples and the platform's own `app_main` do.
 
 **Panels without an IO.** RGB and MIPI-DSI panels have a frame buffer that `esp_lcd` refreshes. They
 need another way to know when a band has been copied, so they are left out for now: `io` is
