@@ -16,12 +16,12 @@
     {
       "name": "esp_lcd_panel",
       "base": "examples/esp_lcd_panel/main",
-      "files": ["main.c", "panel.h", "panel_t_display_s3.c", "panel_st7789_spi.c"]
+      "files": ["main.c", "arduino.cpp", "panel.h", "panel_t_display_s3.c", "panel_st7789_spi.c"]
     },
     {
       "name": "board_touch",
       "base": "examples/board_touch/main",
-      "files": ["main.c"]
+      "files": ["main.c", "arduino.cpp"]
     },
     {
       "name": "resources",

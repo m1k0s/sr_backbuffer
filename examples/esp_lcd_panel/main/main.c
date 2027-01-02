@@ -20,6 +20,9 @@
 
 #define BALL_SIZE 60
 
+static panel_t panel;
+static sr_display_t* display;
+
 // Where something is that moves from 0 to range and back, a pixel every us_per_pixel microseconds.
 static int32_t bounce(int64_t us, int32_t us_per_pixel, int32_t range)
 {
@@ -38,42 +41,55 @@ static void draw(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, uint32_t fra
     sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)length, text, 8, 20, 0, 0, &noto_sans_regular_8pt_7b, SR_PIXEL_WHITE);
 }
 
+// Starts the panel and makes its display. Returns false if it can't, once it has logged why. Called by
+// app_main(), or by setup() (arduino.cpp).
+bool start(void)
+{
+    panel = panel_start();
+    display = sr_esp32_display_create(panel.io, panel.panel, panel.width, panel.height);
+    return display != NULL;
+}
+
+// Draws a frame, if the ball has moved since the last one. Called again and again by app_main(), or by
+// loop() (arduino.cpp).
+void draw_frame(void)
+{
+    static int64_t second;      // When the second began that frames counts.
+    static uint32_t frames;
+    static uint32_t frames_per_second;
+    static int32_t last_x = -1;
+    static int32_t last_y = -1;
+
+    const int64_t now = esp_timer_get_time();
+    if (now - second >= 1000000)
+    {
+        frames_per_second = frames;
+        frames = 0;
+        second = now;
+        ESP_LOGI("example", "%" PRIu32 " frames a second", frames_per_second);
+        // ESP-IDF's idle task must run now and then, or its watchdog complains: a program that
+        // draws all the time may never leave it any.
+        vTaskDelay(1);
+    }
+
+    const int32_t x = bounce(now, 5000, panel.width - BALL_SIZE);
+    const int32_t y = bounce(now, 8000, panel.height - BALL_SIZE);
+    // The panel shows this frame already.
+    if (x == last_x && y == last_y) { return; }
+    last_x = x;
+    last_y = y;
+
+    sr_display_wait(display);
+    draw(display->backbuffer, x, y, frames_per_second);
+    // The frame can still be being sent when this returns.
+    sr_display_present(display);
+    ++frames;
+}
+
+#if !defined(ARDUINO)
 void app_main(void)
 {
-    const panel_t panel = panel_start();
-    sr_display_t* display = sr_esp32_display_create(panel.io, panel.panel, panel.width, panel.height);
-    if (display == NULL) { return; }    // It has logged why.
-
-    int64_t second = esp_timer_get_time();
-    uint32_t frames = 0;
-    uint32_t frames_per_second = 0;
-    int32_t x = -1;
-    int32_t y = -1;
-    for (;;)
-    {
-        const int64_t now = esp_timer_get_time();
-        if (now - second >= 1000000)
-        {
-            frames_per_second = frames;
-            frames = 0;
-            second = now;
-            ESP_LOGI("example", "%" PRIu32 " frames a second", frames_per_second);
-            // ESP-IDF's idle task must run now and then, or its watchdog complains: a program that
-            // draws all the time may never leave it any.
-            vTaskDelay(1);
-        }
-
-        const int32_t last_x = x;
-        const int32_t last_y = y;
-        x = bounce(now, 5000, panel.width - BALL_SIZE);
-        y = bounce(now, 8000, panel.height - BALL_SIZE);
-        // The panel shows this frame already.
-        if (x == last_x && y == last_y) { continue; }
-
-        sr_display_wait(display);
-        draw(display->backbuffer, x, y, frames_per_second);
-        // The frame can still be being sent when this returns.
-        sr_display_present(display);
-        ++frames;
-    }
+    if (!start()) { return; }
+    for (;;) { draw_frame(); }
 }
+#endif

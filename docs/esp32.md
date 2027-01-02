@@ -76,9 +76,9 @@ build_flags =
 Include the headers and the fonts that you use. The package compiles their implementations, so don't
 define any `*_IMPLEMENTATION`. It doesn't have the Nuklear renderer.
 
-With Arduino, write the program with `setup()` and `loop()`, in a C++ file, if it needs PSRAM:
-Arduino adds PSRAM to the heap before it calls them. With an `app_main()` of your own it isn't in
-the heap, and calling Arduino's `initArduino()` there doesn't link.
+With Arduino, write the program with `setup()` and `loop()`, in a C++ file, and not with an
+`app_main()`. Yours would replace Arduino's, which adds PSRAM to the heap before it calls them, and
+calling Arduino's `initArduino()` from it doesn't link.
 
 A project for a computer (`platform = native`) can use the package as well, without `sr_esp32.h` and
 `sr_esp32_board.h`.
@@ -328,7 +328,9 @@ ESP-IDF's own defaults are not the fastest. In `menuconfig`, raise the processor
 
 ## Examples
 
-Each of these is a whole project, for ESP-IDF and for PlatformIO:
+Each of these is a whole project, for ESP-IDF and for PlatformIO. Its program is in `main/main.c`,
+which ESP-IDF starts with `app_main()`. With PlatformIO, which uses the Arduino framework there, it
+starts with the `setup()` and `loop()` in `main/arduino.cpp`.
 
 | Example | What it shows |
 |---|---|

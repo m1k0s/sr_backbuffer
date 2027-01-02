@@ -16,7 +16,7 @@ describes. A change to the pixels drawn is listed under Changed.
   compiles the implementations and the fonts, and `menuconfig` has its pixel format (`docs/esp32.md`).
 - A PlatformIO project can add the library with `lib_deps`, by this repository's URL, and set its pixel
   format in `build_flags` (`docs/esp32.md`). Its framework can be Arduino or ESP-IDF. The examples are
-  PlatformIO projects too.
+  PlatformIO projects too, which start with Arduino's `setup()` and `loop()`.
 - `sr_esp32.h`, a preview, has what an ESP-IDF project needs around the library:
   `sr_esp32_display_create()` makes a display on any panel that `esp_lcd` drives, which draws one band
   of rows while it sends another, and `sr_esp32_run_parallel()` draws 3D on both cores.
