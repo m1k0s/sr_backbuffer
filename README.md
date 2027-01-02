@@ -174,16 +174,20 @@ release. The first release that has the component is the one after 1.1.0.
 whether its driver is ESP-IDF's own or comes from the component registry:
 
 ```c
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include "sr_esp32.h"
 
 // The panel's IO and the panel, started with esp_lcd, and its size.
 sr_display_t* display = sr_esp32_display_create(io, panel, 320, 170);
-for (;;)
+for (uint32_t frame = 1; ; ++frame)
 {
     sr_display_wait(display);
     sr_clear(display->backbuffer, SR_PIXEL_BLACK);
     sr_fill_circle(display->backbuffer, SR_CLIP_CHECKED_NONE, 100, 60, 50, 50, SR_PIXEL_YELLOW);
     sr_display_present(display);
+    // ESP-IDF's idle task must run now and then, or its watchdog complains.
+    if (frame % 30 == 0) { vTaskDelay(1); }
 }
 ```
 
