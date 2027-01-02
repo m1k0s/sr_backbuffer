@@ -49,6 +49,11 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   `~/.platformio` (the board jobs) and the Mac's. To bump it, change all three
   (`~/.platformio/penv/bin/pip install platformio==<version>`); `pio upgrade` takes the newest,
   whatever is pinned.
+- What runs is `pioarduino`, a fork of PlatformIO that the ESP32 platform installs over it and doesn't
+  keep up to date. A board job's `IncompatiblePlatform: ... depends on PlatformIO Core` means that
+  debian's is too old for the platform that `platformio.ini` names (6.2.0.post1 counts as older than
+  6.2.0). With the user's OK, give debian the version that `pip list` shows on the Mac:
+  `~/.platformio/penv/bin/pip install pioarduino==<version>`.
 - Gitea runs expressions that GitHub refuses, and GitHub then runs none of the workflow's jobs:
   a context only where GitHub's table allows it (no `runner` or `env` in a job's `env:`; set
   such a value through `GITHUB_ENV` in a step). `check_workflows.py` checks this, in
