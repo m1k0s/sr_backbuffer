@@ -168,24 +168,25 @@ each platform here: an ESP32 panel's DMA, an AppKit view, an X11 window and a GD
 
 ### On an ESP32
 
-The repository is a component for ESP-IDF 5.5 and later. Name it in your project's
-`main/idf_component.yml`:
+The library is a component for ESP-IDF 5.5 and later, in
+[Espressif's registry](https://components.espressif.com/components/m1k0s/sr_backbuffer). Name it in
+your project's `main/idf_component.yml`:
 
 ```yaml
 dependencies:
-  sr_backbuffer:
-    git: https://github.com/m1k0s/sr_backbuffer.git
-    version: v1.2.0
+  m1k0s/sr_backbuffer: "~1.2.0"
 ```
 
-It is a PlatformIO library too, for the Arduino and ESP-IDF frameworks:
+It is in [PlatformIO's registry](https://registry.platformio.org/libraries/m1k0s/sr_backbuffer)
+too, for the Arduino and ESP-IDF frameworks:
 
 ```ini
-lib_deps = https://github.com/m1k0s/sr_backbuffer.git#v1.2.0
+lib_deps = m1k0s/sr_backbuffer@~1.2.0
 lib_archive = yes
 ```
 
-Both compile the implementations, so don't define any `*_IMPLEMENTATION`.
+Both compile the implementations, so don't define any `*_IMPLEMENTATION`. `~1.2.0` takes the newest
+1.2 release, but not 1.3.0, in which the headers for the ESP32 can [still change](#versions).
 
 `sr_esp32_display_create()` makes a display on any panel that you drive with ESP-IDF's `esp_lcd`.
 It draws a band of rows while it sends the one before, so a frame needn't fit in RAM, and 3D is drawn

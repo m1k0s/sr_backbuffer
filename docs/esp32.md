@@ -31,17 +31,17 @@ build it for the ESP32-C3.
 
 ## Adding it to an ESP-IDF project
 
-The library is a component for ESP-IDF 5.5 and later. Name it in your project's
-`main/idf_component.yml`, and the next build fetches it:
+The library is a component for ESP-IDF 5.5 and later, in
+[Espressif's registry](https://components.espressif.com/components/m1k0s/sr_backbuffer). Name it in
+your project's `main/idf_component.yml`, and the next build fetches it:
 
 ```yaml
 dependencies:
-  sr_backbuffer:
-    git: https://github.com/m1k0s/sr_backbuffer.git
-    version: v1.2.0
+  m1k0s/sr_backbuffer: "~1.2.0"
 ```
 
-`version` is a release's tag. Without it, you get the newest code, which may not have been released.
+`~1.2.0` takes the newest 1.2 release, but not 1.3.0, in which `sr_esp32.h` and `sr_esp32_board.h`
+can still change.
 
 Include the headers and the fonts that you use, such as `sr_3d.h` and `noto_sans_regular_8pt_7b.h`.
 The component compiles their implementations, so don't define any `*_IMPLEMENTATION`. It doesn't
@@ -49,14 +49,16 @@ have the Nuklear renderer.
 
 ## Adding it to a PlatformIO project
 
-Add the library to your env in `platformio.ini`:
+The library is in
+[PlatformIO's registry](https://registry.platformio.org/libraries/m1k0s/sr_backbuffer) too. Add it
+to your env in `platformio.ini`:
 
 ```ini
 [env:my_board]
 platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.312-1/platform-espressif32.zip
 board = lilygo-t-display-s3
 framework = arduino
-lib_deps = https://github.com/m1k0s/sr_backbuffer.git#v1.2.0
+lib_deps = m1k0s/sr_backbuffer@~1.2.0
 lib_archive = yes
 build_flags =
     -DSR_PIXEL_RGB565_SWAPPED
@@ -66,8 +68,8 @@ build_flags =
 - **`platform`** must have ESP-IDF 5.5 or later, as pioarduino's above does, which needs PlatformIO
   6.2 or later. The Arduino core of PlatformIO's own `espressif32` has an older one.
 - **`framework`** is `arduino` or `espidf`.
-- **`lib_deps`** ends with a release's tag. Without the tag, you get the newest code, which may not
-  have been released.
+- **`lib_deps`** takes the newest 1.2 release, but not 1.3.0, in which `sr_esp32.h` and
+  `sr_esp32_board.h` can still change.
 - **`lib_archive = yes`** links only the files that your program uses. Without it, this platform
   links the drivers of every board in `sr_esp32_board.h`, and ESP-IDF's I2C and ADC drivers with
   them.
