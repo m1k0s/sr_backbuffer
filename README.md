@@ -118,7 +118,17 @@ This is Nuklear's own demo, drawn by `nuklear_backbuffer.h`. Build `demo` with
 | `T-Display-S3-AMOLED` | LILYGO T-Display-S3-AMOLED without touch, V1 and V2 | works on V1; V2 not yet tried |
 | `Waveshare-S3-Touch-AMOLED` | Waveshare ESP32-S3-Touch-AMOLED-1.8, V1 (SH8601) and V2 (CO5300) | works |
 
-![The test app's 2D scenes on a T-Display-S3-AMOLED](docs/backbuffer.webp)
+![Ruin Dash playing itself on a T-Display-S3-AMOLED with touch, filmed beside a ruler in millimetres:
+relics picked up, a slide under a beam, a jump over water and a target kicked
+over](docs/ruin_dash_board.webp)
+
+This is Ruin Dash on the 1.91-inch panel of a T-Display-S3-AMOLED with touch. The game draws between
+about 25 and 40 frames a second here.
+
+![A USB power meter that reads 5.045 V, 0.0926 A and 0.467 W](docs/ruin_dash_power.webp)
+
+The board and its panel take about 0.47 W from USB while the game runs, as the meter it was plugged
+into shows.
 
 ## Using the libraries
 
