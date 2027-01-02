@@ -282,6 +282,23 @@ if (sr_esp32_resources_open("resources", &resources) == ESP_OK)
 }
 ```
 
+**4. Change a file** in the folder, then write only the pack, which takes a few seconds. In ESP-IDF, the
+command is the partition's label with `-flash` after it:
+
+```bash
+idf.py resources-flash monitor
+```
+
+It doesn't take `idf.py`'s `-p`. With more than one board plugged in, name the port in the environment
+variable `ESPPORT`.
+
+In PlatformIO, upload as usual. An upload leaves out what the board already has, so the program isn't
+written again:
+
+```bash
+pio run -t upload -t monitor
+```
+
 An `.srpack` file is an asset pack, with meshes, textures, fonts and scenes for
 [`sr_assets.h`](../lib/sr_assets/sr_assets.h). [The Unity package](../unity_exporter/README.md)
 exports them.

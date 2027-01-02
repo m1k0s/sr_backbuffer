@@ -6,21 +6,16 @@ in `resources/`, which the build packs and flashes with the program:
 - `teapot.srpack`, an asset pack with the mesh. The mesh is read in place, so it takes no RAM.
 - `caption.txt`, the caption.
 
-Change `caption.txt` and flash again, and the caption on the screen changes. The program prints it as
-well, when it starts.
-
 It needs ESP-IDF 5.5 or later. Build it and run it from this folder:
 
 ```bash
 idf.py set-target esp32s3
 idf.py menuconfig                 # Example > Board
 idf.py flash monitor
-idf.py resources-flash            # only the files, without the program
 ```
 
 With [PlatformIO](https://platformio.org), run `pio run -e <env> -t upload` in this folder instead, where
-`<env>` is one of those in `platformio.ini`. An upload leaves out what the board already has, so after a
-change to a file it writes only the files.
+`<env>` is one of those in `platformio.ini`.
 
 It takes the library from the repository that it is in, whose folder must be called `sr_backbuffer` for
 ESP-IDF. [The guide](../../docs/esp32.md) says how to add the library to a project of your own.
@@ -28,6 +23,22 @@ ESP-IDF. [The guide](../../docs/esp32.md) says how to add the library to a proje
 The boards are LilyGO's T-Display-S3-AMOLED with touch (the default) and without, LilyGO's T-Display-S3 and
 Waveshare's ESP32-S3-Touch-AMOLED-1.8. Choose the one that you have: on another, the screen usually stays
 dark and nothing is logged.
+
+## Changing a file
+
+Write another caption, then flash only the files:
+
+```bash
+echo "Hello from flash" > resources/caption.txt
+idf.py resources-flash monitor              # with ESP-IDF
+pio run -e <env> -t upload -t monitor       # with PlatformIO
+```
+
+The screen shows the new caption, and the program prints it when it starts. PlatformIO has no command of
+its own for the files, but an upload leaves out what the board already has, so it doesn't write the
+program again.
+
+If `teapot.srpack` is missing, the program logs that and draws nothing.
 
 ## In a project of your own
 
