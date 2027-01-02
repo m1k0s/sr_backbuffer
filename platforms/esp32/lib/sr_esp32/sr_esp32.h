@@ -12,8 +12,11 @@
 
 /**
  *  @file sr_esp32.h
- *  Describes what an ESP32 program needs around sr_backbuffer.h, on ESP-IDF's APIs alone. It has
- *  been run on the ESP32-S3 and is built for the ESP32-C3 too.
+ *  Describes what an ESP32 program needs around sr_backbuffer.h. It uses only ESP-IDF's APIs, not
+ *  Arduino's. It has been run on the ESP32-S3 and is built for the ESP32-C3 too.
+ *
+ *  This header is a preview in version 1.2.0 of the library: it can still change in 1.3.0. Code
+ *  written for it from then on compiles with every later 1.x release.
  *
  *  - **A display:** sr_esp32_display_create() makes one on any panel that ESP-IDF's esp_lcd drives
  *    through an IO, such as one on SPI, QSPI or a parallel bus.
@@ -57,7 +60,7 @@ typedef struct
 {
     uint16_t height;            ///< The panel's height in pixels, as it is turned: the last positional argument.
     uint16_t band_rows;         ///< How many rows are drawn and sent at a time. 0 for SR_ESP32_BAND_ROWS; height or more for a whole frame.
-    bool one_core;              ///< True to start no worker thread: 3D is then drawn on the calling task alone.
+    bool one_core;              ///< True to start no worker thread: 3D is then drawn only on the calling task.
     sr_allocator_t allocator;   ///< The allocator for the display and its recording. 0 for sr_esp32_allocator().
 } sr_esp32_display_args_t;
 

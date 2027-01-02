@@ -26,7 +26,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOXYGEN2MD = os.path.join("tools", "docs", "doxygen2md.py")
 # The folders whose changes alter the pages: doxygen2md.py's HEADER_FOLDERS and GUIDES', the tool
 # and its config.
-SOURCES = ["lib", "platforms/common", "docs", "tools/docs"]
+SOURCES = ["lib", "platforms/common", "platforms/esp32/lib", "docs", "tools/docs"]
 # A commit as the pages name it: in full in links, its first 8 digits in text.
 COMMIT = re.compile(r"\b[0-9a-f]{8}(?:[0-9a-f]{32})?\b")
 

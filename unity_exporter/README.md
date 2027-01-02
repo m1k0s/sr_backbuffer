@@ -14,7 +14,7 @@ reading it from where it is, so keep it with the project, such as in its `Packag
 the libraries of macOS, Windows and Linux, and the source that iOS, Android and Web players are
 built with. To update, add the newer release's file in the same way.
 
-The package has the library's version: 1.1.0 of the package draws with sr_backbuffer 1.1.0 and
+The package has the library's version: 1.2.0 of the package draws with sr_backbuffer 1.2.0 and
 exports packs for it. The C# API is new and may still change in a minor version.
 
 ### From a checkout
@@ -32,7 +32,7 @@ To use another checkout's exporter, change the path.
 
 Its libraries aren't in the checkout: the live view's Build It button builds them, or
 `unity_exporter/native/build.sh`. `unity_exporter/native/package.sh` packs a `.tgz` such as a
-release's, with the libraries of the system that it runs on, a Mac or Linux, alone.
+release's, but only with the libraries of the system that it runs on, a Mac or Linux.
 
 ### From copied scripts
 
@@ -135,7 +135,7 @@ editor, in Edit Mode and Play Mode, and in players, with Mono or IL2CPP, on:
 | Windows | x64 | |
 | Linux | x64 | glibc 2.34 or later, as in Ubuntu 22.04 and Debian 12 |
 | iOS | ARM64, and the simulator's | IL2CPP |
-| Android | ARM64 and ARMv7 | IL2CPP alone: a new project's Scripting Backend may be Mono |
+| Android | ARM64 and ARMv7 | Only IL2CPP: a new project's Scripting Backend may be Mono |
 | Web | WebAssembly | IL2CPP, and 3D is drawn on one thread |
 
 It needs a library, which the live view's Build It button builds, or `unity_exporter/native/build.sh`
@@ -192,8 +192,8 @@ public class Game : MonoBehaviour
   same without the component, to draw when you like. `screen.PixelAt(hit.textureCoord)` gives the
   pixel for `World.Pick()`.
 - **Threads.** 3D in an `SR.Screen` or an `SR.Display` is drawn on every processor, or on
-  `SR.Threads.count` threads: 1 is the calling one alone, as it always is on the Web. It is queued, then drawn together at the
-  next 2D call or in `Present()`, which `SR.Screen` calls after `draw`. Until then, leave the meshes,
+  `SR.Threads.count` threads: 1 is only the calling one, as it always is on the Web. It is queued, then
+  drawn together at the next 2D call or in `Present()`, which `SR.Screen` calls after `draw`. Until then, leave the meshes,
   textures and materials that it uses as they are, and the fog that a world's `fog` refers to. Nodes
   can change at once, and `Dispose()` draws what is queued first. An `SR.Backbuffer` made with `new`
   is drawn at once, on the calling thread. Call the library from one thread at a time.
@@ -206,7 +206,7 @@ public class Game : MonoBehaviour
   platform that is active. Nothing else changes in a script, unless it uses `SR.Pixel.bits`, which is
   then a `ushort`, or compares a pixel's `Color32` with the colour that it was drawn in, which has lost its
   low bits: compare it with that colour as an `SR.Pixel`. The packs' thumbnails are in RGB565 then too. A
-  symbol given to one build alone (`BuildPlayerOptions.extraScriptingDefines`) isn't enough: the player is
+  symbol given to only one build (`BuildPlayerOptions.extraScriptingDefines`) isn't enough: the player is
   built without the library that it needs.
 - **Coordinates.** Unity's z is away from the viewer and the library's is towards it.
   `SR.Convert.ToSR()` and `SR.Convert.ToUnity()` turn positions, rotations, transforms and cameras.

@@ -10,8 +10,8 @@ where most of it is developed and tested.
 ![Procedural Worlds flying over the sea to a rocky, green coast, at the T-Display-S3-AMOLED's
 536x240](docs/landscape.webp)
 
-`procedural_worlds` makes this landscape up as it draws it, with `sr_backbuffer.h`'s 2D polygons
-alone and no depth buffer.
+`procedural_worlds` makes this landscape up as it draws it. It uses only `sr_backbuffer.h`'s 2D
+polygons, with no depth buffer.
 
 ![The pack viewer: an arena of trees, columns and a gate, with its trophy selected, under windows
 that list the pack and the scene's hierarchy and edit the trophy's placement](docs/pack_viewer.png)
@@ -26,7 +26,7 @@ particles](docs/screenshots.png)
 ![2D: the landscape and the plain of blocks of Procedural Worlds, Alien March, and antialiased
 circles, ellipses, sectors, arcs and rounded rects](docs/screenshots_2d.png)
 
-The current release is 1.1.0. Its API is stable: see [Versions](#versions).
+The current release is 1.2.0. Its API is stable: see [Versions](#versions).
 
 ## What's here
 
@@ -36,7 +36,7 @@ the apps run on.
 | Part | Where | What it is |
 |---|---|---|
 | **sr_backbuffer.h** | `lib/backbuffer/` | The rasteriser: backbuffers, 2D drawing, text, images, triangles with interpolated attributes, and displays that send frames whole or a band of rows at a time. |
-| **sr_3d.h** | `lib/sr_3d/` | Meshes, materials and lighting, a camera, a z-buffer, animated meshes and an animator, drawn on several threads. Needs `sr_backbuffer.h` alone. |
+| **sr_3d.h** | `lib/sr_3d/` | Meshes, materials and lighting, a camera, a z-buffer, animated meshes and an animator, drawn on several threads. Needs only `sr_backbuffer.h`. |
 | **sr_3d_scene.h** | `lib/sr_3d_scene/` | A scene graph: worlds that prefabs are instantiated into, whose nodes are animated and picked, and that are drawn in one call, sorted by layer and distance. Needs `sr_backbuffer.h` and `sr_3d.h`. |
 | **sr_assets.h** | `lib/sr_assets/` | Asset packs: textures, sprites, materials, meshes, animation clips, fonts, prefabs and scenes in one file, read in place. Needs `sr_backbuffer.h`, `sr_3d.h` and `sr_3d_scene.h`. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
@@ -132,10 +132,10 @@ into shows.
 
 ## Using the libraries
 
-In an ESP-IDF project, [add the repository as a component](#with-esp-idf), and in a PlatformIO one
-[as a library](#with-platformio). Anywhere else, copy the headers you need from `lib/` into your
-project. Include them the same way everywhere, and in exactly one C or C++20 file define the
-implementation first:
+In a project for an ESP32, with ESP-IDF or PlatformIO, [add the repository as a
+dependency](#on-an-esp32). Anywhere else, copy the headers you need from `lib/` into your project.
+Include them the same way everywhere, and in exactly one C or C++20 file define the implementation
+first:
 
 ```c
 #define SR_BACKBUFFER_IMPLEMENTATION
@@ -166,7 +166,7 @@ sr_display_present(display);
 `sr_display_create()` takes your screen's send and wait functions. `platforms/` has them for
 each platform here: an ESP32 panel's DMA, an AppKit view, an X11 window and a GDI one.
 
-### With ESP-IDF
+### On an ESP32
 
 The repository is a component for ESP-IDF 5.5 and later. Name it in your project's
 `main/idf_component.yml`:
@@ -175,13 +175,21 @@ The repository is a component for ESP-IDF 5.5 and later. Name it in your project
 dependencies:
   sr_backbuffer:
     git: https://github.com/m1k0s/sr_backbuffer.git
+    version: v1.2.0
 ```
 
-A line under `git` with a release's tag, such as `version: v1.2.0`, keeps the project on that
-release. The first release that has the component is the one after 1.1.0.
+It is a PlatformIO library too, for the Arduino and ESP-IDF frameworks:
 
-`sr_esp32_display_create()` makes a display on any panel that you drive with ESP-IDF's `esp_lcd`,
-whether its driver is ESP-IDF's own or comes from the component registry:
+```ini
+lib_deps = https://github.com/m1k0s/sr_backbuffer.git#v1.2.0
+lib_archive = yes
+```
+
+Both compile the implementations, so don't define any `*_IMPLEMENTATION`.
+
+`sr_esp32_display_create()` makes a display on any panel that you drive with ESP-IDF's `esp_lcd`.
+It draws a band of rows while it sends the one before, so a frame needn't fit in RAM, and 3D is drawn
+on both cores of a chip that has two:
 
 ```c
 #include <freertos/FreeRTOS.h>
@@ -201,12 +209,10 @@ for (uint32_t frame = 1; ; ++frame)
 }
 ```
 
-It draws a band of rows while it sends the one before, so a frame needn't fit in RAM, and 3D is
-drawn on both cores of a chip that has two. [`examples/esp_lcd_panel/`](examples/esp_lcd_panel) is a
-whole project, for a LilyGO T-Display-S3 or an ST7789 on SPI.
-
 On LilyGO's T-Display-S3 and T-Display-S3-AMOLED (with touch or without) and on Waveshare's
-ESP32-S3-Touch-AMOLED-1.8, `sr_esp32_board_display_create()` starts the panel as well:
+ESP32-S3-Touch-AMOLED-1.8, `sr_esp32_board_display_create()` starts the panel as well, and the board's
+buttons, touch screen, motion sensor and power can be read. Without a board, the same call shows the
+display in a window of Espressif's emulator:
 
 ```c
 #include "sr_esp32_board.h"
@@ -214,104 +220,13 @@ ESP32-S3-Touch-AMOLED-1.8, `sr_esp32_board_display_create()` starts the panel as
 sr_display_t* display = sr_esp32_board_display_create(&sr_esp32_board_lilygo_t_display_s3_amoled, sr_display_rotation_90);
 ```
 
-The display can then be turned, dimmed and switched off. `sr_esp32_board_read_buttons()`,
-`sr_esp32_board_read_touch()`, `sr_esp32_board_read_motion()` and `sr_esp32_board_read_power()` read
-what else the board has. `sr_esp32_board_start_serial()` starts the serial port that the board is
-flashed through, for bytes to and from a computer. Only the drivers of the board that you name are
-linked.
-[`examples/board_touch/`](examples/board_touch) is a whole project, which draws where the screen is
-touched.
+[docs/esp32.md](docs/esp32.md) is the whole guide: `platformio.ini`'s other lines, the boards, files
+that are flashed with the program and read in place, the settings and what to do when something
+doesn't work. [`examples/`](examples) has three projects to start from: a panel of your own, a board's
+touch screen and a mesh read from flash.
 
-To run a program without a board, name `sr_esp32_board_qemu`, which is Espressif's emulator of the
-ESP32-S3 with a window for the panel. `idf.py qemu --graphics` builds the project and runs it there,
-once ESP-IDF's `idf_tools.py install qemu-xtensa` has installed the emulator.
-
-`sr_esp32_resources_open()` opens a pack of files in a flash partition, and
-`sr_esp32_resources_find()` gives a file's bytes, which are read in place and take no RAM. To make the
-pack from a folder and flash it with the program, name a data partition of your partition table and the
-folder in your component's `CMakeLists.txt`, after `idf_component_register()`:
-
-```cmake
-sr_backbuffer_create_resources_image(resources ../resources)
-```
-
-[`examples/resources/`](examples/resources) is a whole project, which draws a mesh from a file.
-
-Both headers have been run on the ESP32-S3 alone, and they can still change: they are a preview in the
-first release that has them.
-
-Include the other headers and the fonts that you use, such as `sr_3d.h` and
-`noto_sans_regular_8pt_7b.h`. The component compiles their implementations, so don't define any
-`*_IMPLEMENTATION`. It doesn't have the Nuklear renderer.
-
-`idf.py menuconfig` has the component's settings, under Component config > sr_backbuffer:
-
-- **The pixel format** is `SR_PIXEL_RGB565_SWAPPED` or `SR_PIXEL_RGB565`, for the library and your
-  program alike.
-- **The hot drawing code** runs from internal RAM, of which it takes up to 10 KB.
-- **The library is compiled with `-O2`**, whatever your project's optimisation level is.
-
-Set the headers' other switches in the project's `CMakeLists.txt`, between its `include()` and its
-`project()`. A `#define` in your own code doesn't reach the library's files.
-
-```cmake
-idf_build_set_property(COMPILE_DEFINITIONS "SR_DITHER=0" APPEND)
-```
-
-ESP-IDF's own defaults are not the fastest. In `menuconfig`, raise the processor's speed, which is
-160 MHz where an ESP32-S3 can run at 240, and turn off assertions. Drawing 3D meshes adds about
-800 KB to a program, so choose a partition table with more room for it than the default's 1 MB. It
-also takes 3 KB of stack or more, so give `app_main()`'s task more than the default's 3.5 KB, such as
-8 KB.
-
-### With PlatformIO
-
-Add the repository to your env in `platformio.ini`:
-
-```ini
-[env:my_board]
-platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.312-1/platform-espressif32.zip
-board = lilygo-t-display-s3
-framework = arduino
-lib_deps = https://github.com/m1k0s/sr_backbuffer.git
-lib_archive = yes
-build_flags =
-    -DSR_PIXEL_RGB565_SWAPPED
-    -DSR_HOT_SECTION=\".iram1.sr_hot\"
-```
-
-To stay on one release, put its tag after the URL, as in `sr_backbuffer.git#v1.2.0`. The first
-release that is a PlatformIO library is the one after 1.1.0.
-
-- **The platform** must have ESP-IDF 5.5 or later, as pioarduino's above does, which needs PlatformIO
-  6.2 or later. The Arduino core of PlatformIO's own `espressif32` has an older one.
-- **The framework** is `arduino` or `espidf`.
-- **`lib_archive = yes`** links only the files that your program uses. Without it, this platform links
-  the drivers of every board in `sr_esp32_board.h`, and ESP-IDF's I2C and ADC drivers with them.
-- **The pixel format** is `SR_PIXEL_RGB565_SWAPPED`, which is also the default, or `SR_PIXEL_RGB565`.
-- **`SR_HOT_SECTION`** is optional. It runs the hot drawing code from internal RAM, which is faster
-  and takes up to 10 KB.
-
-Set the headers' other switches in `build_flags` too, as a `#define` in your own code doesn't reach
-the library's files. The library is always compiled with `-O2`.
-
-For a pack of files that `sr_esp32_resources_open()` opens, name a data partition of your partition table
-and a folder in the project. Every upload then writes the pack if it has changed:
-
-```ini
-board_build.partitions = partitions.csv
-custom_sr_backbuffer_resources = resources resources
-```
-
-The headers are then used as in an ESP-IDF project, from `setup()` and `loop()` or from an
-`app_main()` of your own. If the program needs PSRAM, use `setup()` and `loop()`, in a C++ file: Arduino
-adds it to the heap before it calls them. With your own `app_main()` it isn't in the heap, and calling
-Arduino's `initArduino()` there doesn't link. The package compiles the implementations, so don't define
-any `*_IMPLEMENTATION`. It doesn't have the Nuklear renderer. The projects in [`examples/`](examples)
-each have a `platformio.ini`.
-
-A project for a computer (`platform = native`) can use the package as well, without
-`sr_esp32.h` and `sr_esp32_board.h`. There, the pixel format can also be `SR_PIXEL_XRGB8888`.
+`sr_esp32.h` and `sr_esp32_board.h` are a [preview](#versions) in this release. The ESP32-S3 is the
+only chip that they have been run on.
 
 ### Drawing without a screen
 
@@ -444,7 +359,7 @@ says what to do next. `tools/verify.sh` (`tools\verify.bat` on Windows) runs eve
 commit has to pass on this machine: every build in debug and release, with warnings as errors,
 and the tests. On every pull request, GitHub builds the apps for macOS, Linux, Windows and the
 ESP32, and runs the tests on Linux, under the sanitizers too, and on Windows
-(`.github/workflows/build.yml`). On a push to `master` it builds and tests on Linux alone.
+(`.github/workflows/build.yml`). On a push to `master` it builds and tests only on Linux.
 
 ## Contributing
 
@@ -466,13 +381,15 @@ release:
 - **Pixels** may change in a minor version, as may the sizes of structures.
 - **The Unity package** (`unity_exporter/`) has the library's version. Its C# API is new, and may
   still change in a minor version.
+- **`sr_esp32.h` and `sr_esp32_board.h`** are a preview in 1.2.0, and can still change in 1.3.0. From
+  1.3.0 on, code written for them compiles with every later 1.x release too.
 
 [CHANGELOG.md](CHANGELOG.md) lists what changed, and what code for 0.9.0 has to change.
 
 ## Licence and credits
 
 The zlib licence ([LICENSE](LICENSE)). Each library file carries it at its end, for copies that
-travel alone. A product built with the library needn't credit it, though a mention is appreciated.
+are taken without the rest of the repository. A product built with the library needn't credit it, though a mention is appreciated.
 
 The fonts, some meshes, Nuklear and parts of the ESP32 platform layer are other people's work, under
 their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists them and what a product

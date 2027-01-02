@@ -18,10 +18,10 @@ idf.py flash monitor
 With [PlatformIO](https://platformio.org), run `pio run -t upload` in this folder instead.
 `platformio.ini` has what `menuconfig` sets in ESP-IDF: the panel, as the file that
 `build_src_filter` leaves out, and the pixel format. It uses the Arduino framework, whose ESP-IDF logs
-errors alone, so the number of frames is only on the screen.
+only errors, so the number of frames is shown on the screen and not logged.
 
-In ESP-IDF, it takes the library from this repository, whose folder must be called `sr_backbuffer`. In a project
-of your own, `main/idf_component.yml` names the repository's URL instead, as does `lib_deps` in `platformio.ini`.
+It takes the library from the repository that it is in, whose folder must be called `sr_backbuffer` for
+ESP-IDF. [The guide](../../docs/esp32.md) says how to add the library to a project of your own.
 
 | Panel | File | Notes |
 |---|---|---|

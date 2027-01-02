@@ -134,7 +134,7 @@
  *  The library's minor version. It changes when a release adds to the API without breaking it,
  *  which includes a field at the end of a structure.
  */
-#define SR_BACKBUFFER_VERSION_MINOR 1
+#define SR_BACKBUFFER_VERSION_MINOR 2
 
 /**
  *  The library's patch version. It changes when a release only fixes bugs.

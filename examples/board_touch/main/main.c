@@ -19,6 +19,8 @@
 #define DOT_SIZE    9   // in pixels
 #define DOT_SPACING 3   // the most pixels between a line's dots, across or down
 
+static sr_display_t* display;
+
 // A line is drawn as dots. They are kept, as a display doesn't keep the last frame's pixels: each
 // frame draws them all. Once there are as many as fit, a new one replaces the oldest.
 typedef struct
@@ -97,33 +99,46 @@ static void draw(sr_backbuffer_t* backbuffer)
     }
 }
 
+// Starts the board and makes its display. Returns false if it can't, once it has logged why. Called by
+// app_main(), or by setup() (arduino.cpp).
+bool start(void)
+{
+    display = sr_esp32_board_display_create(&BOARD, sr_display_rotation_90);
+    return display != NULL;
+}
+
+// Reads the board, and draws a frame if that changed the drawing. Called again and again by app_main(),
+// or by loop() (arduino.cpp).
+void draw_frame(void)
+{
+    static uint32_t last_held;
+    static bool changed = true;     // The first frame is always drawn.
+
+    const uint32_t held = sr_esp32_board_read_buttons();
+    if ((held & ~last_held & SR_ESP32_BUTTON_1) != 0)
+    {
+        dots_added = 0;
+        changed = true;
+    }
+    last_held = held;
+    changed |= read_touch();
+
+    if (changed)
+    {
+        sr_display_wait(display);
+        draw(display->backbuffer);
+        sr_display_present(display);
+        changed = false;
+    }
+    // About as often as the touch controller has a new position. It also leaves ESP-IDF's idle task
+    // time to run.
+    vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+#if !defined(ARDUINO)
 void app_main(void)
 {
-    sr_display_t* display = sr_esp32_board_display_create(&BOARD, sr_display_rotation_90);
-    if (display == NULL) { return; }    // It has logged why.
-
-    uint32_t last_held = 0;
-    bool changed = true;
-    for (;;)
-    {
-        const uint32_t held = sr_esp32_board_read_buttons();
-        if ((held & ~last_held & SR_ESP32_BUTTON_1) != 0)
-        {
-            dots_added = 0;
-            changed = true;
-        }
-        last_held = held;
-        changed |= read_touch();
-
-        if (changed)
-        {
-            sr_display_wait(display);
-            draw(display->backbuffer);
-            sr_display_present(display);
-            changed = false;
-        }
-        // About as often as the touch controller has a new position. It also leaves ESP-IDF's idle task
-        // time to run.
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
+    if (!start()) { return; }
+    for (;;) { draw_frame(); }
 }
+#endif

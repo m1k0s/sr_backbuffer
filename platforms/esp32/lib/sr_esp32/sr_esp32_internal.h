@@ -14,7 +14,7 @@ extern "C" {
 // after the display's pixels are allocated. The thread's stack needs internal RAM too, which small
 // allocations fill: once a test had made them first, there was no room for the stack and every job
 // ran on one core. Without the memory, which it logs, or on a chip with one core, the display draws
-// on the calling task alone.
+// only on the calling task.
 void sr_esp32_display_use_worker(sr_display_t* display);
 
 #ifdef __cplusplus

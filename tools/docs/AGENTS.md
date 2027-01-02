@@ -13,9 +13,9 @@ options). What a change can break:
   Home and on its header's page.
 - A guide is a Markdown file in `docs/`, listed in `GUIDES`: its title names its page, so it differs
   from every group's. Link to repository files relatively (the script makes them source links, and
-  an image's a link to the raw file), and to a group's page as its header and the page's name
-  (`../lib/sr_3d/sr_3d.h#Picking`): the header in the repository, the page in the wiki. No path to
-  the wiki works on both GitHub and Gitea.
+  an image's a link to the raw file), to a header's page as the header (`../lib/sr_3d/sr_3d.h`) and to
+  a group's as its header and the page's name (`../lib/sr_3d/sr_3d.h#Picking`): the header in the
+  repository, the page in the wiki. No path to the wiki works on both GitHub and Gitea.
 - Doxygen reads one branch of each `#if`: a macro defined in several shows no value.
 - Publishing: the wiki is a git repository of its own, `sr_backbuffer.wiki.git`, on Gitea and
   on GitHub, published by hand when the docs have changed enough: `tools/land_wiki.py` on master

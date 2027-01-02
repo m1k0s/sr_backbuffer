@@ -1,6 +1,11 @@
 # The library as an ESP-IDF component, for ESP-IDF's component manager (CMakeLists.txt).
-# The version is SR_BACKBUFFER_VERSION, which tools/check/esp_idf.sh compares it with.
-version: "1.1.0"
+# The version is SR_BACKBUFFER_VERSION, which tools/check/esp_idf.sh compares it with. A minor version
+# that the examples need goes in their main/idf_component.yml too.
+#
+# From a checkout of a release's tag, by whoever has the registries' accounts:
+#   compote component upload --namespace m1k0s --name sr_backbuffer --commit-sha COMMIT     (--dry-run first)
+#   pio pkg publish --owner m1k0s
+version: "1.2.0"
 description: >-
   A fixed-point software rasteriser for small displays: 2D shapes, text, images and gradients, 3D
   meshes, a scene graph and asset packs. It draws whole frames or, where a frame doesn't fit in RAM,
@@ -31,6 +36,7 @@ files:
     - THIRD_PARTY_NOTICES.md
     - README.md
     - CHANGELOG.md
+    - docs/esp32.md
     - lib/backbuffer/*.h
     - lib/sr_3d/*.h
     - lib/sr_3d_scene/*.h

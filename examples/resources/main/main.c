@@ -66,7 +66,7 @@ static bool load(void)
         return false;
     }
 
-    // A text file is its bytes alone, with no 0 after them.
+    // A text file's bytes have no 0 after them.
     caption = sr_esp32_resources_find(&resources, "caption.txt", &caption_length);
     while (caption_length > 0 && (caption[caption_length - 1] == '\n' || caption[caption_length - 1] == '\r')) { --caption_length; }
     printf("caption.txt: %.*s\n", (int)caption_length, caption != NULL ? caption : "");

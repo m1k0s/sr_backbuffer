@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/platformio/platformio-core/develop/platformio/assets/schema/library.json",
   "name": "sr_backbuffer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A fixed-point software rasteriser for small displays: 2D shapes, text, images and gradients, 3D meshes, a scene graph and asset packs. It draws whole frames or, where a frame doesn't fit in RAM, bands of rows",
   "keywords": ["graphics", "display", "lcd", "amoled", "tft", "2d", "3d", "rasterizer", "font", "fixed-point"],
   "repository": {
@@ -16,12 +16,12 @@
     {
       "name": "esp_lcd_panel",
       "base": "examples/esp_lcd_panel/main",
-      "files": ["main.c", "panel.h", "panel_t_display_s3.c", "panel_st7789_spi.c"]
+      "files": ["main.c", "arduino.cpp", "panel.h", "panel_t_display_s3.c", "panel_st7789_spi.c"]
     },
     {
       "name": "board_touch",
       "base": "examples/board_touch/main",
-      "files": ["main.c"]
+      "files": ["main.c", "arduino.cpp"]
     },
     {
       "name": "resources",
@@ -61,6 +61,7 @@
       "THIRD_PARTY_NOTICES.md",
       "README.md",
       "CHANGELOG.md",
+      "docs/esp32.md",
       "lib/backbuffer/*.h",
       "lib/sr_3d/*.h",
       "lib/sr_3d_scene/*.h",
