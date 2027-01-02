@@ -13,8 +13,12 @@
 /**
  *  @file sr_esp32_board.h
  *  Starts one of the boards that this library supports, makes a display on its panel, reads its
- *  buttons, touch screen, motion sensor and power and exchanges bytes with a computer, on ESP-IDF's
- *  APIs alone. For another board, start its panel with ESP-IDF's esp_lcd and use sr_esp32.h.
+ *  buttons, touch screen, motion sensor and power and exchanges bytes with a computer. It uses only
+ *  ESP-IDF's APIs, not Arduino's. For another board, start its panel with ESP-IDF's esp_lcd and use
+ *  sr_esp32.h.
+ *
+ *  This header is a preview in version 1.2.0 of the library: it can still change in 1.3.0. Code
+ *  written for it from then on compiles with every later 1.x release.
  *
  *  - **The boards:** #sr_esp32_board_lilygo_t_display_s3,
  *    #sr_esp32_board_lilygo_t_display_s3_amoled, #sr_esp32_board_lilygo_t_display_s3_amoled_touch
@@ -87,7 +91,7 @@ typedef struct
     sr_display_rotation_t rotation; ///< How the panel is turned: the last positional argument. 90 and 270 are landscape on every board.
     bool rotatable;                 ///< True if sr_esp32_board_set_rotation() will turn the display, which then takes the memory for its largest shape from the start.
     uint16_t band_rows;             ///< How many rows are drawn and sent at a time, a multiple of 4. 0 for SR_ESP32_BAND_ROWS; the panel's longer side or more for a whole frame.
-    bool one_core;                  ///< True to start no worker thread: 3D is then drawn on the calling task alone.
+    bool one_core;                  ///< True to start no worker thread: 3D is then drawn only on the calling task.
     sr_allocator_t allocator;       ///< The allocator for the display and its recording. 0 for sr_esp32_allocator().
     uint16_t motion_rate;           ///< How many samples a second the motion sensor takes, or the nearest rate that it has. 0 leaves it off.
 } sr_esp32_board_args_t;
@@ -272,7 +276,7 @@ typedef struct
  *  Reading all 16 takes about 4 ms. For the first 100 ms or so the sensor settles, and sample_count
  *  is 0 with readings of 0.
  *  @param[out] motion  the readings.
- *  @return false, leaving motion alone, if the board has no sensor, if the sensor didn't answer when
+ *  @return false, without changing motion, if the board has no sensor, if the sensor didn't answer when
  *  it was started, if sr_esp32_board_args_t::motion_rate was 0 or if there is no display.
  */
 bool sr_esp32_board_read_motion(sr_esp32_motion_t* motion);
@@ -301,7 +305,7 @@ typedef struct
  *  The first call starts what reads the power. On LilyGO's boards that takes ESP-IDF's ADC unit 1
  *  (ADC_UNIT_1) for good: a program that reads that unit itself can't call this function as well.
  *  @param[out] power   the power.
- *  @return false, leaving power alone, if the power can't be read or no display has been created.
+ *  @return false, without changing power, if the power can't be read or no display has been created.
  */
 bool sr_esp32_board_read_power(sr_esp32_power_t* power);
 

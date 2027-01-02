@@ -15,8 +15,8 @@ idf.py flash monitor
 With [PlatformIO](https://platformio.org), run `pio run -e <env> -t upload` in this folder instead,
 where `<env>` is `T-Display-S3-AMOLED-touch` or `Waveshare-S3-Touch-AMOLED`.
 
-In ESP-IDF, it takes the library from this repository, whose folder must be called `sr_backbuffer`. In a project
-of your own, `main/idf_component.yml` names the repository's URL instead, as does `lib_deps` in `platformio.ini`.
+It takes the library from the repository that it is in, whose folder must be called `sr_backbuffer` for
+ESP-IDF. [The guide](../../docs/esp32.md) says how to add the library to a project of your own.
 
 | Board | Notes |
 |---|---|

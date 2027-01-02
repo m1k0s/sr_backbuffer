@@ -10,7 +10,7 @@ board's wiring. `platformio.ini` has the envs, and `src/config.h` names each one
   the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
 - I2C devices share one bus through `sr_esp32_board_i2c.h`: an image can't mix I2C drivers.
 - `lib/sr_esp32/` (a display on any `esp_lcd` panel, the worker, the allocators, resource packs)
-  is for others' ESP-IDF projects too (`TODO_esp32_package.md`), as is `lib/sr_esp32_board/` (our
+  is for others' ESP-IDF projects too (`docs/esp32.md`), as is `lib/sr_esp32_board/` (our
   boards and their drivers): neither includes `app.h` or `platform.h`, nor defines the probe hooks, and
   `sr_esp32` includes nothing of a board's.
 - Every env compiles every board and driver, and links those of the board that `config.h`

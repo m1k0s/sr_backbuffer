@@ -15,15 +15,15 @@ It needs ESP-IDF 5.5 or later. Build it and run it from this folder:
 idf.py set-target esp32s3
 idf.py menuconfig                 # Example > Board
 idf.py flash monitor
-idf.py resources-flash            # the files alone, without the program
+idf.py resources-flash            # only the files, without the program
 ```
 
 With [PlatformIO](https://platformio.org), run `pio run -e <env> -t upload` in this folder instead, where
 `<env>` is one of those in `platformio.ini`. An upload leaves out what the board already has, so after a
-change to a file it writes the files alone.
+change to a file it writes only the files.
 
-In ESP-IDF, it takes the library from this repository, whose folder must be called `sr_backbuffer`. In a project
-of your own, `main/idf_component.yml` names the repository's URL instead, as does `lib_deps` in `platformio.ini`.
+It takes the library from the repository that it is in, whose folder must be called `sr_backbuffer` for
+ESP-IDF. [The guide](../../docs/esp32.md) says how to add the library to a project of your own.
 
 The boards are LilyGO's T-Display-S3-AMOLED with touch (the default) and without, LilyGO's T-Display-S3 and
 Waveshare's ESP32-S3-Touch-AMOLED-1.8. Choose the one that you have: on another, the screen usually stays

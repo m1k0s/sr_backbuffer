@@ -61,6 +61,7 @@
       "THIRD_PARTY_NOTICES.md",
       "README.md",
       "CHANGELOG.md",
+      "docs/esp32.md",
       "lib/backbuffer/*.h",
       "lib/sr_3d/*.h",
       "lib/sr_3d_scene/*.h",

@@ -46,7 +46,7 @@ same shared code behind a thin platform layer:
   check driver share; `platforms/desktop/` what the three desktops share (`platform_desktop.h`;
   `thread_pool.h`, also the C# bindings'): a new desktop starts from it; logic two share goes in it.
 - `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
-- `docs/`: guides (`profiling.md`, `live_profiling.md`, `scripting.md`), also wiki pages; their
+- `docs/`: guides (`esp32.md`, `profiling.md`, `live_profiling.md`, `scripting.md`), also wiki pages; their
   images and the README's; `issue_numbers.json` and `commit_map.txt`
   (commit hashes from before the history rewrite to today's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c` the

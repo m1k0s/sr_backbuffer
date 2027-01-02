@@ -11,11 +11,10 @@ describes. A change to the pixels drawn is listed under Changed.
 ### Added
 
 - An ESP-IDF project can add the library as a component, by this repository's URL. The component
-  compiles the implementations and the fonts, and `menuconfig` has its pixel format (README, "With
-  ESP-IDF").
+  compiles the implementations and the fonts, and `menuconfig` has its pixel format (`docs/esp32.md`).
 - A PlatformIO project can add the library with `lib_deps`, by this repository's URL, and set its pixel
-  format in `build_flags` (README, "With PlatformIO"). Its framework can be Arduino or ESP-IDF. The
-  examples are PlatformIO projects too.
+  format in `build_flags` (`docs/esp32.md`). Its framework can be Arduino or ESP-IDF. The examples are
+  PlatformIO projects too.
 - `sr_esp32.h`, a preview, has what an ESP-IDF project needs around the library:
   `sr_esp32_display_create()` makes a display on any panel that `esp_lcd` drives, which draws one band
   of rows while it sends another, and `sr_esp32_run_parallel()` draws 3D on both cores.

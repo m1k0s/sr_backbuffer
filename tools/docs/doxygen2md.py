@@ -12,7 +12,7 @@ writes to OUT_DIR, a checkout of the repository's wiki:
                          declaration in source order.
   <guide title>.md       A guide (GUIDES), Markdown in docs/, with its links to files in the
                          repository made links to the source, its images shown from there, and
-                         links to a header's group (sr_3d.h#Picking) to the group's page.
+                         links to a header (sr_3d.h) or its group (sr_3d.h#Picking) to its page.
   Index.md, _Sidebar.md  Every symbol A to Z, and the navigation.
 Pages that an earlier run wrote and this one doesn't are deleted. Other files are left alone.
 Fails on Doxygen's warnings, on a header that mixes grouped and ungrouped declarations and on a
@@ -45,7 +45,7 @@ APP_INTRODUCTION = ("An app in this repository's `apps/` implements [`app.h`](ap
                     "within the repository's build.")
 # Pages written by hand, in the order Home and the sidebar list them, under a heading. A guide's
 # first line is its title, and its first paragraph's first sentence lists it.
-GUIDES = ["docs/profiling.md", "docs/live_profiling.md", "docs/scripting.md"]
+GUIDES = ["docs/esp32.md", "docs/profiling.md", "docs/live_profiling.md", "docs/scripting.md"]
 GUIDES_HEADING = "Guides"
 # The folders the headers are in.
 HEADER_FOLDERS = ["lib/backbuffer", "lib/sr_3d", "lib/sr_3d_scene", "lib/sr_assets", "lib/nuklear", "platforms/common",
@@ -661,6 +661,7 @@ class Converter:
         anchors = {slugify(h) for block in blocks[0::2] for h in re.findall(r"^#+ (.+)$", block, re.M)}
 
         groups = {h["path"]: {g.file for g in h["groups"]} for h in self.headers.values()}
+        header_pages = {h["path"]: h["page"].file for h in self.headers.values()}
 
         def link(m):
             image, target = m.groups()
@@ -680,6 +681,8 @@ class Converter:
                 if anchor not in groups[path]:
                     sys.exit(f"{guide.path}: {path} has no group whose page is {anchor}")
                 return f"]({anchor})"
+            if path in header_pages:
+                return f"]({header_pages[path]})"
             return f"]({self.file_url(path)}{'#' + anchor if anchor else ''})"
 
         blocks[0::2] = [re.sub(r"(!\[[^\]]*)?\]\(([^)\s]+)\)", link, block) for block in blocks[0::2]]

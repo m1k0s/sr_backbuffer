@@ -1,11 +1,11 @@
-# The library as an ESP-IDF component, for a project that depends on this repository (README.md,
-# "With ESP-IDF"). Kconfig has its settings and idf_component.yml the files that a project gets.
+# The library as an ESP-IDF component, for a project that depends on this repository
+# (docs/esp32.md). Kconfig has its settings and idf_component.yml the files that a project gets.
 # tools/check/esp_idf.sh builds it in a project.
 #
 # It isn't for the apps, which platforms/*/build.sh and PlatformIO build. PlatformIO would take this
 # file for the apps' own if platformio.ini's framework were ESP-IDF rather than Arduino.
 if(NOT COMMAND idf_component_register)
-    message(FATAL_ERROR "This is an ESP-IDF component, not a project: README.md says how to use it and build the apps")
+    message(FATAL_ERROR "This is an ESP-IDF component, not a project: docs/esp32.md says how to use it and README.md how to build the apps")
 endif()
 
 idf_component_register(
